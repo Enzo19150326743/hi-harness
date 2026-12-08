@@ -2405,6 +2405,10 @@ export function ChatView({
           source: 'conversation',
         });
         if (disposed) return;
+        if (!locateReply(view)) {
+          setError(t('desktop.evidence.unavailable'));
+          return;
+        }
         setEvidencePage(view);
       } else if (!view || !loadedReply) {
         const loaded = historyLimit.current;
