@@ -11,6 +11,11 @@ const taskStatusKeys: Record<Task['state'], MessageKey> = {
   closed: 'desktop.task.closed',
 };
 
+export function taskProgressPreview(task: Pick<Task, 'worker' | 'state' | 'description'>) {
+  if (task.worker !== 'agent' || task.state !== 'in_progress') return '';
+  return task.description.trim().split('\n', 1)[0]?.trim() ?? '';
+}
+
 export function taskStatusLabel(state: Task['state']) {
   return t(taskStatusKeys[state]);
 }

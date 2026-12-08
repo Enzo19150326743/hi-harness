@@ -320,7 +320,13 @@ export function ItemsPage({
                     className="item-open tab-card-hit"
                     aria-haspopup="dialog"
                     aria-label={item.title}
-                    aria-describedby={`item-status-${item.taskId} item-assignee-${item.taskId}`}
+                    aria-describedby={[
+                      `item-status-${item.taskId}`,
+                      `item-assignee-${item.taskId}`,
+                      item.description.trim() && `item-preview-${item.taskId}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
                     onClick={(event) => {
                       event.currentTarget.focus({ preventScroll: true });
                       setSelectedId(item.taskId);
@@ -345,7 +351,9 @@ export function ItemsPage({
                         {item.description.trim() && (
                           <>
                             <span className="item-card-divider" aria-hidden="true" />
-                            <span className="item-preview">{item.description}</span>
+                            <span className="item-preview" id={`item-preview-${item.taskId}`}>
+                              {item.description}
+                            </span>
                           </>
                         )}
                       </span>

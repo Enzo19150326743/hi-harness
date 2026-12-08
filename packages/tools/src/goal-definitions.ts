@@ -234,7 +234,7 @@ export const goalToolInputs = {
           description: text
             .optional()
             .describe(
-              '维护定义、当前有效业务节点、相容批次范围、每单办理事实与必要 Markdown 入口，不追加执行流水或汇报历史。',
+              '维护定义、当前有效业务节点、相容批次范围、每单办理事实与必要 Markdown 入口，不追加执行流水或汇报历史。因外部材料待核实时，首行写明线索及所等原文，state 取 in_progress；核实后用结果替换该行。',
             ),
           doneWhen: listEdit.optional().describe('修改可核实的验收条件，不用于记录进度。'),
           dependsOn: dependsOn.optional().describe(`整体替换前置任务列表。${dependsOnHint}`),
@@ -247,7 +247,7 @@ export const goalToolInputs = {
             .enum(['open', 'in_progress', 'awaiting_confirmation', 'done', 'closed'])
             .optional()
             .describe(
-              'done 表示该 Task 已完成。仅当 Task 的 worker=human 时，标记 done 前须取得用户对该事项的明确完成确认。仅在误标完成时重新打开。',
+              'done 表示该 Task 已完成。仅当 Task 的 worker=human 时，标记 done 前须取得用户对该事项的明确完成确认。若原任务在等原文，重读同一条通知预览不能作为核实依据。仅在误标完成时重新打开。',
             ),
         })
         .refine(nonEmpty, 'patch 不能为空')
