@@ -2863,6 +2863,9 @@ export const zhCN = {
   'desktop.trace.other': '其他 Runtime 调用（{count}）',
   'desktop.trace.errorSuffix': '· 错误',
   'desktop.chatTimeline.untitledSideChat': '未命名旁聊',
+  'desktop.evidence.unavailable': '原聊天消息不可用',
+  'desktop.evidence.backToLatest': '返回最新消息',
+  'desktop.evidence.retry': '聊天消息加载失败，重试',
   'desktop.followupLinks.summary': '查看依据（{count}）',
 
   'desktop.dateInput.invalidDate': '请输入有效日期（YYYY-MM-DD）。',
@@ -6056,6 +6059,9 @@ export const en = {
   'desktop.trace.other': 'Other runtime calls ({count})',
   'desktop.trace.errorSuffix': '· Error',
   'desktop.chatTimeline.untitledSideChat': 'Untitled side chat',
+  'desktop.evidence.unavailable': 'Original chat message unavailable',
+  'desktop.evidence.backToLatest': 'Return to latest messages',
+  'desktop.evidence.retry': 'Could not load messages. Retry',
   'desktop.followupLinks.summary': 'View sources ({count})',
 
   'desktop.dateInput.invalidDate': 'Enter a valid date (YYYY-MM-DD).',

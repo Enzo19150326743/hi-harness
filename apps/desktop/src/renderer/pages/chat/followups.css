@@ -388,3 +388,21 @@
   justify-content: flex-end;
   gap: 8px;
 }
+
+.evidence-message {
+  display: grid;
+  gap: 4px;
+  max-width: 100%;
+  margin: 6px 0;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.evidence-message > span:first-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+.evidence-message:hover > span:last-child,
+.evidence-message:focus-visible > span:last-child {
+  text-decoration: underline;
+}

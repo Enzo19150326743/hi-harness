@@ -911,6 +911,13 @@ export async function routeRuntime(
   }
   const conversations = services.conversations;
   if (!conversations) return false;
+  if (url.pathname === '/v1/message-sources' && request.method === 'POST') {
+    const { ids } = await input();
+    if (!Array.isArray(ids) || !ids.every((id): id is string => typeof id === 'string'))
+      throw new ChannelError('invalid_input');
+    send(await conversations.chatEvidenceSources(context, ids));
+    return true;
+  }
   if (url.pathname === '/v1/sidechats' && request.method === 'GET') {
     const count = url.searchParams.get('limit');
     const before = url.searchParams.get('before'),

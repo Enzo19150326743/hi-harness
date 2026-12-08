@@ -79,6 +79,10 @@ export interface ConversationService {
     context: RequestContext,
     command: import('@hh/contracts').SidechatCommand,
   ): Promise<void>;
+  chatEvidenceSources(
+    context: RequestContext,
+    ids: readonly string[],
+  ): Promise<import('@hh/contracts').ChatEvidenceSource[]>;
   outputMessages(
     context: RequestContext,
     query: import('@hh/contracts').OutputMessageQuery,

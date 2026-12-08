@@ -397,6 +397,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     computerUseApps: () => request<ComputerUseAppGrant[]>('/v1/computer-use/apps'),
     revokeComputerUseApp: (id: string) =>
       request('/v1/computer-use/apps/' + encodeURIComponent(id) + '/revoke', 'POST', {}),
+    chatEvidenceSources: (ids: readonly string[]) =>
+      request<import('@hh/contracts').ChatEvidenceSource[]>('/v1/chat/message-sources', 'POST', {
+        ids,
+      }),
     goalUpdates: (cursor?: string) => {
       const query = new URLSearchParams();
       if (cursor) query.set('cursor', cursor);

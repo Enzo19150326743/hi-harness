@@ -130,9 +130,11 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
 export function GoalUpdatesPanel({
   feed,
   onGoal,
+  onOpenMessage,
   onIdeas,
 }: {
   feed: ReturnType<typeof useGoalUpdates>;
+  onOpenMessage(source: import('@hh/contracts').ChatEvidenceSource): void;
   onGoal(id: string): boolean;
   onIdeas(): void;
 }) {
@@ -258,7 +260,7 @@ export function GoalUpdatesPanel({
                 <UpdateMetrics card={selected.card} />
               </div>
             )}
-            <EvidenceLinks refs={selected.evidenceRefs} />
+            <EvidenceLinks refs={selected.evidenceRefs} onOpenMessage={onOpenMessage} />
             {goalError && (
               <FeedbackToast tone="danger">{t('desktop.goal.openFailed')}</FeedbackToast>
             )}

@@ -332,6 +332,32 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
     0,
   );
   await new Promise((resolve) => setTimeout(resolve, 100));
+  const original = desktopSnapshots.at(-1).messages.find((message) => message.text === 'one');
+  const sources = await desktop.chatEvidenceSources([original.id, original.id, randomUUID()]);
+  assert.equal(sources.length, 1);
+  const [source] = sources;
+  assert.equal(source.messageId, original.id);
+  assert.equal(source.preview, 'one');
+  assert.equal(source.conversationId, chat.conversationId);
+  assert.equal(source.createdAt, original.createdAt);
+  const anchored = await desktop.get(source.conversationId, 200, {
+    beforeSeq: source.seq + 1,
+    paged: true,
+    source: 'conversation',
+  });
+  assert.ok(anchored.messages.some((message) => message.id === original.id));
+  assert.deepEqual(
+    await bundle.chat.chatEvidenceSources(
+      { ...owner, scope: { ...owner.scope, agentId: 'another' } },
+      [original.id],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await bundle.chat.chatEvidenceSources({ ...owner, principalId: 'another' }, [original.id]),
+    [],
+  );
+  assert.deepEqual(await desktop.chatEvidenceSources([randomUUID()]), []);
   const idleGets = desktopGets;
   await new Promise((resolve) => setTimeout(resolve, 800));
   assert.equal(desktopGets, idleGets, 'idle desktop does not poll HTTP');

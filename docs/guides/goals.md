@@ -21,3 +21,5 @@ For an active message follow-up goal, a new message from a connected source can 
 ## Pause or finish tracking
 
 Open the goal row’s **…** menu. Choose **Pause tracking** when you plan to return. Pausing holds future goal follow-up; an action already running may still finish. Use **End goal** when you want to stop tracking that goal. For a saved update, open **Tasks** and look under **Updates**. See the [illustrated first goal](first-goal.md).
+
+In a progress update, expand **View sources** and select a chat excerpt to open the cited message in its conversation. If the message is unavailable, the update still shows its original text.
