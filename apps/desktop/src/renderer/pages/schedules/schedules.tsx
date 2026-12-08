@@ -12,6 +12,7 @@ import cronstrue from 'cronstrue';
 import 'cronstrue/locales/zh_CN.js';
 import { client } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
+import { scheduleDisplayState } from './schedule-status.js';
 
 const stateLabels = {
   get active() {
@@ -22,6 +23,9 @@ const stateLabels = {
   },
   get completed() {
     return t('settings.schedules.triggered');
+  },
+  get missed() {
+    return t('settings.schedules.missed');
   },
   get cancelled() {
     return t('settings.schedules.canceled');
@@ -101,6 +105,7 @@ function ScheduleItem({
     .trim()
     .split('\n')[0]!
     .replace(/^#{1,6}\s+/, '');
+  const state = scheduleDisplayState(schedule);
   const next = schedule.state === 'active' ? schedule.nextFireAt : null;
   const pause =
     schedule.backgroundPause ??
@@ -122,12 +127,12 @@ function ScheduleItem({
                 {t('settings.schedules.next')} {scheduleTime(next, schedule.timezone)}
               </time>
             )}
-            {schedule.state === 'completed' && schedule.lastFiredAt && (
+            {state === 'completed' && schedule.lastFiredAt && (
               <time dateTime={schedule.lastFiredAt}>
                 {scheduleTime(schedule.lastFiredAt, schedule.timezone)}
               </time>
             )}
-            {schedule.state === 'cancelled' && <span>{t('settings.schedules.canceled')}</span>}
+            {(state === 'missed' || state === 'cancelled') && <span>{stateLabels[state]}</span>}
           </span>
         </span>
       </button>
@@ -140,6 +145,7 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
   const pause =
     schedule.backgroundPause ??
     (schedule.pauseReason ? { reason: schedule.pauseReason } : undefined);
+  const state = scheduleDisplayState(schedule);
   const [title, ...instruction] = schedule.instruction.trim().split('\n');
   return (
     <Drawer
@@ -150,7 +156,7 @@ function ScheduleDetails({ schedule, onClose }: { schedule: Schedule; onClose():
       <div className="schedule-detail">
         <div className="schedule-detail-heading">
           <h3>{title?.replace(/^#{1,6}\s+/, '')}</h3>
-          <span className={'schedule-state ' + schedule.state}>{stateLabels[schedule.state]}</span>
+          <span className={'schedule-state ' + state}>{stateLabels[state]}</span>
         </div>
         <div className="schedule-timing">
           <span>

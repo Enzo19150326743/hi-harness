@@ -20,4 +20,6 @@ _The example is a single check-in. Confirm the next run and timezone before rely
 
 ## Check the outcome
 
+If a one-time reminder misses its start window, its history entry and details show **Missed (did not run)**.
+
 Keep the local service available. After the scheduled time, open the goal conversation and its activity to see what happened. A scheduled run and a task deadline are separate: setting a deadline records when work is due. A scheduled instruction tells the assistant what to do. If no update appeared, check the goal’s state, the schedule and the selected runtime.
