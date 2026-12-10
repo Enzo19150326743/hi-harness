@@ -328,10 +328,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? input.conversation.runtimePermission
           : undefined;
       // 后台任务显式要求审批时，即使用户选了完全访问，也须保留该约束。
-      const runtimePermission =
+      const requestedPermission =
         pack.runtime?.permission === 'ask'
           ? 'ask'
           : (userPermission ?? pack.runtime?.permission ?? selectedProfile?.defaultPermission);
+      const runtimePermission =
+        selectedProfile?.kind === 'antigravity' && requestedPermission === 'auto'
+          ? 'ask'
+          : requestedPermission;
       if (runtimeModel || runtimePermission) {
         pack.runtime = {
           ...pack.runtime,
@@ -1409,10 +1413,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const permission = ['codex', 'pi', 'antigravity'].includes(kind)
+    const selectedPermission = ['codex', 'pi', 'antigravity'].includes(kind)
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
+    const permission =
+      kind === 'antigravity' && selectedPermission === 'auto' ? 'ask' : selectedPermission;
     const nativeSessionId =
       conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd
