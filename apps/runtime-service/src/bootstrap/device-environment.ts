@@ -82,9 +82,30 @@ function chineseDay(day: number) {
 }
 
 /**
+ * Numeric UTC offset for the rendered instant, e.g. UTC+08:00. The tag always
+ * carries it so a host-local fallback (headless runtime, missing or invalid
+ * device snapshot) is never read as the user's own wall-clock time.
+ */
+function utcOffset(timezone: string, instant: Date) {
+  let name: string | undefined;
+  try {
+    name = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      timeZoneName: 'longOffset',
+    })
+      .formatToParts(instant)
+      .find((part) => part.type === 'timeZoneName')?.value;
+  } catch {
+    name = undefined;
+  }
+  return !name || name === 'GMT' ? 'UTC+00:00' : 'UTC' + name.replace(/^GMT/, '');
+}
+
+/**
  * Render the compact wall-clock tag injected once per agent loop by the runtime.
  * Seconds are omitted to keep the tag small, and the lunar date keeps Chinese
- * users aligned with the calendar used in everyday conversation.
+ * users aligned with the calendar used in everyday conversation. The numeric
+ * UTC offset makes the rendered zone explicit even without a device snapshot.
  */
 export async function renderCurrentTime(path?: string, now = Date.now()) {
   const env = await deviceEnvironment(path);
@@ -110,7 +131,8 @@ export async function renderCurrentTime(path?: string, now = Date.now()) {
     timeZone: timezone,
     weekday: 'short',
   }).format(instant);
-  if (!chinese) return `<current_time>${stamp} ${weekday}</current_time>`;
+  const offset = utcOffset(timezone, instant);
+  if (!chinese) return `<current_time>${stamp} ${weekday} ${offset}</current_time>`;
   const parts = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
     timeZone: timezone,
     month: 'long',
@@ -118,7 +140,7 @@ export async function renderCurrentTime(path?: string, now = Date.now()) {
   }).formatToParts(instant);
   const month = parts.find((part) => part.type === 'month')?.value ?? '';
   const day = Number(parts.find((part) => part.type === 'day')?.value ?? 0);
-  return `<current_time>${stamp} ${weekday} 农历${month}${chineseDay(day)}</current_time>`;
+  return `<current_time>${stamp} ${weekday} 农历${month}${chineseDay(day)} ${offset}</current_time>`;
 }
 
 export async function renderDeviceEnvironment(path?: string, mainConversationId?: string) {

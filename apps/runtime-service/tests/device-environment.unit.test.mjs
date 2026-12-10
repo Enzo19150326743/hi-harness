@@ -75,7 +75,7 @@ test('renders a compact current-time tag for the device language and timezone', 
   );
   assert.equal(
     await renderCurrentTime(file, now),
-    '<current_time>2026-12-10 16:19 Thu</current_time>',
+    '<current_time>2026-12-10 16:19 Thu UTC+08:00</current_time>',
   );
 
   await writeFile(
@@ -84,7 +84,7 @@ test('renders a compact current-time tag for the device language and timezone', 
   );
   assert.equal(
     await renderCurrentTime(file, now),
-    '<current_time>2026-12-10 16:19 周四 农历十一月初二</current_time>',
+    '<current_time>2026-12-10 16:19 周四 农历十一月初二 UTC+08:00</current_time>',
   );
 
   await writeFile(
@@ -93,6 +93,35 @@ test('renders a compact current-time tag for the device language and timezone', 
   );
   assert.match(
     await renderCurrentTime(file, now),
-    /^<current_time>\d{4}-\d{2}-\d{2} \d{2}:\d{2} 周四 农历.+<\/current_time>$/,
+    /^<current_time>\d{4}-\d{2}-\d{2} \d{2}:\d{2} 周四 农历.+ UTC\+08:00<\/current_time>$/,
+  );
+});
+
+test('current-time tag always states the offset when the device snapshot is missing or invalid', async () => {
+  const now = Date.parse('2026-12-10T16:19:00.000Z');
+  const offsetPattern = /^<current_time>.+ UTC[+-]\d{2}:\d{2}<\/current_time>$/;
+
+  // No path at all: the headless runtime renders in the host zone.
+  assert.match(await renderCurrentTime(undefined, now), offsetPattern);
+
+  const directory = await testDirectory('current-time-fallback-');
+  const file = join(directory, 'desktop-environment.json');
+
+  // Snapshot file absent.
+  assert.match(await renderCurrentTime(file, now), offsetPattern);
+
+  // Snapshot present but no time zone field.
+  await writeFile(file, JSON.stringify({ interfaceLanguage: 'en' }));
+  assert.match(await renderCurrentTime(file, now), offsetPattern);
+
+  // Snapshot present with an invalid time zone.
+  await writeFile(file, JSON.stringify({ interfaceLanguage: 'en', timeZone: 'Not/AZone' }));
+  assert.match(await renderCurrentTime(file, now), offsetPattern);
+
+  // Explicit UTC renders as a zero offset.
+  await writeFile(file, JSON.stringify({ interfaceLanguage: 'en', timeZone: 'UTC' }));
+  assert.equal(
+    await renderCurrentTime(file, now),
+    '<current_time>2026-12-10 16:19 Thu UTC+00:00</current_time>',
   );
 });
