@@ -30,4 +30,6 @@ python3 -m http.server 8080 --directory dist/site
 
 Open [the English homepage](http://localhost:8080/), [中文首页](http://localhost:8080/zh/), [English docs](http://localhost:8080/docs/) or [中文文档](http://localhost:8080/docs/zh/). Switching languages in the homepage header opens the translated homepage at the top. In the documentation, the language menu keeps the current article and section. The homepage and docs link to each other in the current language.
 
+For `hi-harness.com`, run `HI_HARNESS_SITE_HOST=hi-harness.com pnpm site:build` to include the ICP registration link on both homepages. Leave the variable unset for GitHub Pages and other hosts.
+
 For a manual release, upload the contents of `dist/site/` as one static site at the web root. It includes the homepage, its assets and both documentation editions. Keep the server's connection details and credentials outside this repository.

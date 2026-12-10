@@ -35,7 +35,10 @@ export function rememberIdentity(status: DesktopAccountStatus) {
     window.dispatchEvent(new Event('hh-identity-changed'));
   }
 }
-export function accountRequest(action: 'session'): Promise<DesktopAccountStatus>;
+export function accountRequest(
+  action: 'session',
+  input?: { verifyProvider?: boolean },
+): Promise<DesktopAccountStatus>;
 export function accountRequest(
   action: 'providers',
 ): Promise<{ items: AccountLoginProvider[]; transferGuest?: string }>;
@@ -105,7 +108,14 @@ export async function accountRequest(
 }
 
 async function browserAccountRequest(action: string, input?: unknown) {
-  const response = await fetch('/hh-account/' + action, {
+  const query =
+    action === 'session' &&
+    typeof input === 'object' &&
+    input !== null &&
+    (input as { verifyProvider?: unknown }).verifyProvider === false
+      ? '?verifyProvider=0'
+      : '';
+  const response = await fetch('/hh-account/' + action + query, {
     method: action === 'session' || action === 'providers' ? 'GET' : 'POST',
     headers: {
       'content-type': 'application/json',

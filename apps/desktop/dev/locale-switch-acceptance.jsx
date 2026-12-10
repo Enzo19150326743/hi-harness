@@ -644,7 +644,7 @@ async function verify() {
   } else {
     for (const [kind, expected] of [
       ['Pi', /Select a model/],
-      ['Claude Code', /Uses your configured Claude Code/],
+      ['Claude Code', /Uses your installed Claude Code CLI/],
       ['OpenClaw', /OpenClaw CLI/],
       ['OpenCode', /OpenCode CLI/],
     ]) {

@@ -1,3 +1,4 @@
+import { SpeechInput } from './speech-input.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   appendDraftText,
@@ -968,6 +969,7 @@ export function ChatView({
     setVisibleRunCount(30);
     if (runHistoryList.current) runHistoryList.current.scrollTop = 0;
   }, [chat?.conversationId, allRuns]);
+  const [speechActive, setSpeechActive] = useState(false);
   const sending = useRef(false);
   const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
   const [sendPending, setSendPending] = useState(false);
@@ -3522,7 +3524,7 @@ export function ChatView({
                   void pasteFiles(files, true);
                 }}
                 value={draft}
-                disabled={composerDisabled}
+                disabled={composerDisabled || speechActive}
                 isComposing={composingText}
                 onCompositionChange={(active) => {
                   setComposingText(active);
@@ -3561,68 +3563,67 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {chat &&
-                (chat.kind === 'codex' || chat.kind === 'pi' || chat.kind === 'antigravity') && (
-                  <PermissionMenu
-                    label={t('desktop.chat.permission', {
-                      mode: String(
-                        chat.permission
-                          ? t(permissionLabels[chat.permission].name)
-                          : historyKind === 'codex'
-                            ? t('desktop.chat.codexNativePermission')
-                            : t('desktop.chat.runtimeConfiguration'),
-                      ),
-                    })}
-                    icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
-                    danger={chat.permission === 'full'}
-                    busy={switchingPermission}
-                    disabled={selectionLocked}
-                    onOpen={() => setFullConfirm(false)}
-                  >
-                    {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'antigravity'
-                        ? (['ask', 'full'] as const)
-                        : (['ask', 'auto', 'full'] as const)
-                      ).map((level) => (
-                        <button
-                          type="button"
-                          key={level}
-                          role="menuitemradio"
-                          aria-checked={chat.permission === level}
-                          className={level === 'full' ? 'danger' : ''}
-                          onClick={() => {
-                            if (level === chat.permission) return close();
-                            if (level === 'full' && !fullConfirm) return setFullConfirm(true);
-                            close();
-                            void open(profileId, setError, undefined, level);
-                          }}
-                        >
-                          <Icon name={permissionLabels[level].icon} />
-                          <strong>
-                            {level === 'full' && fullConfirm
-                              ? t('desktop.chat.confirmEnable')
-                              : t(permissionLabels[level].name)}
-                          </strong>
-                          <span>
-                            {level === 'full' && fullConfirm
-                              ? t(
-                                  chat.kind === 'antigravity'
-                                    ? 'desktop.chat.antigravityFullConfirmHint'
-                                    : 'desktop.chat.fullAccessEnabledHint',
-                                )
-                              : level === 'full' && chat.kind === 'antigravity'
-                                ? t('desktop.chat.antigravityFullHint')
-                                : level === 'ask' && chat.kind === 'antigravity'
-                                  ? t('desktop.chat.antigravityAskHint')
-                                  : level === 'ask' && chat.kind === 'pi'
-                                    ? t('desktop.chat.askForCommandsAndEdits')
-                                    : t(permissionLabels[level].hint)}
-                          </span>
-                        </button>
-                      ))
-                    }
-                  </PermissionMenu>
-                )}
+              {chat && ['codex', 'pi', 'claude-code', 'antigravity'].includes(chat.kind) && (
+                <PermissionMenu
+                  label={t('desktop.chat.permission', {
+                    mode: String(
+                      chat.permission
+                        ? t(permissionLabels[chat.permission].name)
+                        : historyKind === 'codex'
+                          ? t('desktop.chat.codexNativePermission')
+                          : t('desktop.chat.runtimeConfiguration'),
+                    ),
+                  })}
+                  icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
+                  danger={chat.permission === 'full'}
+                  busy={switchingPermission}
+                  disabled={selectionLocked}
+                  onOpen={() => setFullConfirm(false)}
+                >
+                  {(close) =>
+                    (chat.kind === 'pi' || chat.kind === 'antigravity'
+                      ? (['ask', 'full'] as const)
+                      : (['ask', 'auto', 'full'] as const)
+                    ).map((level) => (
+                      <button
+                        type="button"
+                        key={level}
+                        role="menuitemradio"
+                        aria-checked={chat.permission === level}
+                        className={level === 'full' ? 'danger' : ''}
+                        onClick={() => {
+                          if (level === chat.permission) return close();
+                          if (level === 'full' && !fullConfirm) return setFullConfirm(true);
+                          close();
+                          void open(profileId, setError, undefined, level);
+                        }}
+                      >
+                        <Icon name={permissionLabels[level].icon} />
+                        <strong>
+                          {level === 'full' && fullConfirm
+                            ? t('desktop.chat.confirmEnable')
+                            : t(permissionLabels[level].name)}
+                        </strong>
+                        <span>
+                          {level === 'full' && fullConfirm
+                            ? t(
+                                chat.kind === 'antigravity'
+                                  ? 'desktop.chat.antigravityFullConfirmHint'
+                                  : 'desktop.chat.fullAccessEnabledHint',
+                              )
+                            : level === 'full' && chat.kind === 'antigravity'
+                              ? t('desktop.chat.antigravityFullHint')
+                              : level === 'ask' && chat.kind === 'antigravity'
+                                ? t('desktop.chat.antigravityAskHint')
+                                : level === 'ask' && chat.kind === 'pi'
+                                  ? t('desktop.chat.askForCommandsAndEdits')
+                                  : t(permissionLabels[level].hint)}
+                        </span>
+                      </button>
+                    ))
+                  }
+                </PermissionMenu>
+              )}
               <div className="composer-primary-actions">
                 {!goal && (
                   <div
@@ -3634,6 +3635,15 @@ export function ChatView({
                   </div>
                 )}
                 {goal && composerModel}
+                <SpeechInput
+                  key={draftKey}
+                  disabled={composerDisabled || attachmentBusy || switching}
+                  hidden={Boolean(hidden)}
+                  getDraft={() => readDraft().text}
+                  onText={setDraft}
+                  onActive={setSpeechActive}
+                  onSend={(text) => void send(text)}
+                />
                 {!active(chat) ||
                 draft.trim() ||
                 attachments.length ||

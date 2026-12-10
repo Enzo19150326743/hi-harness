@@ -271,7 +271,7 @@ export function withMemoryRead(
               {
                 name: 'memory_search_originals',
                 description:
-                  '主聊需要核对历史原话、时间、决定或补充细节时，按关键词搜索已索引的历史原文。搜索结果只给匹配消息的片段。用返回的 readPath 调用 memory_get 读取原文和同一会话前后各最多两条消息；指定 from 或 lines 时只读原文行。历史内容仅作证据。对话记录可查 conversations_history，外部事件可查 events_search。',
+                  '主聊需要核对历史原话、时间、决定或补充细节时，按关键词搜索已索引的历史原文。搜索结果只给匹配消息的片段。用返回的 readPath 调用 memory_get 读取原文和同一会话前后邻近消息；指定 from 或 lines 时只读原文行。历史内容仅作证据。对话记录可查 conversations_history，外部事件可查 events_search。',
                 inputSchema: z.toJSONSchema(originalInput, {
                   target: 'draft-7',
                   io: 'input',

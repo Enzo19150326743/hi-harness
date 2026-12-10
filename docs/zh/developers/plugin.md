@@ -170,3 +170,41 @@ curl --json '{"event_id":"build-184","project":"Atlas","status":"failed"}' "$WEB
 hi harness 提供可选的 Chrome 连接。首次使用时，在 Mac 的「设置 → 连接器 → 浏览器侧聊」点「连接」，再在扩展里选中对应实例。配对成功后，该 Agent 可以使用一个工具 `get_browser_state`。用 `read` 查看当前标签页，用 `read_viewport` 读取屏幕上的文字。保存全文快照时，对 `read` 指定 `includeContent: true`。Chrome 启动 Native Messaging 助手连接目标实例。插件通过宿主会话服务发送消息，侧栏通过 Client SDK 和 Gateway 读取历史。浏览器授权、页面采集和任务回执由插件处理。已配对实例在后台恢复连接。
 
 原生 Runtime 从已安装插件清单读取工具声明。桌面服务启动、退出和打开主聊都能在浏览器连接尚未就绪时完成。
+
+## 语音输入与回答朗读
+
+ASR 和 TTS 模型卡片外及配置内的开关控制同一启用状态。OpenAI 转写支持常用语言提示：默认跟随界面，英文界面使用英文，中文界面使用中英混合，其他界面使用自动识别；也可明确选择语言或自动识别。听写和实时转写均使用该提示。
+
+保留内置扩展的 `openai-asr`、`openai-tts` ID，以兼容已有安装。模型设置支持 OpenAI、豆包语音、阿里云百炼及已有 OpenAI 兼容服务。供应商协议由 Runtime Service 适配，标准 API Key 不进入聊天渲染层。
+
+仅在转写插件已启用、模型设置启用且已保存 Key 时展示语音输入。听写模式在停止后插入最终文字；实时转写模式在录音时持续更新临时文字，停止后替换为最终文字。取消恢复录音前的草稿；发送等待最终转写后走正常聊天提交流程。两种模式均不启动语音对语音问答。每次录音最多五分钟，不作为聊天附件保存。
+
+ASR 设置选择文件模型（OpenAI 为 `gpt-transcribe`），并可配置独立实时模型（`gpt-live-transcribe`）。豆包使用 `seed-asr-realtime-2.0`，百炼使用 `qwen3-asr-flash-realtime`；这两家在两种输入模式下均使用流式识别，听写模式隐藏中间文本。原有音频文件 Agent 工具仅对支持文件转写 API 的 OpenAI 兼容服务开放。
+
+回答朗读独立判断插件和带 Key 的模型设置是否启用。OpenAI 使用 `gpt-realtime-2.1-mini`，豆包使用 `doubao-seed-tts-3.0`，百炼使用 `qwen3-tts-flash-realtime`，OpenAI 音色从列表选择，其他供应商填写匹配的音色 ID。TTS 设置支持使用当前未保存的模型和音色试听，可随时停止；试听不会保存配置或启用模型。模型设置页保持打开期间会复用试听音频，中文试听同时包含一句英文。桌面将长回答分段合成，支持停止生成或播放。OpenAI 生成式语音返回的转录会与原文比对，改写原文时拒绝播放。能加载模型列表或保存供应商预设不代表具有推理权限，仍需实际录音和合成验证。
+
+ASR 插件 HTTP 接口为 `/capabilities`、`/capture/start`、`/capture/push`、`/capture/finish`、`/capture/cancel`；TTS 为 `/capabilities`、`/speech/start`、`/speech/read`、`/speech/cancel`。均沿用已认证账号及 Agent 的传输。PCM 与输出音频分块传输，会话校验调用者、序号和大小，并支持取消与过期清理。即使连接远程 Runtime，录音和播放仍发生在用户设备。禁用插件会取消其会话。
+
+### 在二次开发发行中扩展模型供应商
+
+供应商预设和协议适配器都是插件级扩展入口。内部地址和认证逻辑放在下游插件中，不需要修改桌面 UI，也不将私有集成内容放入本仓库。
+
+通过 `mediaModelForm({ services, ... })` 追加供应商，图片、ASR、TTS 列表使用同一声明。规范化 URL 相同的预设只覆盖当前插件里的名称，不影响其他插件或默认供应商。
+
+```ts
+import { mediaModelForm, type MediaService } from '@hh/plugin-sdk/browser';
+
+const services: MediaService[] = [
+  { name: 'Example gateway', url: 'https://models.example/v1', kinds: ['image', 'asr', 'tts'] },
+];
+export const mount = mediaModelForm({
+  kind: 'asr',
+  services,
+  zh: ['语音转写模型', '选择语音供应商和模型。'],
+  en: ['Speech transcription model', 'Choose a speech provider and model.'],
+});
+```
+
+OpenAI 兼容网关可以直接使用默认模型发现和传输。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`；回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
+
+私有语音协议可通过 `registerSpeechInput` 第三个参数注入 `sampleRate`、`supportsRealtime`、`openTranscription`、`transcribeFile`，通过 `registerSpeechOutput` 第三个参数的 `synthesizeSpeech` 适配 TTS 和设置内试听。适配器接收 `SpeechConnection` 与取消信号，流式实现返回 `TranscriptionStream`，必须响应取消。SDK 继续负责已认证路由、调用者隔离、分块限制和会话清理。图片生成保留在图片插件的 provider handler；Agent 工具也应复用同一套下游适配器。

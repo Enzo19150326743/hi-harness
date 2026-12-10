@@ -592,7 +592,7 @@ export function HarnessSettingsPanel({
     setSelectedKind('codex');
   }
 
-  async function recheckCli(kind: 'dsh' | 'antigravity') {
+  async function recheckCli(kind: 'dsh' | 'antigravity' | 'claude-code') {
     const local = cache.local;
     const profile: SettingsRead<ChatProfile[]> = { value: cache.profiles[kind]?.value };
     cache.profiles[kind] = profile;
@@ -632,7 +632,7 @@ export function HarnessSettingsPanel({
       const result = await setupHarness(kind, !!localHarnesses?.[kind]);
       const [items, status] = await Promise.all([
         client.profiles(kind),
-        kind === 'dsh' || kind === 'antigravity'
+        kind === 'dsh' || kind === 'antigravity' || kind === 'claude-code'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
@@ -695,11 +695,17 @@ export function HarnessSettingsPanel({
         {runtimeKinds.map((kind) => {
           const result = profiles[kind];
           const configured = result ?? [];
-          if (kind === 'claude-code' && !configured.length) return null;
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
           const isDsh = kind === 'dsh';
-          if (isDsh && result && !configured.length && localHarnesses && !(kind in localHarnesses))
+          const isClaudeCode = kind === 'claude-code';
+          if (
+            (isDsh || isClaudeCode) &&
+            result &&
+            !configured.length &&
+            localHarnesses &&
+            !(kind in localHarnesses)
+          )
             return null;
           const catalog = ready && !isDsh && !profileErrors[kind] && (
             <RuntimeModelCatalog>
@@ -763,6 +769,7 @@ export function HarnessSettingsPanel({
               : status;
           const showConnect =
             local &&
+            !isClaudeCode &&
             (!isDsh || result !== undefined) &&
             !ready &&
             !recovering &&
@@ -1290,6 +1297,7 @@ export function HarnessSettingsPanel({
                       {local &&
                         !isDsh &&
                         !isAntigravity &&
+                        !isClaudeCode &&
                         !activity &&
                         !progress &&
                         !cliAvailabilityInHeader && (
@@ -1303,6 +1311,22 @@ export function HarnessSettingsPanel({
                                   : t('settings.harnessSettings.installACompatibleCliThen')}
                           </p>
                         )}
+                      {isClaudeCode && !progress && (
+                        <>
+                          {localHarnesses?.[kind] === false ? (
+                            <p>{t('settings.harnessSettings.claudeCodeInstallHint')}</p>
+                          ) : (
+                            <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
+                          )}
+                          <Button
+                            variant="secondary"
+                            isDisabled={reconnecting || result === undefined}
+                            onPress={() => void recheckCli('claude-code')}
+                          >
+                            {t('settings.connections.checkAgain')}
+                          </Button>
+                        </>
+                      )}
                       {isAntigravity && (ready || localHarnesses?.[kind]) && !progress && (
                         <p>{t('settings.harnessSettings.antigravitySignIn')}</p>
                       )}
@@ -1336,9 +1360,12 @@ export function HarnessSettingsPanel({
                           {t('settings.connections.checkAgain')}
                         </Button>
                       )}
-                      {local && !isDsh && !isAntigravity && !ready && setupUnavailable && (
-                        <p>{t('settings.harnessSettings.setupUnavailable')}</p>
-                      )}
+                      {local &&
+                        !isDsh &&
+                        !isAntigravity &&
+                        !isClaudeCode &&
+                        !ready &&
+                        setupUnavailable && <p>{t('settings.harnessSettings.setupUnavailable')}</p>}
                       {local && localError && localHarnesses && (
                         <FeedbackToast blocking>
                           {t('settings.harnessSettings.couldNotDetectCliTools')}

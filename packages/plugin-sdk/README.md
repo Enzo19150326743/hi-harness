@@ -115,3 +115,5 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 可信 npm 扩展可在 `package.json` 的 `hhPlugin.ui` 中声明追加到桌面设置的页面。接口与发行插件复用同一份 UI 文件清单、SHA-256 校验、激活标识和资源读取授权。资源路径相对于包内 `ui/`，安装前校验完整清单，读取时再次检查内容。示例见 [测试时钟](../../tests/fixtures/clock/package.json)。
 
 通过 `hhPlugin.permissions` 申请额外权限。`hooks.on` 只异步通知已提交的新增消息、会话变更和事件。`storage.intercept` 只允许授权的集合。`resources.interval/listen/defer` 绑定当前激活周期，宿主在中止和排空调用后执行清理。`hhPlugin.schemaVersion` 升级时，私有数据转换和插件注册信息在同一事务中提交。详见[运行中安装测试](../../tests/plugins/npm-lifecycle.integration.test.mjs)。
+
+媒体模型配置支持插件级 `MediaService` 预设扩展、`MediaModelSettingsOptions.discoverModels` 模型发现回调，以及 `SpeechInputAdapters` / `SpeechOutputAdapters` 协议注入。内部供应商可在下游插件接入，不需要修改共用桌面界面，也不通过全局可变目录影响其他插件。具体二次开发示例见[模型供应商扩展](../../docs/zh/developers/plugin.md#在二次开发发行中扩展模型供应商)。

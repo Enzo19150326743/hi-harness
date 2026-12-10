@@ -894,7 +894,7 @@ test('original context is only returned for the same main chat, run, principal a
   assert(!JSON.stringify(result).includes('vendor'));
   assert.equal(
     await read(),
-    ['🌏'.repeat(194) + 'vendor', 'name?', text, 'example?', 'exchange'].join('\n'),
+    ['🌏'.repeat(220) + 'vendor', 'name?', text, 'example?', 'exchange'].join('\n'),
   );
   assert.equal(await read({ ...get, runId: 'another' }), text);
   assert.equal(await read({ ...get, origin: { ...get.origin, conversationId: 'another' } }), text);
@@ -905,16 +905,24 @@ test('original context is only returned for the same main chat, run, principal a
   assert.equal(calls, 1);
 });
 
-test('packed IM transcripts keep the matching message and two messages on either side', async () => {
+test('packed IM transcripts expand outward within budget and merge consecutive same-sender headers', async () => {
   const entries = [
-    'too early',
+    'outside-before',
+    'msg-1',
+    'msg-2',
+    'msg-3',
+    'msg-4',
     'vendor',
     'name?',
     'agentloop',
     'example?',
     'exchange',
-    'too late',
-  ].map((m, i) => '[2030-02-15 18:10:0' + i + ' +08:00] user：\n' + m);
+    'msg+4',
+    'msg+5',
+    'msg+6',
+    'msg+7',
+    'outside-after',
+  ].map((m, i) => `[2030-02-15 18:10:${String(i).padStart(2, '0')} +08:00] user：\n${m}`);
   const text = entries.join('\n');
   const source = { kind: 'original', id: 'event:thread' };
   const item = {
@@ -944,11 +952,12 @@ test('packed IM transcripts keep the matching message and two messages on either
     input: { query: 'agentloop' },
   };
   const hit = (await tools.invoke(ctx, search)).output.items[0];
-  assert.equal(hit.content.trim(), entries[3]);
+  assert.equal(hit.content.trim(), entries[7]);
   assert.equal(text.slice(hit.sourceSpan.start, hit.sourceSpan.end), hit.content);
   const read = (
     await tools.invoke(ctx, { ...search, name: 'memory_get', input: { path: hit.readPath } })
   ).output;
-  assert.match(read.text, /vendor[\s\S]*agentloop[\s\S]*exchange/);
-  assert.doesNotMatch(read.text, /too early|too late/);
+  assert.match(read.text, /msg-1[\s\S]*vendor[\s\S]*agentloop[\s\S]*exchange[\s\S]*msg\+7/);
+  assert.doesNotMatch(read.text, /outside-before|outside-after/);
+  assert.equal(read.text.match(/\[2030-02-15 18:10:/g)?.length, 2);
 });

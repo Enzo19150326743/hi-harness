@@ -215,3 +215,21 @@ test('Antigravity discovery requires an ACP peer handshake', async (t) => {
     '1.5.27',
   );
 });
+
+test('Claude Code discovery requires a stream-json control handshake', async (t) => {
+  const dir = await temporary(t);
+  const impostor = join(dir, cliName('claude'));
+  await writeFile(impostor, await cliFixture("console.log('2.1.337 (Claude Code)')"), {
+    mode: 0o700,
+  });
+  assert.equal(await probeHarness('claude-code', { command: impostor, args: [] }), undefined);
+
+  const mockClaude = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-claude-code/tests/fixtures/mock-claude.mjs',
+  );
+  assert.equal(
+    await probeHarness('claude-code', { command: process.execPath, args: [mockClaude] }),
+    '2.1.337',
+  );
+});

@@ -104,6 +104,6 @@ If you have ideas about personal agents, come discuss them on GitHub or send us 
 
 If you like the project, we'd appreciate a star for **hi harness**.
 
-**Website** — [hi harness](https://hi-harness.xiaohongshu.com/)
+**Website** — [hi harness](https://hi-harness.com/)
 
 **Repository** — [hi-harness/hi-harness](https://github.com/hi-harness/hi-harness)

@@ -168,3 +168,41 @@ Each POST creates one event with the original JSON as its body. An optional none
 ## Connect the browser extension
 
 The desktop app includes the optional hi harness for Chrome connection. On first use, choose **Settings → Connections → Browser Side Chat → Connect** on the Mac, then select that instance in the extension. This gives the selected agent one tool, `get_browser_state`. Use `read` for the active tab, `read_viewport` for the visible text, and `read` with `includeContent: true` for a saved full-page snapshot. Chrome starts a Native Messaging helper to reach the selected instance. The plugin sends messages through the host conversation service. The sidebar reads history through the Client SDK and Gateway. The plugin handles browser grants, page capture and task feedback. A previously paired instance restores access in the background. Native runtimes read the tool schema from the installed catalog. Starting or stopping the desktop service and opening Main Chat do not wait for the browser connection.
+
+## Speech input and read aloud
+
+ASR and TTS model cards and their configuration dialogs expose switches for the same enabled setting. OpenAI transcription offers common-language hints: by default, English UI uses English, Chinese UI uses Chinese and English, and other locales use automatic detection. An explicit selection overrides this default, including automatic detection. Both dictation and live transcription use the selected hint.
+
+The bundled `openai-asr` and `openai-tts` extension IDs are retained for existing installations. Their model settings support OpenAI, Doubao Voice and Alibaba Cloud Bailian, as well as the existing OpenAI-compatible services. Provider protocols are adapted on the Runtime Service; standard API keys never enter the chat renderer.
+
+Voice input is visible only when the transcription plugin is enabled and its model settings have an API key and are enabled. Dictation records audio and inserts the final transcript on stop. Live transcription updates a temporary transcript in the composer while recording, then replaces it with the final transcript on stop. Cancel restores the draft present before recording. Send waits for the final transcript and follows normal chat submission. Neither mode starts a voice-to-voice conversation. Recordings are limited to five minutes and are not saved as chat attachments.
+
+The ASR settings select the file model (`gpt-transcribe` for OpenAI) and optionally a separate realtime model (`gpt-live-transcribe`). Doubao uses `seed-asr-realtime-2.0`; Bailian uses `qwen3-asr-flash-realtime`. These two providers use their streaming ASR for both input modes; dictation hides intermediate text. The existing audio-file Agent tool remains available for OpenAI-compatible file APIs.
+
+Read aloud is independently visible when the speech output plugin and its keyed model settings are enabled. OpenAI uses `gpt-realtime-2.1-mini`, Doubao uses `doubao-seed-tts-3.0`, and Bailian uses `qwen3-tts-flash-realtime`. Choose an OpenAI voice from the list, or set a matching voice ID for other providers. The TTS settings offer a cancellable voice preview using the current unsaved model and voice; previewing does not save or enable the model. Preview clips are reused while the model settings page remains open, and Chinese previews include an English sentence. The desktop reads answers in bounded text segments and lets the user stop synthesis or playback. OpenAI's generative audio transcript is compared with the supplied text; changed wording is rejected. Model catalog access or saving a provider preset does not prove inference permission: confirm with a real recording and synthesis request.
+
+The plugin HTTP interfaces are `/capabilities`, `/capture/start`, `/capture/push`, `/capture/finish`, `/capture/cancel` for ASR, and `/capabilities`, `/speech/start`, `/speech/read`, `/speech/cancel` for TTS. Each operation uses the existing authenticated account/Agent transport. PCM and output audio are transferred in bounded chunks. Sessions enforce caller ownership, sequencing, size limits, cancellation and expiry. Microphone capture and playback stay on the user's device, including with a remote Runtime. Disabling a plugin cancels its sessions.
+
+### Extend media providers in a downstream distribution
+
+Provider presets and protocol adapters are plugin-scoped extension points. Internal endpoints and authentication code belong in the downstream plugin, without changing desktop UI or publishing private integration details here.
+
+Pass additional presets to `mediaModelForm({ services, ... })`; the same declaration supports image, ASR and TTS lists. Presets with an existing normalized URL override its label for this plugin only. Other plugins and built-in defaults are unchanged.
+
+```ts
+import { mediaModelForm, type MediaService } from '@hh/plugin-sdk/browser';
+
+const services: MediaService[] = [
+  { name: 'Example gateway', url: 'https://models.example/v1', kinds: ['image', 'asr', 'tts'] },
+];
+export const mount = mediaModelForm({
+  kind: 'asr',
+  services,
+  zh: ['语音转写模型', '选择语音供应商和模型。'],
+  en: ['Speech transcription model', 'Choose a speech provider and model.'],
+});
+```
+
+OpenAI-compatible gateways can use the standard model discovery and transport. For a different catalog, pass `{ discoverModels }` as the fourth argument to `registerMediaModelSettings`; it receives `baseUrl`, the resolved `apiKey`, `kind` and an `AbortSignal`. Return model IDs, including deployment aliases, or `undefined` to fall back to standard discovery.
+
+For a private speech protocol, pass an optional third argument to `registerSpeechInput` with `sampleRate`, `supportsRealtime`, `openTranscription` and/or `transcribeFile`. Pass `{ synthesizeSpeech }` to `registerSpeechOutput` for custom TTS, including settings previews. Adapters receive `SpeechConnection` and cancellation signals; streaming implementations return `TranscriptionStream`. They must honor cancellation. The SDK retains authenticated routes, caller ownership, chunk limits and cleanup. Image generation remains in the image plugin's provider handler. Keep any Agent tools delegated to the same downstream adapters.

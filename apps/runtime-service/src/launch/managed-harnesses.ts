@@ -54,7 +54,12 @@ async function freePort() {
   return port;
 }
 
-async function waitReady(harness: Harness, child: ChildProcess, token: string) {
+async function waitReady(
+  harness: Harness,
+  child: ChildProcess,
+  token: string,
+  signal: AbortSignal,
+) {
   const openCode = harness.kind === 'opencode';
   const endpoint = 'http://127.0.0.1:' + harness.port;
   const headers = openCode
@@ -63,14 +68,16 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
   // A cold gateway loads its native plugins before accepting sessions.
   const expires = Date.now() + (openCode ? 65_000 : 300_000);
   while (Date.now() < expires) {
+    if (signal.aborted) throw new Error('harness_start_aborted');
     if (!child.pid || child.exitCode !== null || child.signalCode !== null)
       throw new Error('harness_start_failed');
     const result = await fetch(endpoint + (openCode ? '/global/health' : '/readyz'), {
       headers,
-      signal: AbortSignal.timeout(800),
+      signal: AbortSignal.any([AbortSignal.timeout(800), signal]),
     })
       .then(async (response) => (response.ok ? await response.json() : null))
       .catch(() => null);
+    if (signal.aborted) throw new Error('harness_start_aborted');
     if (
       result &&
       typeof result === 'object' &&
@@ -79,7 +86,11 @@ async function waitReady(harness: Harness, child: ChildProcess, token: string) {
         : 'ready' in result && result.ready === true)
     )
       return;
-    await delay(200);
+    try {
+      await delay(200, undefined, { signal });
+    } catch {
+      throw new Error('harness_start_aborted');
+    }
   }
   throw new Error('harness_start_timeout');
 }
@@ -91,11 +102,64 @@ export function createManagedHarnesses(
 ) {
   const file = join(directory, 'desktop-harnesses.json');
   const children = new Map<string, ChildProcess>();
+  const starting = new Map<string, Promise<void>>();
+  type StartGate = {
+    promise: Promise<void>;
+    resolve: () => void;
+    reject: (error: unknown) => void;
+  };
+  function createStartGate(): StartGate {
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    void promise.catch(() => {});
+    return { promise, resolve, reject };
+  }
+  const pendingStarts = new Map<string, StartGate>();
+  const preparedForStart = new Map<
+    string,
+    { harness: Harness; runtime: Awaited<ReturnType<typeof prepare>> }
+  >();
+  const harnessLocks = new Map<string, Promise<unknown>>();
   const registered = new Set<string>();
+  const closeController = new AbortController();
+  let closed = false;
   let entries: Harness[] = [];
+  let entriesLoaded: Promise<void> | undefined;
   const pending = new Set<string>();
   const reservedPorts = new Set<number>();
   let saving = Promise.resolve();
+
+  function loadEntries() {
+    entriesLoaded ??= (async () => {
+      const saved = await readLocalConfigText(file, { optional: true });
+      if (!saved) return;
+      entries = z.array(savedHarness).parse(JSON.parse(saved));
+      for (const harness of entries) reservedPorts.add(harness.port);
+    })().catch((error) => {
+      entriesLoaded = undefined;
+      throw error;
+    });
+    return entriesLoaded;
+  }
+
+  function effectiveSignal(signal?: AbortSignal) {
+    return signal ? AbortSignal.any([closeController.signal, signal]) : closeController.signal;
+  }
+
+  function withHarnessLock<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    const previous = harnessLocks.get(id) ?? Promise.resolve();
+    const current = previous.then(fn, fn);
+    const tracked = current.finally(() => {
+      if (harnessLocks.get(id) === tracked) harnessLocks.delete(id);
+    });
+    void tracked.catch(() => {});
+    harnessLocks.set(id, tracked);
+    return current;
+  }
 
   function save(harness: Harness, control: Control, runtime: Awaited<ReturnType<typeof prepare>>) {
     // Serialize just the registry write. Downloads and process readiness run independently.
@@ -133,7 +197,13 @@ export function createManagedHarnesses(
     }
     const plugin = join(resources, 'harness-plugins', harness.kind);
     const endpoint = '127.0.0.1:' + harness.port;
-    const common = { profileId: id, hostId: 'local', scope: harness.scope };
+    const common = {
+      profileId: id,
+      hostId: 'local',
+      scope: harness.scope,
+      waitUntilReady: () => pendingStarts.get(id)?.promise ?? starting.get(id) ?? Promise.resolve(),
+      isStarting: () => pendingStarts.has(id) || starting.has(id),
+    };
     const configFile = join(root, 'harness.json');
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -256,83 +326,189 @@ export function createManagedHarnesses(
     registered.add(runtime.id);
   }
 
-  async function start(
+  function start(
     harness: Harness,
     runtime: Awaited<ReturnType<typeof prepare>>,
     tool: NonNullable<Awaited<ReturnType<typeof installations.discover>>>,
-  ) {
-    if (children.has(runtime.id)) return;
-    const { command, args } = tool;
-    const output = await openPrivateAppendFile(join(runtime.root, 'harness.log'));
-    let child: ChildProcess;
-    try {
-      child = spawn(command, [...args, ...runtime.args], {
-        cwd: runtime.workspace,
-        env: await localHarnessEnvironment({
-          ...runtime.env,
-          PATH: [dirname(command), runtime.env.PATH].filter(Boolean).join(delimiter),
-        }),
-        stdio: ['ignore', output.fd, output.fd],
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const abortSignal = effectiveSignal(signal);
+    if (closed || abortSignal.aborted) return Promise.reject(new Error('harness_start_aborted'));
+    // Check in-flight startup before children.has() so callers wait for readiness, not just spawn.
+    const inFlight = starting.get(runtime.id);
+    if (inFlight) return inFlight;
+    if (children.has(runtime.id)) return Promise.resolve();
+
+    const run = (async () => {
+      const { command, args } = tool;
+      const env = await localHarnessEnvironment({
+        ...runtime.env,
+        PATH: [dirname(command), runtime.env.PATH].filter(Boolean).join(delimiter),
       });
-      child.on('error', () => {});
-    } finally {
-      await output.close();
-    }
-    children.set(runtime.id, child);
-    child.once('close', () => {
-      if (children.get(runtime.id) === child) children.delete(runtime.id);
-    });
-    try {
-      await waitReady(harness, child, runtime.token);
-      if (harness.kind === 'opencode' && runtime.tools.length) {
-        const url = new URL('http://127.0.0.1:' + harness.port + '/experimental/tool/ids');
-        url.searchParams.set('directory', runtime.workspace);
-        const response = await fetch(url, {
-          headers: {
-            authorization: 'Basic ' + Buffer.from('opencode:' + runtime.token).toString('base64'),
-          },
-          // OpenCode installs its own plugin dependencies on first use of a workspace.
-          signal: AbortSignal.timeout(180_000),
+      if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
+      const output = await openPrivateAppendFile(join(runtime.root, 'harness.log'));
+      let child: ChildProcess;
+      try {
+        if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
+        child = spawn(command, [...args, ...runtime.args], {
+          cwd: runtime.workspace,
+          env,
+          stdio: ['ignore', output.fd, output.fd],
         });
-        const ids = await response.json();
-        if (
-          !response.ok ||
-          !Array.isArray(ids) ||
-          !runtime.tools.every((tool) => ids.includes(tool))
-        )
-          throw new Error('harness_plugin_unavailable');
+        child.on('error', () => {});
+      } finally {
+        await output.close();
       }
-    } catch (error) {
-      children.delete(runtime.id);
-      child.kill();
-      throw error;
+      children.set(runtime.id, child);
+      child.once('close', () => {
+        if (children.get(runtime.id) === child) children.delete(runtime.id);
+      });
+      const onAbort = () => {
+        child.kill();
+      };
+      abortSignal.addEventListener('abort', onAbort, { once: true });
+      try {
+        if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
+        await waitReady(harness, child, runtime.token, abortSignal);
+        if (harness.kind === 'opencode' && runtime.tools.length) {
+          const url = new URL('http://127.0.0.1:' + harness.port + '/experimental/tool/ids');
+          url.searchParams.set('directory', runtime.workspace);
+          const response = await fetch(url, {
+            headers: {
+              authorization: 'Basic ' + Buffer.from('opencode:' + runtime.token).toString('base64'),
+            },
+            // OpenCode installs its own plugin dependencies on first use of a workspace.
+            signal: AbortSignal.any([AbortSignal.timeout(180_000), abortSignal]),
+          });
+          const ids = await response.json();
+          if (
+            !response.ok ||
+            !Array.isArray(ids) ||
+            !runtime.tools.every((tool) => ids.includes(tool))
+          )
+            throw new Error('harness_plugin_unavailable');
+        }
+        if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
+      } catch (error) {
+        if (children.get(runtime.id) === child) children.delete(runtime.id);
+        child.kill();
+        throw error;
+      } finally {
+        abortSignal.removeEventListener('abort', onAbort);
+      }
+    })();
+
+    starting.set(runtime.id, run);
+    return run.finally(() => {
+      if (starting.get(runtime.id) === run) starting.delete(runtime.id);
+    });
+  }
+
+  function abortPendingStarts() {
+    const error = new Error('harness_start_aborted');
+    for (const gate of pendingStarts.values()) gate.reject(error);
+    pendingStarts.clear();
+    preparedForStart.clear();
+  }
+
+  async function registerSaved(control: Control) {
+    await loadEntries();
+    if (closed || closeController.signal.aborted) return;
+    await Promise.all(
+      entries
+        .filter(({ kind }) => selectedHarnesses().includes(kind))
+        .map((harness) => {
+          const id = profileId(harness.kind, harness.scope);
+          return withHarnessLock(id, async () => {
+            if (closed || closeController.signal.aborted) return;
+            if (children.has(id) && !starting.has(id) && registered.has(id)) return;
+            try {
+              const runtime = await prepare(harness, control);
+              if (closed || closeController.signal.aborted) return;
+              if (!pendingStarts.has(id)) {
+                pendingStarts.set(id, createStartGate());
+              }
+              preparedForStart.set(id, { harness, runtime });
+              register(control, runtime);
+            } catch (error) {
+              if (!closed && !closeController.signal.aborted) {
+                log.warn('harness.restore_prepare_failed', {
+                  kind: harness.kind,
+                  errorType: error instanceof Error ? error.name : 'Unknown',
+                });
+              }
+            }
+          });
+        }),
+    );
+  }
+
+  async function startSaved(signal?: AbortSignal) {
+    const abortSignal = effectiveSignal(signal);
+    const items = [...preparedForStart.entries()];
+    if (closed || abortSignal.aborted) {
+      abortPendingStarts();
+      return;
     }
+    await Promise.all(
+      items.map(([id, { harness, runtime }]) =>
+        withHarnessLock(id, async () => {
+          preparedForStart.delete(id);
+          const gate = pendingStarts.get(id);
+          if (closed || abortSignal.aborted) {
+            if (gate) {
+              pendingStarts.delete(id);
+              gate.reject(new Error('harness_start_aborted'));
+            }
+            return;
+          }
+          if (children.has(id) && !starting.has(id)) {
+            if (gate) {
+              pendingStarts.delete(id);
+              gate.resolve();
+            }
+            return;
+          }
+          try {
+            const tool = await installations.discover(harness.kind, false, abortSignal);
+            if (closed || abortSignal.aborted) throw new Error('harness_start_aborted');
+            if (!tool) throw new Error('harness_cli_missing');
+            await start(harness, runtime, tool, abortSignal);
+            if (gate) {
+              pendingStarts.delete(id);
+              gate.resolve();
+            }
+          } catch (error) {
+            if (gate) {
+              pendingStarts.delete(id);
+              gate.reject(error);
+            }
+            if (!closed && !abortSignal.aborted) {
+              log.warn('harness.restore_unavailable', { kind: harness.kind });
+            }
+          }
+        }),
+      ),
+    );
   }
 
   return {
+    beginClose() {
+      closed = true;
+      closeController.abort();
+      abortPendingStarts();
+    },
     close() {
+      closed = true;
+      closeController.abort();
+      abortPendingStarts();
       for (const child of children.values()) child.kill();
     },
-    async restore(control: Control) {
-      const saved = await readLocalConfigText(file, { optional: true });
-      if (!saved) return;
-      entries = z.array(savedHarness).parse(JSON.parse(saved));
-      for (const harness of entries) reservedPorts.add(harness.port);
-      await Promise.all(
-        entries
-          .filter(({ kind }) => selectedHarnesses().includes(kind))
-          .map(async (harness) => {
-            try {
-              const runtime = await prepare(harness, control);
-              register(control, runtime);
-              const tool = await installations.discover(harness.kind);
-              if (!tool) throw new Error('harness_cli_missing');
-              await start(harness, runtime, tool);
-            } catch {
-              log.warn('harness.restore_unavailable', { kind: harness.kind });
-            }
-          }),
-      );
+    registerSaved,
+    startSaved,
+    async restore(control: Control, signal?: AbortSignal) {
+      await registerSaved(control);
+      await startSaved(signal);
     },
     async connect(control: Control, scope: DataScope, kind: Harness['kind']) {
       if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
@@ -342,30 +518,41 @@ export function createManagedHarnesses(
       pending.add(id);
       let newPort: number | undefined;
       try {
-        const tool = await installations.discover(kind);
-        if (!tool) throw new Error('harness_cli_missing');
-        const existing = entries.find(
-          (harness) => harness.kind === kind && dataScopeKey(harness.scope) === dataScopeKey(scope),
-        );
-        if (!existing) {
-          do {
-            newPort = await freePort();
-          } while (reservedPorts.has(newPort));
-          reservedPorts.add(newPort);
-        }
-        const harness = existing ?? { kind, scope, port: newPort! };
-        const runtime = await prepare(harness, control);
-        await start(harness, runtime, tool);
-        if (!existing) {
-          try {
-            await save(harness, control, runtime);
-            newPort = undefined; // Persisted ports remain reserved for this worker.
-          } catch (error) {
-            children.get(runtime.id)?.kill();
-            throw error;
+        await loadEntries();
+        return await withHarnessLock(id, async () => {
+          if (children.has(id) && !starting.has(id) && registered.has(id)) return id;
+          const tool = await installations.discover(kind, false, closeController.signal);
+          if (!tool) throw new Error('harness_cli_missing');
+          const existing = entries.find(
+            (harness) =>
+              harness.kind === kind && dataScopeKey(harness.scope) === dataScopeKey(scope),
+          );
+          if (!existing) {
+            do {
+              newPort = await freePort();
+            } while (reservedPorts.has(newPort));
+            reservedPorts.add(newPort);
           }
-        } else register(control, runtime);
-        return runtime.id;
+          const harness = existing ?? { kind, scope, port: newPort! };
+          const runtime = await prepare(harness, control);
+          await start(harness, runtime, tool);
+          preparedForStart.delete(runtime.id);
+          const pendingGate = pendingStarts.get(runtime.id);
+          if (pendingGate) {
+            pendingStarts.delete(runtime.id);
+            pendingGate.resolve();
+          }
+          if (!existing) {
+            try {
+              await save(harness, control, runtime);
+              newPort = undefined; // Persisted ports remain reserved for this worker.
+            } catch (error) {
+              children.get(runtime.id)?.kill();
+              throw error;
+            }
+          } else register(control, runtime);
+          return runtime.id;
+        });
       } finally {
         if (newPort !== undefined) reservedPorts.delete(newPort);
         pending.delete(id);

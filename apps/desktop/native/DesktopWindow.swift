@@ -1,8 +1,83 @@
+import AVFoundation
 import AppKit
 import Foundation
 import WebKit
 import UniformTypeIdentifiers
 import UserNotifications
+
+private final class SpeechPermissionReply: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<Bool, Never>?
+    init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+    func finish(_ allowed: Bool) {
+        lock.lock(); let reply = continuation; continuation = nil; lock.unlock()
+        reply?.resume(returning: allowed)
+    }
+}
+
+// Bounded device audio queue. The input tap never touches WebKit or product state.
+private final class SpeechPCMQueue: @unchecked Sendable {
+    private let lock = NSLock()
+    private var bytes = Data()
+    private var overflow = false
+    func append(_ data: Data) {
+        lock.lock(); defer { lock.unlock() }
+        if bytes.count + data.count > 480_000 { overflow = true; return }
+        bytes.append(data)
+    }
+    func take(end: Bool) throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        if overflow { throw BridgeError(code: "speech_audio_overflow") }
+        let chunk = Data(bytes.prefix(end ? 480_000 : 48_000)); bytes.removeFirst(chunk.count)
+        return chunk
+    }
+}
+@MainActor private final class DesktopSpeechCapture {
+    private var engine: AVAudioEngine?
+    private var queue: SpeechPCMQueue?
+    private var timer: Timer?
+    private var lastRead = Date()
+    private(set) var owner: String?
+    func start(rate: Double, owner: String) throws {
+        stop()
+        let engine = AVAudioEngine(), queue = SpeechPCMQueue()
+        let input = engine.inputNode, source = input.outputFormat(forBus: 0)
+        guard source.sampleRate > 0, source.channelCount > 0,
+              let target = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: rate, channels: 1, interleaved: true),
+              let converter = AVAudioConverter(from: source, to: target) else { throw BridgeError(code: "microphone_unavailable") }
+        input.installTap(onBus: 0, bufferSize: 4096, format: source) { buffer, _ in
+            let count = AVAudioFrameCount(ceil(Double(buffer.frameLength) * rate / source.sampleRate)) + 32
+            guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: count) else { return }
+            var consumed = false
+            var error: NSError?
+            converter.convert(to: output, error: &error) { _, status in
+                if consumed { status.pointee = .noDataNow; return nil }
+                consumed = true; status.pointee = .haveData; return buffer
+            }
+            guard error == nil, let data = output.audioBufferList.pointee.mBuffers.mData else { return }
+            queue.append(Data(bytes: data, count: Int(output.frameLength) * 2))
+        }
+        do { try engine.start() } catch { input.removeTap(onBus: 0); throw BridgeError(code: "microphone_unavailable") }
+        self.engine = engine; self.queue = queue; self.owner = owner; lastRead = Date()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in if let self, Date().timeIntervalSince(self.lastRead) > 10 { self.stop() } }
+        }
+    }
+    func read(owner: String, end: Bool) throws -> [String: Any] {
+        guard self.owner == owner, let queue else { stop(); throw BridgeError(code: "speech_capture_expired") }
+        lastRead = Date()
+        if end { engine?.stop(); engine?.inputNode.removeTap(onBus: 0); engine = nil }
+        do {
+            let bytes = try queue.take(end: end)
+            return ["audio": bytes.base64EncodedString()]
+        } catch { stop(); throw error }
+    }
+    func stop() {
+        timer?.invalidate(); timer = nil
+        engine?.stop(); engine?.inputNode.removeTap(onBus: 0); engine = nil
+        queue = nil; owner = nil
+    }
+}
 
 // 只在真实标题栏高度内接收拖动，不把整个 WebView 设为可拖动。
 private final class DesktopTitlebarDragView: NSView {
@@ -30,6 +105,12 @@ private final class DesktopTitlebarDragView: NSView {
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
+    private let speechCapture = DesktopSpeechCapture()
+    private var speechCaptureGeneration = 0
+    private func cancelSpeechCapture() {
+        speechCaptureGeneration += 1
+        speechCapture.stop()
+    }
     private var storageBusy = false
     private var storagePreview: (id: String, revision: String, logs: [DesktopStorageFile], packages: [DesktopStorageFile])?
     var onCodexAccountChange: ((String, String?, Bool, @escaping () -> Bool) async throws -> Void)?
@@ -504,9 +585,9 @@ private final class DesktopTitlebarDragView: NSView {
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -518,9 +599,10 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return .terminateNow
     }
-    func applicationWillTerminate(_ notification: Notification) { closeDeveloperTools(); pets.close(); companion.close(); collector.cancel(); sync.close() }
+    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); pets.close(); companion.close(); collector.cancel(); sync.close() }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
+        cancelSpeechCapture()
         companionPageReady = false; visibleTaskId = nil; visibleConversationId = nil; sync.close(); cancelAssets()
     }
     /// WKWebView only opens a file picker for `<input type="file">` through this delegate.
@@ -941,6 +1023,21 @@ private final class DesktopTitlebarDragView: NSView {
             return try await handler(self, action, input["input"] as? [String: Any] ?? [:])
         }
         switch method {
+        case "speechCaptureStart":
+            cancelSpeechCapture()
+            let revision = identity.revision, generation = speechCaptureGeneration
+            guard let rate = input["sampleRate"] as? Double, [16000.0, 24000.0].contains(rate) else { throw BridgeError(code: "invalid_request") }
+            let allowed = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let reply = SpeechPermissionReply(continuation)
+                AVCaptureDevice.requestAccess(for: .audio) { reply.finish($0) }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 30) { reply.finish(false) }
+            }
+            guard revision == identity.revision, generation == speechCaptureGeneration else { throw BridgeError(code: "speech_capture_cancelled") }
+            guard allowed else { throw BridgeError(code: "microphone_permission_denied") }
+            try speechCapture.start(rate: rate, owner: revision)
+            return NSNull()
+        case "speechCaptureRead": return try speechCapture.read(owner: identity.revision, end: input["end"] as? Bool == true)
+        case "speechCaptureStop": cancelSpeechCapture(); return NSNull()
         case "egoLiteStatus", "egoLiteInstall", "egoLiteOpen":
             if method == "egoLiteInstall" { try await egoLite.install() }
             if method == "egoLiteOpen" { try await egoLite.open() }
@@ -1162,7 +1259,10 @@ private final class DesktopTitlebarDragView: NSView {
             }
             return NSNull()
         case "desktopStatus":
-            var value: [String: Any] = ["notificationDatabase": notificationAccessStatus(), "verification": config.verification == true]
+            let version = identity.revision
+            let database = await notificationAccessStatusAsync()
+            guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
+            var value: [String: Any] = ["notificationDatabase": database, "verification": config.verification == true]
             value["collector"] = collector.status()
             value["selectedApplications"] = collector.selectedApplications
             return value
@@ -1319,7 +1419,7 @@ private final class DesktopTitlebarDragView: NSView {
                   (path.count < 600 && (
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update")) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity)/(?:install|connect|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=main(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
+                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity)/(?:install|connect|status)|/claude-code/status|/dsh/(?:install|status|setup|configure(?:/cancel)?))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|dsh)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {
@@ -1450,6 +1550,7 @@ private final class DesktopTitlebarDragView: NSView {
             pendingBudgetPage = false
             companion.hideForIdentityChange()
             companion.resetIdentity()
+            cancelSpeechCapture()
             pets.identityChanged()
         }
         if collectNotifications, input["action"] as? String == "session" {
@@ -1467,10 +1568,28 @@ private final class DesktopTitlebarDragView: NSView {
 }
 struct BridgeError: Error { let code: String }
 
-func notificationAccessStatus() -> String {
-    let source = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db").path
-    var permission = "readable"
-    do { _ = try readNotifications(path: source, afterTime: Date().timeIntervalSinceReferenceDate, afterSequence: 0, subscriptions: [:]) }
-    catch { permission = (error as? CollectorError)?.rawValue ?? "unavailable" }
-    return permission
+@MainActor private final class NotificationAccessStatusProbe {
+    static let shared = NotificationAccessStatusProbe()
+    private var inFlight: Task<String, Never>?
+
+    func check() async -> String {
+        if let task = inFlight { return await task.value }
+        let task = Task<String, Never> {
+            let source = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db").path
+            do {
+                _ = try await readNotificationsAsync(path: source, afterTime: Date().timeIntervalSinceReferenceDate, afterSequence: 0, subscriptions: [:], timeoutSeconds: 1.0)
+                return "readable"
+            } catch {
+                return (error as? CollectorError)?.rawValue ?? "unavailable"
+            }
+        }
+        inFlight = task
+        let result = await task.value
+        if inFlight == task { inFlight = nil }
+        return result
+    }
+}
+
+@MainActor func notificationAccessStatusAsync() async -> String {
+    await NotificationAccessStatusProbe.shared.check()
 }

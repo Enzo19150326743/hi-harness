@@ -116,6 +116,6 @@ Decision Model 可以独立于 Harness 配置。这样，判断是否需要工�
 
 如果你喜欢这个项目，也欢迎给 **hi harness** 一颗 Star！
 
-**官方网站：**[https://hi-harness.xiaohongshu.com/](https://hi-harness.xiaohongshu.com/)
+**官方网站：**[hi-harness.com](https://hi-harness.com/zh/)
 
 **项目仓库：**[https://github.com/hi-harness/hi-harness](https://github.com/hi-harness/hi-harness)

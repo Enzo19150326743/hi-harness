@@ -345,7 +345,7 @@ Goal 本身也会保留持续跟进所需的上下文。因此，你不需要把
 
 hi harness 目前仍处于早期阶段，欢迎大家在 GitHub 上分享自己的使用场景、反馈问题，也欢迎参与项目的开发。
 
-官方网站：[hi-harness.github.io](https://hi-harness.github.io/)
+官方网站：[hi-harness.com](https://hi-harness.com/zh/)
 
 项目仓库：[hi-harness/hi-harness](https://github.com/hi-harness/hi-harness)
 

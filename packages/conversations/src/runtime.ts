@@ -324,7 +324,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ));
 
       const userPermission =
-        selectedProfile && ['codex', 'pi', 'antigravity'].includes(selectedProfile.kind)
+        selectedProfile &&
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
           ? input.conversation.runtimePermission
           : undefined;
       // 后台任务显式要求审批时，即使用户选了完全访问，也须保留该约束。
@@ -1413,7 +1414,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const selectedPermission = ['codex', 'pi', 'antigravity'].includes(kind)
+    const selectedPermission = ['codex', 'pi', 'claude-code', 'antigravity'].includes(kind)
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
@@ -1826,10 +1827,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     permission?: import('@hh/contracts').RuntimePermission | null,
   ) {
     const selectedProfile = profile(context, profileId);
-    if (permission != null && !['codex', 'pi', 'antigravity'].includes(selectedProfile.kind))
+    if (
+      permission != null &&
+      !['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+    )
       throw new ApplicationError(
         'invalid_request',
-        'Session permissions require a Codex, Pi, or Antigravity profile',
+        'Session permissions require a Codex, Pi, Claude Code, or Antigravity profile',
       );
     if (
       (selectedProfile.kind === 'pi' || selectedProfile.kind === 'antigravity') &&
@@ -1952,7 +1956,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         id,
         profileId,
         resolvedModel,
-        ['codex', 'pi', 'antigravity'].includes(selectedProfile.kind) ? permission : null,
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+          ? permission
+          : null,
         sidechatDefault,
       );
       if (confirmedLiveUpdate) {
@@ -2459,7 +2465,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     async respondApproval(context, id, approvalId, decision) {
       const { turns } = await conversations.runtimeState(context, id);
-      const turn = turns.find((item) => item.state === 'awaiting_approval');
+      let turn = turns.find((item) => item.state === 'awaiting_approval');
+      // Narrow race-window fix: if a live run has already entered awaiting_approval before the turn
+      // projection catches up, verify persisted run status instead of rejecting with conflict.
+      // Intentionally kept standalone without runtime/session prewarm lifecycle changes.
+      if (!turn?.runId) {
+        const active = turns.find(
+          (item) => item.runId && (item.state === 'starting' || item.state === 'running'),
+        );
+        if (active?.runId) {
+          const found = await options.storage.transaction(context, (tx) =>
+            readRun(tx, context, active.runId!),
+          );
+          if (found?.detail.run.status === 'awaiting_approval') turn = active;
+        }
+      }
       if (!turn?.runId) throw new ApplicationError('conflict', 'No pending approval');
       await port.respondApproval!(context, turn.runId, approvalId, decision);
     },

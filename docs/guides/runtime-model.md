@@ -20,7 +20,7 @@ _Check the model ID and protocol on the saved row. A saved row alone does not te
 
 ## Verify the selection
 
-For Antigravity, Models lists the options returned by the connected CLI on the Runtime Service host.
+For Antigravity and Claude Code, Models lists the options returned by the connected CLI on the Runtime Service host. Claude Code preserves its own local permission settings by default unless you choose an explicit session permission mode.
 
 If Models reports an unavailable assistant, check the connection or choose another assistant there. Closing Settings dismisses the warning from the chat view.
 

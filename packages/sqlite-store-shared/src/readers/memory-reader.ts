@@ -411,7 +411,7 @@ export function createSqliteMemoryReader(
           FROM memory_documents WHERE ${eligible} AND ${thread}=? AND ${event}=?
           AND (${time},id) ${before ? '<' : '>'} (?,?)
           AND json_extract(document,'$.source.id')<>?
-          ORDER BY ${time} ${order},id ${order} LIMIT 2`,
+          ORDER BY ${time} ${order},id ${order} LIMIT 6`,
         ).all(
           ...keys,
           anchor['thread']!,

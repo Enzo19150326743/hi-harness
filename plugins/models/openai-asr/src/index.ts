@@ -4,6 +4,8 @@ import { ApplicationError } from '@hh/contracts';
 import { readWorkspaceBytes, WorkspaceReadError } from '@hh/fs';
 import {
   readMediaResponse,
+  registerSpeechInput,
+  speechProvider,
   registerMediaModelSettings,
   type PluginDefinition,
 } from '@hh/plugin-sdk';
@@ -27,14 +29,15 @@ export const audioPlugin: PluginDefinition = {
     version: '1.0.0',
     contractVersion: 1,
     implementation: 'implemented',
-    name: 'OpenAI 语音转写',
-    description: '将会话中的音频文件转写为文字。',
+    name: '语音转写',
+    description: '听写或实时转写到输入框，支持 OpenAI、豆包和阿里云。',
     localization: {
       defaultLocale: 'zh-CN',
       translations: {
         en: {
-          name: 'OpenAI speech transcription',
-          description: 'Transcribe an audio attachment or workspace file.',
+          name: 'Speech transcription',
+          description:
+            'Dictate or transcribe live into the composer with OpenAI, Doubao or Bailian.',
         },
       },
     },
@@ -49,9 +52,10 @@ export const audioPlugin: PluginDefinition = {
   async create(api) {
     const settings = registerMediaModelSettings(
       api,
-      /(?:whisper|^gpt-.*-transcribe(?:-|$)|SenseVoice|TeleSpeechASR)/i,
+      /(?:whisper|^gpt(?:-.*)?-transcribe(?:-|$)|SenseVoice|TeleSpeechASR)/i,
       'asr',
     );
+    registerSpeechInput(api, settings);
     api.tools.register(
       {
         name: 'transcribe_audio',
@@ -128,7 +132,9 @@ export const audioPlugin: PluginDefinition = {
           throw new ApplicationError('unavailable', 'Invalid transcription response');
         }
       },
-      settings.available,
+      async () =>
+        (await settings.available()) &&
+        speechProvider((await settings.connection()).baseUrl) === 'openai',
     );
   },
 };

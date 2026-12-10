@@ -89,6 +89,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     codex: true,
     opencode: false,
     openclaw: false,
+    'claude-code': false,
     antigravity: false,
     dsh: false,
     canManage: false,
@@ -338,4 +339,17 @@ test('single-harness status endpoint checks antigravity readiness and desktop pr
   });
   assert.equal(proxied.status, 200);
   assert.deepEqual(await proxied.json(), { antigravity: true, canManage: true });
+
+  const proxiedClaude = await fetch(
+    origin + '/hh-api/v1/harness-installations/claude-code/status',
+    {
+      headers: {
+        origin,
+        cookie: 'hh_desktop_session=' + Buffer.from(proxyIdentity).toString('base64url'),
+        'x-hh-identity': createHash('sha256').update(proxyIdentity).digest('hex'),
+      },
+    },
+  );
+  assert.equal(proxiedClaude.status, 200);
+  assert.deepEqual(await proxiedClaude.json(), { 'claude-code': false, canManage: true });
 });

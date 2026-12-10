@@ -4,7 +4,8 @@ import { z } from 'zod';
 import { ApplicationError } from '@hh/contracts';
 import { createPrivateFile, removePrivateFile } from '@hh/fs';
 import {
-  readMediaResponse,
+  synthesizeSpeech,
+  registerSpeechOutput,
   registerMediaModelSettings,
   type PluginDefinition,
 } from '@hh/plugin-sdk';
@@ -13,8 +14,7 @@ const input = z.strictObject({
   text: z.string().trim().min(1).max(4096),
   voice: z.string().trim().min(1).max(100).optional(),
 });
-async function readWave(response: Response) {
-  const bytes = await readMediaResponse(response, 16 * 1024 * 1024);
+function readWave(bytes: Buffer) {
   if (
     bytes.length <= 44 ||
     bytes.toString('ascii', 0, 4) !== 'RIFF' ||
@@ -30,14 +30,14 @@ export const audioPlugin: PluginDefinition = {
     version: '1.0.0',
     contractVersion: 1,
     implementation: 'implemented',
-    name: 'OpenAI 朗读',
-    description: '将指定文字朗读成可播放的音频。',
+    name: '回答朗读',
+    description: '使用配置的语音供应商朗读回答。',
     localization: {
       defaultLocale: 'zh-CN',
       translations: {
         en: {
-          name: 'OpenAI text to speech',
-          description: 'Read text aloud as a playable audio artifact.',
+          name: 'Read answers aloud',
+          description: 'Read answers aloud with the configured speech provider.',
         },
       },
     },
@@ -52,9 +52,10 @@ export const audioPlugin: PluginDefinition = {
   async create(api) {
     const settings = registerMediaModelSettings(
       api,
-      /(?:^tts(?:-|$)|^gpt-.*-tts(?:-|$)|CosyVoice2)/i,
+      /(?:^tts(?:-|$)|^gpt-.*-tts(?:-|$)|^gpt-realtime-2\.1-mini$|CosyVoice2)/i,
       'tts',
     );
+    registerSpeechOutput(api, settings);
     api.tools.register(
       {
         name: 'read_aloud',
@@ -76,32 +77,13 @@ export const audioPlugin: PluginDefinition = {
             'A managed workspace and text of 1–4096 characters are required',
           );
         const config = await settings.connection();
-        const response = await fetch(config.baseUrl + '/audio/speech', {
-          method: 'POST',
-          headers: { ...config.headers, 'content-type': 'application/json' },
-          redirect: 'error',
-          signal: AbortSignal.any([api.signal, AbortSignal.timeout(180000)]),
-          body: JSON.stringify({
-            model: config.model,
-            input: parsed.data.text,
-            voice:
-              parsed.data.voice ??
-              (new URL(config.baseUrl).hostname === 'api.siliconflow.cn'
-                ? config.model + ':alex'
-                : 'alloy'),
-            response_format: 'wav',
-          }),
-        }).catch(() => {
-          throw new ApplicationError('unavailable', 'Speech service unreachable');
-        });
-        if (!response.ok) {
-          await response.body?.cancel();
-          throw new ApplicationError(
-            'unavailable',
-            'Speech service returned HTTP ' + response.status,
-          );
-        }
-        const bytes = await readWave(response);
+        const bytes = readWave(
+          await synthesizeSpeech(
+            { ...config, voice: parsed.data.voice ?? config.voice },
+            parsed.data.text,
+            AbortSignal.any([api.signal, AbortSignal.timeout(180000)]),
+          ),
+        );
         const path = join(root, 'speech-' + randomUUID() + '.wav');
         const file = await createPrivateFile(path);
         try {

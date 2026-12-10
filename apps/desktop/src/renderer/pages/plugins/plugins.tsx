@@ -173,7 +173,10 @@ export function PluginsPanel({ onConnections }: { onConnections(): void }) {
                           }
                           onClick={() =>
                             void action(manifest.id, () =>
-                              client.setPluginEnabled(manifest.id, !enabled),
+                              client.setPluginEnabled(manifest.id, !enabled).then((value) => {
+                                window.dispatchEvent(new Event('hh-speech-settings-changed'));
+                                return value;
+                              }),
                             )
                           }
                         >

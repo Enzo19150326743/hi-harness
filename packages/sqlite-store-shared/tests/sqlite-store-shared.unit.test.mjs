@@ -831,10 +831,12 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         rows.map((r) => [r.side, r.content]),
         [
+          ['before', 'm0'],
           ['before', 'm1'],
           ['before', 'm2'],
           ['after', 'm4'],
           ['after', 'm5'],
+          ['after', 'm6'],
         ],
       );
       assert.deepEqual(await store.originalNeighbors(scopeA, 'm3', 2), []);

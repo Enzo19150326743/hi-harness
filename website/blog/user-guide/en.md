@@ -327,7 +327,7 @@ As it accumulates goals and memories, the assistant can gradually become part of
 
 hi harness is still at an early stage. We'd love to hear about your use cases and any problems you run into on GitHub. Contributions to the project are welcome.
 
-**Website** — [hi-harness.github.io](https://hi-harness.github.io/)
+**Website** — [hi-harness.com](https://hi-harness.com/)
 
 **Repository** — [hi-harness/hi-harness](https://github.com/hi-harness/hi-harness)
 

@@ -211,3 +211,7 @@ export function composePluginUi(
     errors,
   };
 }
+
+export { mediaServices } from './media-providers.js';
+export type { MediaKind, MediaService } from './media-providers.js';
+export type { MediaModelFormDefinition } from './media-model-form.js';

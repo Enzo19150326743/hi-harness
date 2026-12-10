@@ -49,6 +49,10 @@ for (const locale of ['en', 'zh']) {
     docsUrl: zh ? '/docs/zh/' : '/docs/',
     artDir: zh ? 'zh/' : '',
     homeUrl: zh ? '/zh/' : '/',
+    icpNotice:
+      process.env.HI_HARNESS_SITE_HOST === 'hi-harness.com'
+        ? '<p class="footer-icp"><a href="https://beian.miit.gov.cn/">浙ICP备2026109845号-1</a></p>'
+        : '',
     controls: controls({ english: '/', chinese: '/zh/', zh }),
   };
   await mkdir(dir, { recursive: true });

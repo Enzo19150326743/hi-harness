@@ -101,6 +101,15 @@ const schema = z.strictObject({
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('claude-code'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('codex'),
         requireConnection: z.boolean().optional(),
         scope: scope.optional(),
@@ -223,7 +232,12 @@ export async function assembleRuntime(
       if (raw.profiles.length === 0 && integration?.harnessInstallations)
         raw.profiles = selected
           .filter(
-            (kind) => kind === 'pi' || kind === 'codex' || kind === 'antigravity' || kind === 'dsh',
+            (kind) =>
+              kind === 'pi' ||
+              kind === 'codex' ||
+              kind === 'antigravity' ||
+              kind === 'claude-code' ||
+              kind === 'dsh',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -258,6 +272,9 @@ export async function assembleRuntime(
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
       } else if (profile.kind === 'antigravity') {
+        profile.cwd = resolveConfigPath(profile.cwd, base);
+        if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
+      } else if (profile.kind === 'claude-code') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'opencode') {
@@ -381,6 +398,19 @@ export async function assembleRuntime(
         ...common,
         driver: {
           kind: 'antigravity',
+          options: {
+            cwd: profile.cwd,
+            ...(profile.model ? { model: profile.model } : {}),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
+        },
+      });
+    else if (profile.kind === 'claude-code')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: 'claude-code',
           options: {
             cwd: profile.cwd,
             ...(profile.model ? { model: profile.model } : {}),
@@ -892,6 +922,7 @@ export async function assembleRuntime(
           (profile?.driver.kind === 'codex' ||
           profile?.driver.kind === 'pi' ||
           profile?.driver.kind === 'antigravity' ||
+          profile?.driver.kind === 'claude-code' ||
           profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
@@ -969,6 +1000,7 @@ export async function assembleRuntime(
         const profile = runtimes.list(context).find((item) => item.profileId === profileId);
         if (!profile) return;
         return modelUpgrade.select(profile.kind, async () => {
+          if (runtimes.isProfileStarting?.(profileId)) throw waitingForDesktopDefault;
           const status = runtimes.desktopDefaultStatus?.(context, profileId);
           if (status && status.availability !== 'ready') throw waitingForDesktopDefault;
           return runtimes.models!(context, profileId);
@@ -977,7 +1009,7 @@ export async function assembleRuntime(
       .catch((error: unknown) => {
         if (error === waitingForDesktopDefault) {
           // The account can resume while this optional migration waits for the
-          // desktop connection. Leave the stored migration eligible for a later read.
+          // desktop connection or background-starting local harness. Leave it eligible for a later read.
           modelUpgrades.delete(scope);
           return;
         }

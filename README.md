@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="#getting-started"><img src="docs/assets/readme/links/start.png" alt="Quick start" width="114" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/docs/"><img src="docs/assets/readme/links/docs.png" alt="Documentation" width="60" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/"><img src="docs/assets/readme/links/site.png" alt="Website" width="84" height="28"></a>
+  <a href="https://hi-harness.com/docs/"><img src="docs/assets/readme/links/docs.png" alt="Documentation" width="60" height="28"></a>&nbsp;
+  <a href="https://hi-harness.com/"><img src="docs/assets/readme/links/site.png" alt="Website" width="84" height="28"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="Turn the Harness you already use into a proactive personal assistant."></p>
 
-<p align="center"><a href="https://hi-harness.github.io/demo/">Try the interactive demo →</a></p>
+<p align="center"><a href="https://hi-harness.com/demo/">Try the interactive demo →</a></p>
 
 ## Why hi harness?
 
@@ -37,7 +37,7 @@ hi bot is your desktop companion in hi harness. It keeps you up to date, brings 
 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
-[Explore the interactive demo →](https://hi-harness.github.io/demo/)
+[Explore the interactive demo →](https://hi-harness.com/demo/)
 
 ## Core capabilities
 
@@ -145,7 +145,7 @@ Windows:
 
 | Guide                                                 | Topics                                                 |
 | ----------------------------------------------------- | ------------------------------------------------------ |
-| [User guides](https://hi-harness.github.io/docs/)     | Goals, schedules, memory, and notifications            |
+| [User guides](https://hi-harness.com/docs/)           | Goals, schedules, memory, and notifications            |
 | [App connections](docs/guides/sources.md)             | Authorization, sources, and events                     |
 | [Harness Adapter](docs/developers/adapter.md)         | Harness integration, sessions, and execution contracts |
 | [Plugin development](docs/developers/plugin.md)       | Tools, channels, and plugin permissions                |

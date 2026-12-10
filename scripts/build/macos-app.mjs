@@ -176,6 +176,7 @@ ${nativeBuild?.infoPlist(Boolean(testVersion)) ?? ''}
 ${analyticsInfoPlist}
 <key>HHSupportsInAppUpdates</key>${identity === '-' || manualUpdates ? '<false/>' : '<true/>'}
 <key>CFBundleIconFile</key><string>HH</string><key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Record speech for dictation and live transcription when you start voice input.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>\n`,
@@ -262,7 +263,14 @@ for (const file of macho)
         ? ['--entitlements', codexEntitlements]
         : []),
   ]);
+const desktopEntitlements = join(stage, 'desktop-entitlements.plist');
+await writeFile(
+  desktopEntitlements,
+  '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>',
+);
 await signMacOSCode(app, [
+  '--entitlements',
+  desktopEntitlements,
   '--force',
   '--options',
   'runtime',

@@ -204,14 +204,19 @@ export function AccountGate({
       pending = true;
       lastCheck = Date.now();
       const identity = desktopIdentity();
+      let verifyProviderAfterInitial = false;
       try {
-        const value = await accountRequest('session');
+        const value = await accountRequest(
+          'session',
+          initial ? { verifyProvider: false } : undefined,
+        );
         if (!active || desktopIdentity() !== identity) return;
         if (initial) {
           rememberIdentity(value);
           rememberLoginAccount(value.session?.account);
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
+          verifyProviderAfterInitial = Boolean(value.session?.account.providerId);
           if (refreshSession)
             timer = window.setInterval(() => void check(), presentation!.sessionRefreshMs);
         } else if (!value.session || value.revision !== identity) {
@@ -226,6 +231,7 @@ export function AccountGate({
         if (active && initial) setError(errorText(failure));
       } finally {
         pending = false;
+        if (verifyProviderAfterInitial && active) void check(false, true);
       }
     }
     const verify = () => void check(false, true);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -92,4 +92,64 @@ test('接收回执可跨重启；重复提交及并发详情升级沿用报告 I
   assert.equal(notifications, 1);
   assert.equal(notificationStateAtSend, 'attempted');
   assert.equal((await receipts(dir))[0].report, undefined);
+  await service.close();
+});
+
+test('启动期异步加载回执：损坏回执拒绝覆盖、临时目录不可读失败后可恢复、关闭安全排空', async (t) => {
+  const dir = await directory();
+  const item = report();
+  const uploaded = [];
+  const reporter = {
+    async upload(_context, entry) {
+      uploaded.push(entry);
+    },
+  };
+
+  // Seed one corrupt receipt and one valid pending receipt on disk without triggering delivery backoff.
+  const second = report();
+  let seedUploads = 0;
+  const noUploadReporter = {
+    async upload() {
+      seedUploads++;
+      throw new Error('should_not_run_during_seed');
+    },
+  };
+  const seedCorrupt = await createDesktopDiagnosticReports(dir, noUploadReporter);
+  await seedCorrupt.accept(owner, second);
+  await seedCorrupt.close();
+  const [corruptFile] = (await readdir(dir)).filter((name) => name.endsWith('.json'));
+  assert.ok(corruptFile);
+  await writeFile(join(dir, corruptFile), '{corrupt', 'utf8');
+
+  const seedValid = await createDesktopDiagnosticReports(dir, noUploadReporter);
+  await seedValid.accept(owner, item);
+  await seedValid.close();
+  assert.equal(seedUploads, 0);
+
+  // Corrupt receipt is still rejected after async startup load completes; valid receipt delivers.
+  const service = await createDesktopDiagnosticReports(dir, reporter);
+  t.after(() => service.close());
+  await assert.rejects(service.accept(owner, second), /unavailable/i);
+  await until(() => uploaded.some((entry) => entry.id === item.id));
+  await service.close();
+  await assert.rejects(service.accept(owner, report()), /closed/i);
+
+  // Transient unreadable directory recovers on retry once permissions are restored (POSIX non-root).
+  if (
+    process.platform !== 'win32' &&
+    typeof process.getuid === 'function' &&
+    process.getuid() !== 0
+  ) {
+    const blockedDir = await directory();
+    await chmod(blockedDir, 0o000);
+    t.after(() => chmod(blockedDir, 0o700).catch(() => {}));
+    const recovering = await createDesktopDiagnosticReports(blockedDir, reporter);
+    t.after(() => recovering.close());
+    await assert.rejects(recovering.accept(owner, report()), /unavailable/i);
+    await chmod(blockedDir, 0o700);
+    const fresh = report();
+    assert.deepEqual(await recovering.accept(owner, fresh), { reportId: fresh.id });
+    await until(() => uploaded.some((entry) => entry.id === fresh.id));
+    await recovering.close();
+  }
 });

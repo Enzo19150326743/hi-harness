@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="#快速开始"><img src="docs/assets/readme/links/start-zh.png" alt="快速开始" width="69" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/docs/zh/"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/zh/"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
+  <a href="https://hi-harness.com/docs/zh/"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
+  <a href="https://hi-harness.com/zh/"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
 </p>
 
 <p align="center">
@@ -21,7 +21,7 @@
 
 <p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="让你熟悉的 Harness 成为主动工作的个人助手。"></p>
 
-<p align="center"><a href="https://hi-harness.github.io/zh/demo/">体验互动演示 →</a></p>
+<p align="center"><a href="https://hi-harness.com/zh/demo/">体验互动演示 →</a></p>
 
 ## 为什么做 hi harness？
 
@@ -37,7 +37,7 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 
 https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
-[体验官网互动演示 →](https://hi-harness.github.io/zh/demo/)
+[体验官网互动演示 →](https://hi-harness.com/zh/demo/)
 
 ## 核心能力
 
@@ -151,15 +151,15 @@ Windows：
 
 ## 文档
 
-| 文档                                              | 简介                                      |
-| ------------------------------------------------- | ----------------------------------------- |
-| [使用指南](https://hi-harness.github.io/docs/zh/) | 目标管理、定时任务、记忆与通知            |
-| [应用连接](docs/zh/guides/sources.md)             | 应用授权、消息渠道与事件订阅              |
-| [Harness Adapter](docs/zh/developers/adapter.md)  | Harness 接入、会话管理与执行契约          |
-| [插件开发](docs/zh/developers/plugin.md)          | 工具、消息渠道与插件开发                  |
-| [架构导读](docs/zh/developers/request.md)         | 核心领域模型与请求链路                    |
-| [SDK 与协议](docs/zh/reference/sdk.md)            | 客户端接口与集成协议                      |
-| [构建与部署](docs/zh/developers/source-dev.md)    | 桌面客户端与 Runtime Service 的构建及部署 |
+| 文档                                             | 简介                                      |
+| ------------------------------------------------ | ----------------------------------------- |
+| [使用指南](https://hi-harness.com/docs/zh/)      | 目标管理、定时任务、记忆与通知            |
+| [应用连接](docs/zh/guides/sources.md)            | 应用授权、消息渠道与事件订阅              |
+| [Harness Adapter](docs/zh/developers/adapter.md) | Harness 接入、会话管理与执行契约          |
+| [插件开发](docs/zh/developers/plugin.md)         | 工具、消息渠道与插件开发                  |
+| [架构导读](docs/zh/developers/request.md)        | 核心领域模型与请求链路                    |
+| [SDK 与协议](docs/zh/reference/sdk.md)           | 客户端接口与集成协议                      |
+| [构建与部署](docs/zh/developers/source-dev.md)   | 桌面客户端与 Runtime Service 的构建及部署 |
 
 ## 社区与贡献
 

@@ -8,8 +8,13 @@ import { tokenizeMemoryText } from '@hh/memory';
 import type { PlannedMemoryStore } from '@hh/storage';
 
 const budget = 3000;
+const expandBudget = 2400;
 const messageLimit = 200;
+const expandMessageLimit = 260;
+const maxNeighborDistance = 6;
 const length = (s: string) => Array.from(s).length;
+const speakerHeader =
+  /^(\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [+-]\d\d:\d\d\] ([^\n]{1,120})：\r?\n)([\s\S]*)$/;
 
 // Only split the timestamped speaker headers used by the IM transcript format.
 // Arbitrary line breaks (lists, code, quotes) do not define new messages.
@@ -19,6 +24,12 @@ function messages(text: string) {
   ].map((m) => m.index);
   offsets[0] = 0;
   return offsets.map((start, i) => ({ start, text: text.slice(start, offsets[i + 1]) }));
+}
+
+function splitSender(raw: string): { sender: string; body: string } {
+  const match = speakerHeader.exec(raw);
+  if (!match) return { sender: '', body: raw };
+  return { sender: match[2]!, body: match[3]! };
 }
 
 function preview(item: MemoryRecallItem, terms: Set<string>) {
@@ -98,11 +109,11 @@ export function createOriginalReads() {
         (m) => m.start <= hit.start && hit.start < m.start + m.text.length,
       );
       if (index < 0) return text;
-      const leftParts = parts.slice(Math.max(0, index - 2), index);
-      const rightParts = parts.slice(index + 1, index + 3);
+      const leftParts = parts.slice(Math.max(0, index - maxNeighborDistance), index);
+      const rightParts = parts.slice(index + 1, index + 1 + maxNeighborDistance);
       // A missing optional index must not hide the document that was already authorized.
       const adjacent =
-        neighbors && (index < 2 || index + 2 >= parts.length)
+        neighbors && (index < maxNeighborDistance || index + maxNeighborDistance >= parts.length)
           ? await neighbors(ctx.scope, id, revision).catch(() => [])
           : [];
       const before = adjacent
@@ -111,13 +122,49 @@ export function createOriginalReads() {
       const after = adjacent
         .filter((m) => m.side === 'after')
         .flatMap((m) => messages(m.content).map((p) => p.text));
-      const left = [...before, ...leftParts.map((m) => m.text)].slice(-2);
-      const right = [...rightParts.map((m) => m.text), ...after].slice(0, 2);
+      const leftPool = [...before, ...leftParts.map((m) => m.text)].slice(-maxNeighborDistance);
+      const rightPool = [...rightParts.map((m) => m.text), ...after].slice(0, maxNeighborDistance);
       const center = parts[index]!;
-      const prefix = left.map((s) => Array.from(s).slice(-messageLimit).join('') + '\n').join('');
-      const suffix = right
-        .map((s) => '\n' + Array.from(s).slice(0, messageLimit).join(''))
-        .join('');
+      let used = length(center.text);
+      const pickedLeft = new Array<string>(leftPool.length);
+      const pickedRight = new Array<string>(rightPool.length);
+      for (let dist = 1; dist <= maxNeighborDistance; dist++) {
+        const li = leftPool.length - dist;
+        if (li >= 0) {
+          const item = Array.from(leftPool[li]!).slice(-expandMessageLimit).join('');
+          const cost = length(item) + 1;
+          if (used + cost <= expandBudget) {
+            pickedLeft[li] = item;
+            used += cost;
+          }
+        }
+        const ri = dist - 1;
+        if (ri < rightPool.length) {
+          const item = Array.from(rightPool[ri]!).slice(0, expandMessageLimit).join('');
+          const cost = length(item) + 1;
+          if (used + cost <= expandBudget) {
+            pickedRight[ri] = item;
+            used += cost;
+          }
+        }
+      }
+      const formatSide = (items: string[], initialSender: string) => {
+        let prevSender = initialSender;
+        const out: string[] = [];
+        for (const raw of items) {
+          if (!raw) continue;
+          const { sender, body } = splitSender(raw);
+          const sameSender = Boolean(sender && prevSender && sender === prevSender);
+          out.push(sameSender ? body : raw);
+          prevSender = sender;
+        }
+        return out;
+      };
+      const leftFormatted = formatSide(pickedLeft, '');
+      const centerSender = splitSender(center.text).sender;
+      const rightFormatted = formatSide(pickedRight, centerSender);
+      const prefix = leftFormatted.map((s) => s + '\n').join('');
+      const suffix = rightFormatted.map((s) => '\n' + s).join('');
       const remaining = budget - length(prefix) - length(suffix);
       const chars = Array.from(center.text);
       const anchor = length(center.text.slice(0, hit.start - center.start));

@@ -1,3 +1,4 @@
+import { speechLanguages, speechModels } from './speech-protocol.js';
 import { mediaServices, type MediaKind } from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
 import { randomUUID } from 'node:crypto';
@@ -7,6 +8,9 @@ import type { PluginHostContext } from './api.js';
 
 const settings = z.strictObject({
   enabled: z.boolean(),
+  language: z.enum(['default', 'auto', 'zh', 'en', 'zh+en', 'ja', 'ko']).default('default'),
+  realtimeModel: z.string().trim().max(256).default(''),
+  voice: z.string().trim().max(256).default(''),
   model: z.string().trim().min(1).max(256),
   baseUrl: z.url().refine((value) => {
     const url = new URL(value);
@@ -34,10 +38,20 @@ const update = settings.extend({
     .nullable()
     .optional(),
 });
+export interface MediaModelSettingsOptions {
+  /** Return undefined to use the standard discovery implementation for this endpoint. */
+  discoverModels?(input: {
+    baseUrl: string;
+    apiKey: string;
+    kind: MediaKind;
+    signal: AbortSignal;
+  }): Promise<readonly string[] | undefined>;
+}
 export function registerMediaModelSettings(
   api: PluginHostContext,
   mediaModel: RegExp,
   kind: MediaKind,
+  options: MediaModelSettingsOptions = {},
 ) {
   const recordId = () => api.request.principalId;
   async function read() {
@@ -70,6 +84,19 @@ export function registerMediaModelSettings(
     )
       key = (await api.secrets.read(previous.secretRef)) ?? undefined;
     if (!key) throw new ApplicationError('invalid_request', 'Enter an API key');
+    if (options.discoverModels) {
+      const ids = await options.discoverModels({
+        baseUrl,
+        apiKey: key,
+        kind,
+        signal: AbortSignal.any([api.signal, AbortSignal.timeout(12000)]),
+      });
+      if (ids !== undefined) return [...new Set(z.array(settings.shape.model).parse(ids))].sort();
+    }
+    if (kind !== 'image') {
+      const catalog = speechModels(baseUrl, kind);
+      if (catalog) return catalog;
+    }
     const base = baseUrl.replace(/\/+$/, '');
     const host = new URL(base).hostname;
     const routerImages = host === 'openrouter.ai' && kind === 'image';
@@ -112,7 +139,13 @@ export function registerMediaModelSettings(
       .map((item) => item.id)
       .filter((id) => settings.shape.model.safeParse(id).success);
     if (routerImages) return [...new Set(ids)].sort();
-    const matching = ids.filter((id) => mediaModel.test(id));
+    const matching = ids.filter((id) =>
+      host === 'api.openai.com' && kind !== 'image'
+        ? (kind === 'asr' ? /^gpt-transcribe(?:-|$)/ : /^gpt-realtime-(?:2(?:[.-]|$)|[3-9])/).test(
+            id,
+          )
+        : mediaModel.test(id),
+    );
     // Compatible services may publish deployment aliases without modality metadata.
     return [...new Set(!official && !matching.length ? ids : matching)].sort();
   }
@@ -175,9 +208,15 @@ export function registerMediaModelSettings(
         !config.enabled &&
         apiKey === null &&
         previous?.model === config.model &&
+        previous.realtimeModel === config.realtimeModel &&
+        previous.voice === config.voice &&
+        previous.language === config.language &&
         previous.baseUrl === config.baseUrl;
       const onlyToggle =
         previous?.model === config.model &&
+        previous.realtimeModel === config.realtimeModel &&
+        previous.voice === config.voice &&
+        previous.language === config.language &&
         previous.baseUrl === config.baseUrl &&
         apiKey === undefined &&
         (!config.enabled || (previous.secretRef && previous.verified));
@@ -211,7 +250,32 @@ export function registerMediaModelSettings(
     },
   });
   return {
-    available: async () => Boolean((await read())?.enabled),
+    async previewConnection(input: unknown) {
+      const config = settings
+        .pick({ baseUrl: true, model: true, voice: true })
+        .extend({ apiKey: discovery.shape.apiKey })
+        .parse(input);
+      const previous = await read();
+      let key = config.apiKey;
+      if (
+        !key &&
+        previous?.secretRef &&
+        config.baseUrl.replace(/\/+$/, '') === previous.baseUrl.replace(/\/+$/, '')
+      )
+        key = (await api.secrets.read(previous.secretRef)) ?? undefined;
+      if (!key) throw new ApplicationError('invalid_request', 'Enter an API key');
+      return {
+        baseUrl: config.baseUrl.replace(/\/+$/, ''),
+        model: config.model,
+        voice: config.voice,
+        realtimeModel: '',
+        headers: { authorization: 'Bearer ' + key },
+      };
+    },
+    available: async () => {
+      const row = await read();
+      return Boolean(row?.enabled && row.secretRef && (await api.secrets.read(row.secretRef)));
+    },
     async connection() {
       const row = await read();
       if (!row?.enabled) throw new ApplicationError('unavailable', 'Enable this model in Settings');
@@ -219,7 +283,18 @@ export function registerMediaModelSettings(
       if (row.secretRef && !key) throw new ApplicationError('unavailable', 'Model key unavailable');
       const headers: Record<string, string> = {};
       if (key) headers.authorization = 'Bearer ' + key;
-      return { model: row.model, baseUrl: row.baseUrl.replace(/\/+$/, ''), headers };
+      return {
+        model: row.model,
+        language: row.language,
+        languages:
+          kind === 'asr' && new URL(row.baseUrl).hostname === 'api.openai.com'
+            ? speechLanguages(row.language)
+            : undefined,
+        realtimeModel: row.realtimeModel,
+        voice: row.voice,
+        baseUrl: row.baseUrl.replace(/\/+$/, ''),
+        headers,
+      };
     },
   };
 }

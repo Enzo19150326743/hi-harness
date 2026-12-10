@@ -1444,6 +1444,18 @@ details[open] summary::after {
   color: var(--soft);
   font-size: var(--small);
 }
+.footer:has(.footer-icp) {
+  flex-wrap: wrap;
+}
+.footer-icp {
+  flex-basis: 100%;
+  text-align: center;
+}
+.footer-icp a:hover,
+.footer-icp a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .footer-links > div {
   align-items: baseline;
   display: flex;

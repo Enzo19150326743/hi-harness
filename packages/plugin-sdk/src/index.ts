@@ -19,3 +19,13 @@ export type { PetCatalogPort } from './pets.js';
 export { createManagedPets } from './managed-pets.js';
 export { resolveDecisionPreset } from './decision-preset.js';
 export { readMediaResponse } from './media-response.js';
+
+export { registerSpeechInput, registerSpeechOutput } from './speech-http.js';
+export { synthesizeSpeech, transcribeFile, speechProvider } from './speech-protocol.js';
+
+export { mediaServices } from './media-providers.js';
+export type { MediaKind, MediaService } from './media-providers.js';
+export type { MediaModelSettingsOptions } from './media-model-settings.js';
+export type { SpeechInputAdapters, SpeechOutputAdapters } from './speech-http.js';
+export { openTranscription } from './speech-protocol.js';
+export type { SpeechConnection, TranscriptionStream } from './speech-protocol.js';

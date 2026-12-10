@@ -92,6 +92,7 @@ await writeFile(
 ${nativeBuild?.infoPlist(true) ?? ''}
 ${devServer ? '' : analyticsInfoPlist}
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
+<key>NSMicrophoneUsageDescription</key><string>Record speech for dictation and live transcription when you start voice input.</string>
 <key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>14.0</string>
 </dict></plist>`,
 );
@@ -167,7 +168,21 @@ typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]
     slices.push(output);
   }
   if (slices.length > 1) run('/usr/bin/lipo', ['-create', ...slices, '-output', executable]);
-  run('codesign', ['--force', '--options', 'runtime', '--sign', identity, app]);
+  const audioEntitlements = join(dirname(nativeRegistry), 'desktop-entitlements.plist');
+  await writeFile(
+    audioEntitlements,
+    '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>',
+  );
+  run('codesign', [
+    '--force',
+    '--options',
+    'runtime',
+    '--entitlements',
+    audioEntitlements,
+    '--sign',
+    identity,
+    app,
+  ]);
   run('codesign', ['--verify', '--strict', app]);
 } finally {
   await rm(dirname(nativeRegistry), { recursive: true, force: true });
