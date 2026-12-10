@@ -76,7 +76,7 @@ function ModelRow({
   choose,
   inspect,
   active,
-  busy,
+  busy = false,
 }: RowProps & { group: PickerGroup }) {
   const current = group.models.find((model) => modelKey(model) === selected);
   const model =
@@ -146,7 +146,7 @@ export function ModelPicker({
   unlisted,
   label,
   disabled,
-  busy,
+  busy = false,
   onSelect,
   onSettings,
 }: {
@@ -157,7 +157,7 @@ export function ModelPicker({
   unlisted: string | undefined;
   label: string;
   disabled: boolean;
-  busy: boolean;
+  busy?: boolean;
   onSelect(key: string): void;
   onSettings(): void;
 }) {
