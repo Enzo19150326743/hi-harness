@@ -183,3 +183,30 @@
   width: 14px;
   height: 14px;
 }
+
+.model-picker-panel.model-picker-expanded {
+  width: 520px;
+}
+.model-picker-columns {
+  display: flex;
+  min-height: 0;
+  overflow: hidden;
+}
+.model-picker-columns .model-picker-list {
+  flex: 1 1 56%;
+  min-width: 0;
+}
+.model-picker-levels {
+  flex: 1 1 44%;
+  min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-left: var(--hh-divider-width) solid var(--line);
+  padding-left: 8px;
+  margin-left: 8px;
+}
+.model-picker-levels .model-picker-heading {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

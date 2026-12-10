@@ -27,8 +27,37 @@ function effortLabel(level: string) {
   return Object.hasOwn(effortKeys, level) ? t(effortKeys[level as keyof typeof effortKeys]) : level;
 }
 
-export function runtimeModelChoices(models: readonly RuntimeModel[]): RuntimeModel[] {
-  return models.flatMap((model) => {
+export function runtimeModelChoices(
+  models: readonly RuntimeModel[],
+  kind?: import('@hh/contracts').RuntimeKind,
+): RuntimeModel[] {
+  // ACP exposes each Antigravity effort as a distinct model ID. Group only IDs
+  // actually returned by the runtime and keep each ID as the execution identity.
+  const variants = new Map<string, number>();
+  const variant = (model: RuntimeModel) => {
+    if (kind !== 'antigravity' || model.source !== 'native' || model.reasoningEfforts?.length)
+      return undefined;
+    const name = /^(.*?)\s+\((Low|Medium|High|XHigh)\)$/i.exec(model.name);
+    const id = /^(.*)-(low|medium|high|xhigh)$/i.exec(model.id);
+    if (!name || !id || name[2]!.toLowerCase() !== id[2]!.toLowerCase()) return undefined;
+    return { baseId: id[1]!, label: name[1]!, level: id[2]!.toLowerCase() };
+  };
+  for (const model of models) {
+    const entry = variant(model);
+    if (entry) variants.set(entry.baseId, (variants.get(entry.baseId) ?? 0) + 1);
+  }
+  return models.flatMap((original) => {
+    const entry = variant(original);
+    const model =
+      entry && (variants.get(entry.baseId) ?? 0) > 1
+        ? {
+            ...original,
+            groupKey: `antigravity:${entry.baseId}`,
+            groupLabel: entry.label,
+            levelKey: entry.level,
+            levelLabel: effortLabel(entry.level),
+          }
+        : original;
     if (!model.reasoningEfforts?.length) return [model];
     const group = {
       groupKey: model.groupKey ?? modelKey(model),

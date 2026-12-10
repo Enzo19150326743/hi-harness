@@ -977,7 +977,7 @@ export function ChatView({
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
   const rawModels =
     chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const models = runtimeModelChoices(rawModels);
+  const models = runtimeModelChoices(rawModels, chat?.kind);
   const listedModel = currentModelChoice(models, chat?.model);
   const selectedModelKey = listedModel
     ? modelKey(listedModel)
