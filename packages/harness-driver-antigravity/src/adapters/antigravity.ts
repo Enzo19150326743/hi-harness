@@ -707,7 +707,6 @@ export class AntigravityDriver implements DriverPort {
         ? (rec.options as { optionId?: string; kind?: string }[])
         : [];
       const allowOnceOption = options.find((opt) => opt.kind === 'allow_once');
-      const allowAlwaysOption = options.find((opt) => opt.kind === 'allow_always');
       const rejectOnceOption = options.find((opt) => opt.kind === 'reject_once');
       const rejectAlwaysOption = options.find((opt) => opt.kind === 'reject_always');
       const selected = (optionId: string | undefined) =>
@@ -715,22 +714,22 @@ export class AntigravityDriver implements DriverPort {
           ? { outcome: { outcome: 'selected', optionId } }
           : { outcome: { outcome: 'cancelled' } };
 
+      if (!execution || run.finished || run.cancelled) {
+        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
+      }
+
       const toolCall = asRecord(rec?.toolCall);
       if (toolCall && isHhMcpToolCall(toolCall)) {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+        return selected(allowOnceOption?.optionId);
       }
 
       if (session.snapshot.permission === 'full') {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+        return selected(allowOnceOption?.optionId);
       }
 
       const approvalKind = mapApprovalKind(toolCall?.kind);
       if (session.allowedKinds.has(approvalKind)) {
-        return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
-      }
-
-      if (!execution || run.finished || run.cancelled) {
-        return selected(rejectOnceOption?.optionId ?? rejectAlwaysOption?.optionId);
+        return selected(allowOnceOption?.optionId);
       }
 
       const approvalId =
@@ -754,8 +753,8 @@ export class AntigravityDriver implements DriverPort {
         });
         if (run.finished || run.cancelled) return { outcome: { outcome: 'cancelled' } };
         if (decision === 'allow-session') {
-          session.allowedKinds.add(approvalKind);
-          return selected(allowAlwaysOption?.optionId ?? allowOnceOption?.optionId);
+          if (allowOnceOption?.optionId) session.allowedKinds.add(approvalKind);
+          return selected(allowOnceOption?.optionId);
         }
         if (decision === 'allow') {
           return selected(allowOnceOption?.optionId);

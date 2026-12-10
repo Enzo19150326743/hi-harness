@@ -33,3 +33,5 @@ Under **Settings → Models → Side chat title model**, you can pick a lightwei
 ## Check background usage
 
 Open **Model usage → Background quota** in Settings to see the current cycle's usage, quota, and next reset. Use the refresh button to check immediately, or expand the usage breakdown for the remaining tokens and source totals. Save changes to the daily quota or reset time with **Save budget**. Changes to **Background savings prompts** take effect immediately. The quota applies to automatic background work across assistants on the same local account.
+
+Antigravity conversations offer **Request approval** and **Full access** in the chat permission menu. Request approval is the default and shows native requests requiring a decision; HH-managed tools retain their own authorization checks. Full access automatically allows native requests that offer a one-time approval. The actual file and network access depends on the runtime environment. Background contexts that explicitly require approval remain restricted.

@@ -3561,59 +3561,68 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {chat && (chat.kind === 'codex' || chat.kind === 'pi') && (
-                <PermissionMenu
-                  label={t('desktop.chat.permission', {
-                    mode: String(
-                      chat.permission
-                        ? t(permissionLabels[chat.permission].name)
-                        : historyKind === 'codex'
-                          ? t('desktop.chat.codexNativePermission')
-                          : t('desktop.chat.runtimeConfiguration'),
-                    ),
-                  })}
-                  icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
-                  danger={chat.permission === 'full'}
-                  busy={switchingPermission}
-                  disabled={selectionLocked}
-                  onOpen={() => setFullConfirm(false)}
-                >
-                  {(close) =>
-                    (chat.kind === 'pi'
-                      ? (['ask', 'full'] as const)
-                      : (['ask', 'auto', 'full'] as const)
-                    ).map((level) => (
-                      <button
-                        type="button"
-                        key={level}
-                        role="menuitemradio"
-                        aria-checked={chat.permission === level}
-                        className={level === 'full' ? 'danger' : ''}
-                        onClick={() => {
-                          if (level === chat.permission) return close();
-                          if (level === 'full' && !fullConfirm) return setFullConfirm(true);
-                          close();
-                          void open(profileId, setError, undefined, level);
-                        }}
-                      >
-                        <Icon name={permissionLabels[level].icon} />
-                        <strong>
-                          {level === 'full' && fullConfirm
-                            ? t('desktop.chat.confirmEnable')
-                            : t(permissionLabels[level].name)}
-                        </strong>
-                        <span>
-                          {level === 'full' && fullConfirm
-                            ? t('desktop.chat.fullAccessEnabledHint')
-                            : level === 'ask' && chat.kind === 'pi'
-                              ? t('desktop.chat.askForCommandsAndEdits')
-                              : t(permissionLabels[level].hint)}
-                        </span>
-                      </button>
-                    ))
-                  }
-                </PermissionMenu>
-              )}
+              {chat &&
+                (chat.kind === 'codex' || chat.kind === 'pi' || chat.kind === 'antigravity') && (
+                  <PermissionMenu
+                    label={t('desktop.chat.permission', {
+                      mode: String(
+                        chat.permission
+                          ? t(permissionLabels[chat.permission].name)
+                          : historyKind === 'codex'
+                            ? t('desktop.chat.codexNativePermission')
+                            : t('desktop.chat.runtimeConfiguration'),
+                      ),
+                    })}
+                    icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
+                    danger={chat.permission === 'full'}
+                    busy={switchingPermission}
+                    disabled={selectionLocked}
+                    onOpen={() => setFullConfirm(false)}
+                  >
+                    {(close) =>
+                      (chat.kind === 'pi' || chat.kind === 'antigravity'
+                        ? (['ask', 'full'] as const)
+                        : (['ask', 'auto', 'full'] as const)
+                      ).map((level) => (
+                        <button
+                          type="button"
+                          key={level}
+                          role="menuitemradio"
+                          aria-checked={chat.permission === level}
+                          className={level === 'full' ? 'danger' : ''}
+                          onClick={() => {
+                            if (level === chat.permission) return close();
+                            if (level === 'full' && !fullConfirm) return setFullConfirm(true);
+                            close();
+                            void open(profileId, setError, undefined, level);
+                          }}
+                        >
+                          <Icon name={permissionLabels[level].icon} />
+                          <strong>
+                            {level === 'full' && fullConfirm
+                              ? t('desktop.chat.confirmEnable')
+                              : t(permissionLabels[level].name)}
+                          </strong>
+                          <span>
+                            {level === 'full' && fullConfirm
+                              ? t(
+                                  chat.kind === 'antigravity'
+                                    ? 'desktop.chat.antigravityFullConfirmHint'
+                                    : 'desktop.chat.fullAccessEnabledHint',
+                                )
+                              : level === 'full' && chat.kind === 'antigravity'
+                                ? t('desktop.chat.antigravityFullHint')
+                                : level === 'ask' && chat.kind === 'antigravity'
+                                  ? t('desktop.chat.antigravityAskHint')
+                                  : level === 'ask' && chat.kind === 'pi'
+                                    ? t('desktop.chat.askForCommandsAndEdits')
+                                    : t(permissionLabels[level].hint)}
+                          </span>
+                        </button>
+                      ))
+                    }
+                  </PermissionMenu>
+                )}
               <div className="composer-primary-actions">
                 {!goal && (
                   <div
