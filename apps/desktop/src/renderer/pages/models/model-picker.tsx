@@ -64,7 +64,7 @@ type RowProps = {
   selected: string;
   kind: RuntimeKind | undefined;
   choose(model: RuntimeModel): void;
-  inspect(group: PickerGroup): void;
+  inspect(group: PickerGroup, focusLevels?: boolean): void;
   active: string | undefined;
 };
 
@@ -79,13 +79,14 @@ function ModelRow({
   const current = group.models.find((model) => modelKey(model) === selected);
   const model =
     current ??
-    group.models.find((m) => m.available !== false && m.isDefault) ??
     group.models.find(
       (m) =>
         m.available !== false &&
         m.reasoningEffort === m.defaultReasoningEffort &&
         !!m.reasoningEffort,
     ) ??
+    group.models.find((m) => m.available !== false && m.isDefault) ??
+    group.models.find((m) => m.available !== false && m.levelKey === 'high') ??
     group.models.find((m) => m.available !== false) ??
     group.models[0]!;
   const multiple = group.models.length > 1;
@@ -98,7 +99,8 @@ function ModelRow({
     <div
       className="model-picker-row"
       data-selected={!!current}
-      onPointerEnter={() => inspect(group)}
+      data-active={active === group.id}
+      data-group-id={group.id}
     >
       <button
         type="button"
@@ -108,7 +110,6 @@ function ModelRow({
         data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel]
           .filter(Boolean)
           .join(' · ')}
-        onFocus={() => inspect(group)}
         onClick={() => choose(model)}
       >
         <ModelIcon model={model} kind={kind} />
@@ -121,8 +122,8 @@ function ModelRow({
           className="model-picker-adjust"
           aria-label={t('desktop.modelPicker.adjust', { name: label })}
           aria-expanded={active === group.id}
-          onFocus={() => inspect(group)}
-          onClick={() => inspect(group)}
+          aria-controls="model-picker-levels"
+          onClick={() => inspect(group, true)}
         >
           <Icon name="sliders" />
         </button>
@@ -207,8 +208,17 @@ export function ModelPicker({
     kind,
     selected,
     active: activeGroup?.id,
-    inspect(group: PickerGroup) {
+    inspect(group: PickerGroup, focusLevels = false) {
       setActiveGroupId(group.id);
+      if (focusLevels)
+        requestAnimationFrame(() => {
+          const container = panel.current?.querySelector('.model-picker-levels');
+          (
+            container?.querySelector<HTMLButtonElement>(
+              'button[aria-pressed="true"]:not(:disabled)',
+            ) ?? container?.querySelector<HTMLButtonElement>('button:not(:disabled)')
+          )?.focus();
+        });
     },
     choose(model: RuntimeModel) {
       cancelHoverTimer();
@@ -257,7 +267,17 @@ export function ModelPicker({
           sideOffset={6}
           collisionPadding={8}
           onOpenAutoFocus={(event) => {
-            if (openedByHover.current) event.preventDefault();
+            event.preventDefault();
+            if (!openedByHover.current) {
+              (
+                panel.current?.querySelector<HTMLButtonElement>(
+                  '.model-picker-choice[aria-pressed="true"]',
+                ) ??
+                panel.current?.querySelector<HTMLButtonElement>(
+                  '.model-picker-choice:not(:disabled)',
+                )
+              )?.focus();
+            }
           }}
           onCloseAutoFocus={(event) => {
             if (openedByHover.current) event.preventDefault();
@@ -296,12 +316,11 @@ export function ModelPicker({
                 event.key === 'ArrowRight' &&
                 (event.target as HTMLElement).closest('.model-picker-list')
               ) {
-                const level = event.currentTarget.querySelector<HTMLButtonElement>(
-                  '.model-picker-levels button:not(:disabled)',
-                );
-                if (level) {
+                const row = (event.target as HTMLElement).closest<HTMLElement>('[data-group-id]');
+                const group = groups.find((candidate) => candidate.id === row?.dataset.groupId);
+                if (group && group.models.length > 1) {
                   event.preventDefault();
-                  level.focus();
+                  rows.inspect(group, true);
                 }
               } else if (
                 event.key === 'ArrowLeft' &&
@@ -329,29 +348,36 @@ export function ModelPicker({
               ))}
               {!source && <div className="model-picker-heading">{placeholder}</div>}
             </div>
-            {activeGroup && activeGroup.models.length > 1 && (
+            {groups.some((group) => group.models.length > 1) && (
               <div
+                id="model-picker-levels"
+                role="group"
                 className="model-picker-levels"
                 aria-label={t('desktop.modelPicker.levels')}
                 onKeyDown={moveFocus}
               >
                 <div className="model-picker-heading">
-                  {t('desktop.modelPicker.levels')} · {activeGroup.models[0]?.groupLabel}
+                  {t('desktop.modelPicker.levels')}
+                  {activeGroup?.models.length && activeGroup.models.length > 1
+                    ? ` · ${activeGroup.models[0]?.groupLabel || activeGroup.models[0]?.name}`
+                    : ''}
                 </div>
-                {activeGroup.models.map((model) => (
-                  <button
-                    type="button"
-                    className="model-picker-level"
-                    key={modelKey(model)}
-                    aria-pressed={modelKey(model) === selected}
-                    disabled={model.available === false}
-                    data-ui-tooltip={model.unavailableReason ?? model.name}
-                    onClick={() => rows.choose(model)}
-                  >
-                    {model.levelLabel || model.levelKey || model.name}
-                    {modelKey(model) === selected && <Icon name="check" />}
-                  </button>
-                ))}
+                {activeGroup &&
+                  activeGroup.models.length > 1 &&
+                  activeGroup.models.map((model) => (
+                    <button
+                      type="button"
+                      className="model-picker-level"
+                      key={modelKey(model)}
+                      aria-pressed={modelKey(model) === selected}
+                      disabled={model.available === false}
+                      data-ui-tooltip={model.unavailableReason ?? model.name}
+                      onClick={() => rows.choose(model)}
+                    >
+                      {model.levelLabel || model.levelKey || model.name}
+                      {modelKey(model) === selected && <Icon name="check" />}
+                    </button>
+                  ))}
               </div>
             )}
           </div>
