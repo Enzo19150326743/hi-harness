@@ -10,7 +10,8 @@ import {
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
-import { ChannelError } from '../../packages/contracts/dist/index.js';
+import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { compileConversationContext } from '../../packages/context/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -669,4 +670,56 @@ test('renaming a side chat before the first message suppresses inference', async
   await side.finishTurn('Another question');
   assert.equal(await side.title(), '新旁聊');
   assert.equal(calls, 0);
+});
+
+test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  runtimes.models = async () => [
+    { id: 'model-a', name: 'Model A' },
+    { id: 'model-b', name: 'Model B' },
+  ];
+  const compileInputs = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(context, input) {
+        compileInputs.push(input);
+        const pack = await compileConversationContext(context, input);
+        if (pack.instruction.length > 1_048_576 || (pack.continuation?.length ?? 0) > 1_048_576) {
+          throw new ApplicationError('invalid_request', 'Invalid transformed prompt');
+        }
+        return pack;
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const main = await bundle.chat.main(owner, 'codex');
+  const payload = 'x'.repeat(20_000);
+  for (let i = 0; i < 60; i++) {
+    await bundle.conversations.appendExternalMessage(owner, {
+      conversationId: main.conversationId,
+      messageKey: `goal-report-${i}`,
+      sourceRef: `goal:g-${i}:conv`,
+      text: payload,
+    });
+  }
+
+  compileInputs.length = 0;
+  const updated = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model-b' },
+  });
+  assert.equal(updated.model?.id, 'model-b');
+  assert.equal(compileInputs.length, 1);
+  assert.equal(compileInputs[0].messages.length, 0);
+  assert.equal(compileInputs[0].continuationOnly, true);
+  assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
 });

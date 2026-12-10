@@ -1,5 +1,4 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
-import { recoveryMessageLimit } from './recovery-history.js';
 import { observePreparation } from '@hh/observability';
 import { traceServiceObject } from './spans.js';
 import { parseCardResult } from '@hh/contracts';
@@ -2027,20 +2026,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       current.view.permission === (selected.runtimePermission ?? selectedProfile.defaultPermission);
     // ACP session creation can require CLI credentials. Open the session on the first turn.
     if (sameSelection || selectedProfile.kind === 'dsh') return (await snapshot(context, id))!;
-    const state = await conversations.runtimeState(context, id, {
-      messageLimitIfIdle: recoveryMessageLimit,
-    });
+    const state = await conversations.runtimeState(context, id);
     if (!state.turns.length) {
       const conversation = state.conversations[0]!;
-      const messages = state.messages;
       try {
+        // Session initialization only needs runtime settings (model, permission, system prompt,
+        // tools). Passing history without a binding reclassifies all past non-user messages as
+        // pending queued inputs and can exceed prompt transform size limits.
         const pack = await compiler.compile(context, {
           conversation,
-          messages,
+          messages: [],
+          continuationOnly: true,
           trigger: {
             messageId: randomUUID(),
             conversationId: id,
-            seq: messages.at(-1)?.seq ?? 0,
+            seq: 0,
             text: '',
             role: 'system',
             createdAt: now(),
