@@ -1,5 +1,5 @@
 import * as Popover from '@radix-ui/react-popover';
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import type { RuntimeKind, RuntimeModel } from '@hh/contracts';
 import { Icon } from '../../ui/components.js';
 import { harnessLabels, runtimeIcons } from '../harnesses/harness-settings.js';
@@ -63,7 +63,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 type RowProps = {
   selected: string;
   kind: RuntimeKind | undefined;
-  choose(model: RuntimeModel): void;
+  choose(model: RuntimeModel, close?: boolean): void;
   inspect(group: PickerGroup, focusLevels?: boolean): void;
   active: string | undefined;
 };
@@ -110,7 +110,10 @@ function ModelRow({
         data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel]
           .filter(Boolean)
           .join(' · ')}
-        onClick={() => choose(model)}
+        onClick={() => {
+          inspect(group);
+          choose(model, false);
+        }}
       >
         <ModelIcon model={model} kind={kind} />
         <span>{label}</span>
@@ -157,11 +160,8 @@ export function ModelPicker({
   const [sourceId, setSourceId] = useState('');
   const [activeGroupId, setActiveGroupId] = useState<string>();
   const panel = useRef<HTMLDivElement>(null);
-  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const openedByHover = useRef(false);
   useEffect(() => {
     if (disabled) setOpen(false);
-    return () => clearTimeout(hoverTimer.current);
   }, [disabled]);
 
   const sources = useMemo(
@@ -181,27 +181,10 @@ export function ModelPicker({
   const activeGroup =
     groups.find((group) => group.id === activeGroupId) ?? selectedGroup ?? groups[0];
 
-  function cancelHoverTimer() {
-    clearTimeout(hoverTimer.current);
-  }
-
-  function openPicker(byHover: boolean) {
-    openedByHover.current = byHover;
+  function openPicker() {
     setSourceId(selectedSourceId ?? '');
     setActiveGroupId(undefined);
     setOpen(true);
-  }
-
-  function leaveHover(event: PointerEvent<HTMLElement>) {
-    if (event.pointerType !== 'mouse') return;
-    cancelHoverTimer();
-    if (open && openedByHover.current) hoverTimer.current = setTimeout(() => setOpen(false), 320);
-  }
-
-  // 主动操作后交回 Radix 的点击、外点关闭和键盘流程。
-  function engagePicker() {
-    cancelHoverTimer();
-    openedByHover.current = false;
   }
 
   const rows = {
@@ -220,9 +203,8 @@ export function ModelPicker({
           )?.focus();
         });
     },
-    choose(model: RuntimeModel) {
-      cancelHoverTimer();
-      setOpen(false);
+    choose(model: RuntimeModel, close = true) {
+      if (close) setOpen(false);
       onSelect(modelKey(model));
     },
   };
@@ -230,8 +212,7 @@ export function ModelPicker({
     <Popover.Root
       open={open && !disabled}
       onOpenChange={(next) => {
-        cancelHoverTimer();
-        if (next) openPicker(false);
+        if (next) openPicker();
         else setOpen(false);
       }}
     >
@@ -240,19 +221,6 @@ export function ModelPicker({
         disabled={disabled}
         aria-label={label}
         aria-description={modelName}
-        onPointerEnter={(event) => {
-          if (event.pointerType !== 'mouse' || disabled) return;
-          cancelHoverTimer();
-          if (!open) openPicker(true);
-        }}
-        onPointerLeave={leaveHover}
-        onClick={(event) => {
-          if (!open || !openedByHover.current) return;
-          event.preventDefault();
-          engagePicker();
-          if (event.detail === 0)
-            panel.current?.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
-        }}
       >
         <ModelIcon model={selectedModel} kind={kind} />
         <span className="ui-select-value">{modelName}</span>
@@ -268,24 +236,13 @@ export function ModelPicker({
           collisionPadding={8}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            if (!openedByHover.current) {
-              (
-                panel.current?.querySelector<HTMLButtonElement>(
-                  '.model-picker-choice[aria-pressed="true"]',
-                ) ??
-                panel.current?.querySelector<HTMLButtonElement>(
-                  '.model-picker-choice:not(:disabled)',
-                )
-              )?.focus();
-            }
+            (
+              panel.current?.querySelector<HTMLButtonElement>(
+                '.model-picker-choice[aria-pressed="true"]',
+              ) ??
+              panel.current?.querySelector<HTMLButtonElement>('.model-picker-choice:not(:disabled)')
+            )?.focus();
           }}
-          onCloseAutoFocus={(event) => {
-            if (openedByHover.current) event.preventDefault();
-          }}
-          onPointerEnter={cancelHoverTimer}
-          onPointerLeave={leaveHover}
-          onPointerDown={engagePicker}
-          onFocusCapture={engagePicker}
         >
           {source && sources.length > 1 && (
             <div
