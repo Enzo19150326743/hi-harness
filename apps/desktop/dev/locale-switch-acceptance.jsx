@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
 import { saveDesktopLanguage, useDesktopLanguage } from '../src/renderer/i18n/locale.js';
@@ -7,6 +8,7 @@ import { SkillsPanel } from '../src/renderer/pages/skills/skills.js';
 import { HarnessSettingsPanel } from '../src/renderer/pages/harnesses/harness-settings.js';
 
 const connected = { reconnecting: false, revision: 0 };
+const scanRequests = [];
 runtimeConnection.getSnapshot = () => connected;
 
 const tasks = [
@@ -48,7 +50,32 @@ const taskGroups = {
 const taskRequests = [];
 const confirmationRequests = [];
 let failedOperations = 0;
-const profile = (kind, availability) => ({ kind, profileId: kind, availability });
+const cliInstalled = {
+  dsh: mode === 'acp-setup' || mode === 'acp-setup-remote',
+};
+let recheckGate;
+let releaseInstall;
+let releaseSwitch;
+let dshConfigured = false;
+let dshConfigureRunning = false;
+let resumedSnapshots = [];
+const acpSetupMode = mode === 'acp-setup' || mode === 'acp-setup-remote';
+const acpLocal = mode === 'acp-setup';
+const makeAcpSetup = () => ({
+  kind: 'dsh',
+  installed: true,
+  canManage: true,
+  localRuntime: acpLocal,
+  host: acpLocal ? 'local-mac.local' : 'build-box.internal',
+  user: acpLocal ? 'marc' : 'deploy',
+  configHome: '/srv/dsh-home',
+  commandHint: 'DSH_HOME=/srv/dsh-home dsh --profile web',
+  providerConfigured: dshConfigured,
+  modelReady: dshConfigured,
+  actionPending: dshConfigureRunning,
+});
+const installRequests = [];
+const profile = (kind, availability, profileId = kind) => ({ kind, profileId, availability });
 Object.assign(client, {
   skills: async () => ({
     items: [
@@ -84,17 +111,39 @@ Object.assign(client, {
     items: taskRows.map(({ worker, state }) => ({ worker, state, count: 1 })),
   }),
   profiles: async (kind) => {
+    scanRequests.push('profiles/' + kind);
     if (kind === 'opencode' && mode === 'error') throw Error('fixture');
+    if (mode === 'acp-profiles' && kind === 'dsh') {
+      return [
+        profile(kind, 'ready', kind + '-work'),
+        profile(kind, 'ready', kind + '-personal'),
+        profile(kind, 'unavailable', 'dsh-offline'),
+      ];
+    }
+    if ((mode === 'acp' || mode === 'acp-member' || acpSetupMode) && kind === 'dsh') {
+      if (mode === 'acp-member' && kind === 'dsh')
+        return [profile(kind, 'ready', 'dsh-work'), profile(kind, 'unavailable', 'dsh-offline')];
+      return [profile(kind, cliInstalled[kind] ? 'ready' : 'unavailable')];
+    }
     if (kind === 'openclaw') return [];
     return [profile(kind, kind === 'opencode' ? 'unavailable' : 'ready')];
   },
-  harnessInstallations: async () => ({
-    canManage: true,
-    openclaw: false,
-    opencode: true,
-    pi: true,
-    codex: true,
-  }),
+  harnessInstallations: async () => {
+    scanRequests.push('installations');
+    return {
+      canManage: mode !== 'acp-member',
+      ...cliInstalled,
+      openclaw: false,
+      opencode: true,
+      pi: true,
+      codex: true,
+    };
+  },
+  harnessInstallation: async (kind) => {
+    scanRequests.push('installation/' + kind);
+    await recheckGate;
+    return { canManage: mode !== 'acp-member', [kind]: cliInstalled[kind] };
+  },
   codexInstallation: async () => ({
     cliAvailability: 'available',
     loginStatus: 'signedOut',
@@ -102,17 +151,78 @@ Object.assign(client, {
     recommendedVersion: null,
     helperFailures: [],
   }),
-  installHarness: async () => {
+  installHarness: async (kind) => {
+    installRequests.push(kind);
+    if (mode === 'acp' && kind === 'dsh') {
+      await new Promise((resolve) => {
+        releaseInstall = resolve;
+      });
+      if (installRequests.length === 1) throw Error('harness_install_failed');
+      cliInstalled[kind] = true;
+      return { version: '0.2.2-rc.5' };
+    }
     failedOperations += 1;
     await new Promise((resolve) => setTimeout(resolve, 200));
     throw Error('harness_install_failed');
   },
+  ...(acpSetupMode
+    ? {
+        harnessSetupStatus: async (kind) => makeAcpSetup(kind),
+        startDshConfigure: async () => {
+          dshConfigureRunning = true;
+          return { status: 'started', setup: makeAcpSetup('dsh') };
+        },
+        cancelDshConfigure: async () => {
+          dshConfigureRunning = false;
+          return { status: 'cancelled', setup: makeAcpSetup('dsh') };
+        },
+        historySessions: async (_profileId, query) =>
+          query?.cursor === 'page-2'
+            ? {
+                items: [
+                  {
+                    nativeSessionId: 'dsh-page-2',
+                    nativeSessionVersion: 'dsh-page-2',
+                    title: 'Second page DSH session',
+                    cwd: '/srv/work',
+                  },
+                ],
+                supportsTranscript: false,
+              }
+            : {
+                items: [
+                  {
+                    nativeSessionId: 'dsh-page-1',
+                    nativeSessionVersion: 'dsh-page-1',
+                    title:
+                      !acpLocal && dshConfigured
+                        ? 'New remote DSH session'
+                        : 'First page DSH session',
+                    cwd: '/srv/work',
+                  },
+                ],
+                nextCursor: 'page-2',
+                supportsTranscript: false,
+              },
+        resumeHistorySession: async (profileId, input) => ({
+          conversationId: 'resumed-' + input.nativeSessionId,
+          profileId,
+          nativeSessionId: input.nativeSessionId,
+          historySummaryOnly: true,
+        }),
+      }
+    : {
+        harnessSetupStatus: undefined,
+        historySessions: undefined,
+      }),
 });
 
 const root = document.querySelector('#root');
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
 function App() {
   const language = useDesktopLanguage();
+  const [currentProfileId, setCurrentProfileId] = useState('pi');
+  const [pendingProfile, setPendingProfile] = useState(null);
   return (
     <main data-language={language}>
       <DesktopToastLayer />
@@ -142,8 +252,22 @@ function App() {
           initiallyExpandCodex={false}
           onConfigureModel={() => {}}
           onModelsChanged={() => {}}
+          onOpenResumedSession={(chat) => {
+            resumedSnapshots.push(chat);
+          }}
           modelSettingsRevision={0}
-          selection={{ currentProfileId: 'pi' }}
+          selection={{
+            currentProfileId,
+            pendingProfile,
+            async onSelectProfile(profile, checkReady) {
+              setPendingProfile(profile);
+              await new Promise((resolve) => {
+                releaseSwitch = resolve;
+              });
+              if (await checkReady()) setCurrentProfileId(profile.profileId);
+              setPendingProfile(null);
+            },
+          }}
           countSlot={null}
         />
       )}
@@ -265,22 +389,194 @@ async function verify() {
         ? text().includes('用户自定义技能说明')
         : item('button,span', '当前 Runtime'),
   );
+  if (screen === 'tasks') {
+    assert(item('button', 'hi bot负责'), 'The Chinese assistant filter label is missing');
+  }
+  if (mode === 'acp' || mode === 'acp-member' || mode === 'acp-profiles' || acpSetupMode) {
+    const row = (name) => item('.settings-list-row', name)?.closest('.settings-list-entry');
+    const action = (name) => row(name)?.querySelector('.channel-connect');
+    const has = (name, copy) => row(name)?.textContent.includes(copy);
+    const drawer = () => root.querySelector('dialog[open]');
+    const clickFooter = async (label) => {
+      const button = await waitFor(() =>
+        Array.from(drawer()?.querySelectorAll('footer button:not([disabled])') ?? []).find((item) =>
+          item.textContent.includes(label),
+        ),
+      );
+      button.click();
+    };
+    assert(installRequests.length === 0, 'Detection triggered an installation');
+    if (acpSetupMode) {
+      row('DeepSeek Harness').querySelector('.settings-list-row').click();
+      await waitFor(() => drawer()?.textContent.includes('/srv/dsh-home'));
+      if (mode === 'acp-setup-remote') {
+        assert(
+          drawer().textContent.includes('build-box.internal') &&
+            drawer().textContent.includes('deploy') &&
+            !item('dialog[open] button', '配置 DeepSeek'),
+          'Remote DSH drawer did not show remote host/user guidance',
+        );
+        await changeLanguage('en');
+        await waitFor(() => drawer().textContent.includes('build-box.internal'));
+        assert(
+          !item('dialog[open] button', 'Configure DeepSeek'),
+          'Remote DSH drawer offered local configure button',
+        );
+        await waitFor(() => drawer().textContent.includes('First page DSH session'));
+        dshConfigured = true;
+        item('dialog[open] button', 'Check again').click();
+        await waitFor(
+          () =>
+            drawer().textContent.includes('Models ready') &&
+            drawer().textContent.includes('Provider configured') &&
+            drawer().textContent.includes('New remote DSH session') &&
+            !drawer().textContent.includes('First page DSH session'),
+        );
+        drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
+        await waitFor(() => !drawer());
+
+        return;
+      }
+
+      // Local DSH setup + focus refresh + paginated summary-only history resume.
+      assert(
+        drawer().textContent.includes('尚未配置模型提供方') &&
+          drawer().textContent.includes('暂无可用模型'),
+        'Missing clean DSH setup states',
+      );
+      item('dialog[open] button', '配置 DeepSeek').click();
+      await waitFor(() =>
+        drawer().textContent.includes('已针对 /srv/dsh-home 启动 DeepSeek 配置界面'),
+      );
+      dshConfigured = true;
+      window.dispatchEvent(new Event('focus'));
+      await waitFor(
+        () =>
+          drawer().textContent.includes('模型提供方已配置') &&
+          drawer().textContent.includes('模型已就绪'),
+      );
+      await changeLanguage('en');
+      await waitFor(() => drawer().textContent.includes('First page DSH session'));
+      item('dialog[open] button', 'Load more').click();
+      await waitFor(() => drawer().textContent.includes('Second page DSH session'));
+      const page2Row = item('dialog[open] li', 'Second page DSH session');
+      page2Row.querySelector('button').click();
+      await waitFor(() => resumedSnapshots.length === 1);
+      assert(
+        resumedSnapshots[0].nativeSessionId === 'dsh-page-2' &&
+          resumedSnapshots[0].historySummaryOnly === true,
+        'Did not resume page-2 DSH history session',
+      );
+      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
+      await waitFor(() => !drawer());
+
+      return;
+    }
+    if (mode === 'acp-profiles') {
+      for (const [kind, name, choose, current] of [
+        ['dsh', 'DeepSeek Harness', '设为 Runtime', '当前 Runtime'],
+        ['dsh', 'DeepSeek Harness', 'Set as runtime', 'Current runtime'],
+      ]) {
+        if (choose === 'Set as runtime') await changeLanguage('en');
+        const profileRow = (suffix) => item('dialog[open] li', kind + '-' + suffix);
+        if (choose === 'Set as runtime') row(name).querySelector('.settings-list-row').click();
+        else {
+          await waitFor(() => action(name)?.textContent === choose);
+          action(name).click();
+        }
+        await waitFor(() => profileRow('personal'));
+        assert(
+          !profileRow('offline')?.querySelector('button') && profileRow('offline'),
+          'Unavailable profile was selectable',
+        );
+        for (const suffix of ['personal', 'work']) {
+          const button = profileRow(suffix)?.querySelector('button:not([disabled])');
+          assert(button?.textContent === choose, 'Missing action for ' + kind + '-' + suffix);
+          button.click();
+          releaseSwitch();
+          await waitFor(() => has(name, current) && !drawer());
+          row(name).querySelector('.settings-list-row').click();
+          await waitFor(() => profileRow(suffix)?.textContent.includes(current));
+        }
+        drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
+        await waitFor(() => !drawer());
+      }
+      return;
+    }
+    if (mode === 'acp-member') {
+      await waitFor(() => has('DeepSeek Harness', '设为 Runtime'));
+      row('DeepSeek Harness').querySelector('.settings-list-row').click();
+      const readyProfile = await waitFor(() => item('dialog[open] li', 'dsh-work'));
+      const choices = [...drawer().querySelectorAll('button')].filter(
+        (button) => button.textContent === '设为 Runtime',
+      );
+      assert(
+        choices.length === 1 && readyProfile.contains(choices[0]),
+        'Expected one Set Runtime button next to the ready profile',
+      );
+      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
+      await waitFor(() => !drawer());
+      action('DeepSeek Harness').click();
+      releaseSwitch();
+      await waitFor(() => has('DeepSeek Harness', '当前 Runtime'));
+      assert(!drawer(), 'Selecting the only ready profile opened a chooser');
+      return;
+    }
+    await waitFor(() => has('DeepSeek Harness', '可在这里安装'));
+    match(action('DeepSeek Harness').textContent, /安装/);
+    action('DeepSeek Harness').click();
+    await waitFor(() => has('DeepSeek Harness', '正在服务主机上下载并安装'));
+    releaseInstall();
+    await changeLanguage('en');
+    await waitFor(() => has('DeepSeek Harness', 'Installation did not finish'));
+    await clickFooter('Install');
+    await waitFor(() => has('DeepSeek Harness', 'Downloading and installing DeepSeek Harness'));
+    releaseInstall();
+    await changeLanguage('zh-CN');
+    await waitFor(() => has('DeepSeek Harness', '已检测到 DeepSeek Harness'));
+    await clickFooter('设为 Runtime');
+    await waitFor(() => has('DeepSeek Harness', '正在检查 DeepSeek Harness 并切换'));
+    releaseSwitch();
+    await waitFor(() =>
+      drawer().textContent.includes('当前会话的后续消息将由 DeepSeek Harness 处理'),
+    );
+    const before = scanRequests.length;
+    let releaseRecheck;
+    recheckGate = new Promise((resolve) => {
+      releaseRecheck = resolve;
+    });
+    item('dialog[open] button', '重新检测').click();
+    await waitFor(() => scanRequests.length > before);
+    assert(
+      scanRequests.slice(before).join() === 'installation/dsh',
+      'Queried profiles before CLI discovery finished',
+    );
+    releaseRecheck();
+    await waitFor(() => scanRequests.length === before + 2);
+    await waitFor(() => has('DeepSeek Harness', '当前会话的后续消息'));
+    assert(
+      scanRequests.slice(before).join() === 'installation/dsh,profiles/dsh',
+      'Rechecked unrelated runtimes',
+    );
+    assert(installRequests.join() === 'dsh,dsh', 'Unexpected installation requests');
+    return;
+  }
   await changeLanguage('en');
   if (screen === 'tasks') {
     match(
       text(),
-      /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to hi harness[\s\S]*All[\s\S]*To do/,
+      /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to hi bot[\s\S]*All[\s\S]*To do/,
     );
     if (mode === 'toast') {
       await verifyToast(
         failTask,
-        /Updates to 1 tasks are unconfirmed/,
+        /Couldn’t confirm task updates \(1\)/,
         /有 1 项任务未确认更新结果/,
       );
       return;
     }
     if (mode === 'confirmation') {
-      await verifyToast(failConfirmation, /Submission is unconfirmed/, /未确认提交结果/);
+      await verifyToast(failConfirmation, /Couldn’t confirm submission/, /未确认提交结果/);
       assert(
         item('dialog[open] button', '重试同一答复'),
         'Dismissing a toast changed the retry action',
@@ -316,7 +612,7 @@ async function verify() {
       match(details.innerText, /Status[\s\S]*To do[\s\S]*Assigned to me[\s\S]*用户写的描述/);
       details.dispatchEvent(new Event('cancel', { cancelable: true }));
       await checkTaskFilter('Assigned to me', 'human', ['用户写的任务', 'In-flight task']);
-      await checkTaskFilter('Assigned to hi harness', 'agent', ['Approval task', 'Agent task']);
+      await checkTaskFilter('Assigned to hi bot', 'agent', ['Approval task', 'Agent task']);
       await checkTaskFilter('All', 'all', [
         'Approval task',
         '用户写的任务',

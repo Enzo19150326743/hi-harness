@@ -29,8 +29,30 @@ function assertNever(value: never): never {
   throw new Error(`Unhandled logical entityType: ${String(value)}`);
 }
 
-function advanceSqliteSequenceIfPresent(db: DatabaseSync, tableName: string, minSeq: number): void {
+const SEQUENCE_HWM_TABLE_DDL = `CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
+) STRICT`;
+
+function advanceSequenceHighWaterMark(db: DatabaseSync, tableName: string, minSeq: number): void {
   if (!Number.isSafeInteger(minSeq) || minSeq <= 0) return;
+
+  // Durable high-water mark table works even on pre-existing SQLite v2/v1 databases whose
+  // `progress` table was created without AUTOINCREMENT (and thus has no `sqlite_sequence` table).
+  const hasHwmTable = prepareCached(
+    db,
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+  ).get();
+  if (!hasHwmTable) {
+    db.exec(SEQUENCE_HWM_TABLE_DDL);
+  }
+  prepareCached(
+    db,
+    `INSERT INTO sequence_high_water_marks (table_name, max_seq) VALUES (?, ?)
+     ON CONFLICT(table_name) DO UPDATE SET max_seq = MAX(max_seq, excluded.max_seq)`,
+  ).run(tableName, minSeq);
+
+  // Also keep SQLite's internal sqlite_sequence aligned when present.
   const hasSeqTable = prepareCached(
     db,
     "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'",
@@ -180,7 +202,12 @@ function applyRecordDelete(db: DatabaseSync, table: string, m: RecordDeleteMutat
   ).run(m.scope.tenantId, m.scope.accountId, m.scope.agentId, m.collection, m.id);
 }
 
-function applyEntityPut(db: DatabaseSync, table: string, m: EntityPutMutation): void {
+function applyEntityPut(
+  db: DatabaseSync,
+  table: string,
+  m: EntityPutMutation,
+  enforceExpectedRevision: boolean,
+): void {
   const s = m.state;
 
   switch (m.entityType) {
@@ -508,6 +535,7 @@ function applyEntityPut(db: DatabaseSync, table: string, m: EntityPutMutation): 
         asNullableString(s['runId']),
         asString(s['recordedAt'], 'goal_progress.recordedAt'),
       );
+      advanceSequenceHighWaterMark(db, 'progress', seq);
       return;
     }
 
@@ -903,7 +931,7 @@ function applyEntityPut(db: DatabaseSync, table: string, m: EntityPutMutation): 
       // on legacy v1 tables without AUTOINCREMENT (where sqlite_sequence still exists from
       // memory_recent_jsonl_chunks), keep a durable high-water mark so delete + restart never
       // reuses recent_message IDs.
-      advanceSqliteSequenceIfPresent(db, 'memory_recent_messages', id);
+      advanceSequenceHighWaterMark(db, 'memory_recent_messages', id);
       return;
     }
 
@@ -996,6 +1024,7 @@ function applyEntityPut(db: DatabaseSync, table: string, m: EntityPutMutation): 
           'INSERT INTO memory_recent_jsonl_fts (rowid, search_text) VALUES (?, ?)',
         ).run(rowId, s['searchText']);
       }
+      advanceSequenceHighWaterMark(db, 'memory_recent_jsonl_chunks', rowId);
       return;
     }
 
@@ -1072,23 +1101,26 @@ function applyEntityPut(db: DatabaseSync, table: string, m: EntityPutMutation): 
       }
       const sectionsJson =
         typeof s['sections'] === 'string' ? s['sections'] : JSON.stringify(s['sections'] ?? []);
-      prepareCached(
-        db,
-        `INSERT INTO prompt_captures (
-           tenant, account, agent, principal, id, observation_id,
-           captured_at, source, sections, body
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET
-           tenant=excluded.tenant,
-           account=excluded.account,
-           agent=excluded.agent,
-           principal=excluded.principal,
-           observation_id=excluded.observation_id,
-           captured_at=excluded.captured_at,
-           source=excluded.source,
-           sections=excluded.sections,
-           body=excluded.body`,
-      ).run(
+      const sql = enforceExpectedRevision
+        ? `INSERT INTO prompt_captures (
+             tenant, account, agent, principal, id, observation_id,
+             captured_at, source, sections, body
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        : `INSERT INTO prompt_captures (
+             tenant, account, agent, principal, id, observation_id,
+             captured_at, source, sections, body
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET
+             tenant=excluded.tenant,
+             account=excluded.account,
+             agent=excluded.agent,
+             principal=excluded.principal,
+             observation_id=excluded.observation_id,
+             captured_at=excluded.captured_at,
+             source=excluded.source,
+             sections=excluded.sections,
+             body=excluded.body`;
+      prepareCached(db, sql).run(
         tenantId,
         accountId,
         agentId,
@@ -1626,7 +1658,7 @@ function applyMutation(
       applyRecordDelete(db, table, mutation);
       return;
     case 'entity.put':
-      applyEntityPut(db, table, mutation);
+      applyEntityPut(db, table, mutation, enforceExpectedRevision);
       return;
     case 'entity.delete':
       applyEntityDelete(db, table, mutation);

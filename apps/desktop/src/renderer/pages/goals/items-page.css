@@ -382,6 +382,7 @@
 }
 .task-state-group > summary {
   display: flex;
+  padding-inline: 12px;
   list-style: none;
   font-size: 17px;
 }

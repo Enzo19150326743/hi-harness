@@ -626,9 +626,15 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if (restartInterrupted || result.state === 'unknown_outcome') return;
       const recoveredReply =
         recoverUserReply && conversation.purpose !== 'history' && result.state === 'succeeded';
+      const nativeReply =
+        result.detail?.session.nativeFinalReply &&
+        human &&
+        !work.background &&
+        conversation.purpose !== 'history' &&
+        !outputAttempted;
       const replyToRunId =
         trigger.replyToRunId ??
-        (recoveredReply ? result.runId : undefined) ??
+        (recoveredReply || nativeReply ? result.runId : undefined) ??
         (conversation.purpose !== 'history' ? continuedRunId : undefined);
       const fallback = replyToRunId && !spoken ? resultText(result) : '';
       if (
@@ -1445,7 +1451,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
           })
         )[0];
         if (existing) {
-          if (existing.historySession!.nativeSessionVersion !== input.nativeSessionVersion)
+          if (
+            !input.summaryOnly &&
+            existing.historySession!.nativeSessionVersion !== input.nativeSessionVersion
+          )
             throw new ApplicationError('conflict', 'Native session identity changed');
           return withRuntimeSelection(state, existing);
         }
@@ -1454,6 +1463,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           nativeSessionId: input.nativeSessionId,
           nativeSessionVersion: input.nativeSessionVersion,
           ...(input.cwd ? { cwd: input.cwd } : {}),
+          ...(input.summaryOnly ? { summaryOnly: true as const } : {}),
         };
         if (input.conversationId) {
           const draft = await requireConversation(state, input.conversationId);
@@ -1474,6 +1484,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           conversationId: randomUUID(),
           title: input.title,
           purpose: 'history',
+          ...(input.sidechatOrigin ? { sidechatOrigin: input.sidechatOrigin } : {}),
           historySession: binding,
           createdAt: now(),
         };

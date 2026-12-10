@@ -68,7 +68,16 @@ type RowProps = {
 
 function ModelRow({ group, selected, kind, choose }: RowProps & { group: PickerGroup }) {
   const current = group.models.find((model) => modelKey(model) === selected);
-  const model = current ?? group.models.find((m) => m.available !== false) ?? group.models[0]!;
+  const model =
+    current ??
+    group.models.find(
+      (m) =>
+        m.available !== false &&
+        m.reasoningEffort &&
+        m.reasoningEffort === m.defaultReasoningEffort,
+    ) ??
+    group.models.find((m) => m.available !== false) ??
+    group.models[0]!;
   const multiple = group.models.length > 1;
   const label = multiple ? group.models[0]!.groupLabel || group.models[0]!.name : model.name;
   const detail =

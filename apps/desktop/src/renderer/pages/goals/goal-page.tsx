@@ -6,6 +6,7 @@ import type { GoalSummary } from '@hh/contracts';
 import { Button } from '@heroui/react/button';
 import { Input } from '@heroui/react/input';
 import { TextArea } from '@heroui/react/textarea';
+import { useFocusVisible } from 'react-aria';
 import { Drawer, Icon, IconButton } from '../../ui/components.js';
 import { useResizableColumn } from '../../app/session-column.js';
 import { TopicIcon } from '../../ui/topic-icon.js';
@@ -31,6 +32,7 @@ export function GoalActions({
   onToggle(): void;
   onEnd(): void;
 }) {
+  const { isFocusVisible } = useFocusVisible();
   const [open, setOpen] = useState(false);
   const actionsId = useId();
   const actions = useRef<HTMLDivElement>(null);
@@ -74,6 +76,7 @@ export function GoalActions({
       <IconButton
         ref={trigger}
         className="goal-more"
+        data-keyboard-navigation={isFocusVisible || undefined}
         icon="more"
         label={t('desktop.goal.options', { goal: String(goal.title) })}
         title=""

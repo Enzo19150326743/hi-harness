@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const drivers = ['codex', 'pi', 'openclaw', 'opencode'];
+const drivers = ['codex', 'pi', 'openclaw', 'opencode', 'dsh'];
 
 export function checksFor(paths) {
   const checks = { core: false, macos: false, windows: false, docs: false, website: false };

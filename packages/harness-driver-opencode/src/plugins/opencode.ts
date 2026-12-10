@@ -23,6 +23,7 @@ function schema(value: Json, references: Map<string, z.ZodType>): z.ZodType {
     'additionalProperties',
     'items',
     'anyOf',
+    'allOf',
     'const',
     'enum',
     'description',
@@ -56,7 +57,25 @@ function schema(value: Json, references: Map<string, z.ZodType>): z.ZodType {
   )
     throw new Error('Unsupported OpenCode propertyNames constraint');
   let result: z.ZodType;
-  if (Array.isArray(value.anyOf)) {
+  if (value.allOf !== undefined) {
+    const { allOf, description, default: defaultValue, $schema, ...siblings } = value;
+    if (!Array.isArray(allOf) || !allOf.length) throw new Error('Invalid OpenCode allOf');
+    const constraints = allOf.map((part) => {
+      // A pattern can inherit its string type from the enclosing schema.
+      if (
+        value.type === 'string' &&
+        part &&
+        typeof part === 'object' &&
+        !Array.isArray(part) &&
+        part.type === undefined &&
+        typeof part.pattern === 'string'
+      )
+        return schema({ ...part, type: 'string' }, references);
+      return schema(part, references);
+    });
+    if (Object.keys(siblings).length) constraints.unshift(schema(siblings, references));
+    result = constraints.reduce((left, right) => z.intersection(left, right));
+  } else if (Array.isArray(value.anyOf)) {
     if (Object.keys(value).some((key) => !['anyOf', 'description', 'default'].includes(key)))
       throw new Error('Combined OpenCode anyOf constraint unsupported');
     result = z.union(value.anyOf.map((item) => schema(item, references)));
@@ -149,7 +168,10 @@ function schema(value: Json, references: Map<string, z.ZodType>): z.ZodType {
       default:
         throw new Error('Unsupported OpenCode schema type');
     }
-  if (value.format !== undefined && !['date', 'date-time', 'email'].includes(String(value.format)))
+  if (
+    value.format !== undefined &&
+    !['date', 'date-time', 'email', 'uri'].includes(String(value.format))
+  )
     throw new Error('Unsupported OpenCode schema format: ' + String(value.format));
   // OpenCode publishes the Zod shape. The original JSON Schema still validates
   // every tool call in the native extension host and the control bridge.
@@ -168,6 +190,7 @@ export function openCodeToolArguments(
     const allowed = new Set([
       '$schema',
       '$defs',
+      'definitions',
       'type',
       'properties',
       'required',
@@ -179,20 +202,26 @@ export function openCodeToolArguments(
     // Native OpenCode wraps the raw shape in z.object; its root cannot represent catchall constraints.
     if (tool.inputSchema.additionalProperties !== false)
       throw new Error('OpenCode root schema requires additionalProperties: false');
-    const { $defs = {}, ...root } = tool.inputSchema;
-    if (!$defs || typeof $defs !== 'object' || Array.isArray($defs))
-      throw new Error('Invalid OpenCode schema definitions');
-    const references = new Map<string, z.ZodType>();
-    const targets = new Map<string, z.ZodType>();
-    for (const name of Object.keys($defs)) {
-      const ref = '#/$defs/' + name.replaceAll('~', '~0').replaceAll('/', '~1');
-      references.set(
-        ref,
-        z.lazy(() => targets.get(name)!),
-      );
+    const { $defs, definitions, ...root } = tool.inputSchema;
+    const declarations = new Map<string, Json>();
+    for (const [keyword, group] of Object.entries({ $defs, definitions })) {
+      if (group === undefined) continue;
+      if (!group || typeof group !== 'object' || Array.isArray(group))
+        throw new Error('Invalid OpenCode schema definitions');
+      for (const [name, definition] of Object.entries(group)) {
+        const pointer = '#/' + keyword + '/' + name.replaceAll('~', '~0').replaceAll('/', '~1');
+        declarations.set(pointer, definition);
+      }
     }
-    for (const [name, definition] of Object.entries($defs))
-      targets.set(name, schema(definition, references));
+    // Forward and recursive references need an entry before their targets are converted.
+    const references = new Map<string, z.ZodType>();
+    for (const pointer of declarations.keys())
+      references.set(
+        pointer,
+        z.lazy(() => references.get(pointer)!),
+      );
+    for (const [pointer, definition] of declarations)
+      references.set(pointer, schema(definition, references));
     const converted = schema({ ...root, additionalProperties: false }, references);
     if (!(converted instanceof z.ZodObject)) throw new Error('Tool schema must be object');
     args.set(tool.name, converted.shape);

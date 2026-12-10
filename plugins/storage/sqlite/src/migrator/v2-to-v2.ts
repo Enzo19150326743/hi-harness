@@ -442,7 +442,6 @@ export async function migrateSqliteV2ToV2(
   );
 
   await recoverInterruptedDirectorySwap(canonicalSource);
-  await recoverInterruptedDirectorySwap(canonicalTarget);
 
   const sourceSharedPath = path.join(canonicalSource, 'shared.sqlite');
   if (!(await isLocalRegularFile(sourceSharedPath))) {

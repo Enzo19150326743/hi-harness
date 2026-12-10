@@ -239,7 +239,7 @@ function BrowserPairingRow() {
               ? [t('browser.pending'), t('browser.hint')]
               : [];
   const title = t('browser.sideChat');
-  const scope = t('browser.scope');
+  const scope = t(state.connected ? 'browser.scope' : 'browser.scopeWithExtensionRequirement');
   const actionLabel = t(
     busy
       ? action === 'repair'

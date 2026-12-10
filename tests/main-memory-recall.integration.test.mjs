@@ -128,6 +128,20 @@ test('main chat assesses local lexical and semantic evidence together before inj
           );
         }
 
+        await memory.upsert({
+          memoryId: 'original-vector',
+          operationId: 'original-vector',
+          expectedRevision: null,
+          content: 'Verbatim timeline entry.',
+          format: 'text',
+          source: { kind: 'original', id: 'timeline' },
+          buildGraph: false,
+        });
+        if (embeddingEnabled) {
+          await t.waitFor(async () =>
+            assert.ok((await recallIds('vector')).includes('original-vector')),
+          );
+        }
         assessments.length = 0;
         const chat = await client.main();
         await client.send(chat.conversationId, query, 'ask-for-memory');
@@ -148,7 +162,7 @@ test('main chat assesses local lexical and semantic evidence together before inj
   }
 });
 
-test('continued main chat assesses a persisted recent original together with long-term memory', async (t) => {
+test('main chat reserves automatic recall for durable memory and can search and read originals on demand', async (t) => {
   const dataRoot = await testDirectory('hh-main-recent-recall-');
   const runtimeConfigPath = join(dataRoot, 'runtime.json');
   const pluginCatalog = join(dataRoot, 'plugins.json');
@@ -159,11 +173,13 @@ test('continued main chat assesses a persisted recent original together with lon
   await writeStorageOnlyCatalog(pluginCatalog);
 
   const inputs = [];
+  const toolsSeen = [];
+  const evidence = [];
   const provider = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
-    const { model, messages } = JSON.parse(Buffer.concat(chunks));
+    const { model, messages, tools } = JSON.parse(Buffer.concat(chunks));
     const latest = messages.at(-1);
     const reply = latest?.role === 'user';
     if (reply) {
@@ -172,21 +188,37 @@ test('continued main chat assesses a persisted recent original together with lon
         Array.isArray(content) ? content.map((part) => part.text ?? '').join('\n') : content,
       );
     }
-    // Publish the Main reply using its output tool, so the host doesn't enqueue a reply reminder.
-    const delta = reply
+    const history = reply && inputs.length === 3;
+    const search = latest.tool_call_id === 'history-search';
+    const read = latest.tool_call_id === 'original-search';
+    const done = latest.tool_call_id === 'original-read';
+    if (history) toolsSeen.push(...tools.map((t) => t.function.name));
+    if (search || read || done) evidence.push(JSON.stringify(latest.content));
+    const path = read ? evidence[1].match(/local\/raw-\d+/)?.[0] : undefined;
+    const tool = history
+      ? ['history-search', 'conversations_history', { query: 'noon deployment' }]
+      : search
+        ? ['original-search', 'memory_search_originals', { query }]
+        : read
+          ? ['original-read', 'memory_get', { path }]
+          : reply || done
+            ? [
+                'reply-' + inputs.length,
+                'request_output',
+                {
+                  reason: 'direct_reply',
+                  content: { type: 'text', text: 'Acknowledged.' },
+                },
+              ]
+            : undefined;
+    const delta = tool
       ? {
           tool_calls: [
             {
               index: 0,
-              id: `recent-reply-${inputs.length}`,
+              id: tool[0],
               type: 'function',
-              function: {
-                name: 'request_output',
-                arguments: JSON.stringify({
-                  reason: 'direct_reply',
-                  content: { type: 'text', text: 'Acknowledged.' },
-                }),
-              },
+              function: { name: tool[1], arguments: JSON.stringify(tool[2]) },
             },
           ],
         }
@@ -195,7 +227,7 @@ test('continued main chat assesses a persisted recent original together with lon
     for (const [value, reason] of [
       [{ role: 'assistant' }, null],
       [delta, null],
-      [{}, reply ? 'tool_calls' : 'stop'],
+      [{}, tool ? 'tool_calls' : 'stop'],
     ]) {
       res.write(
         `data: ${JSON.stringify({
@@ -310,19 +342,34 @@ test('continued main chat assesses a persisted recent original together with lon
     format: 'text',
     source: { kind: 'document', id: keyword.memoryId },
   });
+  for (let n = 0; n < 18; n++) {
+    const memoryId = 'raw-' + n;
+    await memory.upsert({
+      memoryId,
+      operationId: memoryId,
+      expectedRevision: null,
+      content: 'RX42 RX42 original-only ' + n,
+      format: 'text',
+      source: { kind: 'original', id: memoryId },
+      buildGraph: false,
+    });
+  }
   await send(query, 'ask-for-recent-and-long');
 
   assert.equal(compileInput?.continuationOnly, true);
   assert.ok(!compileInput.messages.some(({ messageId }) => messageId === recent.messageId));
-  assert.deepEqual(
-    assessments.map((contents) => contents.sort()),
-    [[keyword.content, recent.text].sort()],
-  );
+  assert.deepEqual(assessments, [[keyword.content]]);
   assert.equal(inputs.length, 3);
-  const prompt = inputs.find((text) => text?.includes('"source":"recent"'));
-  assert.ok(prompt?.includes(recent.messageId));
-  assert.ok(prompt.includes(recent.text));
-  assert.ok(prompt.includes(`local/${keyword.memoryId}`));
+  assert.ok(inputs[2].includes('local/' + keyword.memoryId));
+  assert.ok(!inputs[2].includes(recent.text));
+  assert.ok(!inputs[2].includes('original-only'));
+  assert.ok(toolsSeen.includes('memory_search_originals'), toolsSeen.join(','));
+  assert.equal(evidence.length, 3);
+  assert.ok(evidence[0].includes(recent.text), evidence[0].slice(0, 500));
+  for (const output of evidence.slice(1)) {
+    assert.match(output, /original-only/);
+    assert.ok(!output.includes(keyword.content));
+  }
   // A persisted turn can finish before the native session releases its work.
   await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
     timeout: 10_000,

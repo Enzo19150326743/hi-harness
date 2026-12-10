@@ -674,6 +674,12 @@ importers:
         version: 22.20.5
   packages/harness-adapter:
     dependencies:
+      '@agentclientprotocol/sdk':
+        specifier: 2.13.0
+        version: 2.13.0(@modelcontextprotocol/server@2.4.0)(zod@4.1.8)
+      "@modelcontextprotocol/server":
+        specifier: 2.4.0
+        version: 2.4.0
       "@opentelemetry/api":
         specifier: 1.10.0
         version: 1.10.0
@@ -741,6 +747,9 @@ importers:
       "@hh/diagnostics":
         specifier: workspace:*
         version: link:../diagnostics
+      "@hh/fs":
+        specifier: workspace:*
+        version: link:../fs
       "@hh/harness-adapter":
         specifier: workspace:*
         version: link:../harness-adapter
@@ -1264,6 +1273,24 @@ importers:
       zod:
         specifier: 4.1.12
         version: 4.1.12
+  packages/harness-driver-antigravity:
+    dependencies:
+      "@hh/harness-adapter":
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      "@types/node":
+        specifier: 22.20.5
+        version: 22.20.5
+  packages/harness-driver-dsh:
+    dependencies:
+      '@hh/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
   packages/harness-driver-codex:
     dependencies:
       "@hh/harness-adapter":
@@ -1407,6 +1434,14 @@ importers:
         version: 0.28.2
 
 packages:
+  '@agentclientprotocol/sdk@2.13.0':
+    resolution: {integrity: sha512-R3VzNabAYlzh+WdnyNIu7TjCw3LKOndczMtLozdXGg3k7jIuRk1TIk2mKy6srpU9tPVVk4PRzWpBfca5QHP//A==}
+    peerDependencies:
+      '@modelcontextprotocol/server': ^2.4.0
+      zod: ^3.25.76 || ^4.0.0
+    peerDependenciesMeta:
+      '@modelcontextprotocol/server':
+        optional: true
   "@mixpanel/rrdom@2.0.0-alpha.18.6":
     resolution:
       integrity: sha512-JY1Kr8c5pPmFBdPMLIEm1e0/hw2xvsS515Qqf+5Lpm0AW+2e/ZvA6P6M+z4fXeuachfZZv06UhTvixiUJv355Q==
@@ -4782,6 +4817,11 @@ packages:
     resolution: {integrity: sha512-qz3o9CHXmJJPGBdqzab7qAYuW8kQGKNEuoHFYrBwV6hWIMcpAmxDLXojcHfFr9US1Pe6zUswEIJIbLI610fuqA==}
 
 snapshots:
+  '@agentclientprotocol/sdk@2.13.0(@modelcontextprotocol/server@2.4.0)(zod@4.1.8)':
+    dependencies:
+      zod: 4.1.8
+    optionalDependencies:
+      '@modelcontextprotocol/server': 2.4.0
   "@mixpanel/rrdom@2.0.0-alpha.18.6":
     dependencies:
       "@mixpanel/rrweb-snapshot": 2.0.0-alpha.18.6

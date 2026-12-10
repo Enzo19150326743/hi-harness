@@ -7,6 +7,7 @@ import { verifyAndCleanupPrivateDirectory, verifyAndCleanupPrivateFile } from '@
 import type { HybridPeerQueue } from './hybrid-peer-queue.js';
 import {
   appendOperationReceipt,
+  StorageClosedError,
   type StorageInstanceRecord,
   type StorageOperationReceiptInput,
   type StorageTopologyLayout,
@@ -71,6 +72,8 @@ export interface StorageRetirementManager {
     options?: CleanupRetiredInstanceOptions,
   ): Promise<CleanupRetiredInstanceResult>;
   dismissCleaned(targetId: string, options?: DismissCleanedOptions): Promise<void>;
+  /** Returns true while a detached backend for `targetId` still has a pending quarantined write or close. */
+  isBackendDrainPending(targetId: string): boolean;
 }
 
 export function defaultResolveInstancePath(instance: StorageInstanceRecord): string | undefined {
@@ -155,7 +158,20 @@ export function createStorageRetirementManager(
   const { topology, peerQueue } = options;
   const resolvePath = options.resolveInstancePath ?? defaultResolveInstancePath;
   const nowMs = options.nowMs ?? (() => Date.now());
-  const detachingIds = new Set<string>();
+
+  const pendingDetachedCloses = new Map<string, Promise<void>>();
+
+  function isBackendDrainPending(targetId: string): boolean {
+    return (
+      pendingDetachedCloses.has(targetId) || peerQueue?.getPeerQuarantine(targetId) !== undefined
+    );
+  }
+
+  function assertNotClosed(): void {
+    if (topology.isClosed) {
+      throw new StorageClosedError('storage_closed');
+    }
+  }
 
   async function detachBackend(targetId: string): Promise<void> {
     if (peerQueue?.hasPeer(targetId)) {
@@ -164,8 +180,60 @@ export function createStorageRetirementManager(
     const backend = topology.getBackend(targetId);
     if (backend) {
       topology.unregisterBackend(targetId);
-      await backend.close().catch(() => undefined);
+      const quarantine = peerQueue?.getPeerQuarantine(targetId);
+      const closePromise = (quarantine ? quarantine.catch(() => undefined) : Promise.resolve())
+        .then(() => backend.close().catch(() => undefined))
+        .finally(() => {
+          if (pendingDetachedCloses.get(targetId) === closePromise) {
+            pendingDetachedCloses.delete(targetId);
+          }
+        });
+      pendingDetachedCloses.set(targetId, closePromise);
+      if (!quarantine) {
+        await closePromise;
+      }
     }
+  }
+
+  async function finalizeDetachedRetirement(
+    targetId: string,
+    timestampMs: number,
+    retainPermanently: boolean,
+    retainHours: number | undefined,
+    operationReceipt: StorageOperationReceiptInput | undefined,
+    preserveExistingRetireAt: boolean,
+  ): Promise<StorageInstanceRecord> {
+    return topology.mutateLayout(null, (layout, mutatedAt) => {
+      const index = layout.instances.findIndex((item) => item.id === targetId);
+      if (index === -1) {
+        throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
+      }
+      const target = layout.instances[index]!;
+      const diskAuthorized = hasDiskCleanupAuthorization(target);
+      const updated: StorageInstanceRecord = {
+        ...omitRetentionScheduleFields(target),
+        state: diskAuthorized ? 'retired' : 'cleaned',
+        retireAt: preserveExistingRetireAt ? (target.retireAt ?? timestampMs) : timestampMs,
+        ...(retainPermanently
+          ? { retainPermanently: true }
+          : { cleanupAt: timestampMs + retainHours! * HOUR_MS, retainHours: retainHours! }),
+        updatedAt: mutatedAt,
+      };
+      const nextInstances = layout.instances.slice();
+      nextInstances[index] = updated;
+      const { pendingPrimaryStorageId, ...layoutRest } = layout;
+      return {
+        layout: {
+          ...layoutRest,
+          ...(pendingPrimaryStorageId && pendingPrimaryStorageId !== targetId
+            ? { pendingPrimaryStorageId }
+            : {}),
+          ...withOptionalReceipt(layout, operationReceipt, mutatedAt),
+          instances: nextInstances,
+        },
+        result: updated,
+      };
+    });
   }
 
   return {
@@ -216,10 +284,11 @@ export function createStorageRetirementManager(
       const retireAt = immediate ? timestampMs : timestampMs + delayHours * HOUR_MS;
       const estimatedCleanupAt = retainPermanently ? undefined : retireAt + retainHours! * HOUR_MS;
 
-      // Step 1: Enforce CAS and reserve 'retiring' in db.json BEFORE any irreversible backend detachment.
+      // Step 1: Serialize with switchPrimary / close / cleanup via topology.runLifecycle,
+      // enforce CAS, and reserve 'retiring' in db.json BEFORE any irreversible backend detachment.
       // Never capture a fresh cleanupProof lazily at retirement time; ownership/proof is minted only on provisioning.
-      if (immediate) detachingIds.add(targetId);
-      try {
+      return topology.runLifecycle(async () => {
+        assertNotClosed();
         const reserved = await topology.mutateLayout(
           opts.expectedRevision ?? null,
           (layout, mutatedAt) => {
@@ -277,36 +346,15 @@ export function createStorageRetirementManager(
         await detachBackend(targetId);
 
         // Step 3: Finalize immediate retirement (metadata-only -> 'cleaned' if unowned/remote; else 'retired').
-        return await topology.mutateLayout(null, (layout, mutatedAt) => {
-          const index = layout.instances.findIndex((item) => item.id === targetId);
-          if (index === -1) {
-            throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
-          }
-          const target = layout.instances[index]!;
-          const diskAuthorized = hasDiskCleanupAuthorization(target);
-          const updated: StorageInstanceRecord = {
-            ...omitRetentionScheduleFields(target),
-            state: diskAuthorized ? 'retired' : 'cleaned',
-            retireAt: timestampMs,
-            ...(retainPermanently
-              ? { retainPermanently: true }
-              : { cleanupAt: timestampMs + retainHours! * HOUR_MS, retainHours: retainHours! }),
-            updatedAt: mutatedAt,
-          };
-          const nextInstances = layout.instances.slice();
-          nextInstances[index] = updated;
-          return {
-            layout: {
-              ...layout,
-              ...withOptionalReceipt(layout, opts.operationReceipt, mutatedAt),
-              instances: nextInstances,
-            },
-            result: updated,
-          };
-        });
-      } finally {
-        if (immediate) detachingIds.delete(targetId);
-      }
+        return finalizeDetachedRetirement(
+          targetId,
+          timestampMs,
+          retainPermanently,
+          retainHours,
+          opts.operationReceipt,
+          false,
+        );
+      });
     },
 
     async updateSchedule(
@@ -365,9 +413,8 @@ export function createStorageRetirementManager(
             readonly effectiveRetainHours?: number;
           };
 
-      const immediateUpdate = opts.delayHours === 0;
-      if (immediateUpdate) detachingIds.add(targetId);
-      try {
+      return topology.runLifecycle(async () => {
+        assertNotClosed();
         const plan = await topology.mutateLayout<UpdateSchedulePlan>(
           opts.expectedRevision ?? null,
           (layout, mutatedAt) => {
@@ -522,126 +569,145 @@ export function createStorageRetirementManager(
 
         await detachBackend(targetId);
 
-        return await topology.mutateLayout(null, (layout, mutatedAt) => {
-          const index = layout.instances.findIndex((item) => item.id === targetId);
-          if (index === -1) {
-            throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
-          }
-          const target = layout.instances[index]!;
-          const diskAuthorized = hasDiskCleanupAuthorization(target);
-          const updated: StorageInstanceRecord = {
-            ...omitRetentionScheduleFields(target),
-            state: diskAuthorized ? 'retired' : 'cleaned',
-            retireAt: timestampMs,
-            ...(plan.effectiveRetainPermanently
-              ? { retainPermanently: true }
-              : {
-                  retainHours: plan.effectiveRetainHours!,
-                  cleanupAt: timestampMs + plan.effectiveRetainHours! * HOUR_MS,
-                }),
-            updatedAt: mutatedAt,
-          };
-          const nextInstances = layout.instances.slice();
-          nextInstances[index] = updated;
-          return {
-            layout: {
-              ...layout,
-              ...withOptionalReceipt(layout, opts.operationReceipt, mutatedAt),
-              instances: nextInstances,
-            },
-            result: updated,
-          };
-        });
-      } finally {
-        if (immediateUpdate) detachingIds.delete(targetId);
-      }
+        return finalizeDetachedRetirement(
+          targetId,
+          timestampMs,
+          plan.effectiveRetainPermanently,
+          plan.effectiveRetainHours,
+          opts.operationReceipt,
+          false,
+        );
+      });
     },
 
     async executeDueRetirements(now?: number): Promise<readonly StorageInstanceRecord[]> {
+      if (topology.isClosed) return [];
       const timestampMs = now ?? nowMs();
       const layout = topology.getLayout();
-      const dueDetach = layout.instances.filter(
-        (instance) =>
-          instance.id !== layout.primaryStorageId &&
-          !detachingIds.has(instance.id) &&
-          (instance.state === 'active' ||
-            instance.state === 'retiring' ||
-            instance.state === 'needs_rebuild') &&
-          instance.retireAt !== undefined &&
-          timestampMs >= instance.retireAt,
-      );
+      const dueDetachIds = layout.instances
+        .filter(
+          (instance) =>
+            instance.id !== layout.primaryStorageId &&
+            (instance.state === 'active' ||
+              instance.state === 'retiring' ||
+              instance.state === 'needs_rebuild') &&
+            instance.retireAt !== undefined &&
+            timestampMs >= instance.retireAt,
+        )
+        .map((instance) => instance.id);
 
       const processed: StorageInstanceRecord[] = [];
-      for (const candidate of dueDetach) {
-        if (detachingIds.has(candidate.id)) continue;
-        await detachBackend(candidate.id);
-
-        const record = await topology.mutateLayout(null, (current, mutatedAt) => {
-          const index = current.instances.findIndex((item) => item.id === candidate.id);
-          if (index === -1) {
-            return { layout: current, result: null as StorageInstanceRecord | null };
-          }
-          const target = current.instances[index]!;
+      for (const candidateId of dueDetachIds) {
+        if (topology.isClosed) break;
+        const record = await topology.runLifecycle(async () => {
+          if (topology.isClosed) return null;
+          const currentSnapshot = topology.getLayout();
+          const currentTarget = currentSnapshot.instances.find((item) => item.id === candidateId);
           if (
-            target.id === current.primaryStorageId ||
-            detachingIds.has(target.id) ||
-            (target.state !== 'active' &&
-              target.state !== 'retiring' &&
-              target.state !== 'needs_rebuild') ||
-            target.retireAt === undefined ||
-            timestampMs < target.retireAt
+            !currentTarget ||
+            currentTarget.id === currentSnapshot.primaryStorageId ||
+            (currentTarget.state !== 'active' &&
+              currentTarget.state !== 'retiring' &&
+              currentTarget.state !== 'needs_rebuild') ||
+            currentTarget.retireAt === undefined ||
+            timestampMs < currentTarget.retireAt
           ) {
-            return { layout: current, result: null as StorageInstanceRecord | null };
+            return null;
           }
-          const retainPermanently = target.retainPermanently === true;
-          const retainHours = retainPermanently
-            ? undefined
-            : Math.max(1, target.retainHours ?? defaultStorageRetirementSchedule.retainHours);
+
+          const reserved = await topology.mutateLayout<{
+            readonly proceed: boolean;
+            readonly retainPermanently: boolean;
+            readonly retainHours?: number;
+          }>(null, (current, mutatedAt) => {
+            const index = current.instances.findIndex((item) => item.id === candidateId);
+            if (index === -1) {
+              return { layout: current, result: { proceed: false, retainPermanently: false } };
+            }
+            const target = current.instances[index]!;
+            if (
+              target.id === current.primaryStorageId ||
+              (target.state !== 'active' &&
+                target.state !== 'retiring' &&
+                target.state !== 'needs_rebuild') ||
+              target.retireAt === undefined ||
+              timestampMs < target.retireAt
+            ) {
+              return { layout: current, result: { proceed: false, retainPermanently: false } };
+            }
+            const retainPermanently = target.retainPermanently === true;
+            const retainHours = retainPermanently
+              ? undefined
+              : Math.max(1, target.retainHours ?? defaultStorageRetirementSchedule.retainHours);
+            const updated: StorageInstanceRecord = {
+              ...omitRetentionScheduleFields(target),
+              state: 'retiring',
+              retireAt: target.retireAt,
+              ...(retainPermanently
+                ? { retainPermanently: true }
+                : { cleanupAt: timestampMs + retainHours! * HOUR_MS, retainHours: retainHours! }),
+              updatedAt: mutatedAt,
+            };
+            const nextInstances = current.instances.slice();
+            nextInstances[index] = updated;
+            const { pendingPrimaryStorageId, ...layoutRest } = current;
+            return {
+              layout: {
+                ...layoutRest,
+                ...(pendingPrimaryStorageId && pendingPrimaryStorageId !== target.id
+                  ? { pendingPrimaryStorageId }
+                  : {}),
+                instances: nextInstances,
+              },
+              result: {
+                proceed: true,
+                retainPermanently,
+                ...(retainHours !== undefined ? { retainHours } : {}),
+              },
+            };
+          });
+
+          if (!reserved.proceed) {
+            return null;
+          }
+
+          await detachBackend(candidateId);
+
           // Measure retention window from actual detachment time, never from an earlier scheduled retireAt.
-          const cleanupAt = retainPermanently ? undefined : timestampMs + retainHours! * HOUR_MS;
-          const diskAuthorized = hasDiskCleanupAuthorization(target);
-          const updated: StorageInstanceRecord = {
-            ...omitRetentionScheduleFields(target),
-            state: diskAuthorized ? 'retired' : 'cleaned',
-            retireAt: target.retireAt ?? timestampMs,
-            ...(retainPermanently
-              ? { retainPermanently: true }
-              : { cleanupAt: cleanupAt!, retainHours: retainHours! }),
-            updatedAt: mutatedAt,
-          };
-          const nextInstances = current.instances.slice();
-          nextInstances[index] = updated;
-          const { pendingPrimaryStorageId, ...layoutRest } = current;
-          return {
-            layout: {
-              ...layoutRest,
-              ...(pendingPrimaryStorageId && pendingPrimaryStorageId !== target.id
-                ? { pendingPrimaryStorageId }
-                : {}),
-              instances: nextInstances,
-            },
-            result: updated,
-          };
+          return finalizeDetachedRetirement(
+            candidateId,
+            timestampMs,
+            reserved.retainPermanently,
+            reserved.retainHours,
+            undefined,
+            true,
+          );
         });
         if (record) processed.push(record);
       }
 
       // Step 2: Automatically clean up retired instances whose retention window has elapsed.
+      // Outer loop intentionally does NOT hold topology.runLifecycle because cleanupRetiredInstance acquires it.
+      if (topology.isClosed) return processed;
       const postDetachLayout = topology.getLayout();
       const dueCleanup = postDetachLayout.instances.filter(
         (instance) =>
           instance.id !== postDetachLayout.primaryStorageId &&
           instance.state === 'retired' &&
+          instance.cleanupPending !== true &&
           instance.retainPermanently !== true &&
           instance.cleanupAt !== undefined &&
           timestampMs >= instance.cleanupAt &&
-          !instance.cleanupBlockedReason,
+          !instance.cleanupBlockedReason &&
+          !isBackendDrainPending(instance.id),
       );
       for (const candidate of dueCleanup) {
+        if (topology.isClosed) break;
         try {
           const outcome = await this.cleanupRetiredInstance(candidate.id, { now: timestampMs });
           processed.push(outcome.instance);
-        } catch {
+        } catch (error) {
+          if (error instanceof StorageClosedError) break;
           // Concurrent state transition or transient error: leave for next reconciliation pass.
         }
       }
@@ -667,203 +733,248 @@ export function createStorageRetirementManager(
             readonly proofKind: 'directory' | 'file';
             readonly targetPath: string;
             readonly expectedFileKey: string;
+            readonly capturedAt: string;
             readonly activeProtectedPaths: readonly string[];
           };
 
-      // Step 1: Enforce CAS and reserve cleanupPending BEFORE performing any disk deletion.
-      const preparation = await topology.mutateLayout<CleanupPreparation>(
-        opts.expectedRevision ?? null,
-        (current, mutatedAt) => {
-          if (targetId === current.primaryStorageId) {
-            throw new ApplicationError(
-              'conflict',
-              `Cannot clean up active primary storage instance "${targetId}"`,
-            );
-          }
-          const index = current.instances.findIndex((item) => item.id === targetId);
-          if (index === -1) {
-            throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
-          }
-          const target = current.instances[index]!;
-          if (target.state !== 'retired') {
-            throw new ApplicationError(
-              'conflict',
-              `Storage instance "${targetId}" must be in "retired" state before cleanup (current: "${target.state}")`,
-            );
-          }
-          if (target.retainPermanently === true) {
-            throw new ApplicationError(
-              'conflict',
-              `Storage instance "${targetId}" is configured to retain files permanently`,
-            );
-          }
-          if (target.cleanupAt !== undefined && timestampMs < target.cleanupAt) {
-            throw new ApplicationError(
-              'conflict',
-              `Storage instance "${targetId}" retention period has not elapsed until ${new Date(target.cleanupAt).toISOString()}`,
-            );
-          }
+      return topology.runLifecycle(async () => {
+        assertNotClosed();
 
-          // Unowned or remote instances only permit metadata-only transition to 'cleaned' (never touch disk).
-          if (!hasDiskCleanupAuthorization(target)) {
-            const cleanedInstance: StorageInstanceRecord = {
+        // Step 1: Enforce CAS and reserve cleanupPending BEFORE performing any disk deletion.
+        const preparation = await topology.mutateLayout<CleanupPreparation>(
+          opts.expectedRevision ?? null,
+          (current, mutatedAt) => {
+            if (targetId === current.primaryStorageId) {
+              throw new ApplicationError(
+                'conflict',
+                `Cannot clean up active primary storage instance "${targetId}"`,
+              );
+            }
+            const index = current.instances.findIndex((item) => item.id === targetId);
+            if (index === -1) {
+              throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
+            }
+            const target = current.instances[index]!;
+            if (target.state !== 'retired') {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" must be in "retired" state before cleanup (current: "${target.state}")`,
+              );
+            }
+            if (target.cleanupPending === true) {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" cleanup is already in progress`,
+              );
+            }
+            if (target.retainPermanently === true) {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" is configured to retain files permanently`,
+              );
+            }
+            if (target.cleanupAt !== undefined && timestampMs < target.cleanupAt) {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" retention period has not elapsed until ${new Date(target.cleanupAt).toISOString()}`,
+              );
+            }
+
+            // Unowned or remote instances only permit metadata-only transition to 'cleaned' (never touch disk).
+            if (!hasDiskCleanupAuthorization(target)) {
+              const cleanedInstance: StorageInstanceRecord = {
+                ...omitCleanupTransientFields(target),
+                state: 'cleaned',
+                updatedAt: mutatedAt,
+              };
+              const nextInstances = current.instances.slice();
+              nextInstances[index] = cleanedInstance;
+              return {
+                layout: {
+                  ...current,
+                  ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
+                  instances: nextInstances,
+                },
+                result: { kind: 'metadata_cleaned' as const, instance: cleanedInstance },
+              };
+            }
+
+            // Defer destructive disk cleanup until any quarantined peer write and deferred backend.close() finish.
+            // Never wait under topology.runLifecycle so unrelated control-plane operations stay responsive.
+            if (isBackendDrainPending(targetId)) {
+              throw new ApplicationError(
+                'conflict',
+                `Storage instance "${targetId}" cannot be cleaned while its detached backend is still draining or closing`,
+              );
+            }
+
+            // Owned local instance without a persisted cleanupProof cannot authorize disk deletion.
+            const proof = target.cleanupProof;
+            if (!proof || !proof.targetPath || !proof.fileKey) {
+              const reason = 'missing_file_key';
+              const blockedInstance: StorageInstanceRecord = {
+                ...omitCleanupTransientFields(target),
+                cleanupBlockedReason: reason,
+                updatedAt: mutatedAt,
+              };
+              const nextInstances = current.instances.slice();
+              nextInstances[index] = blockedInstance;
+              return {
+                layout: { ...current, instances: nextInstances },
+                result: { kind: 'blocked' as const, reason, instance: blockedInstance },
+              };
+            }
+
+            const reservedInstance: StorageInstanceRecord = {
               ...omitCleanupTransientFields(target),
-              state: 'cleaned',
+              cleanupPending: true,
               updatedAt: mutatedAt,
             };
             const nextInstances = current.instances.slice();
-            nextInstances[index] = cleanedInstance;
+            nextInstances[index] = reservedInstance;
+            const activeProtectedPaths = collectActiveProtectedPaths(
+              current,
+              targetId,
+              resolvePath,
+            );
             return {
-              layout: {
-                ...current,
-                ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
-                instances: nextInstances,
+              layout: { ...current, instances: nextInstances },
+              result: {
+                kind: 'reserved' as const,
+                proofKind: proof.kind ?? 'directory',
+                targetPath: proof.targetPath,
+                expectedFileKey: proof.fileKey,
+                capturedAt: proof.capturedAt,
+                activeProtectedPaths,
               },
-              result: { kind: 'metadata_cleaned' as const, instance: cleanedInstance },
             };
-          }
+          },
+        );
 
-          // Owned local instance without a persisted cleanupProof cannot authorize disk deletion.
-          const proof = target.cleanupProof;
-          if (!proof || !proof.targetPath || !proof.fileKey) {
-            const reason = 'missing_file_key';
-            const blockedInstance: StorageInstanceRecord = {
-              ...omitCleanupTransientFields(target),
+        if (preparation.kind === 'metadata_cleaned') {
+          return { status: 'cleaned', instance: preparation.instance };
+        }
+        if (preparation.kind === 'blocked') {
+          return {
+            status: 'blocked',
+            reason: preparation.reason,
+            instance: preparation.instance,
+          };
+        }
+
+        // Step 2: Execute verified disk cleanup only after cleanupPending was durably reserved under CAS.
+        let outcome: {
+          readonly status: 'cleaned' | 'missing' | 'blocked';
+          readonly reason?: string;
+        };
+        try {
+          outcome =
+            preparation.proofKind === 'file'
+              ? await verifyAndCleanupPrivateFile({
+                  targetPath: preparation.targetPath,
+                  expectedFileKey: preparation.expectedFileKey,
+                  capturedAt: preparation.capturedAt,
+                  activeProtectedPaths: preparation.activeProtectedPaths,
+                })
+              : await verifyAndCleanupPrivateDirectory({
+                  targetPath: preparation.targetPath,
+                  expectedFileKey: preparation.expectedFileKey,
+                  capturedAt: preparation.capturedAt,
+                  activeProtectedPaths: preparation.activeProtectedPaths,
+                });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+            outcome = { status: 'missing' };
+          } else {
+            const reason = error instanceof Error ? error.message : String(error);
+            outcome = { status: 'blocked', reason: reason || 'cleanup_failed' };
+          }
+        }
+
+        if (outcome.status === 'blocked') {
+          const reason = outcome.reason ?? 'cleanup_blocked';
+          const blockedInstance = await topology.mutateLayout(null, (current, mutatedAt) => {
+            const index = current.instances.findIndex((item) => item.id === targetId);
+            if (index === -1) {
+              throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
+            }
+            const updated: StorageInstanceRecord = {
+              ...omitCleanupTransientFields(current.instances[index]!),
               cleanupBlockedReason: reason,
               updatedAt: mutatedAt,
             };
             const nextInstances = current.instances.slice();
-            nextInstances[index] = blockedInstance;
+            nextInstances[index] = updated;
             return {
               layout: { ...current, instances: nextInstances },
-              result: { kind: 'blocked' as const, reason, instance: blockedInstance },
+              result: updated,
             };
-          }
+          });
+          return { status: 'blocked', reason, instance: blockedInstance };
+        }
 
-          const reservedInstance: StorageInstanceRecord = {
-            ...omitCleanupTransientFields(target),
-            cleanupPending: true,
-            updatedAt: mutatedAt,
-          };
-          const nextInstances = current.instances.slice();
-          nextInstances[index] = reservedInstance;
-          const activeProtectedPaths = collectActiveProtectedPaths(current, targetId, resolvePath);
-          return {
-            layout: { ...current, instances: nextInstances },
-            result: {
-              kind: 'reserved' as const,
-              proofKind: proof.kind ?? 'directory',
-              targetPath: proof.targetPath,
-              expectedFileKey: proof.fileKey,
-              activeProtectedPaths,
-            },
-          };
-        },
-      );
-
-      if (preparation.kind === 'metadata_cleaned') {
-        return { status: 'cleaned', instance: preparation.instance };
-      }
-      if (preparation.kind === 'blocked') {
-        return {
-          status: 'blocked',
-          reason: preparation.reason,
-          instance: preparation.instance,
-        };
-      }
-
-      // Step 2: Execute verified disk cleanup only after cleanupPending was durably reserved under CAS.
-      const outcome =
-        preparation.proofKind === 'file'
-          ? await verifyAndCleanupPrivateFile({
-              targetPath: preparation.targetPath,
-              expectedFileKey: preparation.expectedFileKey,
-              activeProtectedPaths: preparation.activeProtectedPaths,
-            })
-          : await verifyAndCleanupPrivateDirectory({
-              targetPath: preparation.targetPath,
-              expectedFileKey: preparation.expectedFileKey,
-              activeProtectedPaths: preparation.activeProtectedPaths,
-            });
-
-      if (outcome.status === 'blocked') {
-        const reason = outcome.reason ?? 'cleanup_blocked';
-        const blockedInstance = await topology.mutateLayout(null, (current, mutatedAt) => {
+        const cleanedInstance = await topology.mutateLayout(null, (current, mutatedAt) => {
           const index = current.instances.findIndex((item) => item.id === targetId);
           if (index === -1) {
             throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
           }
           const updated: StorageInstanceRecord = {
             ...omitCleanupTransientFields(current.instances[index]!),
-            cleanupBlockedReason: reason,
+            state: 'cleaned',
             updatedAt: mutatedAt,
           };
           const nextInstances = current.instances.slice();
           nextInstances[index] = updated;
           return {
-            layout: { ...current, instances: nextInstances },
+            layout: {
+              ...current,
+              ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
+              instances: nextInstances,
+            },
             result: updated,
           };
         });
-        return { status: 'blocked', reason, instance: blockedInstance };
-      }
-
-      const cleanedInstance = await topology.mutateLayout(null, (current, mutatedAt) => {
-        const index = current.instances.findIndex((item) => item.id === targetId);
-        if (index === -1) {
-          throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
-        }
-        const updated: StorageInstanceRecord = {
-          ...omitCleanupTransientFields(current.instances[index]!),
-          state: 'cleaned',
-          updatedAt: mutatedAt,
-        };
-        const nextInstances = current.instances.slice();
-        nextInstances[index] = updated;
-        return {
-          layout: {
-            ...current,
-            ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
-            instances: nextInstances,
-          },
-          result: updated,
-        };
+        return { status: outcome.status, instance: cleanedInstance };
       });
-      return { status: outcome.status, instance: cleanedInstance };
     },
 
     async dismissCleaned(targetId: string, opts: DismissCleanedOptions = {}): Promise<void> {
-      await topology.mutateLayout(opts.expectedRevision ?? null, (current, mutatedAt) => {
-        if (targetId === current.primaryStorageId) {
-          throw new ApplicationError(
-            'conflict',
-            `Cannot dismiss active primary storage instance "${targetId}"`,
-          );
-        }
-        const index = current.instances.findIndex((item) => item.id === targetId);
-        if (index === -1) {
-          throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
-        }
-        if (current.instances[index]!.state !== 'cleaned') {
-          throw new ApplicationError(
-            'conflict',
-            `Storage instance "${targetId}" must be "cleaned" before dismissal`,
-          );
-        }
-        const nextInstances = current.instances.filter((item) => item.id !== targetId);
-        const { pendingPrimaryStorageId, ...rest } = current;
-        return {
-          layout: {
-            ...rest,
-            ...(pendingPrimaryStorageId && pendingPrimaryStorageId !== targetId
-              ? { pendingPrimaryStorageId }
-              : {}),
-            ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
-            instances: nextInstances,
-          },
-          result: undefined,
-        };
+      await topology.runLifecycle(async () => {
+        assertNotClosed();
+        await topology.mutateLayout(opts.expectedRevision ?? null, (current, mutatedAt) => {
+          if (targetId === current.primaryStorageId) {
+            throw new ApplicationError(
+              'conflict',
+              `Cannot dismiss active primary storage instance "${targetId}"`,
+            );
+          }
+          const index = current.instances.findIndex((item) => item.id === targetId);
+          if (index === -1) {
+            throw new ApplicationError('not_found', `Storage instance "${targetId}" not found`);
+          }
+          if (current.instances[index]!.state !== 'cleaned') {
+            throw new ApplicationError(
+              'conflict',
+              `Storage instance "${targetId}" must be "cleaned" before dismissal`,
+            );
+          }
+          const nextInstances = current.instances.filter((item) => item.id !== targetId);
+          const { pendingPrimaryStorageId, ...rest } = current;
+          return {
+            layout: {
+              ...rest,
+              ...(pendingPrimaryStorageId && pendingPrimaryStorageId !== targetId
+                ? { pendingPrimaryStorageId }
+                : {}),
+              ...withOptionalReceipt(current, opts.operationReceipt, mutatedAt),
+              instances: nextInstances,
+            },
+            result: undefined,
+          };
+        });
       });
     },
+
+    isBackendDrainPending,
   };
 }

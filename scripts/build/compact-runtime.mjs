@@ -5,10 +5,24 @@ import { dirname, join, basename, resolve, relative } from 'node:path';
 const requireBanner =
   "import { createRequire as hhCreateRequire } from 'node:module'; const require = hhCreateRequire(import.meta.url);";
 
-export async function compactMacRuntime(resources, stage) {
+export async function writeDependencyNotices(modules, destination) {
+  const files = await readdir(modules, { recursive: true, withFileTypes: true });
+  const paths = files
+    .filter(
+      (file) => file.isFile() && /^(?:licen[sc]e|copying|notice)(?:[.-].*)?$/i.test(file.name),
+    )
+    .map((file) => join(file.parentPath, file.name))
+    .sort();
+  const notices = new Set();
+  for (const path of paths) notices.add((await readFile(path, 'utf8')).trim());
+  await writeFile(destination, [...notices].join('\n\n') + '\n');
+}
+
+export async function compactRuntime(resources, stage) {
   const app = join(resources, 'app');
   const dist = await realpath(join(app, 'dist'));
   const modules = join(app, 'node_modules');
+  const installed = process.platform === 'win32' ? modules : join(modules, '.pnpm/node_modules');
   const output = join(stage, 'compact-runtime');
   const entries = {};
   const catalogPath = join(dist, 'plugin-catalog.json');
@@ -40,7 +54,7 @@ export async function compactMacRuntime(resources, stage) {
       }
     }
   }
-  const hh = join(modules, '.pnpm/node_modules/@hh');
+  const hh = join(installed, '@hh');
   const adapter = join(hh, 'harness-adapter/dist');
   async function include(source, target, entry = false) {
     try {
@@ -53,10 +67,7 @@ export async function compactMacRuntime(resources, stage) {
     else await cp(source, target, { recursive: true });
   }
   await include(join(hh, 'channel-composio/catalog.json.gz'), join(app, 'catalog.json.gz'));
-  await include(
-    join(modules, '.pnpm/node_modules/rregex/lib/rregex.wasm'),
-    join(dist, 'rregex.wasm'),
-  );
+  await include(join(installed, 'rregex/lib/rregex.wasm'), join(dist, 'rregex.wasm'));
   for (const channel of ['channel-dingtalk', 'channel-feishu']) {
     await include(
       join(hh, channel, 'dist/collection-worker.js'),
@@ -66,10 +77,7 @@ export async function compactMacRuntime(resources, stage) {
   }
   for (const entry of ['mail-worker', 'calendar-worker', 'work-item-worker'])
     await include(join(hh, 'channel-dingtalk/dist/' + entry + '.js'), entry, true);
-  await include(
-    join(modules, '.pnpm/node_modules/@hh/memory/dist/tokenizer-only.mjs'),
-    join(dist, 'tokenizer-only.mjs'),
-  );
+  await include(join(hh, 'memory/dist/tokenizer-only.mjs'), join(dist, 'tokenizer-only.mjs'));
   await include(join(hh, 'prompts/dist/templates'), join(dist, 'templates'));
   await include(join(hh, 'skills/builtin'), join(app, 'builtin'));
   await include(join(hh, 'storage/dist/sqlite/history-worker.js'), 'history-worker', true);
@@ -112,7 +120,7 @@ export async function compactMacRuntime(resources, stage) {
           name: 'openclaw-websocket',
           setup(builder) {
             builder.onLoad(
-              { filter: /\/@openclaw\/gateway-client\/dist\/index\.mjs$/ },
+              { filter: /[\\/]@openclaw[\\/]gateway-client[\\/]dist[\\/]index\.mjs$/ },
               async ({ path }) => {
                 const source = await readFile(path, 'utf8');
                 const dynamic =
@@ -130,10 +138,7 @@ export async function compactMacRuntime(resources, stage) {
       banner: { js: "const hhModuleUrl = require('node:url').pathToFileURL(__filename).href;" },
     });
   }
-  await cp(
-    join(modules, '.pnpm/node_modules/reflect-metadata/Reflect.js'),
-    join(output, 'reflect.cjs'),
-  );
+  await cp(join(installed, 'reflect-metadata/Reflect.js'), join(output, 'reflect.cjs'));
   await cp(join(adapter, 'harness-selection.json'), join(output, 'harness-selection.json'));
   await build({
     entryPoints: entries,
@@ -149,7 +154,7 @@ export async function compactMacRuntime(resources, stage) {
         name: 'desktop-log-pipes',
         setup(builder) {
           const guard = join(import.meta.dirname, 'desktop-log-pipes.mjs');
-          builder.onLoad({ filter: /\/(?:desktop|runtime)\.js$/ }, async ({ path }) => {
+          builder.onLoad({ filter: /[\\/](?:desktop|runtime)\.js$/ }, async ({ path }) => {
             if (dirname(path) !== dist) return;
             const source = await readFile(path, 'utf8');
             return { contents: `import ${JSON.stringify(guard)};\n${source}`, resolveDir: dist };
@@ -159,17 +164,20 @@ export async function compactMacRuntime(resources, stage) {
       {
         name: 'channel-worker-paths',
         setup(builder) {
-          builder.onLoad({ filter: /\/@hh\/channel-[^/]+\/dist\/.*\.js$/ }, async ({ path }) => {
-            const channel = path.match(/\/@hh\/(channel-[^/]+)\/dist\//)[1];
-            const source = await readFile(path, 'utf8');
-            return {
-              contents: source.replaceAll(
-                './collection-worker.js',
-                './' + channel + '-collection-worker.js',
-              ),
-              loader: 'js',
-            };
-          });
+          builder.onLoad(
+            { filter: /[\\/]@hh[\\/]channel-[^\\/]+[\\/]dist[\\/].*\.js$/ },
+            async ({ path }) => {
+              const channel = path.match(/[\\/]@hh[\\/](channel-[^\\/]+)[\\/]dist[\\/]/)[1];
+              const source = await readFile(path, 'utf8');
+              return {
+                contents: source.replaceAll(
+                  './collection-worker.js',
+                  './' + channel + '-collection-worker.js',
+                ),
+                loader: 'js',
+              };
+            },
+          );
         },
       },
       {
@@ -177,7 +185,9 @@ export async function compactMacRuntime(resources, stage) {
         setup(builder) {
           if (!entries['sqlite-store-shared-history-worker']) return;
           builder.onLoad(
-            { filter: /\/@hh\/sqlite-store-shared\/dist\/readers\/history-read\.js$/ },
+            {
+              filter: /[\\/]@hh[\\/]sqlite-store-shared[\\/]dist[\\/]readers[\\/]history-read\.js$/,
+            },
             async ({ path }) => {
               const source = await readFile(path, 'utf8');
               return {
@@ -204,5 +214,7 @@ export async function compactMacRuntime(resources, stage) {
   });
   await cp(output, dist, { recursive: true });
   await writeFile(catalogPath, JSON.stringify(catalog));
+  if (process.platform === 'win32')
+    await writeDependencyNotices(modules, join(app, 'THIRD-PARTY-NOTICES.txt'));
   await rm(modules, { recursive: true });
 }

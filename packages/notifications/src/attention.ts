@@ -128,14 +128,20 @@ export function updateAttention(input: AttentionInput, previous?: AttentionCheck
   const views = new Map(previous.conversations.map((v) => [v.conversationId, v]));
   const turns = new Map(previous.turns.map((t) => [t.turnId, t]));
   for (const v of delta.conversations) views.set(v.conversationId, v);
-  // Legacy histories can have multiple turns for the same input. Only the baseline knows
-  // the original tie order if a previously discarded turn re-enters the window.
-  const lostTurnOrder = delta.turns.some(
-    (t) =>
-      !turns.has(t.turnId) &&
-      previous.turns.some((old) => old.conversationId === t.conversationId && old.seq === t.seq),
-  );
-  for (const t of delta.turns) turns.set(t.turnId, t);
+  // A new turn may share an input with an older turn that was pruned from the checkpoint.
+  // Keep the baseline tie-order check scoped to the sequences introduced by this delta.
+  const addedSequences = new Map<string, Set<number>>();
+  for (const t of delta.turns) {
+    if (!turns.has(t.turnId)) {
+      let sequences = addedSequences.get(t.conversationId);
+      if (!sequences) addedSequences.set(t.conversationId, (sequences = new Set()));
+      sequences.add(t.seq);
+    }
+    turns.set(t.turnId, t);
+  }
+  const lostTurnOrder =
+    addedSequences.size > 0 &&
+    previous.turns.some((t) => addedSequences.get(t.conversationId)?.has(t.seq));
   return {
     ...renderAttention({
       cursor: delta.cursor,

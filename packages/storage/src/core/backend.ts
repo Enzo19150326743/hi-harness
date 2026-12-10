@@ -329,6 +329,7 @@ export interface BackendMemoryReceipt {
 export interface BackendMemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
+  excludeSourceKinds?: readonly string[];
   tags?: readonly string[];
   types?: readonly string[];
 }
@@ -448,6 +449,7 @@ export interface BackendRecentJsonlImportRow {
 /** Memory + RecentMemory + RecentJsonl reads & narrow pre-write checks for `memory-planner`. */
 export interface MemoryBackendReader {
   getDocument(scope: DataScope, memoryId: string): Promise<BackendMemoryDocument | null>;
+  getDocumentContext?(scope: DataScope, memoryId: string): Promise<RequestContext | null>;
   listDocuments(
     scope: DataScope,
     filter: BackendMemorySearchFilter,
@@ -467,6 +469,8 @@ export interface MemoryBackendReader {
     profile: string,
     filter: BackendMemorySearchFilter,
     limit: number,
+    visit?: (hit: BackendMemoryVectorHit) => void,
+    now?: number,
   ): Promise<readonly BackendMemoryVectorHit[]>;
   graphCandidates(
     scope: DataScope,
@@ -537,6 +541,17 @@ export interface MemoryBackendReader {
     maxContentBytes: number,
     graphDefaultEnabled?: boolean,
   ): Promise<readonly BackendMemoryJobRow[]>;
+  expiredEventVectors(
+    now: number,
+    limit: number,
+  ): Promise<
+    readonly {
+      scope: DataScope;
+      memoryId: string;
+      context: RequestContext;
+      revision: number;
+    }[]
+  >;
   listActiveDocumentsNeedingProfile(
     kind: BackendMemoryIndexKind,
     profile: string | null,
@@ -599,6 +614,7 @@ export interface MemoryBackendReader {
   listExpiredRecentMessageIds(
     now: number,
     limit: number,
+    scope?: DataScope,
   ): Promise<
     readonly { readonly scope: DataScope; readonly id: number; readonly windowId: string }[]
   >;
@@ -694,6 +710,12 @@ export interface StatsBackendReader {
     maxTotalBytes: number,
     maxEntries: number,
   ): Promise<readonly string[]>;
+  listPromptCaptureMetadata?(
+    scope: DataScope,
+    expiryCutoff: string,
+  ): Promise<
+    readonly { readonly id: string; readonly capturedAt: string; readonly bytes: number }[]
+  >;
 }
 
 export interface StorageBackendReader extends MaxSeqReader {

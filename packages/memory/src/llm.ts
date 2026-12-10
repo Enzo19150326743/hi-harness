@@ -15,6 +15,7 @@ import type { GraphLlmConfiguration, MemoryModelCompletion } from './ports.js';
 export function jsonText(content: string): string {
   const fenced = /^\s*```(?:json)?\s*\n([\s\S]*?)\n\s*```\s*$/i.exec(content);
   if (fenced) return fenced[1]!;
+  if (content.trimStart().startsWith('[')) return content.trim();
   const start = content.indexOf('{'),
     end = content.lastIndexOf('}');
   return start >= 0 && end > start ? content.slice(start, end + 1) : content;

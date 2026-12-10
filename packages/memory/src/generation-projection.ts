@@ -25,11 +25,23 @@ function canRecall(document: MemoryDocument, state: GenerationState | undefined)
       document.automaticPreference.scope === 'general' &&
       !!state?.promotedIds?.includes(document.memoryId)
     );
-  if (document.type !== 'user' || state?.promotedIds?.includes(document.memoryId)) return true;
-  if (document.preferenceScope === 'general') return false;
-  if (document.preferenceScope === 'situational')
-    return document.applicability !== 'user' && document.sources.some((source) => source.goalId);
-  return document.origin === 'user';
+  // Ordinary preferences are evidence, independent of automatic instruction promotion.
+  if (
+    document.type !== 'user' ||
+    document.origin === 'user' ||
+    state?.promotedIds?.includes(document.memoryId)
+  )
+    return true;
+  return (
+    !!document.preferenceScope &&
+    document.sources.some(
+      (source) =>
+        source.role === 'user' &&
+        source.origin === 'session' &&
+        source.preferenceEligible === true &&
+        document.evidence.some((e) => e.sourceId === source.sourceId),
+    )
+  );
 }
 
 const situationalReminder =
@@ -56,14 +68,14 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
   }
 
   async function drain(context: RequestContext) {
-    // Backfill live documents and retire legacy unscored observations from the indexes.
+    // Backfill active historical records once. Missing confidence preserves the old rank.
     await storage.transaction(context, async (tx) => {
       const progress = 'memory-recall-projection';
       const initialized = await tx.get(progress, 'initialized');
-      const cleaned = await tx.get(progress, 'scored-observations-v1');
+      const weighted = await tx.get(progress, 'evidence-confidence-v1');
       const gated = await tx.get(progress, 'automatic-preference-scope-v2');
       const manualObservations = await tx.get(progress, 'manual-observations-v1');
-      if (initialized && cleaned && gated && manualObservations) return;
+      if (initialized && weighted && gated && manualObservations) return;
       const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
       let cursor: string | undefined;
       do {
@@ -78,9 +90,8 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             item.value.origin === 'user' &&
             item.value.type === 'observation' &&
             item.value.importance == null;
-          if (!cleaned && !eligible) await tx.delete('memory-embeddings', item.id);
           const needsProjection =
-            (!eligible && !cleaned) ||
+            !weighted ||
             (!gated && eligible && !canRecall(item.value, state)) ||
             (live && (!initialized || (!manualObservations && manualObservation)));
           if (needsProjection && !(await tx.get(collection, item.id)))
@@ -90,9 +101,9 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
       } while (cursor);
       if (!initialized)
         await tx.put(progress, { id: 'initialized', expectedRevision: null, value: true });
-      if (!cleaned)
+      if (!weighted)
         await tx.put(progress, {
-          id: 'scored-observations-v1',
+          id: 'evidence-confidence-v1',
           expectedRevision: null,
           value: true,
         });
@@ -161,9 +172,12 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
               expectedRevision: stored?.revision ?? null,
               type: value.type,
               title: value.title,
+              ...(value.type !== 'experience' && value.confidence !== undefined
+                ? { evidenceConfidence: value.confidence }
+                : {}),
               content:
                 value.type === 'user' && value.certainty === 'inferred'
-                  ? '推断偏好（当前明确要求优先）：当本次任务符合下述场景时，直接将用户选择的具体做法用于产物；场景不符时忽略。\n' +
+                  ? '推断偏好（待核实）：仅供相符场景参考，当前明确要求优先。\n' +
                     value.content +
                     (value.profileReason ? '\n适用场景与证据：' + value.profileReason : '')
                   : value.type === 'user' && value.preferenceScope === 'situational'
@@ -247,7 +261,6 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             continue;
           if (
             entry.applicability === 'workspace' &&
-            entry.type === 'user' &&
             !entry.sources.some((source) =>
               entry.preferenceScope === 'situational'
                 ? !!source.goalId && source.goalId === conversation.goalId

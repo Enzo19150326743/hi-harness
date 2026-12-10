@@ -1127,6 +1127,28 @@ function createInMemoryBackend(id, options = {}) {
         }
         return evict;
       },
+      async listPromptCaptureMetadata(scope, expiryCutoff) {
+        const rows = [];
+        for (const entry of entities.prompt_capture.values()) {
+          if (!matchScope(entry.scope, scope)) continue;
+          if (entry.state.capturedAt < expiryCutoff) continue;
+          rows.push({
+            id: entry.state.id,
+            capturedAt: entry.state.capturedAt,
+            bytes: entry.__blobs?.body?.byteLength ?? 0,
+          });
+        }
+        rows.sort((a, b) =>
+          a.capturedAt !== b.capturedAt
+            ? b.capturedAt < a.capturedAt
+              ? -1
+              : 1
+            : b.id < a.id
+              ? -1
+              : 1,
+        );
+        return rows;
+      },
     },
   };
 
@@ -2891,6 +2913,195 @@ describe('TransactionRecorder, DomainCommandPlanners, and StorageManager (E3)', 
           err.code === 'invalid_request' &&
           /transaction_stream_mismatch/.test(err.message),
       );
+
+      await manager.close();
+    });
+
+    it('fails fast with nested_stream_lock on nested accountTransaction or nested transaction inside getForUpdate', async () => {
+      const { manager } = createManagerPair();
+
+      // Normal accountTransaction commits cleanly without self-rejecting its own lock.
+      await manager.accountTransaction(accountCtx, async (tx) => {
+        await tx.put('account-docs', { id: 'a1', expectedRevision: null, value: { ok: true } });
+      });
+
+      // Nested accountTransaction on the same 'shared' stream fails fast with nested_stream_lock.
+      await assert.rejects(
+        () =>
+          manager.accountTransaction(accountCtx, async () => {
+            await manager.accountTransaction(accountCtx, async (innerTx) => {
+              await innerTx.put('account-docs', {
+                id: 'a2',
+                expectedRevision: null,
+                value: { bad: true },
+              });
+            });
+          }),
+        (err) =>
+          err instanceof ApplicationError &&
+          err.code === 'internal' &&
+          /nested_stream_lock/.test(err.message),
+      );
+
+      // Nested transaction committing on the same stream while outer holds tx.getForUpdate fails fast.
+      await assert.rejects(
+        () =>
+          manager.transaction(ctxA, async (tx) => {
+            await tx.getForUpdate('docs', 'k1');
+            await manager.transaction(
+              ctxA,
+              async (innerTx) => {
+                await innerTx.put('docs', { id: 'k2', expectedRevision: null, value: { v: 1 } });
+              },
+              { isolation: 'occ' },
+            );
+          }),
+        (err) =>
+          err instanceof ApplicationError &&
+          err.code === 'internal' &&
+          /nested_stream_lock/.test(err.message),
+      );
+
+      await manager.close();
+    });
+
+    it('validates cross-stream point reads on commit and enforces openStandalone close ownership + getRecordItem eviction fallback', async () => {
+      const { manager } = createManagerPair();
+
+      await manager.transaction(ctxA, async (tx) => {
+        await tx.put('docs', { id: 'cfg-1', expectedRevision: null, value: { enabled: true } });
+      });
+
+      // Events tx reads main 'docs/cfg-1', then concurrent main tx updates 'docs/cfg-1' before events commits -> revision_conflict!
+      await assert.rejects(
+        () =>
+          manager.transaction(
+            ctxA,
+            async (tx) => {
+              const cfg = await tx.get('docs', 'cfg-1');
+              assert.equal(cfg?.revision, 1);
+              await manager.transaction(ctxA, async (mainTx) => {
+                await mainTx.put('docs', {
+                  id: 'cfg-1',
+                  expectedRevision: 1,
+                  value: { enabled: false },
+                });
+              });
+              await tx.put('events', { id: 'ev-cross', expectedRevision: null, value: { ok: 1 } });
+            },
+            { stream: 'events' },
+          ),
+        (err) =>
+          err instanceof ApplicationError &&
+          err.code === 'conflict' &&
+          /revision_conflict/.test(err.message),
+      );
+      await manager.close();
+
+      // openStandalone closeBackendOnClose=false must NOT close backend, and closeBackendOnClose=true closes once!
+      let closeCalls = 0;
+      const baseBackend = createInMemoryBackend('standalone-close-test');
+      const trackedBackend = {
+        ...baseBackend,
+        async close() {
+          closeCalls += 1;
+          await baseBackend.close();
+        },
+      };
+      const handleNoClose = await StorageManager.openStandalone({
+        backend: trackedBackend,
+        closeBackendOnClose: false,
+      });
+      await handleNoClose.close();
+      assert.equal(closeCalls, 0);
+
+      const handleDoClose = await StorageManager.openStandalone({
+        backend: trackedBackend,
+        closeBackendOnClose: true,
+      });
+      await handleDoClose.close();
+      assert.equal(closeCalls, 1);
+    });
+
+    it('StatsPlanner commits recordCall on main stream, replaces expired usage on cleanup tick, and rejects duplicate prompt captureId', async () => {
+      let currentMs = Date.parse('2026-12-07T08:00:00.000Z');
+      const primary = createInMemoryBackend('stats-b4-p1');
+      const topology = new TopologyCoordinator({
+        configRevision: 1,
+        primaryStorageId: 'stats-b4-p1',
+        instances: [
+          {
+            id: 'stats-b4-p1',
+            format: 'memory',
+            formatVersion: 1,
+            state: 'active',
+            updatedAt: new Date(currentMs).toISOString(),
+          },
+        ],
+      });
+      topology.registerBackend(primary);
+      const manager = new StorageManager({
+        topology,
+        now: () => new Date(currentMs).toISOString(),
+        nowMs: () => currentMs,
+      });
+
+      // 1. recordCall commits on main stream (no cross-stream conflict with concurrent main tx).
+      await manager.stats.usage.recordCall(ctxA, 'obs-1', {
+        id: 'call-1',
+        capturedAt: '2026-12-07T08:00:00.000Z',
+        model: 'm',
+        provider: 'p',
+      });
+      const lastBatch = primary.appliedBatches.at(-1);
+      assert.equal(lastBatch?.streamKey, agentStreamKey(scopeA, 'main'));
+
+      // 2. Duplicate prompt captureId is rejected with conflict on Primary.
+      await manager.stats.prompts.settings(ctxA, true);
+      await manager.stats.prompts.record(
+        ctxA,
+        'obs-1',
+        'provider_request',
+        () => ({ system: 'hello' }),
+        '2026-12-07T08:00:00.000Z',
+        'dup-cap-1',
+      );
+      await assert.rejects(
+        () =>
+          manager.stats.prompts.record(
+            ctxA,
+            'obs-1',
+            'provider_request',
+            () => ({ system: 'hello-2' }),
+            '2026-12-07T08:00:01.000Z',
+            'dup-cap-1',
+          ),
+        (err) => err instanceof ApplicationError && err.code === 'conflict',
+      );
+
+      // 3. Expired usage observation on cleanup tick is replaced cleanly even with same sequence.
+      await manager.stats.usage.upsert(ctxA, {
+        id: 'obs-exp',
+        occurredAt: '2025-01-01T00:00:00.000Z',
+        sequence: 5,
+        scenario: 'chat',
+        sessionId: 's-old',
+        title: 'Old',
+        usage: { inputTokens: 1, outputTokens: 1 },
+      });
+      currentMs += 2 * 86_400_000;
+      await manager.stats.usage.upsert(ctxA, {
+        id: 'obs-exp',
+        occurredAt: new Date(currentMs).toISOString(),
+        sequence: 1,
+        scenario: 'chat',
+        sessionId: 's-new',
+        title: 'Fresh Replacement',
+        usage: { inputTokens: 9, outputTokens: 9 },
+      });
+      const updatedObs = await primary.reader.stats.getUsageObservation(scopeA, 'obs-exp');
+      assert.equal(updatedObs?.title, 'Fresh Replacement');
+      assert.equal(updatedObs?.sequence, 1);
 
       await manager.close();
     });

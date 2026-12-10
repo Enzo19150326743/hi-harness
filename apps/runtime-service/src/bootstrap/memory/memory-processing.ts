@@ -160,7 +160,7 @@ function readIntEnv(name: string, fallbackMs: number, minSeconds: number): numbe
 }
 
 export function createMemoryProcessing(deps: {
-  flushProfileProjections?(context: RequestContext): Promise<void>;
+  flushProfileProjections?(context: RequestContext, allowOrganization: boolean): Promise<void>;
   canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
   conversations: Pick<ConversationService, 'changes' | 'history' | 'syncCursor' | 'list' | 'get'>;
@@ -283,11 +283,6 @@ export function createMemoryProcessing(deps: {
     if (shutdown.signal.aborted) return;
     const now = Date.now();
     try {
-      await deps.flushProfileProjections?.(context);
-    } catch (error) {
-      log.error('memory_processing.profile_projection_pending', { error });
-    }
-    try {
       await projection?.flush(context);
     } catch (error) {
       log.error('memory_processing.projection_pending', { error });
@@ -298,6 +293,11 @@ export function createMemoryProcessing(deps: {
     } catch (error) {
       pause = { reason: 'background_budget_unavailable' };
       log.error('memory_processing.budget_unavailable', { error });
+    }
+    try {
+      await deps.flushProfileProjections?.(context, !pause && !shutdown.signal.aborted);
+    } catch (error) {
+      log.error('memory_processing.profile_projection_pending', { error });
     }
     if (pause) {
       // Continue tracking source changes while extraction is paused; do not lose the

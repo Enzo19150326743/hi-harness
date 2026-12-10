@@ -8,6 +8,9 @@ export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
   hostId: string;
+  /** Set to false when the native protocol has no hi harness tool bridge. */
+  hostTools?: boolean;
+
   modelProtocols?: readonly import('@hh/contracts').RuntimeModelProtocol[];
   /** Derived product default; omitted preserves an explicit native profile policy. */
   defaultPermission?: import('@hh/contracts').RuntimePermission;
@@ -97,6 +100,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   ): Promise<{
     harness: import('@hh/harness-adapter').Harness;
     entryPath?: string;
+    entryIdentity?: string;
     close(): Promise<void>;
   }>;
 }
@@ -138,6 +142,8 @@ export interface RuntimeHostOptions {
     origin: import('@hh/contracts').ToolOrigin | null,
   ): Promise<import('@hh/contracts').ToolResult>;
   systemPrompt: string;
+  /** Managed conversations may supply the product instructions per session. */
+  managedSystemPrompt?: string;
   computerUseAccess?: import('@hh/policy').ComputerUseAccess;
   onHook?: (
     context: RequestContext,
@@ -217,7 +223,10 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
   ): Promise<import('@hh/harness-adapter').RunResult | null>;
   /** Register a trusted host-owned profile without restarting conversations. */
-  invalidateManagedEntry(kind: RuntimeProfile['kind']): Promise<void>;
+  invalidateManagedEntry(
+    kind: RuntimeProfile['kind'],
+    discoveredIdentity?: string | null,
+  ): Promise<void>;
   defaultEntryPath(context: RequestContext, kind: RuntimeProfile['kind']): string | undefined;
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];

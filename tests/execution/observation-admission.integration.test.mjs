@@ -48,11 +48,11 @@ const fact = (source) => ({
   validTo: null,
   uncertainty: null,
 });
-for (const [relevance, usefulness, value, keep] of [
-  [27, 28, 69, false],
-  [28, 28, 70, true],
+for (const [relevance, usefulness, value] of [
+  [27, 28, 69],
+  [28, 28, 70],
 ]) {
-  test(`observation score ${value} is ${keep ? 'admitted' : 'filtered'} and remains auditable`, async (t) => {
+  test(`legacy observation score ${value} is auditable but does not gate admission`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'hh-memory-importance-'));
     const storage = await openSqliteStorage({ dataRoot: root });
     t.after(async () => {
@@ -64,6 +64,12 @@ for (const [relevance, usefulness, value, keep] of [
       model: 'fixture',
       contextWindow: 128000,
       async generate(_context, request) {
+        if (request.adjudication) {
+          const { properties } = request.outputSchema;
+          assert.equal(properties.preference.type, 'null');
+          assert.equal(properties.mergedExperience.type, 'null');
+          assert.ok(properties.relation.enum.includes('support'));
+        }
         return {
           output: request.adjudication
             ? {
@@ -79,12 +85,12 @@ for (const [relevance, usefulness, value, keep] of [
       },
     });
     const result = await service.generate(context, input);
-    assert.equal(result.created, keep ? 1 : 0);
+    assert.equal(result.created, 1);
     const batches = await storage.transaction(context, (tx) =>
       tx.list('memory-batches', { limit: 1 }),
     );
     const audit = batches.items[0].value.decisions.assessments[0];
     assert.deepEqual(audit.importance, { ...importance, value });
-    assert.equal(audit.decision, keep ? 'keep' : 'skip');
+    assert.equal(audit.decision, 'keep');
   });
 }

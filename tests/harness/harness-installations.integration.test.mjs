@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { delimiter, dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import {
   createHarnessInstallations,
   probeHarness,
@@ -47,6 +48,46 @@ test('Pi discovery requires the packaged Extension and RPC peer to select a mode
     await probeHarness('pi', { command: piCli.command, args: piCli.commandArgs }),
     /\d+\.\d+\.\d+/,
   );
+});
+
+function acpPeer(name, version, trace) {
+  return cliFixture(`
+    if (process.argv.includes('--version')) {
+      console.log(${JSON.stringify(version)});
+    } else if (process.argv.includes('acp')) {
+      require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const request = JSON.parse(line);
+        if (request.method !== 'initialize') process.exit(1);
+        require('node:fs').appendFileSync(${JSON.stringify(trace)}, 'initialize\\n');
+        console.log(JSON.stringify({ jsonrpc: '2.0', id: request.id, result: {
+          protocolVersion: 1, agentInfo: { name: ${JSON.stringify(name)}, version: '1.0.0' },
+          agentCapabilities: { loadSession: true }
+        }}));
+      });
+    } else process.exit(1);
+  `);
+}
+
+test('dsh install reuses a verified prerelease and shares its probe across concurrent requests', async (t) => {
+  const dir = await temporary(t);
+  const managed = join(dir, 'harnesses/tools/dsh-0.2.1-rc.1-managed');
+  const command = join(managed, 'runtime/node_modules/node/bin', cliName('node'));
+  const script = join(managed, 'node_modules/@deepseek-ai/dsh/lib/bin.js');
+  const trace = join(dir, 'calls');
+  await mkdir(dirname(command), { recursive: true });
+  await mkdir(dirname(script), { recursive: true });
+  await writeFile(script, '');
+  await writeFile(command, await acpPeer('deepseek-harness-acp', '0.2.1-rc.1', trace), {
+    mode: 0o700,
+  });
+
+  const manager = createHarnessInstallations(dir, dir);
+  const expected = { command, args: [script], version: '0.2.1-rc.1' };
+  assert.deepEqual(await manager.discover('dsh', true), expected);
+  await writeFile(trace, '');
+  const result = await Promise.all([manager.install('dsh'), manager.install('dsh')]);
+  assert.deepEqual(result, [expected, expected]);
+  assert.equal(await readFile(trace, 'utf8'), 'initialize\n');
 });
 
 test('discovery reuses an earlier managed CLI and keeps Runtime credentials out of probes', async (t) => {
@@ -158,3 +199,19 @@ test(
     assert.equal((await createHarnessInstallations(dir, dir).discover('codex')).command, good);
   },
 );
+
+test('Antigravity discovery requires an ACP peer handshake', async (t) => {
+  const dir = await temporary(t);
+  const impostor = join(dir, cliName('agy'));
+  await writeFile(impostor, await cliFixture("console.log('1.5.26')"), { mode: 0o700 });
+  assert.equal(await probeHarness('antigravity', { command: impostor, args: [] }), undefined);
+
+  const mockAcp = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs',
+  );
+  assert.equal(
+    await probeHarness('antigravity', { command: process.execPath, args: [mockAcp, 'acp'] }),
+    '1.5.27',
+  );
+});

@@ -1405,6 +1405,12 @@ function PersonalAgentApp({
             onProfilesChanged={() => setHarnessRevision((v) => v + 1)}
             defaultConnectionRevision={defaultConnectionRevision}
             onDefaultConnectionChanged={() => setDefaultConnectionRevision((v) => v + 1)}
+            onOpenResumedSession={(snapshot) => {
+              setChatTarget({ kind: 'history', snapshot });
+              closeSettings();
+              show('chat');
+              window.dispatchEvent(new Event('hh-sidechats-changed'));
+            }}
           />
         </SettingsDetailContext.Provider>
       )}

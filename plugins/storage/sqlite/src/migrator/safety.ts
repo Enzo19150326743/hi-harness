@@ -5,11 +5,12 @@ import {
   acquireDirectoryMigrationLock,
   createPrivateDirectory,
   DirectoryMigrationLockBusyError,
+  directorySwapJournalPath,
   DirectoryTargetNotEmptyError,
   isLocalDirectoryEmptyOrMissing,
-  listActiveDirectoryMigrationLocks,
   listDirectories,
   publishStagedPrivateDirectory,
+  readOptionalTextFile,
   recoverInterruptedDirectorySwap,
   removeDirectory,
   resolveCanonicalPath,
@@ -18,6 +19,60 @@ import {
 import type { SqliteV2MigrationMode } from './types.js';
 
 export const STAGING_DIR_PREFIX = '.staging-';
+const TRAILING_UUID_SUFFIX_RE = /-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function parseStagingTargetBasename(dirName: string): string | null {
+  if (!dirName.startsWith(STAGING_DIR_PREFIX)) return null;
+  const rest = dirName.slice(STAGING_DIR_PREFIX.length);
+  if (rest.length === 0) return null;
+
+  let targetBasename: string;
+  const uuidMatch = TRAILING_UUID_SUFFIX_RE.exec(rest);
+  if (uuidMatch && uuidMatch.index > 0) {
+    targetBasename = rest.slice(0, uuidMatch.index);
+  } else {
+    const lastDash = rest.lastIndexOf('-');
+    if (lastDash <= 0 || lastDash === rest.length - 1) return null;
+    targetBasename = rest.slice(0, lastDash);
+  }
+
+  if (
+    targetBasename.length === 0 ||
+    targetBasename === '.' ||
+    targetBasename === '..' ||
+    targetBasename.includes('/') ||
+    targetBasename.includes('\\')
+  ) {
+    return null;
+  }
+  return targetBasename;
+}
+
+async function readProtectedSwapJournalStagingPath(
+  canonicalTarget: string,
+): Promise<{ readonly skipAll: boolean; readonly protectedStagingPath?: string }> {
+  const journalPath = directorySwapJournalPath(canonicalTarget);
+  const raw = await readOptionalTextFile(journalPath);
+  if (raw === null) {
+    return { skipAll: false };
+  }
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { skipAll: true };
+    }
+    const stagingDir = (parsed as Record<string, unknown>)['stagingDir'];
+    if (typeof stagingDir !== 'string' || !path.isAbsolute(stagingDir)) {
+      return { skipAll: true };
+    }
+    return {
+      skipAll: false,
+      protectedStagingPath: await resolveCanonicalPath(stagingDir),
+    };
+  } catch {
+    return { skipAll: true };
+  }
+}
 
 export interface ResolvedMigrationPaths {
   readonly canonicalSource: string;
@@ -122,7 +177,7 @@ export async function withMigrationStaging<T>(
   let stagingCreated = false;
   let published = false;
   try {
-    await recoverInterruptedDirectorySwap(canonicalTarget);
+    await recoverInterruptedDirectorySwap(canonicalTarget, { lockHeld: true });
     await assertMigrationTargetAllowed(canonicalTarget, mode);
     signal?.throwIfAborted();
 
@@ -157,12 +212,50 @@ export async function withMigrationStaging<T>(
   }
 }
 
+async function cleanupTargetStagingUnderLock(
+  resolvedParent: string,
+  canonicalTarget: string,
+): Promise<string[]> {
+  let releaseLock: (() => Promise<void>) | undefined;
+  try {
+    releaseLock = await acquireDirectoryMigrationLock(canonicalTarget, '');
+  } catch (error) {
+    if (error instanceof DirectoryMigrationLockBusyError) {
+      return [];
+    }
+    throw error;
+  }
+  try {
+    const journalGuard = await readProtectedSwapJournalStagingPath(canonicalTarget);
+    if (journalGuard.skipAll) {
+      return [];
+    }
+    const targetBasename = path.basename(canonicalTarget);
+    const entries = await listDirectories(resolvedParent);
+    const removed: string[] = [];
+    for (const name of entries) {
+      if (parseStagingTargetBasename(name) !== targetBasename) continue;
+      const fullPath = path.join(resolvedParent, name);
+      if (
+        journalGuard.protectedStagingPath &&
+        (await resolveCanonicalPath(fullPath)) === journalGuard.protectedStagingPath
+      ) {
+        continue;
+      }
+      await removeDirectory(fullPath);
+      removed.push(fullPath);
+    }
+    return removed;
+  } finally {
+    await releaseLock().catch(() => undefined);
+  }
+}
+
 /**
  * Removes leftover `.staging-*` directories directly under `parentDir` from prior crashed runs.
- * - When `targetDir` is provided: acquires the exclusive target migration lock before deleting
- *   any `.staging-<targetBasename>-*` directory (skipping cleanly if a live migration holds it).
- * - When `targetDir` is omitted: inspects active `.migrate-lock-*.json` files and never deletes
- *   any staging directory owned by an active concurrent migration.
+ * Always acquires the exclusive per-target migration lock and inspects `.swap-<target>.json`
+ * before deleting any staging directory, preventing TOCTOU races with concurrent migrations
+ * or unrecovered interrupted swaps.
  */
 export async function cleanupAbandonedStagingDirectories(
   parentDir: string,
@@ -172,59 +265,23 @@ export async function cleanupAbandonedStagingDirectories(
 
   if (targetDir !== undefined) {
     const canonicalTarget = await resolveCanonicalPath(targetDir);
-    let releaseLock: (() => Promise<void>) | undefined;
-    try {
-      releaseLock = await acquireDirectoryMigrationLock(canonicalTarget, '');
-    } catch (error) {
-      if (error instanceof DirectoryMigrationLockBusyError) {
-        return [];
-      }
-      throw error;
-    }
-    try {
-      const targetPrefix = stagingPrefixForTarget(canonicalTarget);
-      const entries = await listDirectories(resolvedParent);
-      const removed: string[] = [];
-      for (const name of entries) {
-        if (!name.startsWith(targetPrefix)) continue;
-        const fullPath = path.join(resolvedParent, name);
-        await removeDirectory(fullPath);
-        removed.push(fullPath);
-      }
-      return removed;
-    } finally {
-      await releaseLock().catch(() => undefined);
-    }
-  }
-
-  const activeLocks = await listActiveDirectoryMigrationLocks(resolvedParent);
-  const protectedStagingPaths = new Set<string>();
-  const protectedTargetPrefixes = new Set<string>();
-  for (const lock of activeLocks) {
-    if (lock.stagingDir) {
-      protectedStagingPaths.add(await resolveCanonicalPath(lock.stagingDir));
-    }
-    if (lock.targetDir) {
-      protectedTargetPrefixes.add(stagingPrefixForTarget(lock.targetDir));
-    }
+    return cleanupTargetStagingUnderLock(resolvedParent, canonicalTarget);
   }
 
   const entries = await listDirectories(resolvedParent);
-  const removed: string[] = [];
+  const candidateTargetBasenames = new Set<string>();
   for (const name of entries) {
-    if (!name.startsWith(STAGING_DIR_PREFIX)) continue;
-    const fullPath = path.join(resolvedParent, name);
-    if (protectedStagingPaths.has(fullPath)) continue;
-    let isProtectedTarget = false;
-    for (const prefix of protectedTargetPrefixes) {
-      if (name.startsWith(prefix)) {
-        isProtectedTarget = true;
-        break;
-      }
+    const targetBasename = parseStagingTargetBasename(name);
+    if (targetBasename !== null) {
+      candidateTargetBasenames.add(targetBasename);
     }
-    if (isProtectedTarget) continue;
-    await removeDirectory(fullPath);
-    removed.push(fullPath);
+  }
+
+  const removed: string[] = [];
+  for (const targetBasename of candidateTargetBasenames) {
+    const canonicalTarget = path.join(resolvedParent, targetBasename);
+    const targetRemoved = await cleanupTargetStagingUnderLock(resolvedParent, canonicalTarget);
+    removed.push(...targetRemoved);
   }
   return removed;
 }

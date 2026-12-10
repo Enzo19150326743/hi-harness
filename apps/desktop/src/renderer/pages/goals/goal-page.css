@@ -195,6 +195,10 @@
 .goal-more {
   color: var(--muted);
 }
+.goal-more:not([data-keyboard-navigation]):focus {
+  outline: none;
+  box-shadow: none;
+}
 .goal-action-list {
   position: absolute;
   z-index: 4;

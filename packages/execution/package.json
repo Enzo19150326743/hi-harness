@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@hh/contracts": "workspace:*",
+    "@hh/fs": "workspace:*",
     "@hh/storage": "workspace:*",
     "@hh/runtime": "workspace:*",
     "@hh/harness-adapter": "workspace:*",

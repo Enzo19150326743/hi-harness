@@ -357,6 +357,23 @@ export async function writeLaunchConfiguration(
             },
           ]
         : []),
+      ...(selected.includes('antigravity') &&
+      !additional.some(
+        (profile) =>
+          profile.profileId === 'antigravity' ||
+          ('kind' in profile && profile.kind === 'antigravity'),
+      )
+        ? [
+            {
+              profileId: 'antigravity',
+              kind: 'antigravity',
+              cwd: join(directory, 'runtime-workspace'),
+            },
+          ]
+        : []),
+      ...selected
+        .filter((kind) => kind === 'dsh' && !additional.some((p) => p.profileId === kind))
+        .map((kind) => ({ profileId: kind, kind, cwd: join(directory, 'runtime-workspace') })),
       ...additional,
     ];
     runtimeConfigured = profiles.some(

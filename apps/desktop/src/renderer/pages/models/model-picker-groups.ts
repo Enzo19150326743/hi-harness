@@ -13,7 +13,18 @@ interface PickerSource {
   groups: Map<string, PickerGroup>;
 }
 
-const levels = ['default', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const levels = [
+  'default',
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+];
 
 export function pickerSourceId(model: RuntimeModel) {
   return JSON.stringify([model.source, model.accountProviderId, model.catalogSource?.id]);

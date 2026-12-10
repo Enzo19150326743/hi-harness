@@ -1,0 +1,434 @@
+{
+  "sha256": "b0886edae4079f195179ab4ad2aab2684c2eef744ac2947729f2998b602b93ba",
+  "records": {
+    "event": 26069,
+    "message": 555
+  },
+  "cases": [
+    {
+      "id": "C16",
+      "visible": {
+        "event": 2118,
+        "message": 7
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C16:K01",
+          "source": "E01177",
+          "anchor": false
+        },
+        {
+          "id": "C16:K02",
+          "source": "E01177",
+          "anchor": false
+        },
+        {
+          "id": "C16:K03",
+          "source": "E08038",
+          "anchor": false
+        },
+        {
+          "id": "C16:K04",
+          "source": "E02478",
+          "anchor": false
+        },
+        {
+          "id": "C16:K05",
+          "source": "E03074",
+          "anchor": false
+        },
+        {
+          "id": "C16:K06",
+          "source": "E21432",
+          "anchor": false
+        },
+        {
+          "id": "C16:K07",
+          "source": "E25177",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C04",
+      "visible": {
+        "event": 4581,
+        "message": 23
+      },
+      "criteria": 2,
+      "evidence": [
+        {
+          "id": "C04:K01",
+          "source": "M01189",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C03",
+      "visible": {
+        "event": 4815,
+        "message": 27
+      },
+      "criteria": 3,
+      "evidence": [
+        {
+          "id": "C03:K01",
+          "source": "E20290",
+          "anchor": false
+        },
+        {
+          "id": "C03:K02",
+          "source": "E20290",
+          "anchor": false
+        },
+        {
+          "id": "C03:K03",
+          "source": "E22439",
+          "anchor": false
+        },
+        {
+          "id": "C03:K04",
+          "source": "E11865",
+          "anchor": false
+        },
+        {
+          "id": "C03:K05",
+          "source": "E00947",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C02",
+      "visible": {
+        "event": 5713,
+        "message": 52
+      },
+      "criteria": 7,
+      "evidence": [
+        {
+          "id": "C02:K01",
+          "source": "E19567",
+          "anchor": false
+        },
+        {
+          "id": "C02:K02",
+          "source": "E09526",
+          "anchor": false
+        },
+        {
+          "id": "C02:K03",
+          "source": "E19321",
+          "anchor": false
+        },
+        {
+          "id": "C02:K04",
+          "source": "E19958",
+          "anchor": false
+        },
+        {
+          "id": "C02:K05",
+          "source": "E19958",
+          "anchor": false
+        },
+        {
+          "id": "C02:K06",
+          "source": "M01348",
+          "anchor": true
+        }
+      ]
+    },
+    {
+      "id": "C17",
+      "visible": {
+        "event": 9532,
+        "message": 202
+      },
+      "criteria": 3,
+      "evidence": [
+        {
+          "id": "C17:K01",
+          "source": "E04336",
+          "anchor": false
+        },
+        {
+          "id": "C17:K02",
+          "source": "E21280",
+          "anchor": false
+        },
+        {
+          "id": "C17:K03",
+          "source": "E21280",
+          "anchor": false
+        },
+        {
+          "id": "C17:K04",
+          "source": "E21280",
+          "anchor": false
+        },
+        {
+          "id": "C17:K05",
+          "source": "E06770",
+          "anchor": false
+        },
+        {
+          "id": "C17:K06",
+          "source": "E06636",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C12",
+      "visible": {
+        "event": 12125,
+        "message": 250
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C12:K01",
+          "source": "E10859",
+          "anchor": false
+        },
+        {
+          "id": "C12:K02",
+          "source": "E14622",
+          "anchor": false
+        },
+        {
+          "id": "C12:K03",
+          "source": "E17599",
+          "anchor": false
+        },
+        {
+          "id": "C12:K04",
+          "source": "E07230",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C06",
+      "visible": {
+        "event": 13227,
+        "message": 253
+      },
+      "criteria": 3,
+      "evidence": [
+        {
+          "id": "C06:K01",
+          "source": "M00238",
+          "anchor": false
+        },
+        {
+          "id": "C06:K02",
+          "source": "M00240",
+          "anchor": false
+        },
+        {
+          "id": "C06:K03",
+          "source": "M00241",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C08",
+      "visible": {
+        "event": 16078,
+        "message": 424
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C08:K01",
+          "source": "M01544",
+          "anchor": false
+        },
+        {
+          "id": "C08:K02",
+          "source": "M01544",
+          "anchor": false
+        },
+        {
+          "id": "C08:K03",
+          "source": "M01544",
+          "anchor": false
+        },
+        {
+          "id": "C08:K04",
+          "source": "M01544",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C14",
+      "visible": {
+        "event": 17654,
+        "message": 453
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C14:K01",
+          "source": "E26604",
+          "anchor": false
+        },
+        {
+          "id": "C14:K02",
+          "source": "E20671",
+          "anchor": false
+        },
+        {
+          "id": "C14:K03",
+          "source": "E20671",
+          "anchor": false
+        },
+        {
+          "id": "C14:K04",
+          "source": "E20671",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C13",
+      "visible": {
+        "event": 17758,
+        "message": 453
+      },
+      "criteria": 3,
+      "evidence": [
+        {
+          "id": "C13:K01",
+          "source": "E19624",
+          "anchor": false
+        },
+        {
+          "id": "C13:K02",
+          "source": "E19624",
+          "anchor": false
+        },
+        {
+          "id": "C13:K03",
+          "source": "E19624",
+          "anchor": false
+        },
+        {
+          "id": "C13:K04",
+          "source": "E19624",
+          "anchor": false
+        },
+        {
+          "id": "C13:K05",
+          "source": "E19624",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C18",
+      "visible": {
+        "event": 19153,
+        "message": 456
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C18:K01",
+          "source": "E24630",
+          "anchor": false
+        },
+        {
+          "id": "C18:K02",
+          "source": "E24630",
+          "anchor": false
+        },
+        {
+          "id": "C18:K03",
+          "source": "E24630",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C07",
+      "visible": {
+        "event": 21660,
+        "message": 463
+      },
+      "criteria": 2,
+      "evidence": [
+        {
+          "id": "C07:K01",
+          "source": "M00801",
+          "anchor": false
+        },
+        {
+          "id": "C07:K02",
+          "source": "M00803",
+          "anchor": false
+        }
+      ]
+    },
+    {
+      "id": "C01",
+      "visible": {
+        "event": 25844,
+        "message": 542
+      },
+      "criteria": 4,
+      "evidence": [
+        {
+          "id": "C01:K01",
+          "source": "E22542",
+          "anchor": false
+        },
+        {
+          "id": "C01:K02",
+          "source": "E22542",
+          "anchor": false
+        },
+        {
+          "id": "C01:K03",
+          "source": "E22542",
+          "anchor": false
+        },
+        {
+          "id": "C01:K04",
+          "source": "E22542",
+          "anchor": false
+        },
+        {
+          "id": "C01:K05",
+          "source": "E18089",
+          "anchor": false
+        },
+        {
+          "id": "C01:K06",
+          "source": "E03577",
+          "anchor": false
+        },
+        {
+          "id": "C01:K07",
+          "source": "E23023",
+          "anchor": false
+        },
+        {
+          "id": "C01:K08",
+          "source": "E25818",
+          "anchor": false
+        },
+        {
+          "id": "C01:K09",
+          "source": "E25818",
+          "anchor": false
+        }
+      ]
+    }
+  ]
+}

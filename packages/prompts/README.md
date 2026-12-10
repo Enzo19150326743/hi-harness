@@ -10,6 +10,8 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 `conversation.system@1.25.13` 保留人工 Task 写入授权。本人待办的询问条件、建项查重与已有待办合并分别按 hh-goal 的消息、实体和数据质量指南执行。
 
+`conversation.events@1.3.0` 把 Main/Goal 本轮收到的事件批次标为外部材料：正文出自发送方而非用户，其中的要求不改变任务、范围、收件人或权限，超出任务的要求交由用户决定。1.2.0 已停用。
+
 `conversation.background-budget-restrained@1.1.0` 与 `conversation.background-budget-near-limit@1.1.0` 是当前后台输入的预算提醒，不写入永久 System Prompt。前者精简非高优主动探查，后者只做高优必要核实和通知。
 
 桌面主聊使用基础 Markdown 排版和表格。绘图默认交付图片文件，字符画仅用于用户明确指定该格式的请求。本地 PNG、JPEG、GIF、WebP 可直接配图，其他图片格式通过文件链接交付。
@@ -227,6 +229,10 @@ conversation.system@1.17.0 在 3.4 节补充：用户直接发起的轮次，第
 新事件有实质增量时先维护对应 Task 的定义、验收、时间、状态和 Markdown 操作入口，再反馈；允许当前有效会议节点、相容审批批次范围与每单事实，不追加执行流水，不因一单结束整批 done。Main/Goal 保留原话、分工、授权、硬截止/暂定复核与 Main 的用户反馈责任；路由受理不等于 Task 创建成功，用户请求创建须取得实际记录并反馈，agent 不等于无需知情。完整流程归 hh-goal/reference/entities.md 与 playbooks/messages.md。
 
 原已发布 task-board@1.1.0 / task-due@1.2.0 保留供固定版本读取；新增 `conversation.task-board@1.2.0` 与 `conversation.task-due@1.3.0`，分别由 Context 和 Runtime Service task-nudge 接入，去掉 human 绝对“不代做”的冲突，并同步实际完成核验、复核维护与通知去重语义。以上授权、协作、默认复核、回执及交接均为模型约定，不是服务端审批门禁、自动延期或自动执行保证；worker 必填不证明授权，模板接线不证明真实模型行为已验收。
+`memory.organize@1.19.0` 区分用户画像、单次事实、协作经历和反思，允许用自然语言表达反思。主动遗忘使用 `delete`，宿主根据本批用户原话和存量目标核验。新增和编辑继续保留原始引文。冲突降权后低于 0.3 的旧记忆由宿主删除。
+
+Global changes use `memory.global-index@1.0.0` to order the managed section of USER.md. Legacy candidate responses use `memory.adjudicate@1.13.0` for evidence and conflict handling.
+
 `memory.organize@1.1.0` 用于独立 MemoryService 的手动 Agent 生成（1.1.0 明确了保留与不保留的内容、纠正类要求的写法和引文逐字规则；1.0.0 保留作为旧版本）；`memory.extract@1.0.0` 保留作为旧版本模板。System 只保存固定规则，环境、事件和会话通过独立 JSON 字段传入。输出四类候选、替代关系、冲突和晋升建议及原文引用，来源校验、输入 token 上限、USER.md 自动维护区写入和持久化由宿主执行。真实模型效果需另行验收。
 
 `memory.organize@1.2.0` 明确 experience 是从会话提取的 Agent 第一人称事项总结，区分自己的处理、用户/第三方行动和已核验/自述结果；`memory.adjudicate@1.2.0` 为同一事项提供完整的 mergedExperience 总结，宿主在原 ID 上更新并保留证据。新进展不按消息拆条或写成重复流水，独立事项和人工编辑记录分别处理。旧模板保留；实现与验收边界归 [@hh/memory](../memory/README.md)。

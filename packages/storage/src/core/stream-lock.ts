@@ -28,6 +28,11 @@ export class StreamLockManager {
     });
   }
 
+  /** Returns true when the current async execution context already holds `streamKey`. */
+  isHeld(streamKey: StreamKey): boolean {
+    return Boolean(this.heldStreams.getStore()?.has(streamKey));
+  }
+
   /** Count of streamKeys with active or queued work. */
   get activeCount(): number {
     return this.queue.activeCount;

@@ -47,12 +47,6 @@ function leadingRule(text: string) {
   return value.replace(ongoing, '').trimStart();
 }
 
-function hasTask(text: string, label: string) {
-  if (label === '汇报') return /汇报|周报|月报|述职/u.test(text);
-  if (/^[\p{Script=Han}\s]+$/u.test(label)) return text.includes(label);
-  return new RegExp('(?<![A-Za-z0-9_-])' + label + '(?![A-Za-z0-9_-])', 'iu').test(text);
-}
-
 const projectTasks = '周报|月报|述职|汇报|代码审查|评审|复盘';
 
 function projectScope(text: string, label: string) {
@@ -236,72 +230,9 @@ export function evaluatePreference(
     };
   }
 
-  if (
-    policy.scope === 'general' ||
-    !policy.label ||
-    (policy.scope === 'task' &&
-      !new RegExp('(?:' + projectTasks + '|邮件|文档|测试|方案|研究)$', 'u').test(policy.label)) ||
-    candidate.certainty !== 'inferred' ||
-    available.length < 3 ||
-    assessment.quote !== null ||
-    new Set(available.map((source) => source.goalId ?? source.workspace ?? source.conversationId))
-      .size < 3 ||
-    new Set(available.map((source) => source.sourceRef ?? normalize(source.text))).size < 3 ||
-    available.some(
-      (source) =>
-        temporary.test(source.text) ||
-        uncertainScope.test(source.text) ||
-        /拒绝|反对|不(?:同意|赞成|采纳|接受)|否决|放弃|\b(?:reject|disagree|oppose|against)\b/iu.test(
-          source.text,
-        ) ||
-        (policy.scope === 'task' &&
-          (scoped.test(source.text) || !hasTask(source.text, policy.label!))),
-    ) ||
-    candidate.content.length > 300 ||
-    /[\r\n<>]/u.test(candidate.content) ||
-    temporary.test(candidate.content) ||
-    anotherRequest.test(candidate.content)
-  )
-    return;
-  if (policy.scope === 'project') {
-    const tasks = new Set(
-      available.map((source) => projectScope(source.text, policy.label!)?.task),
-    );
-    if (tasks.size !== 1) return;
-    const task = tasks.values().next().value;
-    if (!task) return;
-    policy.task = task;
-  }
-  const topic = policy.task ?? policy.label;
-  const body = normalize(candidate.content);
-  const topicIndex = body.indexOf(topic);
-  const choice =
-    topicIndex < 0
-      ? ''
-      : body
-          .slice(topicIndex + topic.length)
-          .replace(/^\s*(?:都要|应当|默认|建议|优先|应|要|时)?\s*/u, '')
-          .trim();
-  // The model decides that choices are comparable. The shared action must still appear in each cited message.
-  if (
-    choice.length < 3 ||
-    /[。！？.!?；;]/u.test(choice) ||
-    available.some(
-      (source) =>
-        !source.text.includes(choice) ||
-        ['不', '别', '不要', '不再', '避免'].some((prefix) =>
-          source.text.includes(prefix + choice),
-        ),
-    )
-  )
-    return;
-  return {
-    policy,
-    content: candidate.content,
-    evidence: candidate.evidence.filter(({ sourceId }) => ids.has(sourceId)),
-    sources: available,
-    correction: null,
-  };
+  // Inferences are searchable evidence. Only an explicit continuing instruction
+  // can enter USER.md or the automatic task rules.
+  return;
 }
 
 export function preferenceFacet(text: string) {

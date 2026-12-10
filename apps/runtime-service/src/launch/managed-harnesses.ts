@@ -18,6 +18,7 @@ import type { RuntimeServiceDependencies } from '../api.js';
 import { z } from 'zod';
 
 import { createHarnessInstallations } from '../install/harness-tools.js';
+import { localHarnessEnvironment } from './environment.js';
 
 const log = createLogger('desktop-harnesses');
 export const harnessKind = z.enum(['openclaw', 'opencode']);
@@ -267,10 +268,10 @@ export function createManagedHarnesses(
     try {
       child = spawn(command, [...args, ...runtime.args], {
         cwd: runtime.workspace,
-        env: {
+        env: await localHarnessEnvironment({
           ...runtime.env,
-          PATH: [dirname(command), process.env.PATH].filter(Boolean).join(delimiter),
-        },
+          PATH: [dirname(command), runtime.env.PATH].filter(Boolean).join(delimiter),
+        }),
         stdio: ['ignore', output.fd, output.fd],
       });
       child.on('error', () => {});

@@ -6,12 +6,7 @@ import {
   assertDataScope,
   type DataScope,
 } from '@hh/contracts';
-import {
-  getLocalFileSizeBytes,
-  isLocalRegularFile,
-  recoverInterruptedDirectorySwap,
-  removePrivateFile,
-} from '@hh/fs';
+import { getLocalFileSizeBytes, isLocalRegularFile, removePrivateFile } from '@hh/fs';
 import {
   applySqliteV1Migrations,
   assertSqlIdentifier,
@@ -782,7 +777,7 @@ function inspectV1SchemaVersion(
     return { needsStagingUpgrade: true, userVersion };
   }
 
-  // Either already at v35 or a minimal synthetic v1 DB without version metadata.
+  // Either already current or a minimal synthetic v1 DB without version metadata.
   if (sourceTables.has('goal_progress')) {
     throw new ApplicationError(
       'invalid_request',
@@ -1356,7 +1351,7 @@ async function copyAttachedRecentWithFtsChunked(options: {
  * `pa-memory.sqlite`).
  *
  * Key guarantees:
- * - Source `pa.sqlite` is NEVER modified (pre-v35 sources auto-upgrade on an isolated staging copy).
+ * - Source `pa.sqlite` is NEVER modified (older v1 sources auto-upgrade on an isolated staging copy).
  * - Disk-space preflight checks `1.2x source + headroom` before staging.
  * - Legacy anomalies (invalid scopes, orphan FKs, orphan FTS rows) are quarantined into
  *   `shared.sqlite:migration_quarantine` by default (or fail closed with `strictAnomalies: true`).
@@ -1399,7 +1394,6 @@ export async function migrateSqliteV1ToV2(
     options.minFreeSpaceHeadroomBytes,
   );
 
-  await recoverInterruptedDirectorySwap(canonicalTarget);
   await assertMigrationTargetAllowed(canonicalTarget, mode);
 
   let sourceDb: DatabaseSync | null = openReadOnlySqlite(canonicalSource, busyTimeoutMs);
@@ -1423,7 +1417,7 @@ export async function migrateSqliteV1ToV2(
         let upgradeCopyPath: string | null = null;
 
         // ------------------------------------------------------------------
-        // Optional pre-v35 auto-upgrade on an isolated staging copy
+        // Optional older v1 auto-upgrade on an isolated staging copy
         // ------------------------------------------------------------------
         if (schemaCheck.needsStagingUpgrade) {
           signal?.throwIfAborted();

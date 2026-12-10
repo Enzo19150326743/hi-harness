@@ -26,9 +26,15 @@ export type MaxSeqProvider = MaxSeqReader | (() => MaxSeqReader);
  * Lazily seeds once on first call from `primaryReader.maxSeq(entityType)` (scanning all PAs on
  * SQLite v2 or the full table on unified SQLite v1) so two PAs on a split v2 Primary never
  * allocate colliding integer PKs when replicated to a unified v1 Peer.
+ *
+ * Maintains a per-entity in-process high-water `floors` map preserved across `reset()` so
+ * rollback, deletion, or primary switches can never regress below a previously allocated ID
+ * within the same writer process. Multi-process concurrent writers must hold exclusive ownership
+ * (`exclusive: true`); concurrent non-exclusive multi-process writes are unsupported.
  */
 export class MonotonicIdAllocator {
   private readonly counters = new Map<MonotonicSequenceEntityType, number>();
+  private readonly floors = new Map<MonotonicSequenceEntityType, number>();
   private readonly queue = new KeyedSerialQueue<MonotonicSequenceEntityType>();
   private epoch = 0;
 
@@ -50,8 +56,10 @@ export class MonotonicIdAllocator {
         );
       }
       if (this.epoch === seedEpoch) {
-        this.counters.set(entityType, max);
-        return max;
+        const seeded = Math.max(max, this.floors.get(entityType) ?? 0);
+        this.floors.set(entityType, seeded);
+        this.counters.set(entityType, seeded);
+        return seeded;
       }
     }
   }
@@ -62,6 +70,7 @@ export class MonotonicIdAllocator {
       const current = await this.ensureSeeded(entityType);
       const nextValue = current + 1;
       this.counters.set(entityType, nextValue);
+      this.floors.set(entityType, Math.max(this.floors.get(entityType) ?? 0, nextValue));
       return nextValue;
     });
   }
@@ -78,7 +87,9 @@ export class MonotonicIdAllocator {
       for (let i = 1; i <= count; i++) {
         result.push(current + i);
       }
-      this.counters.set(entityType, current + count);
+      const nextFloor = current + count;
+      this.counters.set(entityType, nextFloor);
+      this.floors.set(entityType, Math.max(this.floors.get(entityType) ?? 0, nextFloor));
       return result;
     });
   }
@@ -88,7 +99,10 @@ export class MonotonicIdAllocator {
     return this.counters.get(entityType);
   }
 
-  /** Clears cached counters (MUST be called on `switchPrimary` so the new Primary re-seeds). */
+  /**
+   * Clears cached counters so the next allocation re-seeds from Primary (MUST be called on
+   * `switchPrimary`), while preserving in-process `floors` so IDs never regress.
+   */
   reset(): void {
     this.epoch += 1;
     this.counters.clear();

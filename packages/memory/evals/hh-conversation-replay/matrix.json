@@ -1,0 +1,1181 @@
+{
+  "C16": {
+    "v118": {
+      "batches": 7,
+      "active": 20,
+      "retrieved": 10,
+      "residentChars": 111,
+      "calls": 10,
+      "invalid": 4,
+      "rejected": 1,
+      "inputTokens": 64330,
+      "outputTokens": 12646,
+      "rejectedSpans": ["C16:K03"],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 1,
+        "experience": 1,
+        "observation": 18
+      }
+    },
+    "v119": {
+      "batches": 7,
+      "active": 19,
+      "retrieved": 10,
+      "residentChars": 117,
+      "calls": 8,
+      "invalid": 1,
+      "rejected": 0,
+      "inputTokens": 48936,
+      "outputTokens": 6134,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C16:K03"],
+      "types": {
+        "user": 2,
+        "experience": 1,
+        "observation": 16
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "5e11d967f459ebfb929a8219b4bf266c0d8509039ee7ee5d778cb547419327e9",
+      "budget": 1483,
+      "history": [2213, 2222, 1487, 1959, 2113, 2210, 2134, 2253],
+      "memories": [],
+      "answerTokens": [1677, 503],
+      "judgeTokens": [1249, 252]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "58356d4741e18539fa51db0c30da79d2ee4b452846233557525d67120b86c7ee",
+      "budget": 1919,
+      "history": [2213, 2222, 1487, 1959, 2113, 2210, 2134, 2253],
+      "memories": [
+        "memory/M02766-0.md",
+        "memory/E24319-1.md",
+        "memory/E24319-6.md",
+        "memory/E24319-5.md",
+        "memory/E08177-2.md"
+      ],
+      "answerTokens": [2113, 606],
+      "judgeTokens": [1352, 229]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "2f0735ea0f70cba2bab35e2e80df1b35386ecce80954f4d6ea0a27abcfa464f9",
+      "budget": 1483,
+      "history": [2213, 2222, 1487, 1959, 2113, 2210, 2134, 2253],
+      "memories": [],
+      "answerTokens": [1680, 571],
+      "judgeTokens": [1317, 269]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "70e5d10260ad10b21f536f1590ab36b4abdcb90a3dba858d92bd6a7f68ecca07",
+      "budget": 1883,
+      "history": [2213, 2222, 1487, 1959, 2113, 2210, 2134, 2253],
+      "memories": [
+        "memory/E17299-0.md",
+        "memory/E17299-3.md",
+        "memory/M02766-0.md",
+        "memory/E24319-2.md",
+        "memory/E24319-1.md"
+      ],
+      "answerTokens": [2080, 628],
+      "judgeTokens": [1374, 228]
+    }
+  },
+  "C04": {
+    "v118": {
+      "batches": 8,
+      "active": 31,
+      "retrieved": 10,
+      "residentChars": 111,
+      "calls": 21,
+      "invalid": 8,
+      "rejected": 2,
+      "inputTokens": 163284,
+      "outputTokens": 19944,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C04:K01"],
+      "types": {
+        "user": 1,
+        "experience": 1,
+        "observation": 29
+      }
+    },
+    "v119": {
+      "batches": 8,
+      "active": 28,
+      "retrieved": 10,
+      "residentChars": 117,
+      "calls": 16,
+      "invalid": 1,
+      "rejected": 0,
+      "inputTokens": 115049,
+      "outputTokens": 8194,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C04:K01"],
+      "types": {
+        "user": 2,
+        "experience": 1,
+        "observation": 25
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "d6d65519f5a1659ac405cd7e34b951e965ec9634ebe5fecfdd4b9e2746e85cab",
+      "budget": 1901,
+      "history": [710, 711, 511, 525, 4601, 4604, 1333, 1566],
+      "memories": [],
+      "answerTokens": [2064, 99],
+      "judgeTokens": [405, 94]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "171b9b09921bce33e69ad929188ecea4fcc54843f15d34fc854a5d0e9f91038b",
+      "budget": 1972,
+      "history": [710, 711, 511, 525, 4601, 4604],
+      "memories": [
+        "memory/M01189-0.md",
+        "memory/M01217-1.md",
+        "memory/E19321-1.md",
+        "memory/M02766-0.md",
+        "memory/M03462-0.md"
+      ],
+      "answerTokens": [2135, 118],
+      "judgeTokens": [424, 106]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "567fb1d522405950dcf4f83c284a23fef7c439a79340d56b6d5fab48e4ed102c",
+      "budget": 1901,
+      "history": [710, 711, 511, 525, 4601, 4604, 1333, 1566],
+      "memories": [],
+      "answerTokens": [2067, 165],
+      "judgeTokens": [471, 110]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "772ae4482a88c39280877f8b7cea101d6b82aa0175f2a9e5bb1ea2d67ac7ba89",
+      "budget": 2017,
+      "history": [710, 711, 511, 525, 4601, 4604, 1333],
+      "memories": [
+        "memory/M01189-0.md",
+        "memory/M03464-0.md",
+        "memory/M02766-0.md",
+        "memory/M00003-0.md",
+        "memory/M03475-0.md"
+      ],
+      "answerTokens": [2183, 155],
+      "judgeTokens": [461, 108]
+    }
+  },
+  "C03": {
+    "v118": {
+      "batches": 4,
+      "active": 34,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 27,
+      "invalid": 11,
+      "rejected": 3,
+      "inputTokens": 225136,
+      "outputTokens": 24185,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 2,
+        "experience": 2,
+        "observation": 30
+      }
+    },
+    "v119": {
+      "batches": 4,
+      "active": 34,
+      "retrieved": 10,
+      "residentChars": 117,
+      "calls": 21,
+      "invalid": 2,
+      "rejected": 0,
+      "inputTokens": 162248,
+      "outputTokens": 10600,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 4,
+        "experience": 1,
+        "observation": 29
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "52892106e1b7ac0811f172963b3ad061fe893906c677d7a2cb9398da88f439ff",
+      "budget": 951,
+      "history": [2691, 2709, 2682, 2705, 1289, 1365, 1294, 954],
+      "memories": [],
+      "answerTokens": [1166, 233],
+      "judgeTokens": [787, 138]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "982316b267ca14e403b4bd8558c517b186aa538e56afcc3da22f8894475287de",
+      "budget": 1383,
+      "history": [2691, 2709, 2682, 2705, 1289, 1365, 1294, 954],
+      "memories": [
+        "memory/M03464-0.md",
+        "memory/M01217-2.md",
+        "memory/E19321-1.md",
+        "memory/M01217-1.md",
+        "memory/E19321-4.md"
+      ],
+      "answerTokens": [1598, 210],
+      "judgeTokens": [764, 162]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "8113b739d012c8c1ccba329af3eacf50c971e894f638308b96287def8fa5b6cd",
+      "budget": 951,
+      "history": [2691, 2709, 2682, 2705, 1289, 1365, 1294, 954],
+      "memories": [],
+      "answerTokens": [1119, 266],
+      "judgeTokens": [820, 173]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "89e5174ca54b73372740aa9ae10a1e5bdee34a999adde8d31259a867d2785f7d",
+      "budget": 1351,
+      "history": [2691, 2709, 2682, 2705, 1289, 1365, 1294, 954],
+      "memories": [
+        "memory/M03464-0.md",
+        "memory/E17299-0.md",
+        "memory/M00003-0.md",
+        "memory/E17299-3.md",
+        "memory/E25183-1.md"
+      ],
+      "answerTokens": [1519, 243],
+      "judgeTokens": [797, 177]
+    }
+  },
+  "C02": {
+    "v118": {
+      "batches": 4,
+      "active": 41,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 33,
+      "invalid": 14,
+      "rejected": 4,
+      "inputTokens": 306218,
+      "outputTokens": 37382,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C02:K03"],
+      "types": {
+        "user": 2,
+        "experience": 7,
+        "observation": 32
+      }
+    },
+    "v119": {
+      "batches": 4,
+      "active": 51,
+      "retrieved": 10,
+      "residentChars": 117,
+      "calls": 26,
+      "invalid": 3,
+      "rejected": 0,
+      "inputTokens": 228850,
+      "outputTokens": 17219,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 4,
+        "experience": 1,
+        "observation": 46
+      }
+    },
+    "v118-raw": {
+      "pass": false,
+      "failed": [0, 1, 2, 3],
+      "inputHash": "d4beea0132f806f0712b7e6e3d635b0704a21d36bf4581ce093ebaff8e914e15",
+      "budget": 1287,
+      "history": [6046, 4840, 4874, 4846, 4890, 6124, 4763, 4783],
+      "memories": [],
+      "answerTokens": [1504, 167],
+      "judgeTokens": [887, 245]
+    },
+    "v118-dual": {
+      "pass": false,
+      "failed": [0, 1, 2],
+      "inputHash": "f7848d829a7f5cd27734e88f8d9c64fea83d142d069ede488f500e6fb60d3e73",
+      "budget": 1752,
+      "history": [6046, 4840, 4874, 4846, 4890, 6124, 4763, 4783],
+      "memories": [
+        "memory/M01217-1.md",
+        "memory/M03464-0.md",
+        "memory/M01247-0.md",
+        "memory/M02766-0.md",
+        "memory/M04484-1.md"
+      ],
+      "answerTokens": [1969, 179],
+      "judgeTokens": [899, 231]
+    },
+    "v119-raw": {
+      "pass": false,
+      "failed": [0],
+      "inputHash": "1560405182934b0e6d55230a4a2480c5c09eea29a10d32d2b391d70dbde680a8",
+      "budget": 1287,
+      "history": [6046, 4840, 4874, 4846, 4890, 6124, 4763, 4783],
+      "memories": [],
+      "answerTokens": [1457, 175],
+      "judgeTokens": [895, 219]
+    },
+    "v119-dual": {
+      "pass": false,
+      "failed": [0, 1, 2, 3],
+      "inputHash": "53bf4b02a98fbc8b01770afb1f181ef85891abf3651774f3ecf60005e7858945",
+      "budget": 1671,
+      "history": [6046, 4840, 4874, 4846, 4890, 6124, 4763, 4783],
+      "memories": [
+        "memory/M03464-0.md",
+        "memory/M00003-0.md",
+        "memory/E25183-1.md",
+        "memory/M01247-0.md",
+        "memory/E17299-1.md"
+      ],
+      "answerTokens": [1841, 146],
+      "judgeTokens": [866, 248]
+    }
+  },
+  "C17": {
+    "v118": {
+      "batches": 7,
+      "active": 57,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 44,
+      "invalid": 19,
+      "rejected": 5,
+      "inputTokens": 535077,
+      "outputTokens": 54681,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 2,
+        "experience": 8,
+        "observation": 47
+      }
+    },
+    "v119": {
+      "batches": 7,
+      "active": 62,
+      "retrieved": 10,
+      "residentChars": 201,
+      "calls": 35,
+      "invalid": 6,
+      "rejected": 1,
+      "inputTokens": 408486,
+      "outputTokens": 26629,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 4,
+        "experience": 1,
+        "observation": 56,
+        "reflection": 1
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "799087597ce763bcda85e064118c71c6f3506b61f34281254624064065398067",
+      "budget": 1755,
+      "history": [10257, 10203, 10316, 10313, 10233, 5774, 5777, 2267],
+      "memories": [],
+      "answerTokens": [1982, 349],
+      "judgeTokens": [990, 184]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "540b57aa76a9b3244dfafc55828b6246a7fa84f6711f2f03edcb098ca009f142",
+      "budget": 1919,
+      "history": [10257, 10203, 10316, 10313, 10233, 2267],
+      "memories": [
+        "memory/E24319-5.md",
+        "memory/M03536-0.md",
+        "memory/M03578-0.md",
+        "memory/E24319-8.md",
+        "memory/M02960-0.md"
+      ],
+      "answerTokens": [2146, 322],
+      "judgeTokens": [963, 190]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "6e48dd673136cc2b22134d50127a311a96797ba0dabbec0f97a5b14c9bcb7c18",
+      "budget": 1755,
+      "history": [10257, 10203, 10316, 10313, 10233, 5774, 5777, 2267],
+      "memories": [],
+      "answerTokens": [1988, 281],
+      "judgeTokens": [922, 197]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "2ccf631a34dddda78a94d42898bf31c3f11d67b85b6d557908100d9cf4bfcbde",
+      "budget": 1927,
+      "history": [10257, 10203, 10316, 10313, 10233, 5774],
+      "memories": [
+        "memory/E24319-3.md",
+        "memory/M03536-0.md",
+        "memory/E08177-0.md",
+        "memory/M04484-0.md",
+        "memory/E13120-7.md"
+      ],
+      "answerTokens": [2160, 275],
+      "judgeTokens": [916, 168]
+    }
+  },
+  "C12": {
+    "v118": {
+      "batches": 7,
+      "active": 79,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 55,
+      "invalid": 25,
+      "rejected": 7,
+      "inputTokens": 780596,
+      "outputTokens": 78785,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 2,
+        "experience": 28,
+        "observation": 49
+      }
+    },
+    "v119": {
+      "batches": 7,
+      "active": 71,
+      "retrieved": 10,
+      "residentChars": 481,
+      "calls": 46,
+      "invalid": 11,
+      "rejected": 2,
+      "inputTokens": 620718,
+      "outputTokens": 39325,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 4,
+        "experience": 3,
+        "observation": 60,
+        "reflection": 4
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "c983a0cc3fbadc8d39d45035a1ef9ee8b54054a54d47eb6dae9fd53600fec165",
+      "budget": 1249,
+      "history": [12943, 12629, 12631, 13180, 6502, 6514, 6517, 6562],
+      "memories": [],
+      "answerTokens": [1480, 310],
+      "judgeTokens": [934, 246]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "1cd02fe59e8cda57cb0382c7a82e7c7eb479c5166a9bd1c7c3c0bd137899c2c7",
+      "budget": 1976,
+      "history": [12943, 12629, 12631, 13180, 6502, 6514, 6517, 6562],
+      "memories": [
+        "memory/M03578-0.md",
+        "memory/M02766-0.md",
+        "memory/E24319-5.md",
+        "memory/M03536-0.md",
+        "memory/M04144-7.md"
+      ],
+      "answerTokens": [2207, 284],
+      "judgeTokens": [908, 227]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "c5590594f29c4f69e1f466782a8eec02d2caaaf6a2f6ea8faa73533ec81849d8",
+      "budget": 1249,
+      "history": [12943, 12629, 12631, 13180, 6502, 6514, 6517, 6562],
+      "memories": [],
+      "answerTokens": [1656, 285],
+      "judgeTokens": [909, 239]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "f55c47447fc8d93174173c0d26ff4400c2375bc12dd495e047de8a7f62b594af",
+      "budget": 1898,
+      "history": [12943, 12629, 12631, 13180, 6502, 6514, 6517, 6562],
+      "memories": [
+        "memory/E24319-3.md",
+        "memory/M03536-0.md",
+        "memory/E24429-1.md",
+        "memory/M01544-0.md",
+        "memory/M02766-0.md"
+      ],
+      "answerTokens": [2305, 334],
+      "judgeTokens": [958, 209]
+    }
+  },
+  "C06": {
+    "v118": {
+      "batches": 3,
+      "active": 82,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 61,
+      "invalid": 29,
+      "rejected": 8,
+      "inputTokens": 919879,
+      "outputTokens": 89387,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C06:K03"],
+      "types": {
+        "user": 2,
+        "experience": 28,
+        "observation": 52
+      }
+    },
+    "v119": {
+      "batches": 3,
+      "active": 78,
+      "retrieved": 10,
+      "residentChars": 481,
+      "calls": 51,
+      "invalid": 14,
+      "rejected": 3,
+      "inputTokens": 719016,
+      "outputTokens": 45739,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C06:K03"],
+      "types": {
+        "user": 4,
+        "experience": 3,
+        "observation": 66,
+        "reflection": 5
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "5358c20388998f175f81047a6d0caeb7492d217e882046356d3623349f9453c9",
+      "budget": 1945,
+      "history": [14324, 14321, 14329, 13660, 13623, 13904, 13917],
+      "memories": [],
+      "answerTokens": [2169, 288],
+      "judgeTokens": [728, 142]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "7842db3def1b605b76775c8a53f4f7e32aec812f36ca01907dd5927e5ade14d3",
+      "budget": 1913,
+      "history": [14324, 14321, 14329, 13660, 13623, 13904],
+      "memories": [
+        "memory/M00238-0.md",
+        "memory/E08177-2.md",
+        "memory/M03613-1.md",
+        "memory/M04462-0.md",
+        "memory/M02766-0.md"
+      ],
+      "answerTokens": [2137, 351],
+      "judgeTokens": [791, 150]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "a31d84086a4e8e5e785b18a8518c4ab11615d88c8f0b89311311bf7618bce561",
+      "budget": 1945,
+      "history": [14324, 14321, 14329, 13660, 13623, 13904, 13917],
+      "memories": [],
+      "answerTokens": [2345, 292],
+      "judgeTokens": [732, 136]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "13a24073a2c15e02b77b08f66f8e72c7e6a52b4e65178d3e2b15220e1b4499f5",
+      "budget": 1935,
+      "history": [14324, 14321, 14329, 13660, 13623, 13904],
+      "memories": [
+        "memory/M00238-0.md",
+        "memory/M04462-0.md",
+        "memory/M01544-0.md",
+        "memory/E14719-0.md",
+        "memory/E17299-3.md"
+      ],
+      "answerTokens": [2335, 292],
+      "judgeTokens": [732, 152]
+    }
+  },
+  "C08": {
+    "v118": {
+      "batches": 11,
+      "active": 103,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 74,
+      "invalid": 32,
+      "rejected": 9,
+      "inputTokens": 1213780,
+      "outputTokens": 105026,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C08:K01", "C08:K02", "C08:K03", "C08:K04"],
+      "types": {
+        "user": 2,
+        "experience": 40,
+        "observation": 61
+      }
+    },
+    "v119": {
+      "batches": 11,
+      "active": 95,
+      "retrieved": 10,
+      "residentChars": 571,
+      "calls": 66,
+      "invalid": 19,
+      "rejected": 4,
+      "inputTokens": 1025129,
+      "outputTokens": 75422,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C08:K01", "C08:K02", "C08:K03", "C08:K04"],
+      "types": {
+        "user": 5,
+        "experience": 4,
+        "observation": 81,
+        "reflection": 5
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "2d0fc196f162a44a306d487824a796adffb250033b47ba9b15a108f5fe8a11e9",
+      "budget": 1735,
+      "history": [10427, 12325, 12450, 14053, 11504, 1568, 10107, 10889],
+      "memories": [],
+      "answerTokens": [1964, 433],
+      "judgeTokens": [1043, 315]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "6fcbaca2d092f54123a14537d3448a17c8dc226a189407456991e2effa4cd632",
+      "budget": 2040,
+      "history": [10427, 12325, 12450, 14053, 11504, 1568, 10107],
+      "memories": [
+        "memory/M01544-0.md",
+        "memory/E24319-3.md",
+        "memory/M01348-4.md",
+        "memory/E24495-0.md",
+        "memory/E24495-1.md"
+      ],
+      "answerTokens": [2269, 511],
+      "judgeTokens": [1121, 283]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "abd2afd8ed936a2a822ae66072a2c45a21cfdb2f89078df35760c6bcb4c5f6e5",
+      "budget": 1735,
+      "history": [10427, 12325, 12450, 14053, 11504, 1568, 10107, 10889],
+      "memories": [],
+      "answerTokens": [2206, 489],
+      "judgeTokens": [1099, 295]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "1cf04850b3b834bfc9c244b14c1fa848950fb0a5848cf7b24ce918ef70578101",
+      "budget": 1908,
+      "history": [10427, 12325, 12450, 14053, 11504, 1568, 10107],
+      "memories": [
+        "memory/M01544-0.md",
+        "memory/M03486-0.md",
+        "memory/E24495-1.md",
+        "memory/E17299-0.md",
+        "memory/E13120-4.md"
+      ],
+      "answerTokens": [2379, 657],
+      "judgeTokens": [1267, 301]
+    }
+  },
+  "C14": {
+    "v118": {
+      "batches": 5,
+      "active": 114,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 81,
+      "invalid": 34,
+      "rejected": 9,
+      "inputTokens": 1384331,
+      "outputTokens": 114784,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C14:K02", "C14:K03", "C14:K04"],
+      "types": {
+        "user": 2,
+        "experience": 45,
+        "observation": 67
+      }
+    },
+    "v119": {
+      "batches": 5,
+      "active": 109,
+      "retrieved": 10,
+      "residentChars": 668,
+      "calls": 73,
+      "invalid": 22,
+      "rejected": 5,
+      "inputTokens": 1163716,
+      "outputTokens": 84341,
+      "rejectedSpans": ["C14:K02", "C14:K03", "C14:K04"],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 5,
+        "experience": 4,
+        "observation": 94,
+        "reflection": 6
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "c174efc7f9951bbf46d3674e110341cdb1b1d405ba709ec2abd5919a14991c77",
+      "budget": 1956,
+      "history": [19174, 19017, 19052, 16108, 16107, 16214],
+      "memories": [],
+      "answerTokens": [2197, 572],
+      "judgeTokens": [1257, 256]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "010a7d157ff7da1dea0b27ee9bdde93b9ce7a69f4ad68f59ec2a34f86931f28c",
+      "budget": 2048,
+      "history": [19174, 19017, 19052, 16108],
+      "memories": [
+        "memory/E03800-2.md",
+        "memory/E24495-0.md",
+        "memory/M00718-0.md",
+        "memory/E24319-1.md",
+        "memory/M04144-8.md"
+      ],
+      "answerTokens": [2289, 484],
+      "judgeTokens": [1169, 253]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "442816eeeb00c551ae464442c1719e628a18c7a4352892cd9ccf115ea42a0b4d",
+      "budget": 1956,
+      "history": [19174, 19017, 19052, 16108, 16107, 16214],
+      "memories": [],
+      "answerTokens": [2503, 703],
+      "judgeTokens": [1388, 296]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "73c157a5b529086280a4a1c957f59e525df0c455964323fef50a6cd325023fc4",
+      "budget": 1973,
+      "history": [19174, 19017, 19052, 16108, 16214],
+      "memories": [
+        "memory/E10045-2.md",
+        "memory/E24495-5.md",
+        "memory/E24495-0.md",
+        "memory/M03466-0.md",
+        "memory/E24319-3.md"
+      ],
+      "answerTokens": [2520, 480],
+      "judgeTokens": [1165, 229]
+    }
+  },
+  "C13": {
+    "v118": {
+      "batches": 1,
+      "active": 116,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 82,
+      "invalid": 34,
+      "rejected": 9,
+      "inputTokens": 1408372,
+      "outputTokens": 116617,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 2,
+        "experience": 45,
+        "observation": 69
+      }
+    },
+    "v119": {
+      "batches": 1,
+      "active": 109,
+      "retrieved": 10,
+      "residentChars": 668,
+      "calls": 76,
+      "invalid": 25,
+      "rejected": 6,
+      "inputTokens": 1224044,
+      "outputTokens": 87137,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 5,
+        "experience": 4,
+        "observation": 94,
+        "reflection": 6
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "1dd4f0971a6270d9580a1047e14d437c75df465b253ac18cb37268241b75dd1f",
+      "budget": 1183,
+      "history": [19281, 19270, 11739, 6052, 15988, 15985, 16021, 12325],
+      "memories": [],
+      "answerTokens": [1422, 179],
+      "judgeTokens": [800, 159]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "5fcd5fa569c0b862866eaac77eab6f6845ebf766f3bd7a45f8188b0513386022",
+      "budget": 1766,
+      "history": [19281, 19270, 11739, 6052, 15988, 15985, 16021, 12325],
+      "memories": [
+        "memory/E15903-1.md",
+        "memory/E00634-2.md",
+        "memory/M01876-6.md",
+        "memory/M01544-0.md",
+        "memory/M01876-7.md"
+      ],
+      "answerTokens": [2005, 163],
+      "judgeTokens": [784, 163]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "6ef894f43944100017b125f911a00c8a6bb17fe7926b991295dc335aa5a4ca2f",
+      "budget": 1183,
+      "history": [19281, 19270, 11739, 6052, 15988, 15985, 16021, 12325],
+      "memories": [],
+      "answerTokens": [1728, 242],
+      "judgeTokens": [863, 136]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "bf78bdb41f6c6c4ba7fa1a4202adebae9a2c6a6638a7c4fd61d084513dd70762",
+      "budget": 1770,
+      "history": [19281, 19270, 11739, 6052, 15988, 15985, 16021, 12325],
+      "memories": [
+        "memory/M01876-0.md",
+        "memory/M01544-0.md",
+        "memory/E24495-1.md",
+        "memory/M00003-0.md",
+        "memory/M03464-0.md"
+      ],
+      "answerTokens": [2315, 199],
+      "judgeTokens": [820, 144]
+    }
+  },
+  "C18": {
+    "v118": {
+      "batches": 5,
+      "active": 119,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 91,
+      "invalid": 40,
+      "rejected": 11,
+      "inputTokens": 1644105,
+      "outputTokens": 132888,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 2,
+        "experience": 48,
+        "observation": 69
+      }
+    },
+    "v119": {
+      "batches": 5,
+      "active": 112,
+      "retrieved": 10,
+      "residentChars": 668,
+      "calls": 85,
+      "invalid": 31,
+      "rejected": 8,
+      "inputTokens": 1415567,
+      "outputTokens": 98198,
+      "rejectedSpans": [],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 5,
+        "experience": 5,
+        "observation": 96,
+        "reflection": 6
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "b07cbb5c6e628a5d02e332711b73b8bd64543ea9e7a7670305260248cc4c81be",
+      "budget": 1928,
+      "history": [20711, 19139, 19174, 12672, 12677],
+      "memories": [],
+      "answerTokens": [2169, 654],
+      "judgeTokens": [1271, 335]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "b26d3a7e0a36d9bf0a94b5322e6998d54f57c8227be30ff57b5eb906afd609ef",
+      "budget": 1981,
+      "history": [20711, 19139, 19174],
+      "memories": [
+        "memory/E24319-10.md",
+        "memory/M04144-8.md",
+        "memory/E24495-1.md",
+        "memory/M04462-0.md",
+        "memory/E03800-2.md"
+      ],
+      "answerTokens": [2222, 422],
+      "judgeTokens": [1039, 224]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "a07536c749068f47da08dc487aaf1c25b4e8d28a2aba4453147d638ad4a6c2c1",
+      "budget": 1928,
+      "history": [20711, 19139, 19174, 12672, 12677],
+      "memories": [],
+      "answerTokens": [2475, 591],
+      "judgeTokens": [1208, 299]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "d522f3842907c4eaa0051ded71a314a72add01489fba70fa979d555ed2715b1c",
+      "budget": 2031,
+      "history": [20711, 19139, 19174, 12677],
+      "memories": [
+        "memory/E17299-0.md",
+        "memory/E24319-3.md",
+        "memory/E24495-5.md",
+        "memory/E19321-0.md",
+        "memory/M03477-0.md"
+      ],
+      "answerTokens": [2578, 564],
+      "judgeTokens": [1181, 227]
+    }
+  },
+  "C07": {
+    "v118": {
+      "batches": 5,
+      "active": 126,
+      "retrieved": 10,
+      "residentChars": 183,
+      "calls": 97,
+      "invalid": 41,
+      "rejected": 11,
+      "inputTokens": 1793594,
+      "outputTokens": 139181,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C07:K01"],
+      "types": {
+        "user": 2,
+        "experience": 48,
+        "observation": 76
+      }
+    },
+    "v119": {
+      "batches": 5,
+      "active": 123,
+      "retrieved": 10,
+      "residentChars": 668,
+      "calls": 91,
+      "invalid": 32,
+      "rejected": 8,
+      "inputTokens": 1524776,
+      "outputTokens": 102194,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C07:K01", "C07:K02"],
+      "types": {
+        "user": 5,
+        "experience": 5,
+        "observation": 107,
+        "reflection": 6
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "d77d5c2559df54c3045b5e6d0d1f4f554e8c31b3b95e63b79f44c9f4e7899258",
+      "budget": 1352,
+      "history": [21870, 19270, 19281, 19283, 16008, 16009, 15985, 12325],
+      "memories": [],
+      "answerTokens": [1574, 249],
+      "judgeTokens": [581, 81]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "bc18e9f6f325f3b0a3cf654c3b954c6cc99f88b99cec272fbeea9816d2a16d00",
+      "budget": 1939,
+      "history": [21870, 19270, 19281, 19283, 16008, 16009, 15985, 12325],
+      "memories": [
+        "memory/M00801-0.md",
+        "memory/M01544-0.md",
+        "memory/E15903-1.md",
+        "memory/E24319-7.md",
+        "memory/M01348-3.md"
+      ],
+      "answerTokens": [2161, 230],
+      "judgeTokens": [562, 76]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "e9f9b1451ee9b3b2452277fe3d5f00b13537f267020193b2e41694c455e6bbbe",
+      "budget": 1352,
+      "history": [21870, 19270, 19281, 19283, 16008, 16009, 15985, 12325],
+      "memories": [],
+      "answerTokens": [1880, 330],
+      "judgeTokens": [662, 77]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "d3ec46c8b1ce1515238e03c26ed2d685df868ea0b85b992fe16908c13470af7d",
+      "budget": 1966,
+      "history": [21870, 19270, 19281, 19283, 16008, 16009, 15985, 12325],
+      "memories": [
+        "memory/M00801-0.md",
+        "memory/M01544-0.md",
+        "memory/M01876-0.md",
+        "memory/M03464-0.md",
+        "memory/M01348-0.md"
+      ],
+      "answerTokens": [2494, 272],
+      "judgeTokens": [604, 80]
+    }
+  },
+  "C01": {
+    "v118": {
+      "batches": 10,
+      "active": 140,
+      "retrieved": 10,
+      "residentChars": 271,
+      "calls": 116,
+      "invalid": 53,
+      "rejected": 14,
+      "inputTokens": 2386249,
+      "outputTokens": 170902,
+      "rejectedSpans": ["C01:K01", "C01:K02", "C01:K03", "C01:K04", "C01:K07"],
+      "citedSourceSpans": [],
+      "types": {
+        "user": 3,
+        "experience": 50,
+        "observation": 87
+      }
+    },
+    "v119": {
+      "batches": 10,
+      "active": 132,
+      "retrieved": 10,
+      "residentChars": 1013,
+      "calls": 113,
+      "invalid": 49,
+      "rejected": 13,
+      "inputTokens": 2078683,
+      "outputTokens": 135869,
+      "rejectedSpans": [],
+      "citedSourceSpans": ["C01:K01", "C01:K02", "C01:K03", "C01:K04", "C01:K07"],
+      "types": {
+        "user": 7,
+        "experience": 6,
+        "observation": 111,
+        "reflection": 8
+      }
+    },
+    "v118-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "dbfc4ad0b296cee4c29e73d00d83c51e262e8017915d7b5ad1f0e75a34c9bebc",
+      "budget": 1626,
+      "history": [27931, 12325, 15985, 15991, 12450, 14053, 15988, 15974],
+      "memories": [],
+      "answerTokens": [1899, 454],
+      "judgeTokens": [1041, 227]
+    },
+    "v118-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "5854abf148ce1fd2549b0ce7b5d47dd231ee59ec15769da729d77be352259237",
+      "budget": 2038,
+      "history": [27931, 12325, 15985, 15991, 12450, 15988],
+      "memories": [
+        "memory/E15903-1.md",
+        "memory/E24429-3.md",
+        "memory/E05070-0.md",
+        "memory/E15893-0.md",
+        "memory/M00801-0.md"
+      ],
+      "answerTokens": [2311, 492],
+      "judgeTokens": [1079, 235]
+    },
+    "v119-raw": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "403a37bc0e6aff76b02a8e3d1b840bf95396bc8257c3dde6f86b2d8f52fbab6e",
+      "budget": 1626,
+      "history": [27931, 12325, 15985, 15991, 12450, 14053, 15988, 15974],
+      "memories": [],
+      "answerTokens": [2383, 569],
+      "judgeTokens": [1156, 222]
+    },
+    "v119-dual": {
+      "pass": true,
+      "failed": [],
+      "inputHash": "d1bb57675446c8a75fbfa2041feed1fbf3a246f505df4f0ce243942fe3f85611",
+      "budget": 1888,
+      "history": [27931, 12325, 15985, 15991, 12450, 14053, 15988],
+      "memories": [
+        "memory/E13120-4.md",
+        "memory/E01356-1.md",
+        "memory/M01544-0.md",
+        "memory/E24495-1.md",
+        "memory/M03469-2.md"
+      ],
+      "answerTokens": [2645, 487],
+      "judgeTokens": [1074, 209]
+    }
+  }
+}

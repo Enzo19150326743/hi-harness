@@ -24,6 +24,8 @@ pnpm dev
 pnpm runtime:dev
 ```
 
+**设置 → 记忆**会显示当前 Runtime 提供的设置。自动生成的开发配置未提供图谱抽取和向量模型设置。如果读取设置失败，可在对应区域点击**重新读取设置**。
+
 ## 验证改动
 
 运行 `pnpm check` 和覆盖这次改动的测试。`pnpm check:full` 会构建工作区并执行更全面的检查。原生部分的覆盖范围取决于宿主平台。
@@ -39,6 +41,8 @@ pnpm runtime:dev
 桌面开发脚本会检查本地运行时是否可用。若端口被占用，先辨认已有进程。
 
 验证桌面外观时，先确认全新安装默认选中蓝色。在「设置 → 通用」切换主题色和明暗模式后重新打开应用，检查色块、侧栏选中图标以及聊天发送和停止按钮的颜色。首次引导时，在输入名字后、提交前切换中英文，进入 Agent 选择页后再次切换，检查品牌标识位置和内容的淡入淡出。在中英文目标页检查标题上方与最后一张示例卡片下方的留白，缩短窗口后滚动到最后一张卡片。进入伙伴面板，检查图标页签，以及执行记录和定时任务筛选项与文字等宽的选中线。选择支持视线动作的宠物，移出后在 250 毫秒内移回，检查悬停姿态是否连贯。切换注视和待机动作时，检查宠物周围是否露出相邻帧。在「输出规则」修改起止时间并恢复默认时段，在「模型设置」检查对话、事件处理、图像生成各组的选择器和配置入口。打开「创建目标」，确认初始焦点位于标题，按 Tab 可进入关闭按钮和表单。
+
+在「事项」确认助理筛选文案为「小嗨负责」，仍按助理负责人筛选，且「待办」箭头左侧有适当留白。分别在中英文界面聚焦「搜索会话」，确认只有外框显示焦点环，文字光标仍可见。打开目标的「更多 → 查看规则、任务与定时」，用鼠标关闭弹窗后，焦点应回到更多按钮但不显示描边；用 Tab 导航时仍应显示焦点提示。
 
 ## 桌面端使用统计
 
@@ -64,6 +68,8 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 在服务主机配置账号凭据和 Harness 配置档。macOS 上进入产物目录，运行 `HH_CONFIG=/absolute/path/hh.json ./hh-runtime`。Windows 上将 `HH_CONFIG` 设置为配置文件的绝对路径，再启动 `hh-runtime.cmd`。直接提供 HTTPS 时，参见[配置与数据](../reference/config.md)。
 
+在 macOS 上，Runtime Service 启动本地 Codex、Pi、OpenCode 和 OpenClaw 时，会从服务用户的交互式登录 zsh 读取 `PATH`，把其中的绝对目录追加到执行器原有的搜索路径后面。这样从桌面启动服务时，任务也能找到在 `~/.zshrc` 中配置的 `pnpm` 等工具。服务只读取 `PATH`，成功后缓存到服务重启。若 shell 出错或超时，执行器会使用原有环境启动。
+
 ## 使用命令行客户端
 
 启动 Runtime Service 后，将 `HH_URL` 设为服务的 HTTP(S) 地址，将 `HH_API_TOKEN` 设为账号令牌。可通过 `HH_AGENT_ID` 选择 Agent。在 Runtime 产物目录中运行 macOS 的 `./hh` 或 Windows 的 `hh.cmd`。从源码运行时，在仓库根目录先执行一次 `pnpm exec tsc --build packages/client-sdk`，再用 `pnpm hh` 代替 `./hh`。
@@ -80,6 +86,6 @@ Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼�
 
 ## 制作 macOS 安装包
 
-在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。
+在 Apple 芯片的 Mac 上准备官方独立版 Node.js 22.x（22.22.3 或更高版本）、Xcode Command Line Tools，以及 PATH 中的 Swift 6.2 或更高版本。运行 `pnpm package:mac:unsigned` 构建本地验证包。DMG 和 SHA-256 校验文件位于 `.runtime/macos-dist/unsigned/`。安装包包含桌面端、运行服务、本地启动器和 Node.js。本地验证包和 Developer ID 签名包都在签名前合并 JavaScript 依赖和插件，以缩小 DMG 体积。
 
 正式分发时，配置 Developer ID 签名身份，运行 `pnpm package:mac:signed` 并完成公证。默认手动更新，发行配置位于 `distributions/public/config/desktop-release.json`。

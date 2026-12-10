@@ -143,7 +143,7 @@ export class StorageManager implements StorageService {
       this.peerQueue = new HybridPeerQueue({
         ...options.peerQueueOptions,
         onPeerNeedsRebuild: async (peerId, reason, error) => {
-          await this.topology.markNeedsRebuild(peerId, reason).catch(() => undefined);
+          await this.topology.markNeedsRebuild(peerId, reason);
           await userOnNeedsRebuild?.(peerId, reason, error);
         },
       });
@@ -344,7 +344,11 @@ export class StorageManager implements StorageService {
       closing ??= (async () => {
         let firstError: unknown;
         try {
-          await manager.close({ localTimeoutMs: 5_000, remoteTimeoutMs: 2_000 });
+          await manager.close({
+            localTimeoutMs: 5_000,
+            remoteTimeoutMs: 2_000,
+            closeBackends: false,
+          });
         } catch (error) {
           firstError = error;
         }

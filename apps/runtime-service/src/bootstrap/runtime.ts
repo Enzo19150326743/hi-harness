@@ -77,9 +77,26 @@ const schema = z.strictObject({
     z.discriminatedUnion('kind', [
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('dsh'),
+        scope: scope.optional(),
+        cwd: filePath,
+        command: filePath.optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('pi'),
         scope: scope.optional(),
         cwd: filePath,
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('antigravity'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
       }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
@@ -204,7 +221,9 @@ export async function assembleRuntime(
       const selected = selectedHarnesses();
       if (raw.profiles.length === 0 && integration?.harnessInstallations)
         raw.profiles = selected
-          .filter((kind) => kind === 'pi' || kind === 'codex')
+          .filter(
+            (kind) => kind === 'pi' || kind === 'codex' || kind === 'antigravity' || kind === 'dsh',
+          )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
       raw.profiles = configuredProfiles.filter(
@@ -232,8 +251,14 @@ export async function assembleRuntime(
         if (profile.codexHistoryHome !== undefined)
           profile.codexHistoryHome = resolveConfigPath(profile.codexHistoryHome, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
+      } else if (profile.kind === 'dsh') {
+        profile.cwd = resolveConfigPath(profile.cwd, base);
+        if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
+      } else if (profile.kind === 'antigravity') {
+        profile.cwd = resolveConfigPath(profile.cwd, base);
+        if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'opencode') {
         profile.directory = resolveConfigPath(profile.directory, base);
         if (profile.passwordFile)
@@ -280,7 +305,7 @@ export async function assembleRuntime(
   const profiles: RuntimeProfileConfiguration[] = [];
   for (const profile of config.profiles) {
     const common = {
-      historySidechat: profile.kind === 'codex' || profile.kind === 'pi',
+      historySidechat: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
       profileId: profile.profileId,
       kind: profile.kind,
       hostId: 'local',
@@ -329,6 +354,18 @@ export async function assembleRuntime(
           },
         },
       });
+    else if (profile.kind === 'dsh')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: profile.kind,
+          options: {
+            cwd: profile.cwd,
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
+        },
+      });
     else if (profile.kind === 'pi')
       profiles.push({
         ...common,
@@ -336,6 +373,19 @@ export async function assembleRuntime(
           kind: 'pi',
           options: { cwd: profile.cwd, customModels },
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
+        },
+      });
+    else if (profile.kind === 'antigravity')
+      profiles.push({
+        ...common,
+        driver: {
+          kind: 'antigravity',
+          options: {
+            cwd: profile.cwd,
+            ...(profile.model ? { model: profile.model } : {}),
+            ...(profile.command ? { command: profile.command } : {}),
+            ...(profile.commandArgs ? { commandArgs: profile.commandArgs } : {}),
+          },
         },
       });
     else if (profile.kind === 'opencode') {
@@ -364,7 +414,7 @@ export async function assembleRuntime(
           },
         },
       });
-    } else {
+    } else if (profile.kind === 'openclaw') {
       const identityPath =
         profile.deviceIdentityFile ??
         join(storage.databasePath, '..', '..', 'runtime-device-' + profile.profileId + '.json');
@@ -424,11 +474,6 @@ export async function assembleRuntime(
       contractVersion: 1,
       implementation: 'experimental',
     },
-  });
-  const prompt = await createPromptService().render({
-    id: 'runtime.goals',
-    version: '1.22.4',
-    variables: {},
   });
   // Each Goal's directory under dataRoot is also its native Runtime cwd.
   const goalsRoot = join(storage.databasePath, '..', '..', 'goals');
@@ -560,35 +605,32 @@ export async function assembleRuntime(
   const sourcePrompt = integration?.tools
     ? await createPromptService().render({ id: 'runtime.sources', version: '1.2.2', variables: {} })
     : undefined;
-  const sharedSystem = await createPromptService().render({
-    id: 'conversation.system',
-    version: '1.26.1',
-    variables: {},
-  });
-  const mainRules = await createPromptService().render({
-    id: 'conversation.main-rules',
-    version: '1.23.0',
-    variables: {},
-  });
-  const goalRules = await createPromptService().render({
-    id: 'conversation.goal-rules',
-    version: '1.22.0',
-    variables: {},
-  });
-  const systemPrompt = [
-    sharedSystem.text,
-    (
-      await createPromptService().render({
-        id: 'runtime.artifacts',
-        version: '1.2.3',
-        variables: {},
-      })
-    ).text,
-    integration?.registry?.policy('hh-goals')?.enabled === false ? '' : prompt.text,
-    sourcePrompt?.text,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  const prompts = createPromptService();
+  async function conversationRules(requestOutputAvailable: boolean) {
+    const render = (id: string, version: string) =>
+      prompts
+        .render({ id, version, variables: {}, requestOutputAvailable })
+        .then((value) => value.text);
+    const [system, main, goal, goals, artifacts] = await Promise.all([
+      render('conversation.system', '1.26.1'),
+      render('conversation.main-rules', '1.23.0'),
+      render('conversation.goal-rules', '1.22.0'),
+      integration?.registry?.policy('hh-goals')?.enabled === false
+        ? ''
+        : render('runtime.goals', '1.22.4'),
+      requestOutputAvailable ? render('runtime.artifacts', '1.2.3') : '',
+    ]);
+    return {
+      system,
+      main,
+      goal,
+      shared: [system, artifacts, goals, sourcePrompt?.text].filter(Boolean).join('\n'),
+    };
+  }
+  const [withOutput, withoutOutput] = await Promise.all([
+    conversationRules(true),
+    conversationRules(false),
+  ]);
   let subagentResults: ReturnType<typeof createSubagentResults>;
   const log = createLogger('runtime-host');
   const runtimes = createRuntimeHost({
@@ -621,7 +663,8 @@ export async function assembleRuntime(
     invokeBoundTool: invokeTool,
     ...(integration?.shellEnvironment ? { shellEnvironment: integration.shellEnvironment } : {}),
     ...(integration?.registry ? { registry: integration.registry } : {}),
-    systemPrompt,
+    systemPrompt: withOutput.shared,
+    managedSystemPrompt: '',
     onHook: async (context, event) => {
       const id = randomUUID();
       await storage.transaction(context, (t) =>
@@ -698,6 +741,49 @@ export async function assembleRuntime(
         throw new ApplicationError('not_found', 'Goal not found');
       return goal.state;
     },
+    async prepareSessionInstructions(request, input, pack, delivery) {
+      const runtime = (pack.runtime ??= {});
+      const canReply = delivery === 'request_output';
+      const rules = canReply ? withOutput : withoutOutput;
+      const shared =
+        integration?.registry?.policy('hh-tools')?.enabled === false ? rules.system : rules.shared;
+      const role = input.conversation.purpose === 'goal' ? rules.goal : rules.main;
+      const text = [
+        role,
+        runtime.systemPrompt,
+        canReply
+          ? ''
+          : delivery === 'native_final'
+            ? 'For direct user requests, put the complete answer in your final response. Background results stay internal.'
+            : 'This session has no user-facing output tool. Its final text is internal unless the host explicitly requests a recovery reply.',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+      const sessionInstructions = integration?.transformPrompt
+        ? (
+            await integration.transformPrompt(request, {
+              id: 'runtime.system',
+              version: '1.0.0',
+              text,
+              owner: pack.owner,
+            })
+          ).text
+        : text;
+      runtime.systemPrompt = [shared, sessionInstructions].filter(Boolean).join('\n\n');
+      if (
+        followups &&
+        !input.background &&
+        input.conversation.purpose === 'main' &&
+        !input.trigger.steering
+      ) {
+        const drafts = await followups.promptDrafts(
+          request,
+          input.conversation.conversationId,
+          canReply,
+        );
+        if (drafts.length) pack.followupDrafts = drafts;
+      }
+    },
     context: {
       supportsIncrementalHistory: compiler.supportsIncrementalHistory === true,
       prepareRecentMainMessages: compiler.prepareRecentMainMessages === true,
@@ -709,19 +795,10 @@ export async function assembleRuntime(
             ? integration?.localCodexTools?.skillWorkspace
             : undefined;
         const { additionalSkillWorkspace: _untrustedSource, ...baseInput } = input;
-        let pack = await compiler.compile(request, {
+        const pack = await compiler.compile(request, {
           ...baseInput,
           ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
         });
-        if (
-          followups &&
-          !input.background &&
-          input.conversation.purpose !== 'goal' &&
-          !input.trigger.steering
-        ) {
-          const drafts = await followups.promptDrafts(request, input.conversation.conversationId);
-          if (drafts.length) pack = { ...pack, followupDrafts: drafts };
-        }
         const defaults =
           input.conversation.purpose === 'goal' ? config.sessions?.goal : config.sessions?.main;
         const specific = input.conversation.goalId
@@ -774,17 +851,7 @@ export async function assembleRuntime(
             else pack.continuation = (pack.continuation ?? input.trigger.text) + reminder;
           }
         }
-        runtime.systemPrompt = [
-          // Disabling tools must not remove the shared product principles.
-          integration?.registry?.policy('hh-tools')?.enabled === false
-            ? sharedSystem.text
-            : undefined,
-          runtime.systemPrompt,
-          input.conversation.purpose === 'goal' ? goalRules.text : mainRules.text,
-          device.fields,
-        ]
-          .filter(Boolean)
-          .join('\n\n');
+        runtime.systemPrompt = [runtime.systemPrompt, device.fields].filter(Boolean).join('\n\n');
         if (input.conversation.purpose === 'goal') {
           const guidance = await createPromptService().render({
             id: 'goal.updates',
@@ -815,7 +882,10 @@ export async function assembleRuntime(
         }
         const cwd =
           runtime.cwd ??
-          (profile?.driver.kind === 'codex' || profile?.driver.kind === 'pi'
+          (profile?.driver.kind === 'codex' ||
+          profile?.driver.kind === 'pi' ||
+          profile?.driver.kind === 'antigravity' ||
+          profile?.driver.kind === 'dsh'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory
@@ -841,15 +911,6 @@ export async function assembleRuntime(
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');
-        if (integration?.transformPrompt) {
-          const system = await integration.transformPrompt(request, {
-            id: 'runtime.system',
-            version: '1.0.0',
-            text: runtime.systemPrompt ?? '',
-            owner: pack.owner,
-          });
-          if (system.text || runtime.systemPrompt !== undefined) runtime.systemPrompt = system.text;
-        }
         const { additionalSkillWorkspace: _compilerSource, ...compiledPack } = pack;
         return {
           ...compiledPack,

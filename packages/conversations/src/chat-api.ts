@@ -56,6 +56,21 @@ export interface ChatService {
     profileId: string,
     clientConversationId: string,
   ): Promise<ChatSnapshot>;
+  historySessions(
+    context: RequestContext,
+    profileId: string,
+    query?: import('@hh/contracts').RuntimeHistoryQuery,
+  ): Promise<import('@hh/contracts').RuntimeHistorySessionPage & { supportsTranscript: boolean }>;
+  resumeHistorySession(
+    context: RequestContext,
+    profileId: string,
+    input: {
+      nativeSessionId: string;
+      nativeSessionVersion?: string;
+      title?: string;
+      cwd?: string;
+    },
+  ): Promise<ChatSnapshot>;
   models(
     context: RequestContext,
     profileId: string,
@@ -142,6 +157,12 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  prepareSessionInstructions?(
+    context: RequestContext,
+    input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],
+    pack: import('@hh/contracts').ContextPack,
+    delivery: 'request_output' | 'native_final' | 'internal',
+  ): Promise<void>;
   messageExtension?(sourceRef: string): import('@hh/contracts').ChatMessage['extension'];
   /** Host routes the final reply-repair fallback through the registered output channel. */
   deliverReplyFallback?(

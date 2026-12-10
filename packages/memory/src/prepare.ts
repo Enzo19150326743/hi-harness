@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { createPromptService } from '@hh/prompts';
 import {
   inputSchema,
-  resultSchema,
   type MemoryModel,
   type MemoryExistingContext,
   type MemoryRequest,
@@ -16,7 +15,8 @@ import {
   memoryInputBudget,
 } from './generation-request.js';
 
-export const memoryOrganizerVersion = '1.13.0';
+import { operationsSchema } from './generation-operations.js';
+export const memoryOrganizerVersion = '1.19.0';
 export const fingerprint = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -42,14 +42,7 @@ export async function prepareMemoryBatches(
     variables: {},
   });
   type Part = MemorySource & { kind: 'event' | 'session'; part: number; parts: number };
-  // Structured model output requires every property; older stored and port records may omit scope.
-  const outputSchema = z.toJSONSchema(
-    resultSchema.extend({
-      memories: z
-        .array(resultSchema.shape.memories.element.required({ preferenceScope: true }))
-        .max(200),
-    }),
-  ) as Record<string, unknown>;
+  const outputSchema = z.toJSONSchema(operationsSchema) as Record<string, unknown>;
   const request = (parts: Part[]): MemoryRequest => ({
     systemPrompt: prompt.text,
     ...(existingContext ? { existingContext } : {}),

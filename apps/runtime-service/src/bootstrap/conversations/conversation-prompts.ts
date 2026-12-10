@@ -5,17 +5,12 @@ import {
   type BackgroundBudgetSnapshot,
   type ContextPack,
   type PromptMemoryRecall,
-  type RecentMessageHit,
   type RequestContext,
 } from '@hh/contracts';
 import type { ConversationContextPort } from '@hh/conversations';
 import type { PluginHost } from '@hh/plugin-sdk';
 import { compileMemoryInjection, type MemoryContextAssessor } from '../memory/memory-context.js';
 import { createPromptService } from '@hh/prompts';
-
-export interface ConversationMemoryRecall extends PromptMemoryRecall {
-  recent?: readonly RecentMessageHit[];
-}
 
 type ReadBudgetPolicy = (
   context: RequestContext,
@@ -39,9 +34,8 @@ export async function transformConversationPrompt(
   input: Parameters<ConversationContextPort['compile']>[1],
   pack: ContextPack,
   memory: {
-    local?: ConversationMemoryRecall | Promise<ConversationMemoryRecall | undefined> | undefined;
+    local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
     assessor?: MemoryContextAssessor | undefined;
-    localFallback?: (() => Promise<PromptMemoryRecall['items'][number] | undefined>) | undefined;
   } = {},
   readBudgetPolicy?: ReadBudgetPolicy,
 ): Promise<ContextPack> {
@@ -77,7 +71,7 @@ export async function transformConversationPrompt(
     const eventPrompt = input.eventBatch
       ? await prompts.render({
           id: 'conversation.events',
-          version: '1.2.0',
+          version: '1.3.0',
           variables: { events: JSON.stringify(input.eventBatch) },
         })
       : undefined;
@@ -134,13 +128,10 @@ export async function transformConversationPrompt(
             : input.trigger.text,
           now: input.trigger.createdAt,
           recalls: [...(local ? [local] : []), ...(prompt.memoryRecalls ?? [])],
-          ...(local?.recent?.length ? { recent: local.recent } : {}),
           ...(recent ? { context: recent } : {}),
           ...(input.previousMemoryContext ? { previous: input.previousMemoryContext } : {}),
           ...(memory.assessor ? { assessor: memory.assessor } : {}),
-          ...(local?.items.length && memory.localFallback
-            ? { localFallback: memory.localFallback }
-            : {}),
+          useLocalRrfFallback: !!local && (input.conversation.purpose ?? 'main') === 'main',
         }),
       ),
     ),

@@ -20,8 +20,10 @@ import {
   acquireDirectoryMigrationLock,
   acquireStorageFileLock,
   acquireStorageProcessLock,
+  cleanupAbandonedStagedCleanupTarget,
   computeStableFileKey,
   directoryMigrationLockPath,
+  extractPrivatePathInode,
   getAvailableDiskSpaceBytes,
   getLocalFileSizeBytes,
   getLocalPathSizeBytes,
@@ -34,6 +36,7 @@ import {
   syncPrivateFile,
   verifyAndCleanupPrivateDirectory,
   verifyAndCleanupPrivateFile,
+  verifyCleanupProofIdentity,
 } from '../dist/index.js';
 
 async function withTempDir(fn) {
@@ -101,9 +104,15 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
     });
   });
 
-  it('rejects directory cleanup when the proof lacks or mismatches the creation time', async () => {
+  it('verifies directory cleanup proofs by reboot-stable inode + capturedAt across legacy and unified key formats', async () => {
     assert.equal(computeStableFileKey({ dev: 0n, ino: 0n }), undefined);
     assert.equal(computeStableFileKey({ dev: 42n, ino: 99n }), '42:99');
+    assert.equal(extractPrivatePathInode('ino:186820430'), '186820430');
+    assert.equal(extractPrivatePathInode('16777234:186820430'), '186820430');
+    assert.equal(extractPrivatePathInode('v2:16777234:186820430:1796303901424938781'), '186820430');
+    assert.equal(extractPrivatePathInode('fallback:deadbeef'), undefined);
+    assert.equal(extractPrivatePathInode('ino:0'), undefined);
+    assert.equal(extractPrivatePathInode('16777234:0'), undefined);
 
     await withTempDir(async (rootDir) => {
       const targetDir = path.join(rootDir, 'target');
@@ -112,23 +121,102 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       await writeFile(path.join(targetDir, 'keep.txt'), 'safe\n', { mode: 0o600 });
 
       const identity = await identifyPrivatePath(targetDir);
-      assert.ok(identity.fileKey);
-      assert.ok(identity.cleanupFileKey);
-      const [version, device, inode, birthtime] = identity.cleanupFileKey.split(':');
+      assert.ok(identity.inode);
+      assert.equal(identity.cleanupFileKey, `ino:${identity.inode}`);
+      const capturedAt = new Date(
+        Math.max(Date.now(), Math.ceil(identity.birthtimeMs ?? 0)),
+      ).toISOString();
+      const predatingCapturedAt = new Date(
+        Math.max(0, Math.floor((identity.birthtimeMs ?? Date.now()) - 60_000)),
+      ).toISOString();
+      const wrongInode = String(BigInt(identity.inode) + 1n);
 
-      for (const [expectedFileKey, reason] of [
-        ['fallback:deadbeef', 'unstable_file_key'],
-        [identity.fileKey, 'unstable_file_key'],
-        [[version, device, inode, BigInt(birthtime) + 1n].join(':'), 'file_key_mismatch'],
+      // Unified, legacy (different st_dev simulating APFS reboot drift), and v2 proofs all match same inode + capturedAt.
+      for (const expectedFileKey of [
+        identity.cleanupFileKey,
+        `99999999:${identity.inode}`,
+        `v2:99999999:${identity.inode}:12345`,
+      ]) {
+        assert.equal(
+          verifyCleanupProofIdentity(identity, expectedFileKey, capturedAt),
+          undefined,
+          `expected ${expectedFileKey} to verify`,
+        );
+      }
+
+      // Invalid keys, wrong inode, invalid capturedAt, or post-capture creation time (inode reuse) must be blocked.
+      for (const [expectedFileKey, proofCapturedAt, reason] of [
+        ['fallback:deadbeef', capturedAt, 'unstable_file_key'],
+        ['ino:0', capturedAt, 'unstable_file_key'],
+        [identity.cleanupFileKey, 'not-a-timestamp', 'unstable_file_key'],
+        [`ino:${wrongInode}`, capturedAt, 'file_key_mismatch'],
+        [`16777234:${wrongInode}`, capturedAt, 'file_key_mismatch'],
+        ...(identity.birthtimeMs !== undefined
+          ? [[identity.cleanupFileKey, predatingCapturedAt, 'file_key_mismatch']]
+          : []),
       ]) {
         const outcome = await verifyAndCleanupPrivateDirectory({
           targetPath: targetDir,
           expectedFileKey,
+          capturedAt: proofCapturedAt,
           activeProtectedPaths: [],
         });
         assert.deepEqual(outcome, { status: 'blocked', reason });
         assert.equal(await pathExists(path.join(targetDir, 'keep.txt')), true);
       }
+
+      // Legacy <differentDev>:<inode> proof succeeds on cleanup after reboot st_dev drift.
+      const cleaned = await verifyAndCleanupPrivateDirectory({
+        targetPath: targetDir,
+        expectedFileKey: `99999999:${identity.inode}`,
+        capturedAt,
+        activeProtectedPaths: [],
+      });
+      assert.deepEqual(cleaned, { status: 'cleaned' });
+      assert.equal(await pathExists(targetDir), false);
+    });
+  });
+
+  it('cleanupAbandonedStagedCleanupTarget removes only matching orphaned .cleanup-* siblings', async () => {
+    await withTempDir(async (rootDir) => {
+      const targetDir = path.join(rootDir, 'inst-retired');
+      const orphanedStaged = path.join(rootDir, '.cleanup-inst-retired-abc');
+      const unrelatedStaged = path.join(rootDir, '.cleanup-other-xyz');
+      await mkdir(orphanedStaged, { mode: 0o700 });
+      await chmod(orphanedStaged, 0o700);
+      await writeFile(path.join(orphanedStaged, 'old.sqlite'), 'old-data\n', { mode: 0o600 });
+      await mkdir(unrelatedStaged, { mode: 0o700 });
+      await chmod(unrelatedStaged, 0o700);
+      await writeFile(path.join(unrelatedStaged, 'other.sqlite'), 'other-data\n', { mode: 0o600 });
+
+      const stagedIdentity = await identifyPrivatePath(orphanedStaged);
+      assert.ok(stagedIdentity.inode);
+      const capturedAt = new Date(
+        Math.max(Date.now(), Math.ceil(stagedIdentity.birthtimeMs ?? 0)),
+      ).toISOString();
+
+      // Predating capturedAt leaves the staged directory untouched.
+      if (stagedIdentity.birthtimeMs !== undefined) {
+        const skipped = await cleanupAbandonedStagedCleanupTarget({
+          targetPath: targetDir,
+          expectedKind: 'directory',
+          expectedFileKey: stagedIdentity.cleanupFileKey,
+          capturedAt: new Date(stagedIdentity.birthtimeMs - 60_000).toISOString(),
+        });
+        assert.equal(skipped, false);
+        assert.equal(await pathExists(orphanedStaged), true);
+      }
+
+      // Matching inode + capturedAt removes only the matching staged directory, leaving unrelated siblings intact.
+      const removed = await cleanupAbandonedStagedCleanupTarget({
+        targetPath: targetDir,
+        expectedKind: 'directory',
+        expectedFileKey: `99999999:${stagedIdentity.inode}`,
+        capturedAt,
+      });
+      assert.equal(removed, true);
+      assert.equal(await pathExists(orphanedStaged), false);
+      assert.equal(await pathExists(path.join(unrelatedStaged, 'other.sqlite')), true);
     });
   });
 
@@ -554,16 +642,27 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       assert.equal(await pathExists(targetFile), true);
       await rm(symlinkFile, { force: true });
 
-      // 3. Missing or mismatched creation time leaves the file and its sidecars untouched.
-      assert.ok(identity.fileKey);
-      const [version, device, inode, birthtime] = identity.cleanupFileKey.split(':');
-      for (const [expectedFileKey, reason] of [
-        [identity.fileKey, 'unstable_file_key'],
-        [[version, device, inode, BigInt(birthtime) + 1n].join(':'), 'file_key_mismatch'],
+      // 3. Invalid keys, mismatched inode, or capturedAt predating creation time leave the file and sidecars untouched.
+      assert.ok(identity.inode);
+      const capturedAt = new Date(
+        Math.max(Date.now(), Math.ceil(identity.birthtimeMs ?? 0)),
+      ).toISOString();
+      const predatingCapturedAt = new Date(
+        Math.max(0, Math.floor((identity.birthtimeMs ?? Date.now()) - 60_000)),
+      ).toISOString();
+      const wrongInode = String(BigInt(identity.inode) + 1n);
+      for (const [expectedFileKey, proofCapturedAt, reason] of [
+        ['fallback:deadbeef', capturedAt, 'unstable_file_key'],
+        [identity.cleanupFileKey, 'invalid-date', 'unstable_file_key'],
+        [`ino:${wrongInode}`, capturedAt, 'file_key_mismatch'],
+        ...(identity.birthtimeMs !== undefined
+          ? [[identity.cleanupFileKey, predatingCapturedAt, 'file_key_mismatch']]
+          : []),
       ]) {
         const outcome = await verifyAndCleanupPrivateFile({
           targetPath: targetFile,
           expectedFileKey,
+          capturedAt: proofCapturedAt,
           activeProtectedPaths: [v2Dir],
         });
         assert.deepEqual(outcome, { status: 'blocked', reason });
@@ -605,10 +704,11 @@ describe('Private cleanup path overlap, stable fileKey, and race-free storage pr
       const symlinkSidecar = `${targetFile}-custom`;
       await symlink(protectedSidecarTarget, symlinkSidecar);
 
-      // 7. Valid proof cleans ONLY targetFile + real SQLite sidecars, leaving db.json, instances/, and sibling untouched!
+      // 7. Valid legacy <differentDev>:<inode> proof + capturedAt cleans ONLY targetFile + real SQLite sidecars!
       const cleaned = await verifyAndCleanupPrivateFile({
         targetPath: targetFile,
-        expectedFileKey: identity.cleanupFileKey,
+        expectedFileKey: `99999999:${identity.inode}`,
+        capturedAt,
         activeProtectedPaths: [v2Dir],
         sidecarSuffixes: ['-wal', '-shm', '-custom'],
       });

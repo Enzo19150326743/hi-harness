@@ -820,7 +820,6 @@ export function AccountMenu({
         className="account-switch"
         ref={trigger}
         aria-label={t('settings.accounts.accountMenu') + ': ' + label}
-        data-ui-tooltip={label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls="account-dropdown"

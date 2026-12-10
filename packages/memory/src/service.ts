@@ -52,6 +52,8 @@ const graphBatchOutputTokensPerDocument = 2048;
 const hash = (value: string) => createHash('sha256').update(value).digest('hex');
 const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
 const graphSettingsSchema = z.strictObject({ enabled: z.boolean() });
+/** An Agent whose graph keeps growing is maintained again at most this often. */
+const automaticMaintenanceIntervalMs = 24 * 60 * 60 * 1000;
 
 export interface CreateMemoryServiceOptions {
   storage: MemoryStore;
@@ -209,6 +211,8 @@ export async function createMemoryService(
     string,
     { status: MemoryMaintenanceStatus; controller?: AbortController; work?: Promise<void> }
   >();
+  /** Agents that stored new facts since their last automatic maintenance. */
+  const grownGraphs = new Map<string, RequestContext>();
   const agentKey = (scope: RequestContext['scope']) =>
     JSON.stringify([scope.tenantId, scope.accountId, scope.agentId]);
   const activeRecalls = new Set<ReturnType<typeof recallMemory>>();
@@ -273,6 +277,8 @@ export async function createMemoryService(
             }
           : { graph: await graph!.extract(job) };
       await storage.completeJob(job, result);
+      if ('graph' in result && result.graph.length)
+        grownGraphs.set(agentKey(job.context.scope), job.context);
     } catch (error) {
       await recordJobFailure([job], error);
     }
@@ -327,6 +333,7 @@ export async function createMemoryService(
         const facts = await embedGraphFacts(active.embedding, job.context, result);
         if (stopped) return;
         await storage.completeJob(job, { graph: facts });
+        if (facts.length) grownGraphs.set(agentKey(job.context.scope), job.context);
       } catch (error) {
         await recordJobFailure([job], error);
       }
@@ -379,6 +386,86 @@ export async function createMemoryService(
         );
       }
     } while (worker.pendingWake && !stopped && workers[kind] === worker);
+    if (kind === 'graph' && !stopped && workers[kind] === worker) await maintainGrownGraphs();
+  }
+  async function startMaintenance(
+    context: RequestContext,
+    trigger: NonNullable<MemoryMaintenanceStatus['trigger']>,
+  ): Promise<MemoryMaintenanceStatus> {
+    const { graph } = indexes;
+    if (!(await graphEnabled(context))) return { state: 'idle' };
+    if (!graph) throw new ApplicationError('unavailable', graphReason);
+    if (await options.graphAvailability?.(context)) return { state: 'idle' };
+    if (stopped) throw new ApplicationError('unavailable', 'memory_store_closed');
+    const key = agentKey(context.scope);
+    const previous = maintenance.get(key);
+    if (previous?.status.state === 'running') return previous.status;
+    const status: MemoryMaintenanceStatus = {
+      state: 'running',
+      trigger,
+      startedAt: new Date().toISOString(),
+    };
+    const controller = new AbortController();
+    const entry: {
+      status: MemoryMaintenanceStatus;
+      controller?: AbortController;
+      work?: Promise<void>;
+    } = { status, controller };
+    maintenance.set(key, entry);
+    entry.work = maintainMemoryGraph(
+      { storage, graph, profile: graph.profile },
+      context,
+      controller.signal,
+    ).then(
+      (summary) => {
+        entry.status = {
+          ...status,
+          state: 'succeeded',
+          finishedAt: new Date().toISOString(),
+          summary,
+        };
+      },
+      (error: unknown) => {
+        entry.status = {
+          ...status,
+          state: 'failed',
+          finishedAt: new Date().toISOString(),
+          reason:
+            error instanceof ApplicationError && /^[a-z][a-z0-9_]{0,80}$/.test(error.message)
+              ? error.message
+              : 'memory_maintenance_failed',
+        };
+        options.onError?.(error);
+      },
+    );
+    return status;
+  }
+  /** After extraction drains, review the new facts of each grown graph, once a day per Agent. */
+  async function maintainGrownGraphs() {
+    for (const [key, context] of [...grownGraphs]) {
+      if (stopped) return;
+      const last = maintenance.get(key)?.status;
+      if (
+        last?.state === 'running' ||
+        (last?.startedAt &&
+          Date.now() - Date.parse(last.startedAt) < automaticMaintenanceIntervalMs)
+      )
+        continue;
+      try {
+        // A denied budget keeps the Agent pending until a later drain.
+        if (
+          options.canStartBackground &&
+          backgroundPauseFor(await options.canStartBackground(context))
+        )
+          continue;
+        grownGraphs.delete(key);
+        await withModelUsageSource(context, 'background', () =>
+          startMaintenance(context, 'automatic'),
+        );
+      } catch (error) {
+        options.onError?.(error);
+      }
+    }
   }
   function wakeWorker(kind: MemoryIndexKind) {
     const active = indexes;
@@ -499,6 +586,9 @@ export async function createMemoryService(
       const filter = {
         ...(input.filter?.types ? { types: input.filter.types } : {}),
         ...(input.filter?.sourceKinds ? { sourceKinds: input.filter.sourceKinds } : {}),
+        ...(input.filter?.excludeSourceKinds
+          ? { excludeSourceKinds: input.filter.excludeSourceKinds }
+          : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -537,6 +627,9 @@ export async function createMemoryService(
       const filter = {
         ...(input.filter?.types ? { types: input.filter.types } : {}),
         ...(input.filter?.sourceKinds ? { sourceKinds: input.filter.sourceKinds } : {}),
+        ...(input.filter?.excludeSourceKinds
+          ? { excludeSourceKinds: input.filter.excludeSourceKinds }
+          : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -573,6 +666,9 @@ export async function createMemoryService(
       const document = {
         ...(input.type === undefined ? {} : { type: input.type }),
         ...(input.title === undefined ? {} : { title: input.title }),
+        ...(input.evidenceConfidence === undefined
+          ? {}
+          : { evidenceConfidence: input.evidenceConfidence }),
         content: input.content,
         format: input.format,
         source: input.source,
@@ -814,53 +910,7 @@ export async function createMemoryService(
     },
     async maintain(context) {
       check(context);
-      const { graph } = indexes;
-      if (!(await graphEnabled(context))) return { state: 'idle' };
-      if (!graph) throw new ApplicationError('unavailable', graphReason);
-      if (await options.graphAvailability?.(context)) return { state: 'idle' };
-      if (stopped) throw new ApplicationError('unavailable', 'memory_store_closed');
-      const key = agentKey(context.scope);
-      const previous = maintenance.get(key);
-      if (previous?.status.state === 'running') return previous.status;
-      const status: MemoryMaintenanceStatus = {
-        state: 'running',
-        trigger: 'manual',
-        startedAt: new Date().toISOString(),
-      };
-      const controller = new AbortController();
-      const entry: {
-        status: MemoryMaintenanceStatus;
-        controller?: AbortController;
-        work?: Promise<void>;
-      } = { status, controller };
-      maintenance.set(key, entry);
-      entry.work = maintainMemoryGraph(
-        { storage, graph, profile: graph.profile },
-        context,
-        controller.signal,
-      ).then(
-        (summary) => {
-          entry.status = {
-            ...status,
-            state: 'succeeded',
-            finishedAt: new Date().toISOString(),
-            summary,
-          };
-        },
-        (error: unknown) => {
-          entry.status = {
-            ...status,
-            state: 'failed',
-            finishedAt: new Date().toISOString(),
-            reason:
-              error instanceof ApplicationError && /^[a-z][a-z0-9_]{0,80}$/.test(error.message)
-                ? error.message
-                : 'memory_maintenance_failed',
-          };
-          options.onError?.(error);
-        },
-      );
-      return status;
+      return startMaintenance(context, 'manual');
     },
     async maintenance(context) {
       check(context);

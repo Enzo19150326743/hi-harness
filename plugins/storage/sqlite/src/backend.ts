@@ -64,7 +64,12 @@ export async function createSqliteV2Backend(
     ...(options.busyTimeoutMs !== undefined ? { busyTimeoutMs: options.busyTimeoutMs } : {}),
   });
 
-  await layout.initialize();
+  try {
+    await layout.initialize();
+  } catch (error) {
+    await layout.close().catch(() => undefined);
+    throw error;
+  }
 
   const records = createSqliteRecordsReader(
     (scope: RecordScope, domain: RecordStreamDomain): DatabaseSync | null => {
@@ -89,6 +94,10 @@ export async function createSqliteV2Backend(
 
   const memory = createSqliteMemoryReader({
     getDb: (scope: DataScope) => layout.getReadOnlyDb(scope, 'memory'),
+    forEachDb: async (visitor) => {
+      await layout.refreshAgentsIfShared();
+      layout.forEachReadOnlyDb('memory', visitor);
+    },
     listAllDbs: async () => {
       await layout.refreshAgentsIfShared();
       return layout.listAllReadOnlyDbs('memory');
@@ -117,10 +126,10 @@ export async function createSqliteV2Backend(
       await layout.refreshAgentsIfShared();
       const targetDomain: AgentStreamDomain = entityType === 'goal_progress' ? 'main' : 'memory';
       let globalMax = 0;
-      for (const db of layout.listAllReadOnlyDbs(targetDomain)) {
+      layout.forEachReadOnlyDb(targetDomain, (db) => {
         const candidate = readSqliteMaxSeq(db, entityType);
         if (candidate > globalMax) globalMax = candidate;
-      }
+      });
       return globalMax;
     },
 

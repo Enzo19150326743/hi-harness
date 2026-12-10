@@ -47,6 +47,27 @@ import { agentStreamKey, type StreamKey } from '../core/stream-key.js';
 import type { StreamLockManager } from '../core/stream-lock.js';
 
 const MINUTE = 60_000;
+const EVENT_VECTOR_TTL = 7 * 24 * 60 * MINUTE;
+
+// A generated memory may cite an event. Only the original event embedding expires.
+export function eventVectorExpired(document: JsonValue, createdAt: string, now: number): boolean {
+  if (!document || typeof document !== 'object' || !('source' in document)) return false;
+  const source = document['source'];
+  if (!source || typeof source !== 'object' || !('kind' in source)) return false;
+  if (
+    source['kind'] !== 'event' &&
+    !(
+      source['kind'] === 'original' &&
+      typeof source['id'] === 'string' &&
+      source['id'].startsWith('event:')
+    )
+  )
+    return false;
+  const occurred =
+    typeof source['occurredAt'] === 'string' ? Date.parse(source['occurredAt']) : NaN;
+  return (Number.isFinite(occurred) ? occurred : Date.parse(createdAt)) <= now - EVENT_VECTOR_TTL;
+}
+
 const RETENTION_MS = 48 * 60 * MINUTE;
 const IDLE_MS = 5 * MINUTE;
 const MAX_AGE_MS = 30 * MINUTE;
@@ -132,6 +153,7 @@ export interface PlannedMemoryStore {
     profile: string,
     filter: BackendMemorySearchFilter,
     limit: number,
+    visit?: (hit: BackendMemoryVectorHit) => void,
   ): Promise<readonly BackendMemoryVectorHit[]>;
   graphCandidates(
     scope: DataScope,
@@ -147,6 +169,7 @@ export interface PlannedMemoryStore {
     filter: BackendMemorySearchFilter,
     limit: number,
   ): Promise<readonly BackendMemoryHit[]>;
+  pruneEventVectors(limit: number): Promise<number>;
   configureProfiles(profiles: { vector: string | null; graph: string | null }): Promise<void>;
   graphEnabled(scope: DataScope, defaultEnabled: boolean): Promise<boolean>;
   setGraphEnabled(scope: DataScope, enabled: boolean): Promise<void>;
@@ -463,7 +486,74 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
     return { jobRow, doc };
   }
 
+  // Called under the memory stream lock. A late embedding completion cannot resurrect the vector.
+  async function expireVectors(
+    scope: DataScope,
+    doc: BackendMemoryDocument,
+    context: RequestContext,
+    now: string,
+  ) {
+    const mutations: LogicalMutation[] = [
+      {
+        op: 'entity.delete',
+        entityType: 'memory_vector',
+        scope,
+        target: { kind: 'parent', parentKey: doc.memoryId },
+      },
+      {
+        op: 'entity.put',
+        entityType: 'memory_document',
+        scope,
+        key: doc.memoryId,
+        state: toDocumentState(doc, context, {
+          vectorProfile: null,
+          vectorState: 'disabled',
+          vectorReason: 'event_vector_expired',
+        }),
+      },
+    ];
+    for (const job of await readGateway.reader.memory.listActiveJobsForDocument(
+      scope,
+      doc.memoryId,
+      'vector',
+    )) {
+      mutations.push({
+        op: 'entity.put',
+        entityType: 'memory_job',
+        scope,
+        key: job.jobId,
+        state: toJobState(job, { state: 'superseded', claimToken: null, updatedAt: now }),
+      });
+    }
+    await commitMemory(scope, mutations, now);
+  }
+
   const documents: PlannedMemoryStore = {
+    async pruneEventVectors(limit) {
+      if (!Number.isSafeInteger(limit) || limit < 1)
+        throw new ApplicationError('invalid_request', 'invalid_prune_limit');
+      const reader = readGateway.reader.memory;
+      const expired = await reader.expiredEventVectors(Date.parse(nowIso()), limit);
+      let removed = 0;
+      for (const row of expired) {
+        await locks.runExclusive(agentStreamKey(row.scope, 'memory'), async () => {
+          const doc = await reader.getDocument(row.scope, row.memoryId);
+          const now = nowIso();
+          if (
+            !doc ||
+            doc.status !== 'active' ||
+            doc.revision !== row.revision ||
+            !doc.index.vector.indexVersion ||
+            !eventVectorExpired(doc.document, doc.createdAt, Date.parse(now))
+          )
+            return;
+          await expireVectors(row.scope, doc, row.context, now);
+          removed++;
+        });
+      }
+      return removed;
+    },
+
     listDocuments(scope, filter, query, limit, cursor) {
       assertDataScope(scope);
       return readGateway.reader.memory.listDocuments(scope, filter, query, limit, cursor);
@@ -489,9 +579,16 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
       return readGateway.reader.memory.keywordSearch(scope, terms, filter, limit);
     },
 
-    vectorCandidates(scope, profile, filter, limit) {
+    vectorCandidates(scope, profile, filter, limit, visit) {
       assertDataScope(scope);
-      return readGateway.reader.memory.vectorCandidates(scope, profile, filter, limit);
+      return readGateway.reader.memory.vectorCandidates(
+        scope,
+        profile,
+        filter,
+        limit,
+        visit,
+        Date.parse(nowIso()),
+      );
     },
 
     graphCandidates(scope, profile, filter, limit) {
@@ -620,7 +717,13 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           : enabled
             ? null
             : 'configured_off';
-        const vectorState: BackendMemoryIndexState = input.vectorProfile ? 'pending' : 'disabled';
+        const expired = eventVectorExpired(
+          input.document,
+          current?.createdAt ?? now,
+          Date.parse(now),
+        );
+        const vectorProfile = expired ? null : input.vectorProfile;
+        const vectorState: BackendMemoryIndexState = vectorProfile ? 'pending' : 'disabled';
         const graphState: BackendMemoryIndexState = graphProfile ? 'pending' : 'disabled';
 
         const mutations: LogicalMutation[] = [];
@@ -676,11 +779,11 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
             contentHash: input.contentHash,
             context,
             keywordVersion: input.keywordVersion,
-            vectorProfile: input.vectorProfile,
+            vectorProfile,
             graphProfile,
             vectorState,
             graphState,
-            vectorReason: null,
+            vectorReason: expired ? 'event_vector_expired' : null,
             graphReason,
             createdAt: current ? current.createdAt : now,
             updatedAt: now,
@@ -706,13 +809,13 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           });
         }
 
-        if (input.vectorProfile) {
+        if (vectorProfile) {
           const { jobId, createdAt } = await resolveJobIdentity(
             scope,
             input.memoryId,
             revision,
             'vector',
-            input.vectorProfile,
+            vectorProfile,
             now,
             activeJobs,
           );
@@ -726,7 +829,7 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               memoryId: input.memoryId,
               revision,
               kind: 'vector',
-              profile: input.vectorProfile,
+              profile: vectorProfile,
               state: 'pending',
               claimToken: null,
               reason: null,
@@ -775,7 +878,8 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           },
           vector: {
             state: vectorState,
-            ...(input.vectorProfile ? { indexVersion: input.vectorProfile } : {}),
+            ...(expired ? { reason: 'event_vector_expired' } : {}),
+            ...(vectorProfile ? { indexVersion: vectorProfile } : {}),
           },
           graph: {
             state: graphState,
@@ -965,8 +1069,9 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           const now = nowIso();
           const mutations: LogicalMutation[] = [];
 
-          // Track evolving document state within this batch when both vector & graph change on the same doc.
+          // Track evolving document state and latest context within this batch when both vector & graph change.
           const docCache = new Map<string, BackendMemoryDocument>();
+          const contextCache = new Map<string, RequestContext>();
 
           for (const item of group.items) {
             let doc = docCache.get(item.memoryId);
@@ -976,7 +1081,20 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               doc = fetched;
               docCache.set(item.memoryId, doc);
             }
+            let latestContext = contextCache.get(item.memoryId);
+            if (!latestContext) {
+              latestContext =
+                (reader.getDocumentContext
+                  ? await reader.getDocumentContext(group.scope, item.memoryId)
+                  : null) ?? item.context;
+              contextCache.set(item.memoryId, latestContext);
+            }
 
+            if (
+              item.kind === 'vector' &&
+              eventVectorExpired(doc.document, doc.createdAt, Date.parse(now))
+            )
+              continue;
             const currentProfile = doc.index[item.kind].indexVersion ?? null;
             if (currentProfile === item.profile) continue;
             if (
@@ -1050,7 +1168,7 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               entityType: 'memory_document',
               scope: group.scope,
               key: item.memoryId,
-              state: toDocumentState(updatedDoc, item.context, {
+              state: toDocumentState(updatedDoc, latestContext, {
                 ...(item.kind === 'vector'
                   ? {
                       vectorProfile: item.profile,
@@ -1089,7 +1207,7 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
                   state: 'pending',
                   claimToken: null,
                   reason: null,
-                  context: item.context,
+                  context: latestContext,
                   createdAt,
                   updatedAt: now,
                 },
@@ -1126,7 +1244,16 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           const reader = readGateway.reader.memory;
           const now = nowIso();
           const mutations: LogicalMutation[] = [];
-          const docHandled = new Set<string>();
+          const docUpdates = new Map<
+            string,
+            {
+              readonly doc: BackendMemoryDocument;
+              readonly context: RequestContext;
+              vectorState: BackendMemoryIndexState;
+              graphState: BackendMemoryIndexState;
+              changed: boolean;
+            }
+          >();
 
           for (const candidate of group.jobs) {
             const currentJob = await reader.getJob(group.scope, candidate.jobId);
@@ -1143,28 +1270,47 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               }),
             });
 
-            if (!docHandled.has(currentJob.memoryId)) {
+            let entry = docUpdates.get(currentJob.memoryId);
+            if (!entry) {
               const doc = await reader.getDocument(group.scope, currentJob.memoryId);
-              if (
-                doc &&
-                doc.status === 'active' &&
-                (doc.index.vector.state === 'processing' || doc.index.graph.state === 'processing')
-              ) {
-                docHandled.add(currentJob.memoryId);
-                mutations.push({
-                  op: 'entity.put',
-                  entityType: 'memory_document',
-                  scope: group.scope,
-                  key: doc.memoryId,
-                  state: toDocumentState(doc, currentJob.context, {
-                    vectorState:
-                      doc.index.vector.state === 'processing' ? 'pending' : doc.index.vector.state,
-                    graphState:
-                      doc.index.graph.state === 'processing' ? 'pending' : doc.index.graph.state,
-                  }),
-                });
+              if (doc && doc.status === 'active') {
+                const latestContext =
+                  (reader.getDocumentContext
+                    ? await reader.getDocumentContext(group.scope, currentJob.memoryId)
+                    : null) ?? currentJob.context;
+                entry = {
+                  doc,
+                  context: latestContext,
+                  vectorState: doc.index.vector.state,
+                  graphState: doc.index.graph.state,
+                  changed: false,
+                };
+                docUpdates.set(currentJob.memoryId, entry);
               }
             }
+            if (entry) {
+              if (currentJob.kind === 'vector' && entry.vectorState === 'processing') {
+                entry.vectorState = 'pending';
+                entry.changed = true;
+              } else if (currentJob.kind === 'graph' && entry.graphState === 'processing') {
+                entry.graphState = 'pending';
+                entry.changed = true;
+              }
+            }
+          }
+
+          for (const entry of docUpdates.values()) {
+            if (!entry.changed) continue;
+            mutations.push({
+              op: 'entity.put',
+              entityType: 'memory_document',
+              scope: group.scope,
+              key: entry.doc.memoryId,
+              state: toDocumentState(entry.doc, entry.context, {
+                vectorState: entry.vectorState,
+                graphState: entry.graphState,
+              }),
+            });
           }
 
           await commitMemory(group.scope, mutations, now);
@@ -1208,6 +1354,13 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
 
           const claimToken = randomUUID();
           const now = nowIso();
+          if (
+            kind === 'vector' &&
+            eventVectorExpired(doc.document, doc.createdAt, Date.parse(now))
+          ) {
+            await expireVectors(candidate.scope, doc, job.context, now);
+            return 'expired' as const;
+          }
           const chunks = await reader.getChunks(candidate.scope, job.memoryId);
 
           await commitMemory(
@@ -1254,6 +1407,11 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           } satisfies PlannedMemoryIndexJob;
         });
 
+        if (claimed === 'expired') {
+          // Removing an expired job is progress, not a lost claim race.
+          attempt--;
+          continue;
+        }
         if (claimed) return claimed;
       }
       return null;
@@ -1365,6 +1523,10 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
         const mutations: LogicalMutation[] = [];
 
         if (job.kind === 'vector') {
+          if (eventVectorExpired(verified.doc.document, verified.doc.createdAt, Date.parse(now))) {
+            await expireVectors(scope, verified.doc, job.context, now);
+            return false;
+          }
           if (!result.vectors || (chunkIds.size > 0 && result.vectors.length === 0)) {
             throw new ApplicationError('invalid_request', 'invalid_memory_vectors');
           }
@@ -2123,9 +2285,13 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
 
         await locks.runExclusive(streamKey, async () => {
           const reader = readGateway.reader.memory;
-          // Re-query live expired messages inside this scope's StreamLock so concurrent prune()
-          // calls never double-delete, double-count, or bump window revisions unnecessarily.
-          const liveExpired = await reader.listExpiredRecentMessageIds(now, limit);
+          // Re-query live expired messages for ONLY this scope inside its StreamLock (O(A) instead of O(A^2))
+          // so concurrent prune() calls never double-delete, double-count, or bump window revisions unnecessarily.
+          const liveExpired = await reader.listExpiredRecentMessageIds(
+            now,
+            remainingBudget,
+            group.scope,
+          );
           const toDelete: { readonly id: number; readonly windowId: string }[] = [];
           for (const row of liveExpired) {
             if (toDelete.length >= remainingBudget) break;

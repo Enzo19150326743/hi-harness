@@ -17,6 +17,7 @@ import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
 import { sidechatDisplayTitle } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
+import { harnessLabels } from '../harnesses/harness-settings.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { t } from '../../i18n/locale.js';
 import './sidechats.css';
@@ -777,7 +778,9 @@ function SidechatEditor({
           options={sources.map((source) => ({
             value: source.profileId,
             label:
-              (source.kind === 'codex' ? 'Codex' : source.kind === 'pi' ? 'Pi' : source.kind) +
+              (Object.hasOwn(harnessLabels, source.kind)
+                ? harnessLabels[source.kind as keyof typeof harnessLabels]
+                : source.kind) +
               (workspace.sources.filter((item) => item.kind === source.kind).length > 1
                 ? ' · ' + source.profileId
                 : ''),

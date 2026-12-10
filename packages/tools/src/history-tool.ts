@@ -78,7 +78,7 @@ export function createConversationHistoryToolService(options: {
         {
           name: 'conversations_history',
           description:
-            'Read business conversation messages by conversationId or recorded execution steps by runId. For a runtime session, supply both conversationId and sessionId. All IDs must agree. Use from/to for a time window and query for search. Partial results identify limits reached. Continue with nextCursor.',
+            'Search earlier messages to verify wording, decisions or missing details. With query or a time window, omit conversationId to search this managed conversation. Supply runId for recorded execution steps. For a runtime session, supply both conversationId and sessionId. All IDs must agree. Use from/to for a time window and query for search. Partial results identify limits reached. Continue with nextCursor.',
           inputSchema: z.toJSONSchema(historyInput, {
             target: 'draft-7',
             io: 'input',
@@ -97,6 +97,15 @@ export function createConversationHistoryToolService(options: {
       if (!parsed.success)
         return fail('invalid_input', 'Check the documented fields, types, and limits.');
       const { afterSeq, ...q } = parsed.data;
+      if (
+        !q.conversationId &&
+        !q.runId &&
+        !q.sessionId &&
+        call.origin &&
+        (q.query || q.from || q.to)
+      ) {
+        q.conversationId = call.origin.conversationId;
+      }
       if ((!q.conversationId && !q.runId) || (q.sessionId && !q.conversationId))
         return fail(
           'invalid_input',

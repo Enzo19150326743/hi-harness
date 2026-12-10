@@ -201,3 +201,112 @@ test('untrusted scopes cannot let project preferences into recall, even with mis
   assert.equal(after.items.length, 1);
   assert.equal(after.items[0].content, quote);
 });
+
+test('one inferred preference is searchable without promotion, support updates it once, and direct forgetting clears both stores', async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-evidence-'));
+  const storage = await openMemorySqlite({ dataRoot });
+  const db = await createMemoryService({
+    storage: storage.memory,
+    config: parseMemoryConfiguration({}, dataRoot, {}),
+  });
+  t.after(async () => {
+    await db.close();
+    await storage.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const projection = createMemoryGenerationProjection(storage, db);
+  const content = 'readingpaperbacks';
+  const model = {
+    model: 'fixture',
+    contextWindow: 128000,
+    async generate(_ctx, r) {
+      if (r.adjudication) {
+        assert.ok(r.outputSchema.properties.preference.anyOf.some((t) => t.type === 'object'));
+        assert.equal(r.outputSchema.properties.mergedExperience.type, 'null');
+        const previous = r.adjudication.similar[0];
+        return {
+          output: {
+            relation: previous ? 'support' : 'new',
+            strength: 0.4,
+            decision: 'keep',
+            previousId: previous?.memoryId ?? null,
+            conflictMemoryIds: [],
+            mergedExperience: null,
+            reason: 'direct',
+            preference: null,
+          },
+        };
+      }
+      const source = r.sessions[0];
+      return {
+        output: {
+          memories: source.text.startsWith('forget ')
+            ? []
+            : [
+                {
+                  key: 'p',
+                  type: 'user',
+                  title: content,
+                  content,
+                  certainty: 'inferred',
+                  confidence: 0.55,
+                  preferenceScope: 'situational',
+                  applicability: 'user',
+                  evidence: [{ sourceId: source.sourceId, quote: source.text }],
+                  originalTime: null,
+                  occurredAt: null,
+                  validFrom: null,
+                  validTo: null,
+                  uncertainty: null,
+                },
+              ],
+          supersede: [],
+          conflicts: [],
+          promote: [],
+        },
+      };
+    },
+  };
+  const service = createGenerationService(storage, model, { recallProjection: projection });
+  const ingest = (id, text) =>
+    service.generate(context, {
+      environment: { now: timestamp, timezone: 'UTC', goals: [], user: '' },
+      events: [],
+      sessions: [
+        {
+          conversationId: 'chat',
+          messages: [
+            {
+              sourceId: id,
+              text,
+              sourceTime: timestamp,
+              receivedAt: timestamp,
+              timezone: null,
+              role: 'user',
+              origin: 'session',
+              preferenceEligible: true,
+            },
+          ],
+        },
+      ],
+    });
+  const recall = async () =>
+    (await db.recall(context, { mode: 'keyword', query: content, rerank: false, now: timestamp }))
+      .items;
+  await ingest('a', 'I chose paperbacks.');
+  const [one] = await recall();
+  assert.equal(one.type, 'user');
+  assert.equal((await service.scopedPreferences(context, content)).length, 0);
+  await ingest('b', 'I picked paperbacks again.');
+  await ingest('c', 'I picked paperbacks again.');
+  const [two] = await recall();
+  assert.equal(two.memoryId, one.memoryId);
+  const page = await service.search(context, { limit: 10 });
+  assert.equal(page.total, 1);
+  const expected = 0.55 + (1 - 0.55) * (0.4 * 0.55);
+  assert.equal(page.items[0].confidence, expected);
+  assert.ok(Math.abs(two.rankScore / one.rankScore - expected / 0.55) < 1e-8);
+  await ingest('d', 'forget ' + content);
+  assert.deepEqual(await recall(), []);
+  assert.equal((await service.search(context, { limit: 10 })).total, 0);
+});

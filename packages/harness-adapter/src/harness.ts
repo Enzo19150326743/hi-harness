@@ -538,8 +538,8 @@ export class Harness {
       this.resumeSessionInternal(receipt, options),
     );
   }
-  /** Changes the next turn model locally; inference/entitlement errors belong to that Run. */
-  setSessionModel(id: string, model?: import('./api.js').ModelSelection): Session {
+  /** Changes the next turn model after native confirmation; preserves native history. */
+  async setSessionModel(id: string, model?: import('./api.js').ModelSelection): Promise<Session> {
     const binding = this.binding(id);
     const selected =
       model === undefined
@@ -549,12 +549,17 @@ export class Harness {
     if (binding.busy || binding.pendingTools) throw new Error('Session busy');
     if (binding.session.outcomeUnknown) throw new Error('Native execution reconciliation required');
     if (binding.session.closed) throw new Error('Session closed');
-    this.driver.setModel(binding.session.nativeId, selected);
-    if (selected) binding.snapshot.model = selected;
-    else delete binding.snapshot.model;
-    binding.snapshot.fingerprint = sessionFingerprint(binding.snapshot, binding.extensions);
-    binding.session.config = binding.snapshot.fingerprint;
-    return { ...binding.session };
+    binding.busy = true;
+    try {
+      await this.driver.setModel(binding.session.nativeId, selected);
+      if (selected) binding.snapshot.model = selected;
+      else delete binding.snapshot.model;
+      binding.snapshot.fingerprint = sessionFingerprint(binding.snapshot, binding.extensions);
+      binding.session.config = binding.snapshot.fingerprint;
+      return { ...binding.session };
+    } finally {
+      binding.busy = false;
+    }
   }
   /** Changes the next turn system instructions while preserving native history. */
   async setSessionSystemPrompt(id: string, systemPrompt: string): Promise<Session> {
@@ -1145,6 +1150,7 @@ export class Harness {
               }),
               options.signal,
               execution,
+              options.inputBlocks,
             );
             execution?.finishObservation(result);
             return result;

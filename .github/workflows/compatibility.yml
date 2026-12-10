@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        driver: ${{ fromJSON(inputs.drivers || '["codex","pi","openclaw","opencode"]') }}
+        driver: ${{ fromJSON(inputs.drivers || '["codex","pi","openclaw","opencode","dsh"]') }}
     steps:
       - uses: actions/checkout@v6
         with:

@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Icon } from '../../ui/components.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
+import { forwardRailWheel } from './chat-scroll.js';
 import type { ChatNavigationTurn } from './chat-timeline.js';
 import './chat-messages.css';
 
@@ -46,6 +47,7 @@ export function ChatMessages({
   const layout = useRef<HTMLDivElement>(null);
   const rail = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
+  const track = useRef<HTMLDivElement>(null);
   const navigation = useRef<HTMLElement>(null);
   const followBottom = useRef(true);
   const jumpFrame = useRef(0);
@@ -62,6 +64,36 @@ export function ChatMessages({
   const previewReady = useRef(false);
   const previewTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const previewTurn = turns.find((turn) => turn.id === preview?.id);
+  const hasTurns = turns.length > 0;
+
+  useEffect(() => {
+    const railElement = rail.current;
+    if (!railElement) return;
+    function onWheel(event: WheelEvent) {
+      const target = event.target instanceof Node ? event.target : null;
+      const targetElement = event.target instanceof Element ? event.target : null;
+      const targetInNavigation = Boolean(target && navigation.current?.contains(target));
+      const targetOnControl = Boolean(targetElement?.closest('button, .chat-turn-preview'));
+      forwardRailWheel(
+        {
+          deltaY: event.deltaY,
+          deltaX: event.deltaX,
+          deltaMode: event.deltaMode,
+          ctrlKey: event.ctrlKey,
+          targetInNavigation,
+          targetOnControl,
+          preventDefault: () => event.preventDefault(),
+        },
+        navigation.current,
+        scroller.current,
+        stopJump,
+      );
+    }
+    railElement.addEventListener('wheel', onWheel, { passive: false });
+    return () => {
+      railElement.removeEventListener('wheel', onWheel);
+    };
+  }, [hasTurns]);
 
   useLayoutEffect(() => {
     followBottom.current = true;
@@ -104,7 +136,7 @@ export function ChatMessages({
       // compact rail cannot change its own breakpoint and oscillate on resize.
       const hasSpace =
         !!railContainer &&
-        layout.current!.getBoundingClientRect().left >=
+        track.current!.getBoundingClientRect().left >=
           railContainer.getBoundingClientRect().left + 56;
       setNavigationInset(!hasSpace);
       if (rail.current) {
@@ -145,8 +177,8 @@ export function ChatMessages({
     const observer = new ResizeObserver(scheduleUpdate);
     observer.observe(element);
     observer.observe(layout.current!);
+    if (track.current) observer.observe(track.current, { box: 'border-box' });
     if (rail.current?.offsetParent) observer.observe(rail.current.offsetParent);
-    for (const child of element.children) observer.observe(child, { box: 'border-box' });
     element.addEventListener('scroll', onScroll, { passive: true });
     update();
     return () => {
@@ -425,7 +457,9 @@ export function ChatMessages({
               stopJump();
           }}
         >
-          {children}
+          <div ref={track} className="chat-messages-track">
+            {children}
+          </div>
         </div>
         {showBottom &&
           composerActions &&

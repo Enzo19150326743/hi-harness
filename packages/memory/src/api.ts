@@ -53,7 +53,10 @@ export interface MemoryService {
     context: RequestContext,
     input: Omit<BrowseMemoriesInput, 'cursor'>,
   ): Promise<MemoryGraphResult>;
-  upsert(context: RequestContext, input: UpsertMemoryInput): Promise<MemoryWriteReceipt>;
+  upsert(
+    context: RequestContext,
+    input: UpsertMemoryInput & { evidenceConfidence?: number },
+  ): Promise<MemoryWriteReceipt>;
   recall(context: RequestContext, input: RecallMemoryInput): Promise<MemoryRecallResult>;
   get(context: RequestContext, memoryId: string): Promise<MemoryDocument | MemoryTombstone | null>;
   remove(context: RequestContext, input: DeleteMemoryInput): Promise<MemoryDeleteReceipt>;

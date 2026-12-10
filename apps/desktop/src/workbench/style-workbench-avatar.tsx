@@ -22,7 +22,7 @@ const copy = {
     sampleNameHint: '只影响本页样例，不修改账号。',
     regularAccount: '导航中的用户头像',
     largeAccount: '账号设置中的用户头像',
-    navigationHint: '头像 32px，悬停区域 36px，与导航按钮等高。',
+    navigationHint: '头像 32px，按钮 36px，与导航按钮等高。',
     failedAccount: '用户图片加载失败',
     failedAccountHint: '回退到相同姓名字符，保持账号色系的深底浅色字与纯圆形轮廓。',
     assistant: '助手默认头像',
@@ -71,7 +71,7 @@ const copy = {
     regularSelected: '未选中 → 选中',
     parameters: '参数与修改入口',
     parameterHint:
-      '用户头像配色由账号色系反色生成。导航头像 32px，悬停入口 36px，设置头像 64px，轮廓为圆形。助手会话入口使用 40px 圆形头像与 56px 行高。',
+      '用户头像配色由账号色系反色生成。导航头像 32px，按钮 36px，设置头像 64px，轮廓为圆形。助手会话入口使用 40px 圆形头像与 56px 行高。',
     editable: '已有主题参数',
     editableValue: 'green → 在线色；muted → 离线色与加载指示；white → 浅色助手衬底与状态点边。',
     direct: '助手展示变量',
@@ -92,7 +92,7 @@ const copy = {
     sampleNameHint: 'Changes this sample only, not the account.',
     regularAccount: 'User avatar in navigation',
     largeAccount: 'User avatar in account settings',
-    navigationHint: '32px avatar inside a 36px hover target, matching the navigation buttons.',
+    navigationHint: '32px avatar inside a 36px button, matching the navigation buttons.',
     failedAccount: 'User image failed to load',
     failedAccountHint:
       'Falls back to the same character, retaining the account’s dark and light colors and circular shape.',
@@ -146,7 +146,7 @@ const copy = {
     regularSelected: 'Unselected → selected',
     parameters: 'Parameters and editing',
     parameterHint:
-      'User avatar colors come from the reversed account palette. The circular navigation avatar is 32px within a 36px hover target, and the settings avatar is 64px. Assistant session entries use a 40px circular avatar in a 56px row.',
+      'User avatar colors come from the reversed account palette. The circular navigation avatar is 32px within a 36px button, and the settings avatar is 64px. Assistant session entries use a 40px circular avatar in a 56px row.',
     editable: 'Existing theme parameters',
     editableValue:
       'green → online; muted → offline and loading indicator; white → light assistant ground and status border.',
@@ -221,19 +221,14 @@ export function AvatarSamples() {
           <figure>
             <div className="wb-avatar-visual">
               <div className="rail wb-avatar-rail-sample">
-                <button
-                  type="button"
-                  className="account-switch"
-                  aria-label={text.regularAccount}
-                  data-ui-tooltip={text.navigationHint}
-                >
+                <button type="button" className="account-switch" aria-label={text.regularAccount}>
                   <AccountAvatar account={account} />
                 </button>
               </div>
             </div>
             <figcaption>
               {text.regularAccount}
-              <code>32 × 32 · 36 × 36 hover</code>
+              <code>32 × 32 · 36 × 36</code>
               <small>{text.navigationHint}</small>
             </figcaption>
           </figure>
@@ -253,12 +248,7 @@ export function AvatarSamples() {
           <figure>
             <div className="wb-avatar-visual">
               <div className="rail wb-avatar-rail-sample">
-                <button
-                  type="button"
-                  className="account-switch"
-                  aria-label={text.failedAccount}
-                  data-ui-tooltip={text.navigationHint}
-                >
+                <button type="button" className="account-switch" aria-label={text.failedAccount}>
                   <AccountAvatar account={failedAccount} />
                 </button>
               </div>

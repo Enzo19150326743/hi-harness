@@ -73,6 +73,45 @@ struct DesktopLocation {
         return (String(parts[2]), "/v1/pets/" + parts[3] + "/assets/" + parts[4] + "/" + parts[5] + "/" + parts.dropFirst(6).joined(separator: "/"))
     }
 
+    // Synced skill directories may use any visible directory name, not only lowercase kebab-case.
+    static func allowsSkillRoute(verb: String, path: String) -> Bool {
+        guard path.utf8.count <= 1024 else { return false }
+        if path == "/v1/chat/skills" { return verb == "GET" || verb == "POST" }
+        guard path.hasPrefix("/v1/chat/skills/") else { return false }
+        let remainder = String(path.dropFirst("/v1/chat/skills/".count))
+        let parts = remainder.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
+        let subpath = String(parts[0])
+        let query = parts.count == 2 ? String(parts[1]) : nil
+        let sourceId = #"^[a-z0-9][a-z0-9-]{0,63}$"#
+        if verb == "GET" {
+            if let query {
+                guard query.hasPrefix("source="),
+                      String(query.dropFirst("source=".count)).range(of: sourceId, options: .regularExpression) != nil else {
+                    return false
+                }
+            }
+            return validEncodedSkillName(subpath)
+        }
+        guard verb == "POST", query == nil else { return false }
+        if subpath.hasSuffix("-sync") {
+            let source = String(subpath.dropLast("-sync".count))
+            return source.range(of: sourceId, options: .regularExpression) != nil
+        }
+        let segments = subpath.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.count == 2, (segments[1] == "enabled" || segments[1] == "delete") else { return false }
+        return validEncodedSkillName(String(segments[0]))
+    }
+
+    private static func validEncodedSkillName(_ segment: String) -> Bool {
+        guard segment.range(of: #"^(?:[A-Za-z0-9._~!*'()-]|%[0-9A-Fa-f]{2})+$"#, options: .regularExpression) != nil,
+              let decoded = segment.removingPercentEncoding else { return false }
+        return !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            decoded.unicodeScalars.first != "." &&
+            decoded.unicodeScalars.allSatisfy({
+                $0 != "/" && $0 != "\\" && $0.properties.generalCategory != .control
+            })
+    }
+
     // Preview documents have opaque origins and never receive the main-frame bridge.
     func allowsNavigation(_ url: URL?, isMainFrame: Bool) -> Bool {
         if !isMainFrame, let url,

@@ -37,6 +37,7 @@ interface RuntimeConnection {
   harness: Harness;
   modelRoute?: string;
   entryPath?: string;
+  entryIdentity?: string;
   isCurrent(): boolean;
   adapter: RuntimeAdapter;
   resolveToolOrigin(sessionId: string): ToolOrigin | null;
@@ -140,6 +141,7 @@ export function createRuntimeHost(
     hostId: p.hostId,
     kind: p.kind,
     modelProtocols: p.modelProtocols ?? [],
+    ...(p.hostTools === false ? { hostTools: false } : {}),
     ...(p.defaultPermission ? { defaultPermission: p.defaultPermission } : {}),
   });
   const connectionKey = (context: RequestContext, id: string) =>
@@ -157,11 +159,18 @@ export function createRuntimeHost(
     return profile;
   };
   const enabled = () => options.registry?.policy('hh-tools')?.enabled !== false;
-  const definition = async (context: RequestContext, catalog?: 'registered') => {
+  const definition = async (
+    context: RequestContext,
+    catalog?: 'registered',
+    profile?: RuntimeProfileConfiguration,
+  ) => {
     return {
       systemPrompt: enabled() ? options.systemPrompt : '',
       version: '3',
-      tools: enabled() ? await options.tools.list(context, 'native', catalog) : [],
+      tools:
+        enabled() && profile?.hostTools !== false
+          ? await options.tools.list(context, 'native', catalog)
+          : [],
     };
   };
   async function sidechatTools(
@@ -177,10 +186,14 @@ export function createRuntimeHost(
     context: RequestContext,
     invoke: Parameters<typeof createToolExtension>[1] = (invocation) =>
       options.tools.invoke(context, invocation),
+    profile?: RuntimeProfileConfiguration,
   ) => {
     if (!enabled()) return { id: 'hh-tools', version: '3', tools: [], systemPrompt: '' };
+    const catalog = await definition(context, 'registered', profile);
     return createToolExtension(
-      await definition(context, 'registered'),
+      profile && options.managedSystemPrompt !== undefined
+        ? { ...catalog, systemPrompt: options.managedSystemPrompt }
+        : catalog,
       invoke,
       Object.fromEntries(
         (
@@ -272,7 +285,7 @@ export function createRuntimeHost(
             },
             invoke,
           )
-        : createExtension(trusted, invoke);
+        : createExtension(trusted, invoke, profile);
     const preparing = prepareExtension().catch((error: unknown) => {
       if (!startup) throw error;
       throw new DesktopStartupError('tool_catalog_failed');
@@ -342,7 +355,7 @@ export function createRuntimeHost(
         activeToolNames: async (session) =>
           (nativeSession
             ? await sidechatTools(trusted, profile)
-            : (await definition(trusted)).tools
+            : (await definition(trusted, undefined, profile)).tools
           )
             .filter(
               (tool) =>
@@ -377,6 +390,7 @@ export function createRuntimeHost(
     return {
       harness: sdk,
       isCurrent: () => revision === revisions.get(profile.profileId),
+      ...(resource.entryIdentity ? { entryIdentity: resource.entryIdentity } : {}),
       ...(resource.entryPath ? { entryPath: resource.entryPath } : {}),
       ...(selected ? { modelRoute: selected.model.baseUrl } : {}),
       adapter: binding.adapter,
@@ -992,12 +1006,25 @@ export function createRuntimeHost(
         ];
       });
     },
-    async invalidateManagedEntry(kind) {
+    async invalidateManagedEntry(kind, discoveredIdentity) {
       const changed = new Set(
         [...profiles.values()]
           .filter((p) => p.kind === kind && p.managedEntry)
           .map((p) => p.profileId),
       );
+      if (discoveredIdentity !== undefined) {
+        const stale = new Set<string>();
+        await Promise.all(
+          [...connections].map(async ([key, pending]) => {
+            const id = JSON.parse(key.split('\n')[0]!)[2] as string;
+            if (!changed.has(id)) return;
+            const connection = await pending.catch(() => undefined);
+            if (connection?.isCurrent() && connection.entryIdentity !== discoveredIdentity)
+              stale.add(id);
+          }),
+        );
+        for (const id of changed) if (!stale.has(id)) changed.delete(id);
+      }
       for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
       const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
       const cleanup: Promise<void>[] = [];
@@ -1072,8 +1099,7 @@ export function createRuntimeHost(
       await options.onHook?.(context, structuredClone(event));
     },
     definition: async (context, profileId, catalog) => {
-      if (profileId) authorized(context, profileId);
-      return definition(context, catalog);
+      return definition(context, catalog, profileId ? authorized(context, profileId) : undefined);
     },
     async nativeBridge(context, prepare = false) {
       assertDataScope(context.scope);

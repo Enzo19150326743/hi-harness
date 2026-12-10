@@ -56,3 +56,36 @@ test('the English instructions point to the intended sections of the installed h
     assert.equal(headings.filter((text) => text === heading).length, 1, `${path}: ${heading}`);
   }
 });
+
+test('restricted conversation templates omit instructions for the unavailable output tool', async () => {
+  for (const id of [
+    'conversation.system',
+    'conversation.main-rules',
+    'conversation.goal-rules',
+    'runtime.goals',
+    'runtime.artifacts',
+  ]) {
+    const entry = promptManifest.find((template) => template.id === id);
+    const { text } = await prompts.render({
+      id,
+      version: entry.version,
+      variables: {},
+      requestOutputAvailable: false,
+    });
+    assert.doesNotMatch(text, /request_output/, id);
+  }
+});
+
+test('restricted follow-up instructions preserve the contents of a user draft', async () => {
+  const draft = JSON.stringify([{ description: 'The user mentioned request_output.' }]);
+  const input = { id: 'goal.followup', version: '1.8.0', variables: { drafts: draft } };
+  const normal = await prompts.render(input);
+  const restricted = await prompts.render({ ...input, requestOutputAvailable: false });
+  assert.match(normal.text, /Use request_output for findings/);
+  assert.ok(restricted.text.includes(draft));
+  assert.doesNotMatch(
+    restricted.text.replace(draft, ''),
+    /request_output|content.type=questionnaire/,
+  );
+  assert.match(restricted.text, /receiving an explicit affirmative response/);
+});

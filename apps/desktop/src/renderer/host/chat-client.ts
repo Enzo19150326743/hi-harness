@@ -114,7 +114,9 @@ const transport: ChatTransport = {
         path.startsWith('/v1/harness-installations')
           ? method === 'GET'
             ? 60_000
-            : 1_200_000
+            : path === '/v1/harness-installations/dsh/install'
+              ? 50 * 60_000
+              : 1_200_000
           : method === 'GET'
             ? 15_000
             : path.endsWith('/reconnect')

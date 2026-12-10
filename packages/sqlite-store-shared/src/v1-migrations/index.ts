@@ -1,4 +1,5 @@
 import { wikiManualObservationsMigration } from './0036-wiki-manual-observations.js';
+import { wikiEvidenceMigration } from './0037-wiki-evidence.js';
 import { localGuestMigration } from './0035-local-guest.js';
 import { followupDraftsMigration } from './0034-followup-drafts.js';
 import { accountAvatarsMigration } from './0032-account-avatars.js';
@@ -79,6 +80,7 @@ const migrations = [
   followupDraftsMigration,
   localGuestMigration,
   wikiManualObservationsMigration,
+  wikiEvidenceMigration,
 ];
 export const SQLITE_V1_LATEST_SCHEMA_VERSION = migrations.length;
 const latestVersion = SQLITE_V1_LATEST_SCHEMA_VERSION;

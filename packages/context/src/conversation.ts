@@ -324,7 +324,7 @@ export async function compileConversationContext(
         ? observeAction('compile.event_material', () =>
             createPromptService().render({
               id: 'conversation.events',
-              version: '1.2.0',
+              version: '1.3.0',
               variables: {
                 events: main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch),
               },

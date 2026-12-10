@@ -27,7 +27,7 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
-For direct Main turns with Memory enabled, the host can recall original messages omitted from the current history input. It searches the same conversation within the preceding 30 minutes using the local recent index. At most two recent candidates share the existing relevance assessment with durable memory. The final three results can include one original message with source attribution. This adds a bounded local SQLite read and indexing step to prompt preparation.
+Main chat reserves automatic memory candidates and the three injection slots for durable context. It excludes documents tagged with source kind `original` before ranking and does not append omitted recent messages. Normal conversation history and USER.md are unchanged. To check earlier wording, the agent can search the current conversation with `conversations_history`, look up events with `events_search`, or search indexed originals with `memory_search_originals` and open a returned `readPath` with `memory_get`.
 
 `main.ts` 只负责进程入口和信号；`bootstrap/application.ts` 装配 Identity、AgentDefineProvider、共享 Storage、插件宿主、持久队列、Runtime/采集服务与 Nest Gateway。公开配置和依赖注入在 `src/api.ts`。
 
@@ -180,7 +180,7 @@ Runtime Service 在 startWithProvider 装配进程内 Debug Trace，并在有/�
 
 发行可为该工具安装 `verifyLocalMemorySource`，根据参数 `currentSource` 和宿主绑定的轮次实时复核当前原文，核实通过时返回规范化后的来源，否则返回 `undefined`。事件来源按真实触发标识查找，仅传入应由本 Goal 执行的事件；普通定时或用户轮次不附事件。发行的来源读取仍使用原轮次身份。缺少可信触发事件、来源验证失败或不可用时返回 `current_source_unverified`，不访问 Memory Store。验证结果不缓存；每次查询重新读源，放行前再核对 Goal 状态和归属。未安装验证器的发行可继续只传 `query`。这项检查仅作用于 `memory_search_local`。
 
-聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；符合现有兜底条件时使用纯向量 Top1 并校验它属于本轮候选。最终仍按置信度严格 >0.7 取全局 Top3，并保留每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
+聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；精排缺失、超时或报错且没有可用的已评分结果时，主聊按本轮本地 RRF 原顺序取 Top3，标记为 `rrf_fallback`，无需额外向量查询。精排正常返回低分或明确拒绝时不兜底。两条路径共用 Top3 上限、跨轮去重和每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
 
 事件记忆仅接纳任一目标 do/wait 或独立 record；排除 scheduler 控制信号，旧队列同样复核，重复目标判断不重复入队。Decision 使用当前 USER.md 与企业上下文。保持现有批量和生成模型设置。
 

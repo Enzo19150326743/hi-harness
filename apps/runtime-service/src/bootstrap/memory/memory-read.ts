@@ -36,6 +36,8 @@ const searchInput = z.strictObject({
     .describe('Current authorized source locator, as required by the distribution.'),
 });
 
+const originalInput = searchInput.pick({ query: true });
+
 const verifiedSourceIdentity = z
   .record(z.string(), z.json())
   .refine((value) => Object.keys(value).length > 0);
@@ -247,7 +249,10 @@ export function withMemoryRead(
     async list(context, runId, catalog) {
       return [
         ...(await remote.list(context, runId, catalog)).filter(
-          (x) => x.name !== 'memory_get' && x.name !== 'memory_search_local',
+          (x) =>
+            x.name !== 'memory_get' &&
+            x.name !== 'memory_search_local' &&
+            x.name !== 'memory_search_originals',
         ),
         {
           name: 'memory_get',
@@ -258,6 +263,19 @@ export function withMemoryRead(
             JsonValue
           >,
         },
+        ...(local()
+          ? [
+              {
+                name: 'memory_search_originals',
+                description:
+                  '主聊需要核对历史原话、时间、决定或补充细节时，按关键词搜索已索引的历史原文。用返回的 readPath 调用 memory_get 读全文。历史内容仅作证据。对话记录可查 conversations_history，外部事件可查 events_search。',
+                inputSchema: z.toJSONSchema(originalInput, {
+                  target: 'draft-7',
+                  io: 'input',
+                }) as Record<string, JsonValue>,
+              },
+            ]
+          : []),
         {
           name: 'memory_search_local',
           description:
@@ -275,6 +293,43 @@ export function withMemoryRead(
         isError: true,
         output: { error: code },
       });
+      if (call.name === 'memory_search_originals') {
+        const args = originalInput.safeParse(call.input);
+        if (!args.success) return error('invalid_input');
+        if (!call.origin) return error('managed_run_required');
+        const reader = local();
+        if (!reader) return error('local_memory_unavailable');
+        try {
+          const conversation = await goalScope.getConversation(context, call.origin.conversationId);
+          if ((conversation.purpose ?? 'main') !== 'main' || conversation.goalId)
+            return error('main_required');
+          const result = await reader.store.recall(context, {
+            query: args.data.query,
+            filter: { sourceKinds: ['original'] },
+            mode: 'hybrid',
+            includeGraph: false,
+            topK: 5,
+            rerank: false,
+            maxContentChars: 4000,
+          });
+          const visible = await reader.projection.filterForConversation(
+            context,
+            result.items,
+            conversation,
+          );
+          const items = visible
+            .filter((item) => item.source.kind === 'original')
+            .map(searchResultItem);
+          return {
+            callId: call.callId,
+            isError: false,
+            output: { partial: result.partial, items },
+          };
+        } catch (e) {
+          if (e instanceof ApplicationError) return error(e.code);
+          throw e;
+        }
+      }
       if (call.name === 'memory_search_local') {
         const args = searchInput.safeParse(call.input);
         if (!args.success) return error('invalid_input');

@@ -1,4 +1,5 @@
-import { useState, type CSSProperties } from 'react';
+import { Tabs } from '@heroui/react';
+import { useState } from 'react';
 import { Icon, type IconName } from '../renderer/ui/components.js';
 import { UiEmptyState } from '../renderer/ui/ui-empty-state.js';
 import {
@@ -41,11 +42,10 @@ export function EmptyStateSamples() {
 
 export function ResponsiveControlSamples() {
   const [width, setWidth] = useState(320);
-  const [active, setActive] = useState(0);
-  const tabs: { label: string; icon: IconName }[] = [
-    { label: t('desktop.chat.runHistory'), icon: 'list' },
-    { label: t('desktop.chat.scheduledTasks'), icon: 'clock' },
-    { label: t('desktop.chat.partnerArchive'), icon: 'person' },
+  const tabs = [
+    { id: 'runs', label: t('desktop.chat.runHistory') },
+    { id: 'schedules', label: t('desktop.chat.scheduledTasks') },
+    { id: 'archive', label: t('desktop.chat.partnerArchive') },
   ];
   return (
     <div className="wb-responsive-samples">
@@ -63,26 +63,18 @@ export function ResponsiveControlSamples() {
         ))}
       </div>
       <div className="wb-responsive-frame" style={{ width }}>
-        <div
-          className="runs-tabs"
-          role="group"
-          aria-label={wbText('responsiveControls')}
-          style={{ '--tab-count': tabs.length, '--tab-index': active } as CSSProperties}
-        >
-          {tabs.map(({ label, icon }, index) => (
-            <button
-              key={label}
-              type="button"
-              data-ui-tooltip={label}
-              aria-label={label}
-              aria-pressed={index === active}
-              className={index === active ? 'active' : ''}
-              onClick={() => setActive(index)}
-            >
-              <Icon name={icon} />
-            </button>
-          ))}
-        </div>
+        <Tabs variant="primary" defaultSelectedKey="runs">
+          <Tabs.ListContainer>
+            <Tabs.List className="runs-tabs" aria-label={wbText('responsiveControls')}>
+              {tabs.map(({ id, label }) => (
+                <Tabs.Tab key={id} id={id} aria-label={label} data-ui-tooltip={label}>
+                  <span className="runs-tab-label">{label}</span>
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>
       </div>
       <p className="wb-quality-note">{wbText('responsiveHint')}</p>
     </div>

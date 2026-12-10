@@ -68,6 +68,7 @@ export {
   type DirectorySwapJournal,
   type DirectorySwapRecoveryResult,
   type PublishStagedPrivateDirectoryOptions,
+  type RecoverInterruptedDirectorySwapOptions,
   type StorageProcessLockRecord,
 } from './private-files.js';
 export { readTextFileSync } from './read-text-sync.js';
@@ -93,15 +94,19 @@ export {
   PrivateTempDirectoryError,
   withPrivateTempDirectory,
 } from './private-install.js';
-export { projectDirectory, resolveCanonicalPath } from './local.js';
+export { projectDirectory, resolveCanonicalPath, resolveContainedLocalPath } from './local.js';
 
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
 export {
+  cleanupAbandonedStagedCleanupTarget,
   computeStableFileKey,
+  extractPrivatePathInode,
   identifyPrivatePath,
   privatePathsOverlap,
   verifyAndCleanupPrivateDirectory,
   verifyAndCleanupPrivateFile,
+  verifyCleanupProofIdentity,
+  type CleanupAbandonedStagedTargetOptions,
   type PrivatePathIdentity,
   type VerifyAndCleanupPrivateDirectoryOptions,
   type VerifyAndCleanupPrivateFileOptions,

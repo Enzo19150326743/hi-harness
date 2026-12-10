@@ -49,7 +49,7 @@ export interface StorageInstancesControllerOptions {
   readonly validateConfig?: (
     registration: StorageFormatRegistration,
     config: Readonly<Record<string, JsonValue>>,
-  ) => void;
+  ) => void | Promise<void>;
   /** When true, rejects all mutating control-plane commands with `forbidden`. */
   readonly readOnly?: boolean;
   readonly readOnlyReason?: string;
@@ -353,7 +353,8 @@ export function createStorageInstancesController(
             actions.push('updateSchedule');
             if (
               instance.retainPermanently !== true &&
-              (instance.cleanupAt === undefined || currentMs >= instance.cleanupAt)
+              (instance.cleanupAt === undefined || currentMs >= instance.cleanupAt) &&
+              !retirement.isBackendDrainPending(instance.id)
             ) {
               actions.push('cleanup');
             }
@@ -491,7 +492,7 @@ export function createStorageInstancesController(
             'Auxiliary storage instances cannot be set as primary storage',
           );
         }
-        options.validateConfig?.(registration, command.config);
+        await options.validateConfig?.(registration, command.config);
 
         const instanceId = allocateInstanceId(
           registration.format,

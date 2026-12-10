@@ -1,11 +1,13 @@
 import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { desktopAnalytics } from './desktop-analytics.mjs';
-import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { distributionRoot, desktopConfigRoot } from '../dev/distribution.mjs';
 import { root, pnpmCommand } from '../dev/workspaces.mjs';
+import { writeDependencyNotices } from './compact-runtime.mjs';
 
 const source = join(root, 'apps/desktop/native-windows');
 export function buildBridge(name, resources) {
@@ -85,4 +87,31 @@ export async function buildWindowsDesktop(destination, web) {
   ])
     await rm(join(tools, name), { force: true });
   await writeFile(join(destination, '.hh-desktop-product'), '1\n');
+}
+
+export async function compactWindowsPetTools(resources) {
+  const tools = join(resources, 'pet-tools');
+  const modules = join(tools, 'node_modules');
+  const require = createRequire(join(tools, 'package.json'));
+  const entry = require.resolve('sharp');
+  const { outputFiles } = await build({
+    entryPoints: [entry],
+    outfile: entry,
+    allowOverwrite: true,
+    write: false,
+    bundle: true,
+    platform: 'node',
+    format: 'cjs',
+    target: 'node22',
+    external: ['@img/*'],
+  });
+  await writeDependencyNotices(modules, join(tools, 'THIRD-PARTY-NOTICES.txt'));
+  const manifest = await readFile(require.resolve('sharp/package.json'));
+  for (const name of await readdir(modules)) {
+    // Sharp loads the platform .node and its colocated libvips DLLs through @img.
+    if (name !== '@img') await rm(join(modules, name), { recursive: true });
+  }
+  await mkdir(dirname(entry), { recursive: true });
+  await writeFile(join(modules, 'sharp/package.json'), manifest);
+  await writeFile(entry, outputFiles[0].contents);
 }

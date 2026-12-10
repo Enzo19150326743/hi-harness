@@ -45,6 +45,8 @@ export interface CloseExecutorOptions {
   readonly remoteTimeoutMs?: number;
   /** When true (default), marks any peer that failed to drain before timeout as `needs_rebuild` in `db.json`. */
   readonly markTimedOutNeedsRebuild?: boolean;
+  /** When true (default), closes all registered backends after draining the peer queue. */
+  readonly closeBackends?: boolean;
 }
 
 /**
@@ -87,54 +89,59 @@ export class MultiWriteExecutor {
         await this.topology.enterWrite();
       }
       try {
-        const primary = this.topology.getPrimary();
-        await primary.writer.apply(snapshot, { enforceExpectedRevision: true });
-
-        // Post-commit fault isolation: Primary commit has durably succeeded, so post-commit
-        // cache/version/queue errors MUST NEVER reject back to the caller.
+        const endPrimaryCommit = await this.peerQueue.beginPrimaryCommit();
         try {
-          this.readGateway.applyBatch(snapshot);
-        } catch {
+          const primary = this.topology.getPrimary();
+          await primary.writer.apply(snapshot, { enforceExpectedRevision: true });
+
+          // Post-commit fault isolation: Primary commit has durably succeeded, so post-commit
+          // cache/version/queue errors MUST NEVER reject back to the caller.
           try {
-            this.readGateway.clearCache();
+            this.readGateway.applyBatch(snapshot);
           } catch {
-            // Keep committed write successful even if cache invalidation fails.
-          }
-        }
-
-        try {
-          this.versionTracker.applyBatch(snapshot);
-        } catch {
-          try {
-            this.versionTracker.reset();
-          } catch {
-            // Keep committed write successful even if version reset fails.
-          }
-        }
-
-        try {
-          // TODO: 通过本地轻量 RecoveryJournal 建立全局唯一提交点（Commit Point），将未消费批次持久化到本地日志，在崩溃重启后自动重放补齐各非主 Peer。
-          await this.peerQueue.enqueue(snapshot);
-        } catch (enqueueError) {
-          const reason = `post_commit_enqueue_failed: ${
-            enqueueError instanceof Error ? enqueueError.message : String(enqueueError)
-          }`;
-          const peerIds = new Set<string>([
-            ...this.peerQueue.getActivePeerIds(),
-            ...this.topology.getActivePeers().map((peer) => peer.id),
-          ]);
-          for (const peerId of peerIds) {
             try {
-              await this.peerQueue.unregisterPeer(peerId);
+              this.readGateway.clearCache();
             } catch {
-              // Best-effort worker stop.
-            }
-            try {
-              await this.topology.markNeedsRebuild(peerId, reason);
-            } catch {
-              // Never fail a durably committed Primary write.
+              // Keep committed write successful even if cache invalidation fails.
             }
           }
+
+          try {
+            this.versionTracker.applyBatch(snapshot);
+          } catch {
+            try {
+              this.versionTracker.reset();
+            } catch {
+              // Keep committed write successful even if version reset fails.
+            }
+          }
+
+          try {
+            // TODO: 通过本地轻量 RecoveryJournal 建立全局唯一提交点（Commit Point），将未消费批次持久化到本地日志，在崩溃重启后自动重放补齐各非主 Peer。
+            await this.peerQueue.enqueue(snapshot);
+          } catch (enqueueError) {
+            const reason = `post_commit_enqueue_failed: ${
+              enqueueError instanceof Error ? enqueueError.message : String(enqueueError)
+            }`;
+            const peerIds = new Set<string>([
+              ...this.peerQueue.getActivePeerIds(),
+              ...this.topology.getActivePeers().map((peer) => peer.id),
+            ]);
+            for (const peerId of peerIds) {
+              try {
+                await this.peerQueue.unregisterPeer(peerId);
+              } catch {
+                // Best-effort worker stop.
+              }
+              try {
+                await this.topology.markNeedsRebuild(peerId, reason);
+              } catch {
+                // Never fail a durably committed Primary write.
+              }
+            }
+          }
+        } finally {
+          endPrimaryCommit();
         }
       } finally {
         if (!options.topologyPauseHeld) {
@@ -165,6 +172,12 @@ export class MultiWriteExecutor {
         ? { operationReceipt: options.operationReceipt }
         : {}),
       flushPeer: async (peerId) => {
+        if (this.peerQueue.isPeerQuarantined(peerId)) {
+          throw new ApplicationError(
+            'unavailable',
+            `peer_apply_in_flight: cannot promote peer "${peerId}" while an earlier apply call is still in flight`,
+          );
+        }
         // Under the paused write barrier, target MUST be actively registered and fully caught up.
         if (!this.peerQueue.hasPeer(peerId)) {
           throw new ApplicationError(
@@ -250,14 +263,28 @@ export class MultiWriteExecutor {
         }
       }
 
+      const shouldCloseBackends = options.closeBackends !== false;
+      const quarantineWaitTimeoutMs = Math.min(
+        options.localTimeoutMs ?? 1_000,
+        options.remoteTimeoutMs ?? 1_000,
+      );
+
       if (markError !== null) {
-        await this.peerQueue.close({ preserveQueueDir: true }).catch(() => undefined);
-        await Promise.allSettled(this.topology.getAllBackends().map((backend) => backend.close()));
+        await this.peerQueue
+          .close({ preserveQueueDir: true, quarantineWaitTimeoutMs })
+          .catch(() => undefined);
+        if (shouldCloseBackends) {
+          await Promise.allSettled(
+            this.topology.getAllBackends().map((backend) => backend.close()),
+          );
+        }
         throw markError;
       }
 
-      await this.peerQueue.close();
-      await Promise.allSettled(this.topology.getAllBackends().map((backend) => backend.close()));
+      await this.peerQueue.close({ quarantineWaitTimeoutMs });
+      if (shouldCloseBackends) {
+        await Promise.allSettled(this.topology.getAllBackends().map((backend) => backend.close()));
+      }
       return drainResult;
     });
   }

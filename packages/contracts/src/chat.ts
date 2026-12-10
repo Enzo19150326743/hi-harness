@@ -86,6 +86,8 @@ export interface ChatSnapshot {
   profileId: string;
   kind: RuntimeKind;
   nativeSessionId: string;
+  /** True when the resumed native session only provides summaries and does not import earlier transcript messages. */
+  historySummaryOnly?: true;
   /** Server-authorized local roots for files referenced by this native history session. */
   fileRoots?: readonly string[];
   model?: import('./model.js').RuntimeModelSelection;
@@ -195,6 +197,8 @@ export interface ConversationRunSummary {
 }
 /** 一段 Runtime 上下文；切换 Runtime 时新建 Session，旧 Session 保留只读。 */
 export interface ConversationSession {
+  /** The host delivers the native final text for direct requests on sessions without request_output. */
+  nativeFinalReply?: true;
   model?: import('./model.js').RuntimeModelSelection;
   permission?: import('./model.js').RuntimePermission;
   sessionId: string;

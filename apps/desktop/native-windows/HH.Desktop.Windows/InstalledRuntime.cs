@@ -61,10 +61,16 @@ internal sealed partial class InstalledRuntime : IDisposable
         var savedLanguage = File.Exists(preference) ? File.ReadAllText(preference) : null;
         Language = savedLanguage is "zh-CN" or "en" ? savedLanguage :
             System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName == "zh" ? "zh-CN" : "en";
-        Http = new HttpClient(new SocketsHttpHandler {
+        Http = CreateHttpClient(TimeSpan.FromMinutes(10));
+    }
+
+    internal HttpClient CreateHttpClient(TimeSpan timeout)
+    {
+        var client = new HttpClient(new SocketsHttpHandler {
             ConnectCallback = Connect, UseProxy = false, AllowAutoRedirect = false, UseCookies = false
-        }) { BaseAddress = Backend, Timeout = TimeSpan.FromMinutes(10) };
-        Http.DefaultRequestHeaders.Add("X-HH-Host", Key);
+        }) { BaseAddress = Backend, Timeout = timeout };
+        client.DefaultRequestHeaders.Add("X-HH-Host", Key);
+        return client;
     }
 
     internal string Text(string key) => Text(key, Language);
