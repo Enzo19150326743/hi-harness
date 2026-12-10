@@ -52,13 +52,15 @@ test('a failed generated-memory write is retried from storage and edits and dele
   const initialGeneration = createGenerationService(storage, model, {
     recallProjection: failingProjection,
   });
-  const initial = await initialGeneration.create(context, {
+  const input = {
     type: 'user',
     title: '部署时段',
     content: 'oldwindow2025',
     certainty: 'confirmed',
     applicability: 'workspace',
-  });
+  };
+  const operation = { operationId: 'test-manual-create' };
+  const initial = await initialGeneration.create(context, input, operation);
   const memoryId = `generated:${initial.memoryId}`;
   assert.equal(attempts, 1);
   assert.equal(await memoryStore.get(context, memoryId), null);
@@ -69,7 +71,10 @@ test('a failed generated-memory write is retried from storage and edits and dele
 
   const projection = createMemoryGenerationProjection(storage, memoryStore);
   const generation = createGenerationService(storage, model, { recallProjection: projection });
-  await projection.flush(context);
+  const replayed = await generation.create(context, input, operation);
+  assert.equal(replayed.memoryId, initial.memoryId);
+  assert.equal(replayed.revision, initial.revision);
+  assert.equal((await generation.search(context, { limit: 10 })).total, 1);
   const recall = (query) => memoryStore.recall(context, { query, mode: 'keyword', rerank: false });
   assert.equal((await recall('oldwindow2025')).items[0]?.memoryId, memoryId);
   const updated = await generation.update(context, initial.memoryId, initial.revision, {
@@ -80,6 +85,7 @@ test('a failed generated-memory write is retried from storage and edits and dele
   await generation.remove(context, initial.memoryId, updated.revision);
   assert.equal((await memoryStore.get(context, memoryId))?.status, 'deleted');
   assert.deepEqual((await recall('newwindow2025')).items, []);
+  await assert.rejects(generation.create(context, input, operation), { code: 'conflict' });
   assert.equal(modelCalls, 0);
 });
 
@@ -194,4 +200,113 @@ test('untrusted scopes cannot let project preferences into recall, even with mis
   const after = await recall('先列风险');
   assert.equal(after.items.length, 1);
   assert.equal(after.items[0].content, quote);
+});
+
+test('one inferred preference is searchable without promotion, support updates it once, and direct forgetting clears both stores', async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-evidence-'));
+  const storage = await openMemorySqlite({ dataRoot });
+  const db = await createMemoryService({
+    storage: storage.memory,
+    config: parseMemoryConfiguration({}, dataRoot, {}),
+  });
+  t.after(async () => {
+    await db.close();
+    await storage.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const projection = createMemoryGenerationProjection(storage, db);
+  const content = 'readingpaperbacks';
+  const model = {
+    model: 'fixture',
+    contextWindow: 128000,
+    async generate(_ctx, r) {
+      if (r.adjudication) {
+        assert.ok(r.outputSchema.properties.preference.anyOf.some((t) => t.type === 'object'));
+        assert.equal(r.outputSchema.properties.mergedExperience.type, 'null');
+        const previous = r.adjudication.similar[0];
+        return {
+          output: {
+            relation: previous ? 'support' : 'new',
+            strength: 0.4,
+            decision: 'keep',
+            previousId: previous?.memoryId ?? null,
+            conflictMemoryIds: [],
+            mergedExperience: null,
+            reason: 'direct',
+            preference: null,
+          },
+        };
+      }
+      const source = r.sessions[0];
+      return {
+        output: {
+          memories: source.text.startsWith('forget ')
+            ? []
+            : [
+                {
+                  key: 'p',
+                  type: 'user',
+                  title: content,
+                  content,
+                  certainty: 'inferred',
+                  confidence: 0.55,
+                  preferenceScope: 'situational',
+                  applicability: 'user',
+                  evidence: [{ sourceId: source.sourceId, quote: source.text }],
+                  originalTime: null,
+                  occurredAt: null,
+                  validFrom: null,
+                  validTo: null,
+                  uncertainty: null,
+                },
+              ],
+          supersede: [],
+          conflicts: [],
+          promote: [],
+        },
+      };
+    },
+  };
+  const service = createGenerationService(storage, model, { recallProjection: projection });
+  const ingest = (id, text) =>
+    service.generate(context, {
+      environment: { now: timestamp, timezone: 'UTC', goals: [], user: '' },
+      events: [],
+      sessions: [
+        {
+          conversationId: 'chat',
+          messages: [
+            {
+              sourceId: id,
+              text,
+              sourceTime: timestamp,
+              receivedAt: timestamp,
+              timezone: null,
+              role: 'user',
+              origin: 'session',
+              preferenceEligible: true,
+            },
+          ],
+        },
+      ],
+    });
+  const recall = async () =>
+    (await db.recall(context, { mode: 'keyword', query: content, rerank: false, now: timestamp }))
+      .items;
+  await ingest('a', 'I chose paperbacks.');
+  const [one] = await recall();
+  assert.equal(one.type, 'user');
+  assert.equal((await service.scopedPreferences(context, content)).length, 0);
+  await ingest('b', 'I picked paperbacks again.');
+  await ingest('c', 'I picked paperbacks again.');
+  const [two] = await recall();
+  assert.equal(two.memoryId, one.memoryId);
+  const page = await service.search(context, { limit: 10 });
+  assert.equal(page.total, 1);
+  const expected = 0.55 + (1 - 0.55) * (0.4 * 0.55);
+  assert.equal(page.items[0].confidence, expected);
+  assert.ok(Math.abs(two.rankScore / one.rankScore - expected / 0.55) < 1e-8);
+  await ingest('d', 'forget ' + content);
+  assert.deepEqual(await recall(), []);
+  assert.equal((await service.search(context, { limit: 10 })).total, 0);
 });

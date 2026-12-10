@@ -1,3 +1,4 @@
+import { eventVectorExpired } from '@hh/storage';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -124,6 +125,12 @@ function filtersSql(filter: BackendMemorySearchFilter): { sql: string; values: S
       `json_extract(d.document,'$.source.kind') IN (${filter.sourceKinds.map(() => '?').join(',')})`,
     );
     values.push(...filter.sourceKinds);
+  }
+  if (filter.excludeSourceKinds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.kind') NOT IN (${filter.excludeSourceKinds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.excludeSourceKinds);
   }
   if (filter.types?.length) {
     clauses.push(`json_extract(d.document,'$.type') IN (${filter.types.map(() => '?').join(',')})`);
@@ -314,7 +321,8 @@ const ALLOWED_CONVERSATION = `EXISTS (SELECT 1 FROM allowed WHERE ${ALLOWED_KEY}
 
 export interface MemoryDbSource {
   getDb(scope: DataScope): DatabaseSync | null;
-  listAllDbs(): readonly DatabaseSync[] | Promise<readonly DatabaseSync[]>;
+  listAllDbs?: () => readonly DatabaseSync[] | Promise<readonly DatabaseSync[]>;
+  forEachDb?: (visitor: (db: DatabaseSync) => void) => void | Promise<void>;
 }
 
 /**
@@ -332,6 +340,18 @@ export function createSqliteMemoryReader(
           getDb: () => dbOrSource,
           listAllDbs: () => [dbOrSource],
         };
+
+  const visitAllDbs = async (visitor: (db: DatabaseSync) => void): Promise<void> => {
+    if (source.forEachDb) {
+      await source.forEachDb(visitor);
+      return;
+    }
+    if (source.listAllDbs) {
+      for (const db of await source.listAllDbs()) {
+        visitor(db);
+      }
+    }
+  };
 
   function isGraphEnabledOnDb(
     db: DatabaseSync,
@@ -354,6 +374,17 @@ export function createSqliteMemoryReader(
         'SELECT * FROM memory_documents WHERE tenant=? AND account=? AND agent=? AND id=?',
       ).get(...scopeValues(scope), memoryId);
       return row ? documentFromRow(row) : null;
+    },
+
+    async getDocumentContext(scope: DataScope, memoryId: string): Promise<RequestContext | null> {
+      const db = source.getDb(scope);
+      if (!db) return null;
+      const row = prepareCached(
+        db,
+        'SELECT context FROM memory_documents WHERE tenant=? AND account=? AND agent=? AND id=?',
+      ).get(...scopeValues(scope), memoryId);
+      if (!row || row['context'] === null || row['context'] === undefined) return null;
+      return parse<RequestContext>(row['context']);
     },
 
     async listDocuments(
@@ -414,35 +445,97 @@ export function createSqliteMemoryReader(
         .map(hitFromRow);
     },
 
-    async vectorCandidates(
-      scope: DataScope,
-      profile: string,
-      filter: BackendMemorySearchFilter,
-      limit: number,
-    ): Promise<readonly BackendMemoryVectorHit[]> {
+    async expiredEventVectors(now, limit) {
+      const results: {
+        scope: DataScope;
+        memoryId: string;
+        revision: number;
+        context: RequestContext;
+      }[] = [];
+      await visitAllDbs((db) => {
+        if (results.length >= limit) return;
+        const rows = prepareCached(
+          db,
+          `SELECT tenant,account,agent,id,revision,context,created_at,
+          json_extract(document,'$.source') AS source FROM memory_documents
+          WHERE status='active' AND vector_profile IS NOT NULL
+          AND json_extract(document,'$.source.kind') IN ('event','original')`,
+        ).iterate();
+        for (const row of rows) {
+          if (
+            !eventVectorExpired(
+              { source: parse<JsonValue>(row['source']) },
+              String(row['created_at']),
+              now,
+            )
+          )
+            continue;
+          results.push({
+            scope: {
+              tenantId: String(row['tenant']),
+              accountId: String(row['account']),
+              agentId: String(row['agent']),
+            },
+            memoryId: String(row['id']),
+            revision: Number(row['revision']),
+            context: parse<RequestContext>(row['context']),
+          });
+          if (results.length >= limit) return;
+        }
+      });
+      return results;
+    },
+
+    async vectorCandidates(scope, profile, filter, limit, visit, now = Date.now()) {
       const db = source.getDb(scope);
       if (!db) return [];
       const selection = filtersSql(filter);
-      const rows = prepareCached(
+      // Never hold a SQLite cursor across a yield. Bound the scan at its initial high-water
+      // mark so an active writer cannot extend a recall indefinitely.
+      const upper = visit
+        ? Number(
+            prepareCached(db, 'SELECT MAX(rowid) AS id FROM memory_vectors').get()?.['id'] ?? 0,
+          )
+        : 0;
+      const pageSize = 128;
+      const statement = prepareCached(
         db,
-        `SELECT v.memory_id,v.revision,v.segment_id,v.source_span,v.vector,c.value AS chunk,d.document
+        `SELECT v.rowid AS cursor,v.memory_id,v.revision,v.segment_id,v.source_span,v.vector,c.value AS chunk,d.document,d.created_at
         FROM memory_vectors v JOIN memory_documents d ON d.tenant=v.tenant AND d.account=v.account AND d.agent=v.agent AND d.id=v.memory_id
         JOIN memory_chunks c ON c.tenant=v.tenant AND c.account=v.account AND c.agent=v.agent AND c.memory_id=v.memory_id AND c.chunk_id=v.chunk_id
-        WHERE v.tenant=? AND v.account=? AND v.agent=? AND v.profile=? AND d.status='active' AND d.revision=v.revision AND c.revision=v.revision AND d.vector_profile=v.profile AND d.vector_state='ready'${selection.sql} ORDER BY v.memory_id,v.chunk_id,v.segment_id LIMIT ?`,
-      ).all(...scopeValues(scope), profile, ...selection.values, limit + 1);
-      if (rows.length > limit) {
-        throw new ApplicationError('unavailable', 'vector_capacity_exceeded');
-      }
-      return rows.map(
-        (row): BackendMemoryVectorHit => ({
-          ...hitFromRow(row),
-          segmentId: String(row['segment_id']),
-          vector: parse<readonly number[]>(row['vector']),
-          ...(row['source_span'] === null
-            ? {}
-            : { sourceSpan: parse<{ start: number; end: number }>(row['source_span']) }),
-        }),
+        WHERE v.tenant=? AND v.account=? AND v.agent=? AND v.profile=? AND d.status='active' AND d.revision=v.revision AND c.revision=v.revision AND d.vector_profile=v.profile AND d.vector_state='ready'${selection.sql}${visit ? ' AND v.rowid>? AND v.rowid<=? ORDER BY v.rowid LIMIT ?' : ' ORDER BY v.memory_id,v.chunk_id,v.segment_id'}`,
       );
+      const params = [...scopeValues(scope), profile, ...selection.values];
+      let cursor = 0;
+      let eligible = 0;
+      const results: BackendMemoryVectorHit[] = [];
+      for (;;) {
+        const rows = visit
+          ? statement.iterate(...params, cursor, upper, pageSize)
+          : statement.iterate(...params);
+        let count = 0;
+        for (const row of rows) {
+          cursor = Number(row['cursor']);
+          count++;
+          const hit = hitFromRow(row);
+          if (eventVectorExpired(hit.document, String(row['created_at']), now)) continue;
+          if (++eligible > limit)
+            throw new ApplicationError('unavailable', 'vector_capacity_exceeded');
+          const segment: BackendMemoryVectorHit = {
+            ...hit,
+            segmentId: String(row['segment_id']),
+            vector: parse<readonly number[]>(row['vector']),
+            ...(row['source_span'] === null
+              ? {}
+              : { sourceSpan: parse<{ start: number; end: number }>(row['source_span']) }),
+          };
+          if (visit) visit(segment);
+          else results.push(segment);
+        }
+        if (!visit || count < pageSize || cursor >= upper) break;
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      return results;
     },
 
     async graphCandidates(
@@ -783,11 +876,11 @@ export function createSqliteMemoryReader(
           : '';
       const excludedJson = JSON.stringify(excludedAccounts);
       let best: BackendMemoryJobRow | null = null;
-      for (const db of await source.listAllDbs()) {
+      await visitAllDbs((db) => {
         const row = prepareCached(
           db,
           `SELECT j.* FROM memory_jobs j JOIN memory_documents d ON d.tenant=j.tenant AND d.account=j.account AND d.agent=j.agent AND d.id=j.memory_id
-             WHERE j.state='pending' AND j.kind=? AND j.profile=? AND d.status='active' AND d.revision=j.revision AND d.${kind}_profile=j.profile${graphFilter}
+             WHERE j.state='pending' AND j.kind=? AND j.profile=? AND d.status='active' AND d.document IS NOT NULL AND d.revision=j.revision AND d.${kind}_profile=j.profile${graphFilter}
                AND NOT EXISTS (SELECT 1 FROM json_each(?) excluded WHERE json_extract(excluded.value,'$.tenantId')=j.tenant AND json_extract(excluded.value,'$.accountId')=j.account)
              ORDER BY j.created_at,j.id LIMIT 1`,
         ).get(
@@ -796,7 +889,7 @@ export function createSqliteMemoryReader(
           ...(kind === 'graph' ? [Number(graphDefaultEnabled)] : []),
           excludedJson,
         );
-        if (!row) continue;
+        if (!row) return;
         const candidate = jobFromRow(row);
         if (
           !best ||
@@ -805,16 +898,16 @@ export function createSqliteMemoryReader(
         ) {
           best = candidate;
         }
-      }
+      });
       return best;
     },
 
     async listProcessingJobs(): Promise<readonly BackendMemoryJobRow[]> {
       const result: BackendMemoryJobRow[] = [];
-      for (const db of await source.listAllDbs()) {
+      await visitAllDbs((db) => {
         const rows = prepareCached(db, "SELECT * FROM memory_jobs WHERE state='processing'").all();
         for (const row of rows) result.push(jobFromRow(row));
-      }
+      });
       return result;
     },
 
@@ -855,7 +948,7 @@ export function createSqliteMemoryReader(
            JOIN memory_chunks c ON c.tenant=j.tenant AND c.account=j.account AND c.agent=j.agent
              AND c.memory_id=j.memory_id AND c.revision=j.revision
            WHERE j.tenant=? AND j.account=? AND j.agent=? AND j.profile=? AND j.kind='graph'
-             AND j.state='pending' AND d.status='active' AND d.graph_profile=j.profile
+             AND j.state='pending' AND d.status='active' AND d.document IS NOT NULL AND d.graph_profile=j.profile
              AND json_extract(j.context,'$.principalId')=?
              AND json_extract(j.context,'$.delegationRef') IS ?
              AND json_extract(d.document,'$.goalId') IS json_extract(?,'$.goalId')
@@ -896,12 +989,12 @@ export function createSqliteMemoryReader(
         readonly graphNotRequested: boolean;
         readonly context: RequestContext;
       }[] = [];
-      for (const db of await source.listAllDbs()) {
+      await visitAllDbs((db) => {
         const rows = prepareCached(
           db,
           `SELECT tenant, account, agent, id, revision, graph_reason, context
              FROM memory_documents
-             WHERE status='active' AND ${col} IS NOT ?`,
+             WHERE status='active' AND ${col} IS NOT ?${kind === 'vector' ? " AND vector_reason IS NOT 'event_vector_expired'" : ''}`,
         ).all(profile);
         for (const row of rows) {
           results.push({
@@ -917,7 +1010,7 @@ export function createSqliteMemoryReader(
             context: parse<RequestContext>(row['context']),
           });
         }
-      }
+      });
       return results;
     },
 
@@ -1093,17 +1186,38 @@ export function createSqliteMemoryReader(
     async listExpiredRecentMessageIds(
       now: number,
       limit: number,
+      targetScope?: DataScope,
     ): Promise<
       readonly { readonly scope: DataScope; readonly id: number; readonly windowId: string }[]
     > {
       if (limit <= 0) return [];
+      if (targetScope) {
+        const db = source.getDb(targetScope);
+        if (!db) return [];
+        const rows = prepareCached(
+          db,
+          `SELECT tenant, account, agent, id, window_id
+             FROM memory_recent_messages
+             WHERE tenant=? AND account=? AND agent=? AND expires_at<=?
+             ORDER BY expires_at, id LIMIT ?`,
+        ).all(...scopeValues(targetScope), now, limit);
+        return rows.map((row) => ({
+          scope: {
+            tenantId: String(row['tenant']),
+            accountId: String(row['account']),
+            agentId: String(row['agent']),
+          },
+          id: Number(row['id']),
+          windowId: row['window_id'] === null ? '' : String(row['window_id']),
+        }));
+      }
       const candidates: {
         readonly scope: DataScope;
         readonly id: number;
         readonly windowId: string;
         readonly expiresAt: number;
       }[] = [];
-      for (const db of await source.listAllDbs()) {
+      await visitAllDbs((db) => {
         const rows = prepareCached(
           db,
           `SELECT tenant, account, agent, id, window_id, expires_at
@@ -1122,7 +1236,7 @@ export function createSqliteMemoryReader(
             expiresAt: Number(row['expires_at']),
           });
         }
-      }
+      });
       candidates.sort((a, b) =>
         a.expiresAt !== b.expiresAt ? a.expiresAt - b.expiresAt : a.id - b.id,
       );

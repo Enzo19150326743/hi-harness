@@ -134,6 +134,8 @@ export interface MemoryRerankCandidate {
   snippets: readonly {
     memoryId: string;
     type: string | null;
+    /** Evidence reliability, separate from the reranker's relevance estimate. */
+    evidenceConfidence?: number;
     title?: string;
     headingPath: readonly string[];
     content: string;

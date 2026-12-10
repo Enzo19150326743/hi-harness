@@ -10,6 +10,7 @@ import type { StorageTransaction } from '@hh/storage';
 
 type Kind = 'decisions' | 'executions';
 type Work = { view: TurnView; phase: string; trigger?: RunTrigger };
+const ledgerBatchSize = 64;
 
 /** Collect the selected records once, releasing the storage transaction before compression. */
 export async function collectRecords(
@@ -52,14 +53,31 @@ export async function collectRecords(
   ]))
     await emit('executions', 'conversation-views', id, value);
 
-  for await (const {
-    id,
-    value: { run, session, events },
-  } of tx.diagnosticRows<ConversationRunDetail>('conversation-run-details', range)) {
-    await emit('executions', 'conversation-run-details', id, { run, session, events });
-    const ledger = await tx.get('conversation-executions', id);
-    if (ledger) await emit('executions', 'conversation-executions', id, ledger.value);
+  const batch: { id: string; value: ConversationRunDetail }[] = [];
+  async function emitRunBatch() {
+    const ledger = await tx.getMany(
+      'conversation-executions',
+      batch.map(({ id }) => id),
+    );
+    const ledgerById = new Map(ledger.map((record) => [record.id, record]));
+    for (const {
+      id,
+      value: { run, session, events },
+    } of batch) {
+      await emit('executions', 'conversation-run-details', id, { run, session, events });
+      const entry = ledgerById.get(id);
+      if (entry) await emit('executions', 'conversation-executions', id, entry.value);
+    }
+    batch.length = 0;
   }
+  for await (const row of tx.diagnosticRows<ConversationRunDetail>(
+    'conversation-run-details',
+    range,
+  )) {
+    batch.push(row);
+    if (batch.length === ledgerBatchSize) await emitRunBatch();
+  }
+  if (batch.length) await emitRunBatch();
   for (const kind of ['decisions', 'executions'] as const)
     if (pending[kind]) await write(pending[kind], kind);
   return counts;

@@ -1,7 +1,51 @@
 import type { ContextPack, ToolDefinition } from './domain.js';
 import type { JsonValue } from './common.js';
 
-export const runtimeKinds = ['codex', 'pi', 'openclaw', 'opencode', 'claude-code'] as const;
+export const runtimeKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'claude-code',
+  'antigravity',
+  'dsh',
+] as const;
+export const installableHarnessKinds = [
+  'codex',
+  'pi',
+  'openclaw',
+  'opencode',
+  'antigravity',
+  'dsh',
+] as const;
+export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
+export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>>;
+export interface NativeCliSetupStatus {
+  kind: 'dsh';
+  installed: boolean;
+  /** For DSH: whether provider/credentials are configured in the Runtime environment. */
+  providerConfigured?: boolean;
+  /** True while a local interactive sign-in or configuration flow is running. */
+  actionPending?: boolean;
+  modelReady: boolean;
+  host: string;
+  user: string;
+  /** Environment home directory (e.g. DSH_HOME) used by the Runtime Service, for administrators. */
+  configHome?: string;
+  /** Safe setup or sign-in command hint for the Runtime host. */
+  commandHint?: string;
+  canManage: boolean;
+  localRuntime: boolean;
+}
+export interface NativeCliActionResult {
+  status: 'completed' | 'cancelled' | 'started' | 'failed';
+  setup: NativeCliSetupStatus;
+}
+export function isInstallableHarnessKind(
+  value: string | undefined,
+): value is InstallableHarnessKind {
+  return installableHarnessKinds.some((kind) => kind === value);
+}
 /** Built-in kinds are listed for product settings. Registered drivers own their identifiers. */
 export type RuntimeKind = string;
 export function isRuntimeKind(value: string): boolean {
@@ -118,7 +162,8 @@ export type RuntimeFailureReason =
   | 'runtime_failed'
   | 'runtime_timeout'
   | 'runtime_wake_interrupted'
-  | 'runtime_connection_lost';
+  | 'runtime_connection_lost'
+  | 'image_input_unsupported';
 
 /** Observed model usage; cache/reasoning counts are subsets, not extra tokens. */
 export interface RuntimeTokenUsage {

@@ -54,9 +54,19 @@ export interface GatewayServices {
       selectedOnly?: boolean,
     ): Promise<import('@hh/contracts').CodexInstallationStatus>;
     configureCodex(action: 'select' | 'update', value: string): Promise<void>;
-    status(): Promise<Partial<Record<'pi' | 'codex' | 'openclaw' | 'opencode', boolean>>>;
-    install(kind: 'pi' | 'codex' | 'openclaw' | 'opencode'): Promise<{ version: string }>;
+    status(
+      kind?: import('@hh/contracts').InstallableHarnessKind,
+    ): Promise<import('@hh/contracts').HarnessInstallationStatus>;
+    install(kind: import('@hh/contracts').InstallableHarnessKind): Promise<{
+      version: string;
+    }>;
     connect(context: RequestContext, kind: 'openclaw' | 'opencode'): Promise<{ profileId: string }>;
+    setupStatus?(
+      kind: 'dsh',
+      canManage: boolean,
+    ): Promise<import('@hh/contracts').NativeCliSetupStatus>;
+    startConfigure?(kind: 'dsh'): Promise<import('@hh/contracts').NativeCliActionResult>;
+    cancelConfigure?(kind: 'dsh'): Promise<import('@hh/contracts').NativeCliActionResult>;
   };
   goalDraft?(context: RequestContext, goalId: string): Promise<{ text: string }>;
   goalAttentionDraft?(

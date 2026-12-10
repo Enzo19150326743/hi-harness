@@ -96,7 +96,7 @@ GET /v1/chat/sidechats 与 POST /v1/chat/sidechats 使用既有账号/Agent 认�
 
 本地 Memory 增加只读 POST /v1/memories/list、/graph，以及 GET /v1/memories/:memoryId/conflicts，全部复用产品认证和 Agent 归属。详见 [Memory 接入指南](../../docs/api/memory-store-integration.md)。
 
-`POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态。只提供手动触发。
+`POST /v1/memory-store/maintenance` 发起一次 Memory 图谱整理并返回 202；`GET /v1/memory-store/maintenance` 返回最近一次的状态，`trigger` 区分手动请求和新事实入库后的每日自动整理。
 `GET /v1/me/workspace` 按已认证的当前 Agent 返回其定义中的绝对 workspace，供本机原生附件桥保存及读取文件；不接受客户端指定目录或作用域。未配置 Agent 定义服务时明确不可用，不影响原有 `/v1/me` 身份接口。
 
 `GET /v1/conversations/:id/artifacts` 读取会话产物，`GET /v1/conversations/:id/artifacts/:artifactId/preview` 读取受权预览；沿用账号/Agent 认证，不接受原生工具专用凭据。预览按 ID 解析保存记录，不接受客户端任意路径。

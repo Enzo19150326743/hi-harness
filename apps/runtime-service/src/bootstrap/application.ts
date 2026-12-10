@@ -1,6 +1,7 @@
 import { isLocalExecutableFile } from '@hh/fs';
 import { homedir } from 'node:os';
-import { harnessKinds } from '../install/harness-tools.js';
+import { acpEntryIdentity, harnessKinds } from '../install/harness-tools.js';
+import { createDshSetupManager } from '../install/dsh-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
@@ -14,15 +15,13 @@ import {
   withMemoryRead,
   type LocalMemoryReader,
 } from './memory/memory-read.js';
+import { createMemoryModifyTools } from './memory/memory-modify.js';
 import {
   createModelUsageService,
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hh/model-usage';
-import {
-  transformConversationPrompt,
-  type ConversationMemoryRecall,
-} from './conversations/conversation-prompts.js';
+import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
@@ -126,8 +125,8 @@ import {
   dataScopeKey,
   hostTimezone,
   type BackgroundAdmission,
-  type RecentRecallOptions,
   type DataScope,
+  type PromptMemoryRecall,
   type RequestContext,
   type AccountRequestContext,
   type AccountView,
@@ -730,6 +729,7 @@ async function startWithProvider(
   let enterpriseContextRefresh: ReturnType<typeof startLoop> | undefined;
   let diagnosticReports: Awaited<ReturnType<typeof createDesktopDiagnosticReports>> | undefined;
   let recentCleanup: ReturnType<typeof startLoop> | undefined;
+  let vectorCleanup: ReturnType<typeof startLoop> | undefined;
   const modelSettings = createRuntimeModelSettings({
     storage,
     modelUsage,
@@ -769,7 +769,14 @@ async function startWithProvider(
   let resumeTaskConfirmations: ((context: RequestContext) => Promise<void>) | undefined;
   let memoryProcessing: ReturnType<typeof createMemoryProcessing> | undefined;
   let localMemoryReader: LocalMemoryReader | undefined;
+  let memoryWriter:
+    | ((context: RequestContext) => Promise<import('@hh/memory/generation').MemoryService>)
+    | undefined;
   let sourceTools: ToolService | undefined;
+  const memoryModifyTools = createMemoryModifyTools({
+    service: () => memoryWriter,
+    getConversation: (context, id) => conversations.get(context, id),
+  });
   const memoryEvidence = createIssuedMemoryEvidence(() => localMemoryReader);
   const memoryTools = withMemoryRead(
     plugins.tools,
@@ -844,21 +851,11 @@ async function startWithProvider(
         }
       : undefined);
   type ConversationCompileInput = Parameters<ConversationContextPort['compile']>[1];
-  let recallEmbedding = config.memory?.embedding;
-  const supportsLocalRecallFallback = () =>
-    dependencies.embeddingSettings &&
-    recallEmbedding?.provider === 'local-onnx' &&
-    recallEmbedding.model === 'towing/gte-small-zh' &&
-    recallEmbedding.dimensions === 512 &&
-    recallEmbedding.dtype === 'q8';
-  // Cosine similarity for this bundled model is distinct from the cloud judge's confidence.
-  const localFallbackMinSimilarity = 0.82;
   let recallLocalMemory:
     | ((
         context: RequestContext,
         input: ConversationCompileInput,
-        fallbackMinSimilarity?: number,
-      ) => Promise<ConversationMemoryRecall | undefined>)
+      ) => Promise<PromptMemoryRecall | undefined>)
     | undefined;
   let scopedPreferenceRules:
     | ((context: RequestContext, text: string) => Promise<readonly { content: string }[]>)
@@ -876,15 +873,6 @@ async function startWithProvider(
                 input.background || input.conversation.purpose === 'history' || !recall
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
-              const localFallback =
-                !input.background && isMain && supportsLocalRecallFallback() && recall
-                  ? () =>
-                      observePreparation(
-                        'context.recall_memory_fallback',
-                        async () =>
-                          (await recall(context, input, localFallbackMinSimilarity))?.items[0],
-                      )
-                  : undefined;
               const compileAndTransform = async () => {
                 const [agentDefinition, identity, scopedPreferences, replyStyleText] =
                   await Promise.all([
@@ -950,7 +938,6 @@ async function startWithProvider(
                           assessor: isMain
                             ? (mainMemoryAssessor ?? memoryAssessor)
                             : memoryAssessor,
-                          localFallback,
                         },
                     backgroundBudget.executionPolicy,
                   ),
@@ -963,7 +950,6 @@ async function startWithProvider(
         }),
       )
     : undefined;
-  if (compiler && config.memory?.enabled) compiler.prepareRecentMainMessages = true;
   let gateway: GatewayHandle | undefined;
   const attentionReads = createAttentionReadReceipts(storage);
   const browserConnection = browser?.open(config.storage.dataRoot, {
@@ -1142,6 +1128,7 @@ async function startWithProvider(
             : {}),
           tools: () => [
             memoryTools,
+            memoryModifyTools,
             ...(processing ? [processing.tools] : []),
             ...(sourceTools ? [sourceTools] : []),
             skillTools,
@@ -2185,7 +2172,6 @@ async function startWithProvider(
           throw error;
         }
         embedding = next;
-        recallEmbedding = configuration;
       });
     }
     const projection = store ? createMemoryGenerationProjection(hookedStorage, store) : undefined;
@@ -2238,8 +2224,10 @@ async function startWithProvider(
     const memoryWikiReader = createMemoryGenerationService(hookedStorage, memoryModel, {
       ...(projection ? { recallProjection: projection } : {}),
     });
-    if (publishedMemoryStore && projection)
+    if (publishedMemoryStore && projection) {
+      memoryWriter = memoryWikiService;
       localMemoryReader = { store: publishedMemoryStore, projection, generated: memoryWikiReader };
+    }
     scopedPreferenceRules = memoryWikiReader.scopedPreferences;
     const ideaPlugins = config.memory?.enabled
       ? withMemoryIdeaSuggestions(plugins, {
@@ -2356,70 +2344,23 @@ async function startWithProvider(
         return describeGenerationConfig(context, saved);
       },
     };
-    async function prepareRecentRecall(
-      context: RequestContext,
-      input: ConversationCompileInput,
-    ): Promise<RecentRecallOptions | undefined> {
-      if (!recentMemory || !input.recentMainMessages?.length) return undefined;
-      const conversation = {
-        sourceKind: 'agent-main' as const,
-        connectionId: 'local-runtime',
-        conversationId: input.conversation.conversationId,
-      };
-      const inContext = new Set(input.messages.map(({ messageId }) => messageId));
-      const messages = input.recentMainMessages
-        .filter(({ messageId, text }) => !inContext.has(messageId) && text.length <= 4_000)
-        .map((message) => ({
-          op: 'upsert' as const,
-          messageId: message.messageId,
-          sourceRevision: 1,
-          sentAt: message.createdAt,
-          authorRole: message.role,
-          text: message.text,
-        }));
-      if (!messages.length) return undefined;
-      const triggerTime = Date.parse(input.trigger.createdAt);
-      try {
-        await recentMemory.ingest(context, { conversation, messages });
-        return {
-          conversations: [conversation],
-          from: new Date(triggerTime - 30 * 60_000).toISOString(),
-          limit: 6,
-        };
-      } catch (error) {
-        log.error('memory_recall.recent_index_failed', {
-          code: error instanceof ApplicationError ? error.code : 'unavailable',
-        });
-        return undefined;
-      }
-    }
-    recallLocalMemory = async (context, input, fallbackMinSimilarity) => {
+    recallLocalMemory = async (context, input) => {
       const query = Array.from(input.trigger.text.trim()).slice(0, 4096).join('');
       if (!query || !publishedMemoryStore) return undefined;
-      if (!embedding && fallbackMinSimilarity !== undefined) return undefined;
-      const mode = !embedding
-        ? 'keyword'
-        : fallbackMinSimilarity === undefined
-          ? 'hybrid'
-          : 'vector';
+      const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
-        const recentOptions =
-          fallbackMinSimilarity === undefined
-            ? await prepareRecentRecall(context, input)
-            : undefined;
         const result = await publishedMemoryStore.recall(context, {
           query,
-          ...(recentOptions ? { recent: recentOptions } : {}),
-          ...(recent && fallbackMinSimilarity === undefined ? { context: recent } : {}),
+          // Keep verbatim evidence out of automatic recall, including the RRF fallback.
+          filter: { excludeSourceKinds: ['original'] },
+          ...(recent ? { context: recent } : {}),
           mode,
           // Foreground recall ranks already extracted facts without waiting on the graph model.
           ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          ...(fallbackMinSimilarity === undefined
-            ? { topK: 5 }
-            : { topK: 1, minVectorScore: fallbackMinSimilarity }),
+          topK: 5,
           rerank: false,
           maxContentChars: 4_000,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
@@ -2434,19 +2375,8 @@ async function startWithProvider(
                 (channel) => channel.state !== 'not_requested' && channel.reason,
               )?.reason
             : result.channels[mode].reason;
-        const inContext = new Set(input.messages.map(({ messageId }) => messageId));
-        const visibleRecent = input.recentMainMessages
-          ? new Map(input.recentMainMessages.map((message) => [message.messageId, message]))
-          : undefined;
-        const recentHits = result.recent?.items.filter(({ messageId, text, authorRole }) => {
-          const original = visibleRecent?.get(messageId);
-          return (
-            original?.text === text && original.role === authorRole && !inContext.has(messageId)
-          );
-        });
         return {
           source: 'pa',
-          ...(recentHits?.length ? { recent: recentHits } : {}),
           partial: result.partial,
           ...(reason ? { reason } : {}),
           items: items.map((item) => {
@@ -2473,8 +2403,8 @@ async function startWithProvider(
       }
     };
     memoryProcessing = createMemoryProcessing({
-      flushProfileProjections: async (context) =>
-        (await memoryWikiService(context)).flushProfileProjections(context),
+      flushProfileProjections: async (context, allowed) =>
+        (await memoryWikiService(context)).flushProfileProjections(context, allowed),
       canStartBackground,
       storage: hookedStorage,
       conversations,
@@ -2533,6 +2463,20 @@ async function startWithProvider(
       ...(config.decision?.enabled ? { decisionProvider: config.decision.provider } : {}),
     });
     // Expired messages stay excluded from reads even if physical cleanup runs later.
+    if (store) {
+      // Drain backlogs in bounded batches. Avoid scanning every open database on idle ticks.
+      let nextSweep = 0;
+      vectorCleanup = startLoop(
+        async () => {
+          if (Date.now() < nextSweep) return;
+          const removed = await memoryStorage.memory.pruneEventVectors(500);
+          nextSweep = Date.now() + (removed === 500 ? 0 : 60 * 60_000);
+        },
+        60_000,
+        'after-completion',
+        'event_vector_cleanup',
+      );
+    }
     recentCleanup = startLoop(
       async () => {
         await memoryStorage.recentMemory.prune(Date.now(), 1_000);
@@ -2586,6 +2530,17 @@ async function startWithProvider(
       },
     };
     const installs = dependencies.harnessInstallations;
+    const localGatewayHost =
+      !config.gateway.host ||
+      config.gateway.host === '127.0.0.1' ||
+      config.gateway.host === 'localhost' ||
+      config.gateway.host === '::1';
+    const dshSetup =
+      installs &&
+      createDshSetupManager({
+        discover: (kind) => installs.discover(kind),
+        localRuntime: localGatewayHost,
+      });
     const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         async canManage(context, bearer) {
@@ -2611,16 +2566,33 @@ async function startWithProvider(
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
-        async status() {
+        async status(requestedKind) {
+          const kinds = requestedKind
+            ? harnessKinds.filter((kind) => kind === requestedKind)
+            : harnessKinds;
           const rows = await Promise.all(
-            harnessKinds.map(async (kind) => [kind, Boolean(await installs.discover(kind, true))]),
+            kinds.map(async (kind) => {
+              const entry = await installs.discover(kind, true);
+              if (requestedKind && kind === 'dsh')
+                await nativeRuntime?.runtimes.invalidateManagedEntry(
+                  kind,
+                  await acpEntryIdentity(entry),
+                );
+              else if (requestedKind && !entry)
+                await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
+              return [kind, Boolean(entry)] as const;
+            }),
           );
           return Object.fromEntries(rows);
         },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const { version, command } = await installs.install(kind);
-          if (kind === 'codex' && before?.command !== command)
+          if (
+            kind === 'antigravity' ||
+            kind === 'dsh' ||
+            (kind === 'codex' && before?.command !== command)
+          )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
           return { version };
         },
@@ -2636,6 +2608,9 @@ async function startWithProvider(
             profileId: await dependencies.connectManagedHarness(localRuntimes, context.scope, kind),
           };
         },
+        setupStatus: (kind, canManage) => dshSetup!.status(kind, canManage),
+        startConfigure: () => dshSetup!.startDshConfigure(true),
+        cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
       };
     gateway = await startGateway(config.gateway, {
       ...(dependencies.storageControlToken && storageController
@@ -2938,6 +2913,7 @@ async function startWithProvider(
           const failures: unknown[] = [];
           for (const [stage, close] of [
             ['external_login', () => externalLogin?.close()],
+            ['dsh_setup', () => dshSetup?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['gateway', () => gateway!.close()],
             ['diagnostic_reports', () => diagnosticReports?.close()],
@@ -2951,6 +2927,7 @@ async function startWithProvider(
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],
+            ['event_vector_cleanup', () => vectorCleanup?.stop()],
             ['recent_memory_cleanup', () => recentCleanup?.stop()],
             ['memory', () => memoryStore?.close()],
             ['plugins', () => plugins.close()],
@@ -2997,6 +2974,7 @@ async function startWithProvider(
       () => nativeRuntime?.close(),
       () => modelSettings.close(),
       () => enterpriseContextRefresh?.stop(),
+      () => vectorCleanup?.stop(),
       () => recentCleanup?.stop(),
       () => memoryStore?.close(),
       () => plugins.close(),

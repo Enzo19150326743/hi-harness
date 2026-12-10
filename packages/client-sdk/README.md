@@ -21,7 +21,7 @@ TS 客户端类型化调用、错误转换、重连和游标同步。
 
 `createSyncConnection(transport, options)` 共用浏览器和原生桥的重连状态机。onEvent 支持异步应用，断线时先排空已接收事件，处理失败不跳过游标；过期游标重新取快照，认证失败停止重连，close 后旧连接回调不能推进状态。webSocketTransport 提供标准 WebSocket 适配，原生 Transport 自行持有凭据并发送认证帧。
 
-开发服务重启期间，握手失败的 error 与 close 共用一次重连调度；兼容只发 error 的 WebSocket 实现，保留原游标补读，不重发业务请求。显式 close、reconnect=false 和认证失败仍停止重连。
+开发服务重启期间，握手失败的 error 与 close 共用一次重连调度；兼容只发 error 的 WebSocket 实现，保留原游标补读，不重发业务请求。显式 close、reconnect=false 和认证失败仍停止重连。 收到协议错误后丢弃同一连接中排在错误之后的事件；可恢复错误从已提交游标继续，游标过期从新快照恢复。
 
 通过包公开入口引用；新增共享类型先判断是否属于 contracts，模块内部类型留在本包。
 

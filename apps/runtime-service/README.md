@@ -27,7 +27,7 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
-For direct Main turns with Memory enabled, the host can recall original messages omitted from the current history input. It searches the same conversation within the preceding 30 minutes using the local recent index. At most two recent candidates share the existing relevance assessment with durable memory. The final three results can include one original message with source attribution. This adds a bounded local SQLite read and indexing step to prompt preparation.
+Main chat reserves automatic memory candidates and the three injection slots for durable context. It excludes documents tagged with source kind `original` before ranking and does not append omitted recent messages. Normal conversation history and USER.md are unchanged. To check earlier wording, the agent can search the current conversation with `conversations_history`, look up events with `events_search`, or search indexed originals with `memory_search_originals` and open a returned `readPath` with `memory_get`.
 
 `main.ts` 只负责进程入口和信号；`bootstrap/application.ts` 装配 Identity、AgentDefineProvider、共享 Storage、插件宿主、持久队列、Runtime/采集服务与 Nest Gateway。公开配置和依赖注入在 `src/api.ts`。
 
@@ -174,11 +174,13 @@ Runtime Service 在 startWithProvider 装配进程内 Debug Trace，并在有/�
 
 `memory_get` 的读取由 Runtime Service 按相对引用分流：`local/<memoryId>` 在当前账号/Agent 的 Memory Store 鉴权读取，`remote/memory/<file>.md` 交给已启用的远端插件。不会把本地路径送给远端；未装配远端时明确报不可用。自动注入仍只用三条合并结果，读取工具按需分页获取全文。
 
+`memory_modify` works in direct main and side chats when local Memory is enabled. `create` takes `title`, `content` and an optional memory `type`. `update` takes `memoryId`, `expectedRevision` and a replacement `title` or `content`. `delete` takes `memoryId` and `expectedRevision`. In those chats, `memory_search_local` searches the current assistant’s memory library and returns the ID, revision and `readPath`. Read the full entry with `memory_get` before rewriting it. Updates and deletions reject stale revisions. The tool uses the desktop library’s write service, including its Wiki, profile and recall projections.
+
 `memory_search_local` 供活跃 Goal 的托管轮次按需查询历史候选，包括事件触发和在原 Goal 续跑的定时轮次。宿主从当前轮次绑定的会话解析 Goal，核验它仍处于活跃状态且属于当前主体。查询范围是该 Goal 及当前 PA 的全局记忆。Memory Store 使用 Hybrid 取最多五个片段，正文合计最多 4,000 个 UTF-16 代码单元，跳过 Store 的相关性模型。工具再次检查生成记忆的当前版本与适用范围，并返回原始片段、来源、Store 版本、UTF-16 原文偏移及 `memory_get` 相对路径。生成记忆另附 `evidence`，列出前三条原始来源的时间、引文、事件 ID 或会话定位；用户在 PA 中直接输入的消息附 `userText`，为宿主保存的原话，最多 400 字。`evidence` 只取投影放行的那个版本。生成记录在召回后被移除或更新时，该候选只作定位线索，标为 `publishable: false`。当前来源核实通过时另返回 `sourceKey`，由验证器返回的规范化来源和版本派生。每次查询把 `sourceKey` 和可发布候选的 `memoryId` 记为该轮的一组证据，生成候选同时记下查询时的版本。发布时所有标识须来自当前主体、Goal、轮次中的同一次查询：有 `sourceKey` 时必须带上它，并至少带一个候选；生成记录须仍可读取且版本未变。去重指纹只用标识，不含版本。登记保存在进程内，每轮保留最近 32 次查询、共保留最近 500 轮。候选可用于定位历史证据。发布洞察前，轮次应结合当前获准访问的来源复核。
 
 发行可为该工具安装 `verifyLocalMemorySource`，根据参数 `currentSource` 和宿主绑定的轮次实时复核当前原文，核实通过时返回规范化后的来源，否则返回 `undefined`。事件来源按真实触发标识查找，仅传入应由本 Goal 执行的事件；普通定时或用户轮次不附事件。发行的来源读取仍使用原轮次身份。缺少可信触发事件、来源验证失败或不可用时返回 `current_source_unverified`，不访问 Memory Store。验证结果不缓存；每次查询重新读源，放行前再核对 Goal 状态和归属。未安装验证器的发行可继续只传 `query`。这项检查仅作用于 `memory_search_local`。
 
-聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；符合现有兜底条件时使用纯向量 Top1 并校验它属于本轮候选。最终仍按置信度严格 >0.7 取全局 Top3，并保留每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
+聊天自动召回使用关键词与向量融合后的本地 Top5，查询中识别出时间窗口时开放时间通道。聊天候选查询关闭图谱，缺少向量配置时使用关键词 Top5。向量检索失败时保留其余通道结果和 partial 状态。禁止 Store 内单独重排，候选与远端召回结果合并后按全文去重，再执行统一的相关性判断。主聊沿用所配置的精选模型及 5 秒超时，精选按 `memory.relevance-decision@1.1.0` 保留同一人、项目、事项或场景的前情；精排缺失、超时或报错且没有可用的已评分结果时，主聊按本轮本地 RRF 原顺序取 Top3，标记为 `rrf_fallback`，无需额外向量查询。精排正常返回低分或明确拒绝时不兜底。两条路径共用 Top3 上限、跨轮去重和每 query 3000 token 注入预算。注入说明要求回答确实用上某条时自然带出前情，原文不是用户本人所说时说明出处。公开记忆搜索接口保持原有混合召回能力。
 
 事件记忆仅接纳任一目标 do/wait 或独立 record；排除 scheduler 控制信号，旧队列同样复核，重复目标判断不重复入队。Decision 使用当前 USER.md 与企业上下文。保持现有批量和生成模型设置。
 

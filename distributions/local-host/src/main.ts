@@ -48,11 +48,13 @@ async function main(
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
   if (command === 'inspect-onboarding-harnesses') {
-    const { createHarnessInstallations, probeHarnessVersion } = await import(
+    const { createHarnessInstallations, harnessKinds, probeHarnessVersion } = await import(
       '@hh/runtime-service/harness-installations'
     );
     const installations = createHarnessInstallations(directory, resources);
-    const kinds = ['pi', 'openclaw', 'opencode'] as const;
+    const kinds = harnessKinds.filter(
+      (kind) => kind === 'pi' || kind === 'openclaw' || kind === 'opencode' || kind === 'dsh',
+    );
     const found = await Promise.all([
       ...kinds.map(
         async (kind) => [kind, Boolean(await installations.discover(kind, true))] as const,

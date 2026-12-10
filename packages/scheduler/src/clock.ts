@@ -10,6 +10,7 @@ type Entry = { key: string; at: number; run: () => Promise<void> };
 export function createClock(now: () => number) {
   const heap: Entry[] = [];
   let timer: NodeJS.Timeout | undefined;
+  let armedAt: number | undefined;
   const positions = new Map<string, number>();
   const queued = new Map<string, Entry>();
   const inFlight = new Map<string, Promise<void>>();
@@ -59,15 +60,19 @@ export function createClock(now: () => number) {
     }
   }
   function arm() {
+    const nextAt = enabled && !closed && inFlight.size < 8 ? heap[0]?.at : undefined;
+    if (nextAt === armedAt) return;
     clearTimeout(timer);
     timer = undefined;
-    if (!enabled || closed || inFlight.size >= 8 || !heap.length) return;
+    armedAt = nextAt;
+    if (nextAt === undefined) return;
     timer = setTimeout(
       () => {
         timer = undefined;
+        armedAt = undefined;
         pump();
       },
-      Math.min(60_000, Math.max(0, heap[0]!.at - now())),
+      Math.min(60_000, Math.max(0, nextAt - now())),
     );
     timer.unref();
   }
@@ -163,8 +168,7 @@ export function createClock(now: () => number) {
     },
     async close() {
       closed = true;
-      clearTimeout(timer);
-      timer = undefined;
+      arm();
       heap.length = 0;
       positions.clear();
       queued.clear();

@@ -149,7 +149,7 @@ export const SHARED_INDEXES_SQL = SHARED_INDEX_STATEMENTS.join('\n');
 
 /**
  * Full DDL for `shared.sqlite` (global singleton file, `agentId === ''`).
- * Matches origin/main migrations 0001–0035 plus `migration_quarantine`.
+ * Matches migrations 0001–0036 plus `migration_quarantine`.
  */
 export const SHARED_SCHEMA_SQL = `${SHARED_TABLES_SQL}
 ${SHARED_INDEXES_SQL}`;
@@ -206,7 +206,8 @@ CREATE TABLE IF NOT EXISTS task_confirmation_responses (
   principal_id TEXT NOT NULL, receipt TEXT NOT NULL, delivered INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE TABLE IF NOT EXISTS progress (
-  seq INTEGER PRIMARY KEY,
+  -- AUTOINCREMENT keeps a durable sqlite_sequence high-water mark so deleting the latest row never reuses seq.
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
   progress_id TEXT NOT NULL UNIQUE,
   tenant_id TEXT NOT NULL,
   account_id TEXT NOT NULL,
@@ -245,6 +246,10 @@ CREATE TABLE IF NOT EXISTS progress_legacy (
   recorded_at TEXT,
   published INT
 );
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
+) STRICT;
 CREATE TABLE IF NOT EXISTS model_usage (
   tenant TEXT NOT NULL, account TEXT NOT NULL, agent TEXT NOT NULL,
   id TEXT NOT NULL, occurred_at TEXT NOT NULL, sequence INTEGER NOT NULL,
@@ -269,6 +274,16 @@ CREATE TABLE IF NOT EXISTS prompt_captures (
   captured_at TEXT NOT NULL, source TEXT NOT NULL, sections TEXT NOT NULL,
   body BLOB NOT NULL
 ) STRICT;`;
+
+export const WIKI_VISIBLE = `collection='memory-documents' AND
+  (json_extract(value,'$.origin') = 'user' OR json_array_length(value,'$.evidence') > 0)`;
+export const WIKI_INDEX_STATEMENTS = [
+  `CREATE INDEX IF NOT EXISTS records_wiki_evidence_date ON records
+    (tenant,account,agent,json_extract(value,'$.createdAt') DESC,id) WHERE ${WIKI_VISIBLE};`,
+  `CREATE INDEX IF NOT EXISTS records_wiki_evidence_type_date ON records
+    (tenant,account,agent,json_extract(value,'$.type'),json_extract(value,'$.createdAt') DESC,id)
+    WHERE ${WIKI_VISIBLE};`,
+];
 
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS output_duplicate ON output_index(tenant,account,agent,principal,fingerprint,run) WHERE merged IS NULL;',
@@ -299,12 +314,7 @@ export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   json_extract(value, '$.pending.delivery.target'),
   json_extract(value, '$.source.goalId'), coalesce(json_extract(value, '$.deleted'), 0)
 ) WHERE collection = 'schedules';`,
-  `CREATE INDEX IF NOT EXISTS records_wiki_date ON records
-  (tenant,account,agent,json_extract(value,'$.createdAt') DESC,id) WHERE collection='memory-documents' AND
-  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL);`,
-  `CREATE INDEX IF NOT EXISTS records_wiki_type_date ON records
-  (tenant,account,agent,json_extract(value,'$.type'),json_extract(value,'$.createdAt') DESC,id) WHERE collection='memory-documents' AND
-  (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL);`,
+  ...WIKI_INDEX_STATEMENTS,
   `CREATE INDEX IF NOT EXISTS records_followup_conversation ON records (
   tenant, account, agent, json_extract(value,'$.owner'), json_extract(value,'$.conversationId'), json_extract(value,'$.state'), id
 ) WHERE collection='goal-followups';`,
@@ -368,7 +378,7 @@ export const PA_MAIN_INDEXES_SQL = PA_MAIN_INDEX_STATEMENTS.join('\n');
  * Contains default agent `records` (including `collection='outbox'` and all extensions),
  * `output_index` + triggers, planning tables (`goals`, `goal_sessions`, `tasks`,
  * `task_confirmation_responses`, `progress`, `progress_legacy`), and stats tables
- * (`model_usage`, `prompt_capture_enabled`, `prompt_captures`), plus all indexes from 0001–0035.
+ * (`model_usage`, `prompt_capture_enabled`, `prompt_captures`), plus all indexes from 0001–0036.
  */
 export const PA_MAIN_SCHEMA_SQL = `${PA_MAIN_TABLES_SQL}
 ${PA_MAIN_INDEXES_SQL}
@@ -542,6 +552,10 @@ CREATE TABLE IF NOT EXISTS memory_recent_jsonl_chunks (
   occurred_at TEXT,
   indexed_at INTEGER NOT NULL,
   UNIQUE (import_id, line, part)
+) STRICT;
+CREATE TABLE IF NOT EXISTS sequence_high_water_marks (
+  table_name TEXT PRIMARY KEY,
+  max_seq INTEGER NOT NULL CHECK (max_seq >= 0)
 ) STRICT;
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title_tokens, search_text, tokenize='unicode61');
 CREATE VIRTUAL TABLE IF NOT EXISTS memory_recent_fts USING fts5(search_text, tokenize='unicode61');

@@ -2,6 +2,42 @@ import { readPackageText } from '@hh/fs';
 import type { PromptDescriptor, PromptService } from './api.js';
 import { promptManifest } from './manifest.js';
 
+// The versioned product templates mix delivery instructions with general Goal and Task rules.
+// Select from the template before substituting values such as user-authored follow-up drafts.
+function withoutOutputInstructions(template: string) {
+  return template
+    .split(/\n\n/)
+    .flatMap((paragraph) => {
+      if (paragraph.trim() === '### Unified output') return [];
+      if (!paragraph.includes('request_output')) return [paragraph];
+      if (
+        /^(In normal Main and Goal turns|Only a final recovery turn|For every agent-loop directly initiated|Submit proactive output candidates|Submit user-facing text)/.test(
+          paragraph,
+        )
+      )
+        return [];
+      // Mixed paragraphs also carry rules about file paths, internal handoffs and consent.
+      // Keep those rules, including when the user cannot answer through this session.
+      const mixed = paragraph
+        .replace(
+          'Before using request_output, asking a questionnaire, or delivering results, consider',
+          'Consider',
+        )
+        .replace('When delivering a file through request_output,', 'When delivering a file,');
+      const sentences = mixed
+        .split(/(?<=\.) /)
+        .filter(
+          (sentence) =>
+            !sentence.includes('request_output') &&
+            !/^(Use the corresponding content.type for questionnaires|Offer a questionnaire only|Use content.type=questionnaire|If a questionnaire is unavailable|Do not also request a typed answer)/.test(
+              sentence,
+            ),
+        );
+      return [sentences.join(' ')];
+    })
+    .join('\n\n');
+}
+
 export function createPromptService(
   manifest: readonly PromptDescriptor[] = promptManifest,
   root: URL = new URL('./', import.meta.url),
@@ -16,7 +52,9 @@ export function createPromptService(
         if (typeof input.variables[variable] !== 'string')
           throw new Error('Missing prompt variable: ' + variable);
       const template = await readPackageText(new URL(descriptor.templatePath, root));
-      const text = template.replace(/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/g, (_match, name: string) => {
+      const selected =
+        input.requestOutputAvailable === false ? withoutOutputInstructions(template) : template;
+      const text = selected.replace(/\{\{([a-zA-Z][a-zA-Z0-9_]*)\}\}/g, (_match, name: string) => {
         const value = input.variables[name];
         if (value === undefined) throw new Error('Unknown prompt variable: ' + name);
         return value;

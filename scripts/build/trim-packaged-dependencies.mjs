@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { readdir, rmdir, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -34,7 +35,7 @@ async function trimPackage(root, name) {
   let count = 0;
   async function visit(relative, excluded) {
     for (const entry of await readdir(join(root, relative), { withFileTypes: true })) {
-      const child = join(relative, entry.name);
+      const child = relative ? relative + '/' + entry.name : entry.name;
       const path = join(root, child);
       if (entry.isDirectory()) {
         if (!excluded && entry.name === 'node_modules') continue;
@@ -51,8 +52,16 @@ async function trimPackage(root, name) {
   return count;
 }
 
-// pnpm stores real package directories in .pnpm and exposes them through symlinks.
-export async function trimPackagedDependencies(modules) {
+// pnpm's isolated layout stores packages in .pnpm. The hoisted layout can nest dependencies.
+export async function trimPackagedDependencies(modules, { hoisted = false } = {}) {
+  async function trimInstalledPackage(root, name) {
+    const count = await trimPackage(root, name);
+    const nested = join(root, 'node_modules');
+    return hoisted && existsSync(nested)
+      ? count + (await trimPackagedDependencies(nested, { hoisted }))
+      : count;
+  }
+
   let count = 0;
   for (const entry of await readdir(modules, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
@@ -65,10 +74,10 @@ export async function trimPackagedDependencies(modules) {
     } else if (entry.name.startsWith('@')) {
       for (const pkg of await readdir(path, { withFileTypes: true })) {
         if (pkg.isDirectory())
-          count += await trimPackage(join(path, pkg.name), entry.name + '/' + pkg.name);
+          count += await trimInstalledPackage(join(path, pkg.name), entry.name + '/' + pkg.name);
       }
     } else {
-      count += await trimPackage(path, entry.name);
+      count += await trimInstalledPackage(path, entry.name);
     }
   }
   return count;

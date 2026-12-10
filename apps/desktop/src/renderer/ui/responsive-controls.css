@@ -1,19 +1,4 @@
 /* 仅约束已知紧凑控件；说明文字保留换行，焦点环和菜单不裁切。 */
-.runs-tabs {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  gap: 0;
-}
-.runs-tabs > button {
-  min-width: 0;
-  height: auto;
-  min-height: calc(var(--hh-button-height-sm) - var(--spacing));
-  padding: 2px calc(var(--spacing) * 1.5);
-}
 .items-switch-label {
   display: block;
   min-width: 0;

@@ -148,7 +148,8 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         }
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
-        request.timeoutInterval = timeout ?? (path.hasPrefix("/v1/harness-installations/") ? 1200 : 120)
+        let dshInstall = post && path == "/v1/harness-installations/dsh/install"
+        request.timeoutInterval = timeout ?? (dshInstall ? 50 * 60 : path.hasPrefix("/v1/harness-installations/") ? 1200 : 120)
         request.httpMethod = post ? "POST" : "GET"
         if let body { request.httpBody = try JSONSerialization.data(withJSONObject: body); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
         if let archive {

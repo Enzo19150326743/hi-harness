@@ -17,7 +17,7 @@ pnpm package:mac:unsigned
 
 产物位于 `.runtime/macos-dist/unsigned/`，DMG 文件名为 `hi-harness-<版本>-<架构>.dmg`。需要 Developer ID 签名时，配置签名身份后运行 `pnpm package:mac:signed`，并按发布流程公证。基础版本、构建号和更新方式在 `distributions/public/config/desktop-release.json` 中维护。默认通过独立安装包更新。维护者提供正式 HTTPS 更新服务后，可移除 `manualUpdates` 并配置 `manifestURL`，同时将该 HTTPS origin 加入发行选择文件的 `updateOrigins`。发布方可通过 `HH_RELEASE_AUDIT_POLICY` 指定独立的 JSON 审计文件，使用 `blockedDomains` 与 `blockedPackagePrefixes` 检查实际部署内容。桌面预置模型处于关闭状态，用户可在首次配置时选择自己的服务。安装默认来源在同目录的 `desktop-ingestion.json` 中声明。
 
-macOS Developer ID 签名包在签名前合并 JavaScript 依赖和插件，保留按路径读取的资源。未签名开发包保留依赖目录。要在本机验证公证包使用的文件布局，可运行 `HH_COMPACT_MACOS_RELEASE=1 pnpm package:mac:unsigned`。
+macOS 本地验证包和 Developer ID 签名包都在签名前合并 JavaScript 依赖和插件，保留运行时按路径读取的资源。
 
 ### Universal 2 安装包
 

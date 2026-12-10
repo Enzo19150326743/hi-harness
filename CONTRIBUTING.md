@@ -18,13 +18,13 @@ The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all community spaces.
 
 Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`. From the repository root, run `pnpm install --frozen-lockfile`, then:
 
-| Check                                         | Command                                                                                                                                       |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| Core Checks                                   | `pnpm check:full`                                                                                                                             |
-| Documentation                                 | `pnpm format:check && pnpm docs:build`                                                                                                        |
-| Website (includes documentation)              | `pnpm format:check && pnpm site:build`                                                                                                        |
-| macOS Desktop (on macOS with Xcode)           | `pnpm check:desktop:macos`                                                                                                                    |
-| Windows Desktop (on Windows x64 with .NET 10) | `pnpm check:desktop:windows`                                                                                                                  |
-| Driver Compatibility (Node.js 24, Bash)       | `bash scripts/dev/test-harness.sh pi fixed`. Replace `pi` with `codex`, `openclaw`, or `opencode`. Use `latest` to reproduce the daily check. |
+| Check                                         | Command                                                                                                                                              |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Core Checks                                   | `pnpm check:full`                                                                                                                                    |
+| Documentation                                 | `pnpm format:check && pnpm docs:build`                                                                                                               |
+| Website (includes documentation)              | `pnpm format:check && pnpm site:build`                                                                                                               |
+| macOS Desktop (on macOS with Xcode)           | `pnpm check:desktop:macos`                                                                                                                           |
+| Windows Desktop (on Windows x64 with .NET 10) | `pnpm check:desktop:windows`                                                                                                                         |
+| Driver Compatibility (Node.js 24, Bash)       | `bash scripts/dev/test-harness.sh pi fixed`. Replace `pi` with `codex`, `openclaw`, `opencode`, or `dsh`. Use `latest` to reproduce the daily check. |
 
-To see which checks a PR selects, run `node scripts/dev/ci-scope.mjs "$(git merge-base origin/main HEAD)" HEAD`. Driver tests install the selected CLI from the public npm registry, print its version and use a local model fixture. No model account or API key is needed.
+To see which checks a PR selects, run `node scripts/dev/ci-scope.mjs "$(git merge-base origin/main HEAD)" HEAD`. Driver tests install the selected CLI and print its version. DeepSeek Harness installs from npm and exercises a conversation against a local model fixture. No model account or API key is needed.

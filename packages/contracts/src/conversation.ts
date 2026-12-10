@@ -25,6 +25,8 @@ export interface ConversationView {
     nativeSessionId: string;
     nativeSessionVersion: string;
     cwd?: string;
+    /** True when the native source lists summaries only and cannot read transcripts. */
+    summaryOnly?: true;
   };
   goalId?: string;
   runtimeProfileId?: string;

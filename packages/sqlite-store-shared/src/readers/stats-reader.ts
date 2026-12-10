@@ -504,5 +504,27 @@ export function createSqliteStatsReader(
       ).all(scope.tenantId, scope.accountId, scope.agentId, maxTotalBytes, maxEntries);
       return rows.map((row) => String(row['id']));
     },
+
+    async listPromptCaptureMetadata(
+      scope: DataScope,
+      expiryCutoff: string,
+    ): Promise<
+      readonly { readonly id: string; readonly capturedAt: string; readonly bytes: number }[]
+    > {
+      const db = source.getDb(scope);
+      if (!db) return [];
+      const rows = prepareCached(
+        db,
+        `SELECT id, captured_at AS capturedAt, length(body) AS bytes
+           FROM prompt_captures
+           WHERE tenant=? AND account=? AND agent=? AND captured_at>=?
+           ORDER BY captured_at DESC, rowid DESC`,
+      ).all(scope.tenantId, scope.accountId, scope.agentId, expiryCutoff);
+      return rows.map((row) => ({
+        id: String(row['id']),
+        capturedAt: String(row['capturedAt']),
+        bytes: Number(row['bytes'] ?? 0),
+      }));
+    },
   };
 }

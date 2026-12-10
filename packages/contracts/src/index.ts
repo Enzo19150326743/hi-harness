@@ -27,6 +27,8 @@ export type * from './tool.js';
 export { allowsFreshBackgroundTool, goalContactDenial } from './tool.js';
 export {
   runtimeKinds,
+  installableHarnessKinds,
+  isInstallableHarnessKind,
   isRuntimeKind,
   runtimeSessionConfigurationKey,
   computerUseApprovalDetails,

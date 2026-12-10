@@ -147,6 +147,9 @@
       "path": "packages/model-usage"
     },
     {
+      "path": "./packages/harness-driver-dsh"
+    },
+    {
       "path": "./packages/harness-driver-codex"
     },
     {
@@ -157,6 +160,9 @@
     },
     {
       "path": "./packages/harness-driver-pi"
+    },
+    {
+      "path": "./packages/harness-driver-antigravity"
     },
     {
       "path": "./plugins/channels/windows-notifications"

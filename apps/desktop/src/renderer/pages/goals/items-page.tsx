@@ -15,6 +15,7 @@ import { client } from '../../host/chat-client.js';
 import { Drawer, Icon } from '../../ui/components.js';
 import { MessageMarkdown } from '../chat/messages/message-markdown.js';
 import {
+  assigneeLabel,
   itemTaskGroups,
   itemTaskGroup,
   matchesTaskFilter,
@@ -336,11 +337,7 @@ export function ItemsPage({
                       <span className="item-card-description">
                         <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
                           <Icon name="person" />
-                          {t(
-                            item.worker === 'agent'
-                              ? 'desktop.task.assistant'
-                              : 'desktop.task.mine',
-                          )}
+                          {assigneeLabel(item.worker, agentName)}
                         </span>
                         {item.description.trim() && (
                           <>
@@ -459,7 +456,7 @@ export function ItemsPage({
                       if (filter === option.id) setCheckedIds(new Set());
                     }}
                   >
-                    {t(option.labelKey)}
+                    {t(option.labelKey, { name: agentName })}
                   </ToggleButton>
                 ))}
               </ToggleButtonGroup>
@@ -564,9 +561,7 @@ export function ItemsPage({
               </div>
               <div className="item-detail-field">
                 <dt>{t('desktop.items.assignee')}</dt>
-                <dd>
-                  {t(selected.worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine')}
-                </dd>
+                <dd>{assigneeLabel(selected.worker, agentName)}</dd>
               </div>
               {selected.description.trim() && (
                 <div className="item-detail-field">

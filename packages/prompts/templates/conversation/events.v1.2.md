@@ -1,2 +1,0 @@
-Event batch:
-{{events}}

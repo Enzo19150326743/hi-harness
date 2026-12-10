@@ -173,6 +173,11 @@ You can also reach us here.
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
 
+<details>
+  <summary>Join our WeChat group (中文)</summary>
+  <img src="docs/assets/readme/links/wechat-group.png" alt="WeChat group QR code" width="220">
+</details>
+
 ## Acknowledgements
 
 Thanks to [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi), [OpenClaw](https://github.com/openclaw/openclaw), and [OpenCode](https://github.com/anomalyco/opencode) for open-sourcing their Harnesses.

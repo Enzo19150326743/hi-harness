@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { ApplicationError } from '@hh/contracts';
 import { parseMemoryConfiguration } from '../dist/config.js';
 import { recallMemory } from '../dist/retrieval.js';
 
@@ -117,4 +118,53 @@ test('stored facts stay off when the graph is turned off for the account', async
   );
   assert.notEqual(result.channels.graph.state, 'used');
   assert.deepEqual(result.items, []);
+});
+
+test('vector recall scores late segments up to the 30,000 segment ceiling', async () => {
+  const result = await recallMemory(
+    {
+      config,
+      storage: {
+        ...storage(),
+        vectorCandidates: async (_scope, _profile, _filter, limit, visit) => {
+          const emit = (memoryId, vector) => visit({ ...fact, memoryId, vector });
+          assert.equal(limit, 30_000);
+          emit('winner', [0.1, 1]);
+          for (let i = 0; i < limit - 3; i++) emit('other-' + i, [0.8, 0.6]);
+          emit('winner', [1, 0]);
+          emit('winner', [0.2, 1]);
+          return [];
+        },
+      },
+      embedding: { profile: 'test', embedQuery: async () => [1, 0] },
+    },
+    context,
+    { query: 'Atlas', mode: 'vector', topK: 1, rerank: false },
+  );
+  assert.equal(result.items[0].memoryId, 'winner');
+  assert.equal(result.channels.vector.state, 'used');
+});
+
+test('an overflowing scan contributes no partial vector votes to hybrid recall', async () => {
+  const result = await recallMemory(
+    {
+      config,
+      storage: {
+        ...storage(),
+        keywordSearch: async () => [fact],
+        vectorCandidates: async (_scope, _profile, _filter, _limit, visit) => {
+          visit({ ...fact, memoryId: 'partial', vector: [1, 0] });
+          throw new ApplicationError('unavailable', 'vector_capacity_exceeded');
+        },
+      },
+      embedding: { profile: 'test', embedQuery: async () => [1, 0] },
+    },
+    context,
+    { query: 'Atlas', mode: 'hybrid', includeGraph: false, rerank: false },
+  );
+  assert.equal(result.channels.vector.reason, 'vector_capacity_exceeded');
+  assert.deepEqual(
+    result.items.map((item) => item.memoryId),
+    ['m1'],
+  );
 });

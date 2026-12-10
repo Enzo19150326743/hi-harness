@@ -71,7 +71,12 @@ import {
 } from 'react';
 import { client } from '../../host/chat-client.js';
 
-import { modelKey, modelSourceLabel } from '../models/model-catalog.js';
+import {
+  currentModelChoice,
+  modelKey,
+  modelSourceLabel,
+  runtimeModelChoices,
+} from '../models/model-catalog.js';
 
 import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
@@ -99,7 +104,7 @@ import type {
 } from '@hh/contracts';
 import { createPortal } from 'react-dom';
 import { ModelPicker } from '../models/model-picker.js';
-import type { RuntimeSelection } from '../harnesses/harness-settings.js';
+import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
 import { RuntimeConversationModels } from '../models/model-settings.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { SettingsDetailContext, Drawer, Icon, IconButton } from '../../ui/components.js';
@@ -210,6 +215,7 @@ const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   runtime_timeout: 'desktop.chat.runtimeTimeout',
   runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
   runtime_connection_lost: 'desktop.chat.incompleteOutcome',
+  image_input_unsupported: 'desktop.chat.imageInputUnsupported',
 };
 const deliveryErrors: Record<string, MessageKey> = {
   invalid_request: 'desktop.chat.invalidMessage',
@@ -966,9 +972,15 @@ export function ChatView({
   const [sendPending, setSendPending] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
-  const models = chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const selectedModelKey = chat?.model ? modelKey(chat.model) : '';
-  const listedModel = models.find((model) => modelKey(model) === selectedModelKey);
+  const rawModels =
+    chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
+  const models = runtimeModelChoices(rawModels);
+  const listedModel = currentModelChoice(models, chat?.model);
+  const selectedModelKey = listedModel
+    ? modelKey(listedModel)
+    : chat?.model
+      ? modelKey(chat.model)
+      : '';
   const listedSelection = Boolean(listedModel);
   const canUseModel = Boolean(
     active(chat) ||
@@ -2271,6 +2283,7 @@ export function ChatView({
     const updated = await open(profileId, reportError, {
       id: selected.id,
       ...(selected.provider ? { provider: selected.provider } : {}),
+      ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
       ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
       ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
     });
@@ -2654,7 +2667,7 @@ export function ChatView({
               aria-label={panelTabLabel(tab)}
               data-ui-tooltip={panelTabLabel(tab)}
             >
-              <Icon name={tab === 'runs' ? 'list' : tab === 'schedules' ? 'clock' : 'person'} />
+              <span className="runs-tab-label">{panelTabLabel(tab)}</span>
               <Tabs.Indicator />
             </Tabs.Tab>
           ))}
@@ -3024,7 +3037,9 @@ export function ChatView({
           <div className="sidechat-current-heading">
             <span>{sidechatDisplayTitle(chat?.title)}</span>
             <span className="sidechat-runtime-label" aria-label={t('desktop.sidechats.runtime')}>
-              {historyKind === 'codex' ? 'Codex' : historyKind === 'pi' ? 'Pi' : historyKind}
+              {Object.hasOwn(harnessLabels, historyKind)
+                ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                : historyKind}
             </span>
           </div>
         )}
@@ -3281,6 +3296,11 @@ export function ChatView({
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
+          </div>
+        )}
+        {chat?.historySummaryOnly && (
+          <div className="runtime-progress" role="status">
+            <span>{t('desktop.chat.historySummaryOnlyNotice')}</span>
           </div>
         )}
         {backgroundPause && <BackgroundBudgetNotice pause={backgroundPause} />}

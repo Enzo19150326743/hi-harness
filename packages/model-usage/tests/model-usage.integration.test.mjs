@@ -160,7 +160,7 @@ test('v29 migration preserves historical counts and marks their unsupported sour
     store: storage.stats.usage,
     onError: assert.fail,
   });
-  assert.equal(storage.schemaVersion, 35);
+  assert.equal(storage.schemaVersion, 37);
   assert.equal(
     (await upgraded.report(context, { ...query, source: 'unknown' })).totals.totalTokens,
     12,

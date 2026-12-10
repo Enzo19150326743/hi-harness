@@ -505,7 +505,21 @@ describe('@hh/sqlite-store-shared', () => {
         await tx.put('memory-documents', {
           id: 'wiki-1',
           expectedRevision: null,
-          value: { type: 'concept', createdAt: '2026-01-03T08:00:00.000Z' },
+          value: { type: 'concept', origin: 'user', createdAt: '2026-01-03T08:00:00.000Z' },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-2',
+          expectedRevision: null,
+          value: {
+            type: 'observation',
+            evidence: [{ sourceId: 'm-1', quote: 'needle' }],
+            createdAt: '2026-01-02T08:00:00.000Z',
+          },
+        });
+        await tx.put('memory-documents', {
+          id: 'wiki-unverified',
+          expectedRevision: null,
+          value: { type: 'observation', evidence: [], createdAt: '2026-01-04T08:00:00.000Z' },
         });
       });
 
@@ -527,8 +541,11 @@ describe('@hh/sqlite-store-shared', () => {
         const fuStatus = await tx.followupStatus('user-1', ['fu-1'], 'plug-1', 'idea-1', false);
         assert.deepEqual(fuStatus, [{ id: 'fu-1', state: 'ready', goalId: 'g-1' }]);
         const wiki = await tx.wikiPage({ offset: 0, limit: 10, superseded: [] });
-        assert.deepEqual(wiki.ids, ['wiki-1']);
-        assert.deepEqual(wiki.counts, [{ type: 'concept', count: 1 }]);
+        assert.deepEqual(wiki.ids, ['wiki-1', 'wiki-2']);
+        assert.deepEqual(wiki.counts, [
+          { type: 'concept', count: 1 },
+          { type: 'observation', count: 1 },
+        ]);
       });
 
       const history = await manager.readHistory(ctxA, {
@@ -759,6 +776,159 @@ describe('@hh/sqlite-store-shared', () => {
           )
         ).items.length,
         2,
+      );
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('expires only event embeddings at seven days and prevents stale claims and reindexing', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const peer = createSqliteV1MemoryBackend('v1-peer');
+    const start = Date.parse('2026-12-01T08:00:00+08:00');
+    let now = start;
+    const manager = createManagerWithBackends(primary, [peer], {
+      now: () => new Date(now).toISOString(),
+    });
+    const store = manager.memory.documents;
+    const put = (memoryId, kind, id, occurredAt = new Date(start).toISOString()) =>
+      store.upsert(ctxA, {
+        memoryId,
+        operationId: memoryId,
+        expectedRevision: null,
+        requestHash: memoryId,
+        contentHash: memoryId,
+        document: {
+          content: 'agentloop',
+          source: { kind, id, ...(occurredAt ? { occurredAt } : {}) },
+        },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: 'agentloop',
+            headingPath: [],
+            sourceSpan: { start: 0, end: 9 },
+            searchText: 'agentloop',
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: 'v',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+    const embed = async () => {
+      const job = await store.claimJob('vector', 'v');
+      assert.ok(job);
+      assert.equal(
+        await store.completeJob(job, { vectors: [{ chunkId: 'c', vector: [1, 0] }] }),
+        true,
+      );
+    };
+    const ids = async () =>
+      (await store.vectorCandidates(scopeA, 'v', {}, 20)).map((h) => h.memoryId).sort();
+    try {
+      await put('event', 'original', 'event:e1');
+      await embed();
+      await put('chat', 'original', 'session:s1');
+      await embed();
+      await put('generated', 'generated', 'event:e1');
+      await embed();
+      await put('fallback', 'event', 'e2', null);
+      await embed();
+      await put('inflight', 'event', 'e3');
+      const late = await store.claimJob('vector', 'v');
+      await put('pending', 'event', 'e4');
+      now += 7 * 86400000 - 1;
+      assert.deepEqual(await ids(), ['chat', 'event', 'fallback', 'generated']);
+      assert.equal(await store.pruneEventVectors(10), 0);
+      now++;
+      assert.deepEqual(await ids(), ['chat', 'generated']);
+      assert.equal(
+        await store.completeJob(late, { vectors: [{ chunkId: 'c', vector: [1, 0] }] }),
+        false,
+      );
+      assert.equal(await store.claimJob('vector', 'v'), null);
+      assert.equal(await store.pruneEventVectors(1), 1);
+      assert.equal(await store.pruneEventVectors(10), 1);
+      assert.equal(await store.pruneEventVectors(10), 0);
+      assert.equal(
+        (await put('old', 'original', 'event:e5')).index.vector.reason,
+        'event_vector_expired',
+      );
+      now += 365 * 86400000;
+      assert.equal(await store.pruneEventVectors(10), 0);
+      assert.deepEqual(await ids(), ['chat', 'generated']);
+      assert.equal((await store.keywordSearch(scopeA, ['agentloop'], {}, 20)).length, 7);
+      assert.equal((await store.get(scopeA, 'event')).document.content, 'agentloop');
+      const db = primary.paDbs.get(paKey(scopeA)).memory;
+      assert.equal(db.prepare('SELECT count(*) n FROM memory_vectors').get().n, 2);
+      assert.equal((await manager.flushPeers({ timeoutMs: 5000 })).ok, true);
+      assert.equal(
+        (await peer.reader.memory.getDocument(scopeA, 'event')).index.vector.state,
+        'disabled',
+      );
+      await store.configureProfiles({ vector: 'v2', graph: null });
+      for (const id of ['event', 'pending', 'fallback', 'old', 'inflight']) {
+        assert.deepEqual((await store.get(scopeA, id)).index.vector, {
+          state: 'disabled',
+          reason: 'event_vector_expired',
+        });
+      }
+      assert.equal((await store.get(scopeA, 'generated')).index.vector.state, 'pending');
+      assert.equal((await store.get(scopeA, 'chat')).index.vector.state, 'pending');
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('accepts 30,000 eligible segments and rejects overflow in both read modes', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary);
+    const store = manager.memory.documents;
+    try {
+      await store.upsert(ctxA, {
+        memoryId: 'many',
+        operationId: 'many',
+        expectedRevision: null,
+        requestHash: 'r',
+        contentHash: 'c',
+        document: { content: 'x', source: { kind: 'manual', id: 'm' } },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: 'x',
+            sourceSpan: { start: 0, end: 1 },
+            headingPath: [],
+            searchText: 'x',
+          },
+        ],
+        keywordVersion: 'k',
+        vectorProfile: 'v',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+      const job = await store.claimJob('vector', 'v');
+      await store.completeJob(job, { vectors: [{ chunkId: 'c', vector: [1, 0] }] });
+      const db = primary.paDbs.get(paKey(scopeA)).memory;
+      db.exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<29999)
+        INSERT INTO memory_vectors SELECT tenant,account,agent,memory_id,revision,profile,chunk_id,'extra-'||i,NULL,'[0,1]' FROM memory_vectors CROSS JOIN seq`);
+      let seen = 0;
+      assert.deepEqual(await store.vectorCandidates(scopeA, 'v', {}, 30_000, () => seen++), []);
+      assert.equal(seen, 30_000);
+      db.exec(
+        `INSERT INTO memory_vectors SELECT tenant,account,agent,memory_id,revision,profile,chunk_id,'overflow',NULL,'[1,0]' FROM memory_vectors LIMIT 1`,
+      );
+      await assert.rejects(
+        store.vectorCandidates(scopeA, 'v', {}, 30_000),
+        /vector_capacity_exceeded/,
+      );
+      await assert.rejects(
+        store.vectorCandidates(scopeA, 'v', {}, 30_000, () => {}),
+        /vector_capacity_exceeded/,
+      );
+      assert.deepEqual(
+        await store.vectorCandidates(scopeB, 'v', {}, 30_000, () => assert.fail()),
+        [],
       );
     } finally {
       await manager.close();
@@ -1447,7 +1617,7 @@ describe('@hh/sqlite-store-shared', () => {
     }
   });
 
-  it('matches origin/main 0001-0035 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement with zero drift', async () => {
+  it('matches the migrated v1 schema in v2 tables, columns, defaults, FKs, index/trigger/FTS5 SQL, and 1+3N split placement', async () => {
     const { applySqliteV1Migrations: migrate } = await import(
       '../../../plugins/storage/sqlite/dist/index.js'
     );
@@ -1528,14 +1698,17 @@ describe('@hh/sqlite-store-shared', () => {
           .map((f) => `${f.table}|${f.from}|${f.to}|${f.on_update}|${f.on_delete}`)
           .sort();
 
-      // 1. UNIFIED_SCHEMA_SQL vs origin/main 0001-0035 (plus v2-only migration_quarantine)
+      // 1. UNIFIED_SCHEMA_SQL vs the migrated v1 schema (plus v2-only internal metadata tables)
       const v1Tables = listObjects(v1Db, 'table');
       const unionTables = listObjects(sharedUnionDb, 'table');
       assert.equal(unionTables.includes('migration_quarantine'), true);
+      assert.equal(unionTables.includes('sequence_high_water_marks'), true);
       assert.deepEqual(
-        unionTables.filter((name) => name !== 'migration_quarantine'),
+        unionTables.filter(
+          (name) => name !== 'migration_quarantine' && name !== 'sequence_high_water_marks',
+        ),
         v1Tables,
-        'table names (excluding migration_quarantine) must match 0001-0035',
+        'table names (excluding v2 internal metadata tables) must match the migrated v1 schema',
       );
 
       for (const tableName of v1Tables) {
@@ -1556,7 +1729,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionIndexes.entries()],
         [...v1Indexes.entries()],
-        'normalized index SQL (including partial predicates) must match 0001-0035',
+        'normalized index SQL (including partial predicates) must match the migrated v1 schema',
       );
 
       const v1Triggers = sqlMap(v1Db, 'trigger');
@@ -1564,7 +1737,7 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...unionTriggers.entries()],
         [...v1Triggers.entries()],
-        'normalized trigger SQL must match 0001-0035',
+        'normalized trigger SQL must match the migrated v1 schema',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {
@@ -1607,6 +1780,7 @@ describe('@hh/sqlite-store-shared', () => {
           'prompt_capture_enabled',
           'prompt_captures',
           'records',
+          'sequence_high_water_marks',
           'task_confirmation_responses',
           'tasks',
         ],
@@ -1628,6 +1802,7 @@ describe('@hh/sqlite-store-shared', () => {
           'memory_recent_jsonl_imports',
           'memory_recent_messages',
           'memory_vectors',
+          'sequence_high_water_marks',
         ],
       };
 
@@ -1643,7 +1818,9 @@ describe('@hh/sqlite-store-shared', () => {
           `unexpected table placement in ${domain} schema`,
         );
         for (const tableName of expectedTables) {
-          if (tableName === 'migration_quarantine') continue;
+          if (tableName === 'migration_quarantine' || tableName === 'sequence_high_water_marks') {
+            continue;
+          }
           splitTableSet.add(tableName);
           assert.deepEqual(
             tableInfo(db, tableName),
@@ -1677,17 +1854,17 @@ describe('@hh/sqlite-store-shared', () => {
       assert.deepEqual(
         [...splitTableSet].sort(),
         v1Tables,
-        'union of split tables must cover 0001-0035',
+        'union of split tables must cover the migrated v1 schema',
       );
       assert.deepEqual(
         [...splitIndexUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Indexes.entries()],
-        'union of split indexes must match 0001-0035 SQL identically',
+        'union of split indexes must match the migrated v1 schema SQL identically',
       );
       assert.deepEqual(
         [...splitTriggerUnion.entries()].sort(([a], [b]) => a.localeCompare(b)),
         [...v1Triggers.entries()],
-        'union of split triggers must match 0001-0035 SQL identically',
+        'union of split triggers must match the migrated v1 schema SQL identically',
       );
 
       for (const ftsTable of ['memory_fts', 'memory_recent_fts', 'memory_recent_jsonl_fts']) {

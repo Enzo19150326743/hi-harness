@@ -97,6 +97,8 @@ export interface ConversationService {
       title: string;
       conversationId?: string;
       cwd?: string;
+      summaryOnly?: true;
+      sidechatOrigin?: 'hh' | 'external';
     },
   ): Promise<ConversationView>;
   submitCard(

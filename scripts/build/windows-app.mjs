@@ -14,10 +14,12 @@ import {
 } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { buildBridge } from './windows-desktop.mjs';
+import { buildBridge, compactWindowsPetTools } from './windows-desktop.mjs';
 import { auditBundleCredentials } from './audit-bundle-credentials.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
+import { compactRuntime } from './compact-runtime.mjs';
+import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { desktopConfigRoot, distribution, distributionRoot } from '../dev/distribution.mjs';
 import { root } from '../dev/workspaces.mjs';
 
@@ -25,6 +27,7 @@ if (process.platform !== 'win32' || process.arch !== 'x64')
   throw new Error('Build the Windows package on Windows x64.');
 const manifestFile = JSON.parse(await readFile(join(distributionRoot, 'package.json'), 'utf8'));
 const { artifactPrefix } = manifestFile.hhWindowsBuild;
+const compact = distribution.package === '@hh/distribution-public';
 const stageOnly = process.argv.length === 3 && process.argv[2] === '--stage';
 const withSetup = process.argv[2] === '--exe';
 const setupFlavor = withSetup ? process.argv[3] : undefined;
@@ -131,17 +134,6 @@ run(
   ],
   stage,
 );
-// Check the real Windows native modules with the embedded Node before packaging.
-run(
-  node,
-  [
-    '--input-type=commonjs',
-    '-e',
-    "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
-  ],
-  app,
-);
-run(node, ['-e', "require('node:sqlite')"], app);
 const sharp = createRequire(join(resources, 'pet-tools/package.json'))('sharp');
 const assets = join(payload, 'Assets');
 await mkdir(assets);
@@ -206,9 +198,14 @@ async function rejectLinks(dir) {
 }
 await rejectLinks(payload);
 await auditBundleCredentials(payload);
-// AppX evaluates each payload file. Keep runtime code and source maps, but omit type
-// declarations from the installed dependencies after auditing the complete package.
+if (compact) {
+  await compactRuntime(resources, stage);
+  await compactWindowsPetTools(resources);
+}
+// AppX evaluates each payload file. Remove declarations and known dependency development
+// files after auditing the complete package, while retaining runtime files and licenses.
 let omittedDeclarations = 0;
+let omittedDevelopmentFiles = 0;
 for (const entry of await readdir(resources, { withFileTypes: true })) {
   const modules = join(resources, entry.name, 'node_modules');
   if (!entry.isDirectory() || !existsSync(modules)) continue;
@@ -218,10 +215,31 @@ for (const entry of await readdir(resources, { withFileTypes: true })) {
       omittedDeclarations++;
     }
   }
+  omittedDevelopmentFiles += await trimPackagedDependencies(modules, { hoisted: true });
 }
 console.info(
   `Omitted ${omittedDeclarations} TypeScript declaration files from the Windows package.`,
 );
+console.info(
+  `Omitted ${omittedDevelopmentFiles} additional dependency development files from the Windows package.`,
+);
+// Check the real Windows native modules with the embedded Node after pruning.
+run(
+  node,
+  [
+    '--input-type=commonjs',
+    '-e',
+    compact
+      ? "require('./dist/selected-harnesses.cjs'); require('./dist/selected-plugins.cjs')"
+      : "require('./node_modules/@hh/harness-adapter/dist/selected-harnesses.cjs')",
+  ],
+  app,
+);
+run(node, ['-e', "require('node:sqlite')"], app);
+if (compact) {
+  run(node, ['-e', "require('sharp')"], join(resources, 'pet-tools'));
+  await auditBundleCredentials(resources);
+}
 if (stageOnly) {
   console.info('Validated package layout: ' + payload);
 } else {

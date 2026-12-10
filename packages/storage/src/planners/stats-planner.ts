@@ -129,16 +129,24 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
     prefix: string,
   ): Promise<StoredRecord<ModelUsageCall>[]> {
     const recordsReader = readGateway.reader.records;
+    const fastLimit = MAX_CALL_RECEIPTS_PER_PRINCIPAL + 256;
+    const collected: StoredRecord<ModelUsageCall>[] = [];
+    let cursor: string = prefix;
+
     if (recordsReader.listByPrefix) {
-      return recordsReader.listByPrefix<ModelUsageCall>(
+      const initial = await recordsReader.listByPrefix<ModelUsageCall>(
         recordScope,
         CALL_RECEIPT_COLLECTION,
         prefix,
-        MAX_CALL_RECEIPTS_PER_PRINCIPAL + 256,
+        fastLimit,
       );
+      if (initial.length < fastLimit) {
+        return initial;
+      }
+      collected.push(...initial);
+      cursor = initial[initial.length - 1]!.id;
     }
-    const collected: StoredRecord<ModelUsageCall>[] = [];
-    let cursor: string = prefix;
+
     while (true) {
       const page = await recordsReader.list<ModelUsageCall>(recordScope, CALL_RECEIPT_COLLECTION, {
         limit: 200,
@@ -157,19 +165,28 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
     }
   }
 
-  async function commitMain(
+  async function commitStream(
     context: RequestContext,
+    streamDomain: 'stats' | 'main',
     mutations: readonly LogicalMutation[],
     committedAt = nowIso(),
   ): Promise<void> {
     if (mutations.length === 0) return;
     const batch: LogicalMutationBatch = {
       batchId: randomUUID(),
-      streamKey: agentStreamKey(context.scope, 'stats'),
+      streamKey: agentStreamKey(context.scope, streamDomain),
       committedAt,
       mutations,
     };
     await multiWrite.commit(batch, { lockHeld: true });
+  }
+
+  async function commitMain(
+    context: RequestContext,
+    mutations: readonly LogicalMutation[],
+    committedAt = nowIso(),
+  ): Promise<void> {
+    await commitStream(context, 'stats', mutations, committedAt);
   }
 
   const usage: PlannedModelUsageStore = {
@@ -195,13 +212,14 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
         const mutations: LogicalMutation[] = [];
         const currentMs = nowMs();
         const shouldCleanup = currentMs >= (nextCleanupAtByStream.get(streamKey) ?? 0);
+        const usageCutoff = shouldCleanup ? usageExpiry() : undefined;
         if (shouldCleanup) {
           mutations.push(
             {
               op: 'entity.delete',
               entityType: 'model_usage',
               scope: context.scope,
-              target: { kind: 'before', field: 'occurredAt', cutoff: usageExpiry() },
+              target: { kind: 'before', field: 'occurredAt', cutoff: usageCutoff! },
             },
             {
               op: 'entity.delete',
@@ -212,10 +230,14 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
           );
         }
 
-        const existing = await readGateway.reader.stats.getUsageObservation(
+        let existing = await readGateway.reader.stats.getUsageObservation(
           context.scope,
           observation.id,
         );
+        if (shouldCleanup && existing && existing.occurredAt < usageCutoff!) {
+          // Preceding retention delete in this same batch will remove the expired row first.
+          existing = null;
+        }
         const u = observation.usage;
 
         if (!existing) {
@@ -279,7 +301,9 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
 
     async recordCall(context, observationId, call) {
       assertDataScope(context.scope);
-      const streamKey = agentStreamKey(context.scope, 'stats');
+      // CALL_RECEIPT_COLLECTION lives in `records` on the `main` stream; lock and commit on `main`
+      // so concurrent conversation transactions serialize cleanly without false revision conflicts.
+      const streamKey = agentStreamKey(context.scope, 'main');
       await locks.runExclusive(streamKey, async () => {
         const recordScope: RecordScope = {
           tenantId: context.scope.tenantId,
@@ -356,7 +380,7 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
           });
         }
 
-        await commitMain(context, mutations);
+        await commitStream(context, 'main', mutations);
       });
     },
   };
@@ -451,7 +475,87 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
             scope: context.scope,
             target: { kind: 'before', field: 'capturedAt', cutoff },
           },
-          {
+        ];
+
+        const statsReader = readGateway.reader.stats;
+        if (statsReader.listPromptCaptureMetadata) {
+          const existingRows = await statsReader.listPromptCaptureMetadata(context.scope, cutoff);
+          if (existingRows.some((row) => row.id === resolvedCaptureId)) {
+            throw new ApplicationError(
+              'conflict',
+              `Duplicate prompt capture id "${resolvedCaptureId}"`,
+            );
+          }
+          // Rank incoming capture by its real capturedAt (with newest tie-breaker order) so
+          // backdated captures are evicted accurately against the byte and entry budgets.
+          const ranked = [
+            ...existingRows.map((row, index) => ({
+              id: row.id,
+              capturedAt: row.capturedAt,
+              bytes: row.bytes,
+              order: existingRows.length - index,
+              isIncoming: false,
+            })),
+            {
+              id: resolvedCaptureId,
+              capturedAt: resolvedCapturedAt,
+              bytes: body.byteLength,
+              order: existingRows.length + 1,
+              isIncoming: true,
+            },
+          ].sort((a, b) =>
+            a.capturedAt !== b.capturedAt
+              ? b.capturedAt < a.capturedAt
+                ? -1
+                : 1
+              : b.order - a.order,
+          );
+
+          let runningBytes = 0;
+          let incomingEvicted = false;
+          const evictIds: string[] = [];
+          for (let i = 0; i < ranked.length; i++) {
+            const entry = ranked[i]!;
+            runningBytes += entry.bytes;
+            if (
+              runningBytes > PROMPT_CAPTURE_LIMITS.maxTotalBytes ||
+              i + 1 > PROMPT_CAPTURE_MAX_ENTRIES
+            ) {
+              if (entry.isIncoming) {
+                incomingEvicted = true;
+              } else {
+                evictIds.push(entry.id);
+              }
+            }
+          }
+
+          if (!incomingEvicted) {
+            mutations.push({
+              op: 'entity.put',
+              entityType: 'prompt_capture',
+              scope: context.scope,
+              key: resolvedCaptureId,
+              state: {
+                id: resolvedCaptureId,
+                principalId: context.principalId,
+                observationId,
+                capturedAt: resolvedCapturedAt,
+                source,
+                sections,
+              },
+              blobs: { body },
+            });
+          }
+          for (const evictId of evictIds) {
+            mutations.push({
+              op: 'entity.delete',
+              entityType: 'prompt_capture',
+              scope: context.scope,
+              target: { kind: 'key', key: evictId },
+            });
+          }
+        } else {
+          mutations.push({
             op: 'entity.put',
             entityType: 'prompt_capture',
             scope: context.scope,
@@ -465,22 +569,22 @@ export function createStatsPlanners(deps: StatsPlannerDeps): PlannedStatsStores 
               sections,
             },
             blobs: { body },
-          },
-        ];
-
-        const evictIds = await readGateway.reader.stats.listPromptCaptureEvictionIds(
-          context.scope,
-          Math.max(0, PROMPT_CAPTURE_LIMITS.maxTotalBytes - body.byteLength),
-          PROMPT_CAPTURE_MAX_ENTRIES - 1,
-        );
-        for (const evictId of evictIds) {
-          if (evictId === resolvedCaptureId) continue;
-          mutations.push({
-            op: 'entity.delete',
-            entityType: 'prompt_capture',
-            scope: context.scope,
-            target: { kind: 'key', key: evictId },
           });
+
+          const evictIds = await statsReader.listPromptCaptureEvictionIds(
+            context.scope,
+            Math.max(0, PROMPT_CAPTURE_LIMITS.maxTotalBytes - body.byteLength),
+            PROMPT_CAPTURE_MAX_ENTRIES - 1,
+          );
+          for (const evictId of evictIds) {
+            if (evictId === resolvedCaptureId) continue;
+            mutations.push({
+              op: 'entity.delete',
+              entityType: 'prompt_capture',
+              scope: context.scope,
+              target: { kind: 'key', key: evictId },
+            });
+          }
         }
 
         await commitMain(context, mutations);

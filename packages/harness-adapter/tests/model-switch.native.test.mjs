@@ -85,7 +85,7 @@ supports_websockets=false
     const first = await h.run(initial.id, 'Remember the returned marker.');
     assert.equal(first.status, 'completed', JSON.stringify({ first, requests }));
     assert.equal(first.text, marker);
-    const switched = h.setSessionModel(initial.id, { id: 'model-b', provider });
+    const switched = await h.setSessionModel(initial.id, { id: 'model-b', provider });
     assert.equal(switched.nativeId, initial.nativeId);
     assert.equal(switched.id, initial.id);
     const second = await h.run(initial.id, 'Continue from the earlier result.');
@@ -112,7 +112,7 @@ supports_websockets=false
       'completed',
     );
     assert.equal(requests.at(-1).model, 'model-b');
-    const reset = resumedHarness.setSessionModel(resumed.id);
+    const reset = await resumedHarness.setSessionModel(resumed.id);
     assert.equal(reset.nativeId, initial.nativeId);
     assert.equal((await resumedHarness.run(resumed.id, 'Return to default.')).status, 'completed');
     assert.equal(requests.at(-1).model, 'model-a');

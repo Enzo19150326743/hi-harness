@@ -26,6 +26,7 @@ import {
   readLocalConfigText,
   resolveCanonicalPath,
 } from './local.js';
+import { identifyPrivatePath } from './private-cleanup.js';
 import { renameAfterUnlock } from './rename.js';
 
 type MeasureWrite = <T>(stage: string, work: () => Promise<T>) => Promise<T>;
@@ -276,11 +277,22 @@ export interface DirectorySwapJournal {
   readonly stagingDir: string;
   readonly backupDir: string;
   readonly phase: 'swapping';
+  readonly previousTargetFileKey?: string;
+  readonly stagingFileKey?: string;
+}
+
+export interface RecoverInterruptedDirectorySwapOptions {
+  /** Pass `true` only when the caller already holds the exclusive directory migration lock for `targetDir`. */
+  readonly lockHeld?: boolean;
 }
 
 export interface DirectorySwapRecoveryResult {
   readonly recovered: boolean;
+  readonly busy?: boolean;
   readonly action?: 'cleaned_backup' | 'completed_swap' | 'rolled_back' | 'cleared_stale';
+  readonly previousTargetFileKey?: string;
+  readonly stagingFileKey?: string;
+  readonly currentTargetFileKey?: string;
 }
 
 export interface PublishStagedPrivateDirectoryOptions {
@@ -778,20 +790,11 @@ export async function listActiveDirectoryMigrationLocks(
   return active;
 }
 
-/**
- * Recovers an interrupted crash-safe directory swap recorded in `<parent>/.swap-<basename>.json`:
- * - If `targetDir` exists: the new directory won (or swap had not moved target) -> remove `backupDir` and journal.
- * - If `targetDir` is missing AND `stagingDir` exists: finish `rename(stagingDir -> targetDir)`, remove `backupDir` and journal.
- * - If `targetDir` is missing AND `stagingDir` is missing AND `backupDir` exists: roll back `rename(backupDir -> targetDir)` and remove journal.
- */
-export async function recoverInterruptedDirectorySwap(
-  targetDir: string,
+async function executeDirectorySwapRecoveryUnderLock(
+  canonicalTarget: string,
+  parentDir: string,
+  journalPath: string,
 ): Promise<DirectorySwapRecoveryResult> {
-  if (!isAbsolute(targetDir)) throw new Error('Target directory path must be absolute');
-  const canonicalTarget = await resolveCanonicalPath(targetDir);
-  const parentDir = dirname(canonicalTarget);
-  const journalPath = directorySwapJournalPath(canonicalTarget);
-
   let raw: string;
   try {
     raw = await readFile(journalPath, 'utf8');
@@ -824,6 +827,15 @@ export async function recoverInterruptedDirectorySwap(
     throw new Error(`Invalid directory swap journal fields: ${journalPath}`);
   }
 
+  const previousTargetFileKey =
+    typeof obj['previousTargetFileKey'] === 'string' && obj['previousTargetFileKey'].length > 0
+      ? obj['previousTargetFileKey']
+      : undefined;
+  const stagingFileKey =
+    typeof obj['stagingFileKey'] === 'string' && obj['stagingFileKey'].length > 0
+      ? obj['stagingFileKey']
+      : undefined;
+
   const journalTarget = await resolveCanonicalPath(obj['targetDir']);
   const journalStaging = await resolveCanonicalPath(obj['stagingDir']);
   const journalBackup = await resolveCanonicalPath(obj['backupDir']);
@@ -837,6 +849,24 @@ export async function recoverInterruptedDirectorySwap(
     throw new Error(`Directory swap journal path mismatch: ${journalPath}`);
   }
 
+  const readCurrentTargetFileKey = async (): Promise<string | undefined> => {
+    const identity = await identifyPrivatePath(canonicalTarget).catch(() => undefined);
+    return identity?.kind === 'directory'
+      ? (identity.cleanupFileKey ?? identity.fileKey)
+      : undefined;
+  };
+
+  const identityFields = (
+    currentTargetFileKey: string | undefined,
+  ): Pick<
+    DirectorySwapRecoveryResult,
+    'previousTargetFileKey' | 'stagingFileKey' | 'currentTargetFileKey'
+  > => ({
+    ...(previousTargetFileKey ? { previousTargetFileKey } : {}),
+    ...(stagingFileKey ? { stagingFileKey } : {}),
+    ...(currentTargetFileKey ? { currentTargetFileKey } : {}),
+  });
+
   const targetExists = (await pathLstatOptional(canonicalTarget)) !== undefined;
   const stagingExists = (await pathLstatOptional(journalStaging)) !== undefined;
   const backupExists = (await pathLstatOptional(journalBackup)) !== undefined;
@@ -847,7 +877,11 @@ export async function recoverInterruptedDirectorySwap(
     }
     await rm(journalPath, { force: true });
     await fsyncDirectoryIfSupported(parentDir);
-    return { recovered: true, action: 'cleaned_backup' };
+    return {
+      recovered: true,
+      action: 'cleaned_backup',
+      ...identityFields(await readCurrentTargetFileKey()),
+    };
   }
 
   if (stagingExists) {
@@ -858,19 +892,78 @@ export async function recoverInterruptedDirectorySwap(
     }
     await rm(journalPath, { force: true });
     await fsyncDirectoryIfSupported(parentDir);
-    return { recovered: true, action: 'completed_swap' };
+    return {
+      recovered: true,
+      action: 'completed_swap',
+      ...identityFields(await readCurrentTargetFileKey()),
+    };
   }
 
   if (backupExists) {
     await renameAfterUnlock(journalBackup, canonicalTarget);
     await rm(journalPath, { force: true });
     await fsyncDirectoryIfSupported(parentDir);
-    return { recovered: true, action: 'rolled_back' };
+    return {
+      recovered: true,
+      action: 'rolled_back',
+      ...identityFields(await readCurrentTargetFileKey()),
+    };
   }
 
   await rm(journalPath, { force: true });
   await fsyncDirectoryIfSupported(parentDir);
-  return { recovered: true, action: 'cleared_stale' };
+  return {
+    recovered: true,
+    action: 'cleared_stale',
+    ...identityFields(undefined),
+  };
+}
+
+/**
+ * Recovers an interrupted crash-safe directory swap recorded in `<parent>/.swap-<basename>.json`:
+ * - Fast-path: when `options.lockHeld !== true`, performs a lockless `lstat` on the journal first
+ *   so ordinary opens without a pending swap never touch or create `.migrate-lock-*.sqlite` files.
+ * - When a journal is present and `options.lockHeld !== true`, acquires the exclusive target
+ *   migration lock before re-reading and recovering (returning `{ recovered: false, busy: true }`
+ *   if another migration currently holds the lock).
+ * - If `targetDir` exists: the new directory won (or swap had not moved target) -> remove `backupDir` and journal.
+ * - If `targetDir` is missing AND `stagingDir` exists: finish `rename(stagingDir -> targetDir)`, remove `backupDir` and journal.
+ * - If `targetDir` is missing AND `stagingDir` is missing AND `backupDir` exists: roll back `rename(backupDir -> targetDir)` and remove journal.
+ */
+export async function recoverInterruptedDirectorySwap(
+  targetDir: string,
+  options: RecoverInterruptedDirectorySwapOptions = {},
+): Promise<DirectorySwapRecoveryResult> {
+  if (!isAbsolute(targetDir)) throw new Error('Target directory path must be absolute');
+  const canonicalTarget = await resolveCanonicalPath(targetDir);
+  const parentDir = dirname(canonicalTarget);
+  const journalPath = directorySwapJournalPath(canonicalTarget);
+
+  if (options.lockHeld === true) {
+    return executeDirectorySwapRecoveryUnderLock(canonicalTarget, parentDir, journalPath);
+  }
+
+  // Lockless fast-path: avoid creating `.migrate-lock-*.sqlite` files when no swap journal exists.
+  const journalStat = await pathLstatOptional(journalPath);
+  if (!journalStat) {
+    return { recovered: false };
+  }
+
+  let releaseLock: (() => Promise<void>) | undefined;
+  try {
+    releaseLock = await acquireDirectoryMigrationLock(canonicalTarget, '');
+  } catch (error) {
+    if (error instanceof DirectoryMigrationLockBusyError) {
+      return { recovered: false, busy: true };
+    }
+    throw error;
+  }
+
+  try {
+    return await executeDirectorySwapRecoveryUnderLock(canonicalTarget, parentDir, journalPath);
+  } finally {
+    await releaseLock().catch(() => undefined);
+  }
 }
 
 /**
@@ -937,12 +1030,26 @@ export async function publishStagedPrivateDirectory(
 
   const retired = join(parentDir, '.old-' + basename(normalizedDestination) + '-' + randomUUID());
   const journalPath = directorySwapJournalPath(normalizedDestination);
+  const previousTargetIdentity = await identifyPrivatePath(normalizedDestination).catch(
+    () => undefined,
+  );
+  const stagingIdentity = await identifyPrivatePath(normalizedStaging).catch(() => undefined);
+  const previousTargetFileKey =
+    previousTargetIdentity?.kind === 'directory'
+      ? (previousTargetIdentity.cleanupFileKey ?? previousTargetIdentity.fileKey)
+      : undefined;
+  const stagingFileKey =
+    stagingIdentity?.kind === 'directory'
+      ? (stagingIdentity.cleanupFileKey ?? stagingIdentity.fileKey)
+      : undefined;
   const journal: DirectorySwapJournal = {
     version: 1,
     targetDir: normalizedDestination,
     stagingDir: normalizedStaging,
     backupDir: retired,
     phase: 'swapping',
+    ...(previousTargetFileKey ? { previousTargetFileKey } : {}),
+    ...(stagingFileKey ? { stagingFileKey } : {}),
   };
   await writePrivateTextFile(journalPath, `${JSON.stringify(journal, null, 2)}\n`);
 

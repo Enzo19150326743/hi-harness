@@ -20,3 +20,6 @@ scripts/build/dmg-layout/.build/
 
 apps/desktop/native-windows/**/bin/
 apps/desktop/native-windows/**/obj/
+
+# Local model traces and immutable replay caches.
+packages/memory/evals/hh-conversation-replay/local/

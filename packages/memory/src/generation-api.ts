@@ -47,6 +47,7 @@ export const candidateSchema = z.strictObject({
     .array(z.strictObject({ sourceId: z.string().min(1), quote: z.string().min(1) }))
     .min(1),
   certainty: z.enum(['reported', 'confirmed', 'inferred']),
+  confidence: z.number().min(0).max(1).optional(),
   applicability: z.enum(['user', 'workspace', 'session']),
   preferenceScope: z.enum(['general', 'situational']).nullish(),
   originalTime: z.string().nullable(),
@@ -84,12 +85,18 @@ export interface MemoryDocument extends MemoryCandidate {
   sources: MemorySource[];
   review?: { conflictsWith: string[]; promoted: boolean };
   importance?: MemoryImportance;
+  initialConfidence?: number;
+  description?: string;
+  global?: boolean;
+  occurDate?: string | null;
+  validToDate?: string | null;
+  updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
-  return record.type !== 'observation' || record.importance != null;
+  return record.origin === 'user' || record.evidence.length > 0;
 }
 
 /** 存储记录附带的乐观并发版本；update/remove 按它做 CAS。 */
@@ -137,6 +144,13 @@ export interface MemoryRequest {
   sessions: MemorySource[];
   outputSchema: Record<string, unknown>;
   existingContext?: MemoryExistingContext;
+  globalMemories?: {
+    memory_path: string;
+    title: string;
+    content: string;
+    type: MemoryType;
+    confidence?: number | undefined;
+  }[];
   /** Optional second-pass adjudication for one new candidate and its similar live memories. */
   adjudication?: {
     candidate: MemoryCandidate & { key: string };
@@ -152,8 +166,7 @@ export const importanceSchema = z.strictObject({
   reason: z.string().min(1).max(1000),
 });
 export type MemoryImportance = z.infer<typeof importanceSchema> & { value: number };
-/** Observation admission requires a score above 50 on the 100-point scale. */
-export const observationValueThreshold = 70;
+
 const preferenceAssessmentSchema = z.strictObject({
   confidence: z.enum(['high', 'medium', 'low']),
   scope: z.enum(['general', 'task', 'project']),
@@ -171,7 +184,12 @@ export interface AutomaticPreference {
 }
 export const adjudicationResultSchema = z.strictObject({
   decision: z.enum(['keep', 'skip', 'merge', 'supersede', 'conflict']),
-  importance: importanceSchema.nullable(),
+  importance: importanceSchema.nullable().optional(),
+  relation: z
+    .enum(['new', 'repeat', 'support', 'refine', 'contradict', 'correct', 'forget'])
+    .optional(),
+  strength: z.number().min(0).max(1).optional(),
+  revisedContent: candidateSchema.shape.content.nullable().optional(),
   previousId: z.string().nullable(),
   conflictMemoryIds: z.array(z.string()).max(5),
   reason: z.string().min(1).max(1000),
@@ -181,7 +199,7 @@ export const adjudicationResultSchema = z.strictObject({
       conditions: z.string().min(1).max(300),
       alternativeExplanation: z.string().min(1).max(300),
       counterEvidence: z.string().min(1).max(300).nullable(),
-      independentSourceIds: z.array(z.string()).min(3).max(8),
+      independentSourceIds: z.array(z.string()).min(1).max(8),
     })
     .nullable()
     .optional(),
@@ -218,7 +236,7 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
-  flushProfileProjections(context: RequestContext): Promise<void>;
+  flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,
@@ -243,7 +261,11 @@ export interface MemoryService {
   /** Memories whose evidence references the given original source (message or event). */
   bySource(context: RequestContext, sourceId: string): Promise<MemoryDocument[]>;
   /** 人工创建一条记忆并落库、写 wiki、同步向量。 */
-  create(context: RequestContext, input: MemoryManualInput): Promise<MemoryRecord>;
+  create(
+    context: RequestContext,
+    input: MemoryManualInput,
+    options?: { operationId: string },
+  ): Promise<MemoryRecord>;
   /** 人工编辑标题/正文等字段；已晋升条目会同步重写 USER.md 自动维护区。 */
   update(
     context: RequestContext,

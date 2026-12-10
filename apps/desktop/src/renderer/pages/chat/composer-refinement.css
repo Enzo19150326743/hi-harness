@@ -1,29 +1,63 @@
 /* 同一外壳与底部节奏用于真实 ChatView 和工作台 SceneGallery。 */
 .chat-view {
   --chat-max-width: var(--hh-chat-content-width, 800px);
+  --chat-content-gutter: 48px;
   --hh-chat-column-inset: 0px;
+  width: 100%;
+  margin: 0;
+}
+.chat-view.with-runs {
+  width: calc(100% - var(--assistant-panel-width));
+  margin: 0;
+}
+.chat-view.with-artifact {
+  width: calc(100% - var(--artifact-panel-width));
+  margin: 0;
 }
 @media (max-width: 900px) {
+  .chat-view.with-runs,
+  .chat-view.with-artifact {
+    width: 100%;
+    margin: 0;
+  }
+  .chat-view.with-artifact {
+    --chat-content-gutter: 24px;
+  }
   .chat-view:has(> .chat-messages-layout.has-turns) {
     --hh-chat-column-inset: 16px;
+  }
+}
+@media (max-width: 700px) {
+  .chat-view {
+    --chat-content-gutter: 28px;
   }
 }
 .chat-view:has(> .chat-messages-layout.is-navigation-inset) {
   --hh-chat-column-inset: 24px;
 }
-.chat-view > :is(.chat-messages-layout, .composer-dock) {
-  justify-self: center;
-  width: 100%;
-  max-width: var(--hh-chat-content-width, 800px);
-  min-width: 0;
-}
 .chat-view > .chat-messages-layout {
-  padding-inline: var(--hh-chat-column-inset) 0;
+  width: 100%;
+  min-width: 0;
+  padding-inline: 0;
 }
 .chat-view .chat-messages-viewport > .messages {
   width: 100%;
   min-width: 0;
-  padding-inline: 0;
+  padding-inline: calc(var(--chat-content-gutter) / 2);
+}
+.chat-view .chat-messages-track {
+  max-width: var(--hh-chat-content-width, 800px);
+  margin-inline: auto;
+  padding-inline: var(--hh-chat-column-inset) 0;
+}
+.chat-view > :is(.chat-header-controls, .composer-dock) {
+  justify-self: center;
+  width: calc(100% - var(--chat-content-gutter));
+  max-width: var(--hh-chat-content-width, 800px);
+  min-width: 0;
+}
+.chat-view > .chat-header-controls {
+  padding-inline-start: var(--hh-chat-column-inset);
 }
 /* 底座实际覆盖到列底部；同一导航预留用于消息和输入框，避免边缘错位。 */
 .chat-view > .composer-dock {
@@ -38,7 +72,7 @@
   content: '';
   position: absolute;
   inset: auto 0 100%;
-  height: calc(var(--spacing) * 10);
+  height: var(--chat-composer-fade-height);
   background: linear-gradient(to bottom, transparent, var(--app));
   pointer-events: none;
 }

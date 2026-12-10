@@ -86,6 +86,7 @@ export const zhCN = {
   'setup.modelsStep': '04 模型配置',
   'browser.sideChat': '浏览器侧聊',
   'browser.scope': '围绕当前网页聊天',
+  'browser.scopeWithExtensionRequirement': '围绕当前网页聊天。需安装 hi harness Chrome 扩展。',
   'browser.scopeDetail': '围绕当前网页聊天，不会代你点击或输入。',
   'browser.connectionIssue': '连接异常',
   'browser.restoreFailedLabel': '恢复失败',
@@ -854,10 +855,51 @@ export const zhCN = {
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': '使用已配置的 Claude Code。',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
+  'settings.harnessSettings.antigravitySignIn':
+    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
   'settings.harnessSettings.startsADedicatedGatewayWith':
     '使用已安装的 OpenClaw CLI 启动独立的 Gateway。',
   'settings.harnessSettings.startsADedicatedServiceWith':
     '使用已安装的 OpenCode CLI 启动独立的服务。',
+  'settings.harnessSettings.cliInstalling':
+    '正在服务主机上下载并安装 {runtime}，安装后会自动检测。',
+  'settings.harnessSettings.cliSwitching': '正在检查 {runtime} 并切换当前会话。',
+  'settings.harnessSettings.cliCurrent': '当前会话的后续消息将由 {runtime} 处理。',
+  'settings.harnessSettings.cliReady': '已检测到 {runtime}，可将其设为当前会话的 Runtime。',
+  'settings.harnessSettings.cliMissing': '服务主机上未检测到可用的 {runtime}，可在这里安装。',
+  'settings.harnessSettings.cliNeedsAdmin':
+    '服务主机上未检测到可用的 {runtime}。请联系该主机的管理员安装。',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '已检测到 {runtime}，但当前配置无法连接。请检查服务主机上的启动命令后重新检测。',
+  'settings.harnessSettings.cliNeedsProfile':
+    '已检测到 {runtime}。请在 Runtime 服务中为当前账号配置此执行器。',
+  'settings.harnessSettings.deepseekCredentials':
+    '模型访问凭据由服务主机上的 DeepSeek Harness 管理。',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek 配置',
+  'settings.harnessSettings.dshCliInstalled': 'CLI 已安装',
+  'settings.harnessSettings.dshCliMissing': 'CLI 未安装',
+  'settings.harnessSettings.dshProviderConfigured': '模型提供方已配置',
+  'settings.harnessSettings.dshProviderUnconfigured': '尚未配置模型提供方',
+  'settings.harnessSettings.dshModelReady': '模型已就绪',
+  'settings.harnessSettings.dshModelUnavailable': '暂无可用模型',
+  'settings.harnessSettings.dshConfigureButton': '配置 DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': '停止配置服务',
+  'settings.harnessSettings.dshConfigureStarted':
+    '已针对 {home} 启动 DeepSeek 配置界面。完成后返回此处会自动刷新状态与模型。',
+  'settings.harnessSettings.dshConfigureFailed': '无法在服务主机上启动 DeepSeek 配置，请稍后重试。',
+  'settings.harnessSettings.dshRemoteGuidance':
+    '请在主机 {host} 上以用户 {user} 运行 {command} 配置模型提供方与凭据，然后点击“重新检测”。',
+  'settings.harnessSettings.dshConfigHome': '配置目录：{home}',
+  'settings.harnessSettings.historySessionsHeading': '已有会话',
+  'settings.harnessSettings.historySessionsSummaryOnly':
+    '仅显示此配置下的只读会话摘要。继续会话会沿用原原生会话，不会导入此前的完整聊天记录。',
+  'settings.harnessSettings.historySessionsEmpty': '未找到已有会话。',
+  'settings.harnessSettings.historySessionsLoadMore': '加载更多',
+  'settings.harnessSettings.historySessionsResume': '继续会话',
+  'settings.harnessSettings.historySessionsLoadFailed': '无法加载已有会话列表。',
   'settings.harnessSettings.checkingForCodexUpdates': '正在检查 Codex 更新…',
   'settings.harnessSettings.downloadingCodexCli': '正在下载 Codex CLI',
   'settings.harnessSettings.verifyingDownload': '正在校验下载文件…',
@@ -1179,6 +1221,8 @@ export const zhCN = {
   'settings.embedding.download.failed': '本地模型下载或验证失败，可以重试。',
   'settings.embedding.download.cancelled': '已取消本地模型下载。',
   'settings.embedding.loadError': '未能读取向量模型设置。',
+  'settings.embedding.loadingSettings': '正在读取向量模型设置…',
+  'settings.embedding.managementUnavailable': '当前 Runtime 未提供向量模型设置。',
   'settings.embedding.saveError': '未能验证或保存。请检查端点、鉴权和向量维度后重试。',
   'settings.embedding.accountError': '账号模型验证失败，请检查登录状态或稍后重试。',
   'settings.embedding.accountQuota': '账号模型额度不足，请检查额度或使用本地模型。',
@@ -1223,7 +1267,9 @@ export const zhCN = {
   'settings.memorySettings.hostConfiguration': '宿主配置',
   'settings.memorySettings.accountOrCustomModelSelected': '主聊选择的账号或自定义模型',
   'settings.memorySettings.mainChatRuntimeModel': '主聊 Runtime 模型',
-  'settings.memorySettings.couldNotLoadGraphStatus': '读取图谱状态失败，请重新打开记忆设置。',
+  'settings.memorySettings.couldNotLoadGraphStatus': '读取图谱状态失败。',
+  'settings.memorySettings.graphSettingsUnavailable': '当前 Runtime 未提供图谱抽取设置。',
+  'settings.memorySettings.retryLoad': '重新读取设置',
   'settings.memorySettings.theGraphChangeIsUnconfirmed': '未能确认图谱开关是否保存，正在重新核对。',
   'settings.memorySettings.graphExtraction': '图谱抽取',
   'settings.memorySettings.enableGraph': '图谱开关',
@@ -2078,7 +2124,7 @@ export const zhCN = {
   'desktop.items.standalone': '独立任务',
   'desktop.task.linkedGoal': '关联目标',
   'desktop.items.select': '选择任务：',
-  'desktop.task.assistant': 'hi harness 负责',
+  'desktop.task.assistant': '{name}负责',
   'desktop.task.mine': '我负责',
   'desktop.items.askForHelp': '请{name}协助',
   'desktop.items.quickFilters': '快速筛选任务',
@@ -2349,6 +2395,8 @@ export const zhCN = {
   'desktop.chat.runFailed': '执行失败',
   'desktop.chat.stopped': '已停止',
   'desktop.chat.incompleteOutcome': '未收到执行器的完整结果',
+  'desktop.chat.imageInputUnsupported': '当前执行器或附件存储暂不支持图片输入',
+  'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
@@ -2498,6 +2546,16 @@ export const zhCN = {
   'desktop.modelPicker.more': '更多模型',
   'desktop.modelPicker.levels': '推理强度',
   'desktop.modelPicker.adjust': '选择 {name} 的推理强度',
+  'desktop.modelPicker.effort.default': '默认',
+  'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.none': '关闭',
+  'desktop.modelPicker.effort.minimal': '极低',
+  'desktop.modelPicker.effort.low': '低',
+  'desktop.modelPicker.effort.medium': '中',
+  'desktop.modelPicker.effort.high': '高',
+  'desktop.modelPicker.effort.xhigh': '特高',
+  'desktop.modelPicker.effort.max': '最高',
+  'desktop.modelPicker.effort.ultra': '超高',
   'desktop.chat.modelSettingsMenu': '模型设置…',
   'desktop.chat.online': '在线',
   'desktop.chat.connecting': '连接中',
@@ -2998,13 +3056,14 @@ export const en = {
   'setup.permissionTitle': 'macOS permissions',
   'setup.disk': 'Full Disk Access',
   'setup.readHint': 'Read notifications from apps you subscribe to.',
-  'setup.canRead': 'Readable',
-  'setup.cannotRead': 'Permission required',
+  'setup.canRead': 'Notification access available',
+  'setup.cannotRead': 'Notification access unavailable',
   'setup.welcomeAboard': 'Welcome aboard',
   'setup.restartOnboarding': 'Restart setup',
   'setup.unknown': 'Unknown',
-  'setup.settings': 'Open settings',
-  'setup.permissionError': 'Could not open system authorization. Try again.',
+  'setup.settings': 'Open System Settings',
+  'setup.permissionError':
+    'Couldn’t open System Settings. Go to Privacy & Security → Full Disk Access.',
   'setup.connect': 'Connect',
   'setup.browseComposio': 'Connect apps such as Gmail and GitHub',
   'setup.moreApps': 'More apps · Composio',
@@ -3020,13 +3079,15 @@ export const en = {
   'setup.eventHint':
     'Configure an event decision model to enable proactive responses to incoming events.',
   'setup.saveFailed': 'Could not save the Main Chat model. Try again.',
-  'setup.saveEnter': 'Save and enter',
+  'setup.saveEnter': 'Finish setup',
   'setup.starting': 'Starting…',
   'setup.progress': 'Setup progress',
   'setup.accessStep': '03 Access',
   'setup.modelsStep': '04 Models',
   'browser.sideChat': 'Browser Side Chat',
   'browser.scope': 'Chat about this page',
+  'browser.scopeWithExtensionRequirement':
+    'Chat about this page. Requires the hi harness Chrome extension.',
   'browser.scopeDetail': 'Chat about this page. The assistant won’t click or type for you.',
   'browser.connectionIssue': 'Connection issue',
   'browser.restoreFailedLabel': 'Restore failed',
@@ -3223,8 +3284,9 @@ export const en = {
   'desktop.sidechats.folder': 'Folder',
   'desktop.sidechats.parentFolder': 'Parent folder',
   'desktop.sidechats.topLevel': 'Top level',
-  'desktop.sidechats.dropAtRoot': 'Move to root',
-  'desktop.sidechats.moveUnconfirmed': 'Move result not confirmed. Refresh the list to check.',
+  'desktop.sidechats.dropAtRoot': 'Move out of folders',
+  'desktop.sidechats.moveUnconfirmed':
+    'Couldn’t confirm the move. Refresh the list before trying again.',
   'desktop.sidechats.removeFolderHint':
     'Removing a folder moves its chats and subfolders up one level. Chat content is kept.',
   'desktop.sidechats.removeFolder': 'Remove folder',
@@ -3235,7 +3297,7 @@ export const en = {
   'desktop.sidechats.save': 'Save',
   'desktop.sidechats.saving': 'Saving…',
   'desktop.sidechats.saveUnconfirmed':
-    'The result could not be confirmed. Close and refresh the list before trying again.',
+    'Couldn’t confirm the change. Close this dialog and refresh the list before trying again.',
 
   'settings.windowsNotifications.choose': 'Choose apps',
   'settings.windowsNotifications.sources': 'Notification sources',
@@ -3260,10 +3322,10 @@ export const en = {
   'settings.App.pinSessions': 'Pin sessions',
   'settings.App.unpinSessions': 'Unpin sessions',
   'settings.refinement.frequency': 'Frequency',
-  'settings.refinement.nextRun': 'Next run',
+  'settings.refinement.nextRun': 'Next trigger',
   'settings.refinement.buildDetails': 'Build details',
   'settings.refinement.loadMore': 'Load more',
-  'settings.refinement.instructions': 'Task instructions',
+  'settings.refinement.instructions': 'Schedule instructions',
   'settings.refinement.scheduleRule': 'Schedule rule',
   'settings.refinement.currentChat': 'This chat',
   'settings.refinement.allSchedules': 'All schedules',
@@ -3271,18 +3333,17 @@ export const en = {
   'settings.refinement.lastHour': 'Last hour',
   'settings.refinement.lastDay': 'Last 24 hours',
   'settings.refinement.details': 'Details',
-  'desktop.developerTools.conversationFilter': 'Conversation',
-  'desktop.developerTools.allConversations': 'All conversations and background calls',
-  'desktop.developerTools.conversationWithoutUsage': 'Selected conversation has no usage',
+  'desktop.developerTools.conversationFilter': 'Chat',
+  'desktop.developerTools.allConversations': 'All chats and background calls',
+  'desktop.developerTools.conversationWithoutUsage': 'No usage for this chat',
   'desktop.developerTools.recentModelCalls': 'Recent model calls',
-  'desktop.developerTools.operationCount': '{count} records',
+  'desktop.developerTools.operationCount': 'Records: {count}',
   'desktop.developerTools.runActivity': 'Run steps and model requests',
-  'desktop.developerTools.runStepsUnavailable':
-    'Could not read the conversation steps for this run.',
+  'desktop.developerTools.runStepsUnavailable': 'Couldn’t load the steps for this run.',
   'desktop.developerTools.triggerUser': 'User',
   'desktop.developerTools.triggerEvent': 'Event trigger',
   'desktop.developerTools.triggerPlatform': 'System trigger',
-  'desktop.developerTools.triggerSession': 'Conversation trigger',
+  'desktop.developerTools.triggerSession': 'Chat trigger',
   'desktop.developerTools.toolCall': 'Tool call',
   'desktop.developerTools.toolReturned': 'Tool result',
   'desktop.developerTools.toolFailed': 'Tool error',
@@ -3311,8 +3372,7 @@ export const en = {
   'desktop.developerTools.modelRequestFromHHPromptFields':
     'Model request from hi harness · prompt fields',
   'desktop.developerTools.hhDispatchInput': 'hi harness dispatch input',
-  'desktop.developerTools.followUpSubmittedByHHToHarness':
-    'Follow-up submitted by hi harness to Harness',
+  'desktop.developerTools.followUpSubmittedByHHToHarness': 'Follow-up sent to the runtime',
   'desktop.developerTools.otherSubmittedInstruction': 'Other submitted instruction',
   'desktop.developerTools.recalledMemory': 'Recalled memory',
   'desktop.developerTools.responseFormatAndDecisionQuestions':
@@ -3335,7 +3395,7 @@ export const en = {
     'There is no local prompt for this operation. Retention covers supported requests made after it was enabled.',
   'desktop.developerTools.sizesAreUTF8BytesOfThe': 'Sizes are UTF-8 bytes of the captured fields.',
   'desktop.developerTools.includesHHInputAndVisibleSettingsThe':
-    'Includes hi harness input and visible settings. The harness owns its internal history, tool results, and compacted context.',
+    'Includes input and visible settings from hi harness. The runtime may keep additional history, tool results, and compacted context, which aren’t shown here.',
   'desktop.developerTools.readingCapture': 'Reading capture…',
   'desktop.developerTools.couldNotLoadUsage': 'Could not load usage.',
   'desktop.developerTools.couldNotLoadCaptureSettings': 'Could not load capture settings.',
@@ -3393,7 +3453,7 @@ export const en = {
   'desktop.developerTools.noOperationsInGroup': 'There are no records to inspect in this group',
   'desktop.developerTools.captureDisabledForNewRequests':
     'There is no local prompt for this operation. Enable retention to capture new supported requests.',
-  'desktop.developerTools.developerTools': 'Developer Tools',
+  'desktop.developerTools.developerTools': 'Developer tools',
   'desktop.developerTools.closeDeveloperTools': 'Close developer tools',
   'desktop.developerTools.developerToolsViews': 'Developer tools views',
   'desktop.developerTools.modelObservations': 'Model observations',
@@ -3408,7 +3468,7 @@ export const en = {
   'settings.codexAccount.usingLocal': 'Using your local Codex account…',
   'settings.codexAccount.applying': 'Updating sign-in after active tasks finish.',
   'settings.codexAccount.windowsRestart':
-    'Account change is ready. After active tasks finish, quit hi harness from the tray and reopen it.',
+    'Account change is ready. After active tasks finish, quit hi harness from the system tray and reopen it.',
   'settings.codexAccount.failed': 'The change did not finish. Check sign-in status again.',
   'settings.codexAccount.localInNote': 'Using the local Codex account.',
   'settings.codexAccount.browserInNote': 'Signed in to Codex through the browser.',
@@ -3460,15 +3520,14 @@ export const en = {
   'settings.output.reviewModel': 'Output review model',
   'settings.output.autoModel': 'Automatic',
   'settings.output.reviewModelHint':
-    'Automatically use an available low-cost model, then fall back to the Main Chat model.',
+    'Automatic uses a preferred available model. If none is available, it uses the Main Chat model.',
   'settings.output.modelsFailed': 'Could not load the model list.',
   'settings.output.title': 'Output rules',
   'settings.output.quiet': 'Quiet hours',
-  'settings.output.cooldown': 'Reminder interval',
-  'settings.output.noCooldown': 'No interval',
+  'settings.output.cooldown': 'Minimum reminder interval',
+  'settings.output.noCooldown': 'No minimum',
   'settings.output.minutes': '{minutes} min',
-  'settings.output.cooldownHint':
-    'Minimum time between routine proactive reminders across all conversations.',
+  'settings.output.cooldownHint': 'Minimum time between routine reminders across all chats.',
   'settings.output.hint':
     'Routine proactive reminders are deferred during these hours. Direct replies and requests for confirmation can still come through.',
   'settings.output.zone': 'Times are local to the device running the hi harness service.',
@@ -3481,7 +3540,7 @@ export const en = {
   'settings.output.invalid': 'Choose different start and end times.',
   'settings.output.loadFailed': 'Could not load output rules.',
   'settings.output.changeUnconfirmed':
-    'The change could not be confirmed. The current settings have been reloaded.',
+    'Couldn’t confirm the change. Check the current settings before trying again.',
 
   'settings.nav.connections': 'Connections',
   'settings.nav.storage': 'Storage',
@@ -3789,11 +3848,11 @@ export const en = {
   'settings.connections.sourceMac': 'Source Mac',
   'connection.authorizationRejected':
     'Could not authorize this connection. Check your account or try connecting again.',
-  'desktop.goal.deliveryConversation': 'the goal conversation',
+  'desktop.goal.deliveryConversation': 'the goal chat',
   'desktop.goal.updateDeliveryDestinations':
-    'Changes saved. Check delivery in {destinations} before taking further action.',
+    'Changes saved. Couldn’t confirm delivery. Check {destinations} for the update. Don’t submit the changes again.',
   'desktop.goal.updateDeliveryUnconfirmed':
-    'Changes saved. Check delivery in the related conversation before taking further action.',
+    'Changes saved. Couldn’t confirm delivery. Check the related chat for the update. Don’t submit the changes again.',
   'desktop.chat.relatedDecision': '{scope}: {decision}',
   'desktop.memory.sourceKind': ' ({kind})',
   'settings.diagnostics.warningLegacy': 'Some diagnostic data could not be included.',
@@ -3859,10 +3918,53 @@ export const en = {
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
   'settings.harnessSettings.usesYourConfiguredClaudeCode': 'Uses your configured Claude Code.',
-  'settings.harnessSettings.startsADedicatedGatewayWith':
-    'Starts a dedicated gateway with the installed OpenClaw CLI.',
-  'settings.harnessSettings.startsADedicatedServiceWith':
-    'Starts a dedicated service with the installed OpenCode CLI.',
+  'settings.harnessSettings.usesYourConfiguredAntigravity':
+    'Uses your installed Antigravity CLI (agy) and account models.',
+  'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
+  'settings.harnessSettings.antigravitySignIn':
+    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
+  'settings.harnessSettings.startsADedicatedGatewayWith': 'Uses your installed OpenClaw CLI.',
+  'settings.harnessSettings.startsADedicatedServiceWith': 'Uses your installed OpenCode CLI.',
+  'settings.harnessSettings.cliInstalling':
+    'Downloading and installing {runtime} on the service host. Verification follows automatically.',
+  'settings.harnessSettings.cliSwitching': 'Checking {runtime} and switching this conversation.',
+  'settings.harnessSettings.cliCurrent':
+    '{runtime} will handle the next messages in this conversation.',
+  'settings.harnessSettings.cliReady':
+    '{runtime} is available on the service host. You can select it for this conversation.',
+  'settings.harnessSettings.cliMissing':
+    'No usable {runtime} CLI was found on the service host. You can install it here.',
+  'settings.harnessSettings.cliNeedsAdmin':
+    'No usable {runtime} CLI was found. Ask the service host administrator to install it.',
+  'settings.harnessSettings.cliProfileUnavailable':
+    '{runtime} was found, but its configured profile could not connect. Check the launch command on the service host and try again.',
+  'settings.harnessSettings.cliNeedsProfile':
+    '{runtime} was found. Configure a Runtime Service profile for this account to use it.',
+  'settings.harnessSettings.deepseekCredentials':
+    'DeepSeek Harness manages model credentials on the service host.',
+  'settings.harnessSettings.dshSetupHeading': 'DeepSeek configuration',
+  'settings.harnessSettings.dshCliInstalled': 'CLI installed',
+  'settings.harnessSettings.dshCliMissing': 'CLI not installed',
+  'settings.harnessSettings.dshProviderConfigured': 'Provider configured',
+  'settings.harnessSettings.dshProviderUnconfigured': 'Provider not configured',
+  'settings.harnessSettings.dshModelReady': 'Models ready',
+  'settings.harnessSettings.dshModelUnavailable': 'Models unavailable',
+  'settings.harnessSettings.dshConfigureButton': 'Configure DeepSeek',
+  'settings.harnessSettings.dshConfigureStop': 'Stop configuration server',
+  'settings.harnessSettings.dshConfigureStarted':
+    'DeepSeek configuration started for {home}. Return here when finished to refresh status and models.',
+  'settings.harnessSettings.dshConfigureFailed':
+    'Could not start DeepSeek configuration on the service host. Try again.',
+  'settings.harnessSettings.dshRemoteGuidance':
+    'Configure provider and credentials on host {host} as {user} by running {command}, then select Check again.',
+  'settings.harnessSettings.dshConfigHome': 'Configuration directory: {home}',
+  'settings.harnessSettings.historySessionsHeading': 'Existing sessions',
+  'settings.harnessSettings.historySessionsSummaryOnly':
+    'Lists read-only session summaries for this profile. Resuming continues the native session without importing earlier transcript messages.',
+  'settings.harnessSettings.historySessionsEmpty': 'No existing sessions found.',
+  'settings.harnessSettings.historySessionsLoadMore': 'Load more',
+  'settings.harnessSettings.historySessionsResume': 'Resume',
+  'settings.harnessSettings.historySessionsLoadFailed': 'Could not load existing sessions.',
   'settings.harnessSettings.checkingForCodexUpdates': 'Checking for Codex updates…',
   'settings.harnessSettings.downloadingCodexCli': 'Downloading Codex CLI',
   'settings.harnessSettings.verifyingDownload': 'Verifying download…',
@@ -3884,14 +3986,14 @@ export const en = {
   'settings.harnessSettings.couldNotRepairCodexCheck':
     'Could not repair Codex. Check your connection and try again.',
   'settings.harnessSettings.theUpdateResultIsUnconfirmed':
-    'The update result is unconfirmed. Reopen Runtime settings to check the version.',
+    'Couldn’t confirm the update. Reopen Runtime settings and check the version before trying again.',
   'settings.harnessSettings.settingUp': 'Setting up',
   'settings.harnessSettings.connectedYouCanNowSelect':
     'Connected. You can now select this runtime.',
   'settings.harnessSettings.cliUnavailable':
     'Could not find a usable {runtime} CLI. Install it, then select Connect.',
   'settings.harnessSettings.setupIsStillInProgress':
-    'Setup is still in progress. Reopen Runtime settings to check the result.',
+    'Couldn’t confirm the connection. Reopen Runtime settings to check before trying again.',
   'settings.harnessSettings.connectionFailed':
     'Could not connect to {runtime}. Reopen Runtime settings and try again.',
   'settings.harnessSettings.runtimeConnections': 'Runtime connections',
@@ -3961,13 +4063,13 @@ export const en = {
   'settings.modelSettings.checkTheModelNameProtocol':
     'Check the model name, protocol, and service URL.',
   'settings.modelSettings.theActionIsUnconfirmedReopen':
-    'The action is unconfirmed. Reopen Models to check.',
+    'Couldn’t confirm the change. Reopen Models to check before trying again.',
   'settings.modelSettings.customModels': 'Custom models',
   'settings.modelSettings.setupDescription':
     'Add a model or import GPT models to use in Main Chat.',
   'settings.modelSettings.manageModels': 'Manage models',
   'settings.modelSettings.addModel': 'Add model',
-  'settings.modelSettings.provider': 'Provider',
+  'settings.modelSettings.provider': 'Model provider',
   'settings.modelSettings.customCompatibleService': 'Custom compatible service',
   'settings.modelSettings.verifyKeyAndGetModels': 'Verify key and get models',
   'settings.modelSettings.noAvailableModels': 'No available models.',
@@ -3981,7 +4083,7 @@ export const en = {
   'settings.modelSettings.gptRetry': 'Reload',
   'settings.modelSettings.gptImportSelected': 'Import selected ({count})',
   'settings.modelSettings.gptImportFailed':
-    'Import could not be confirmed. Retry to add any missing models.',
+    'Couldn’t confirm the import. Check Models before retrying.',
   'settings.modelSettings.importedGptCount': 'Added {count} GPT models.',
   'settings.modelSettings.savedGptKey': 'Using your saved OpenAI API key. Type to replace it.',
   'settings.modelSettings.gptRequestUrl': 'Request URL',
@@ -4002,7 +4104,7 @@ export const en = {
   'settings.modelSettings.serviceUrl': 'Service URL',
   'settings.modelSettings.modelServiceUrl': 'Model service URL',
   'settings.modelSettings.modelId': 'Model ID',
-  'settings.modelSettings.modelIdFromTheProvider': 'Model ID from the provider',
+  'settings.modelSettings.modelIdFromTheProvider': 'Model ID from your model provider',
   'settings.modelSettings.modelApiKey': 'Model API key',
   'settings.modelSettings.saving': 'Saving…',
   'settings.modelSettings.saveModel': 'Save model',
@@ -4035,7 +4137,7 @@ export const en = {
   'settings.ollama.enable': 'Verify and enable',
   'settings.ollama.refresh': 'Refresh model list',
   'settings.ollama.verifyFailed':
-    'Could not enable this model. Check that Ollama is online and the model supports Decision.',
+    'Couldn’t enable this model. Check that Ollama is running and that the model can process events.',
   'settings.decisionSettings.enterAnApiKey': 'Enter an API key.',
   'settings.decisionSettings.connectedTheDecisionServiceReturned':
     'Connected. The decision service returned a valid result.',
@@ -4055,7 +4157,7 @@ export const en = {
   'settings.decisionSettings.serviceDefault': 'Service default',
   'settings.decisionSettings.reload': 'Reload settings',
   'settings.decisionSettings.decideWhetherNewMessagesNeed':
-    'Decide whether incoming events need action. We recommend a cost-effective model such as JEV or OpenAI Decisions.',
+    'Choose a cost-effective model to decide which incoming events need action.',
   'settings.decisionSettings.loadingDecisionSettings': 'Loading decision settings…',
   'settings.decisionSettings.decisionSettingsAreUnavailable': 'Decision settings are unavailable.',
   'settings.decisionSettings.working': 'Working…',
@@ -4075,13 +4177,13 @@ export const en = {
   'settings.codexIsolation.isolationSettingsWereSavedReopen':
     'Isolation settings were saved. Reopen hi harness to restart its execution service.',
   'settings.codexIsolation.theChangeIsUnconfirmedReopen':
-    'The change is unconfirmed. Reopen hi harness to check.',
+    'Couldn’t confirm the change. Reopen hi harness to check.',
   'settings.codexIsolation.archivedAnotherRemainUnconfirmedCheck':
-    'Archived {archived}. Another {unconfirmed} remain unconfirmed. Check the archive status again.',
+    'Archived {archived}. Check the archive to verify the remaining {unconfirmed}.',
   'settings.codexIsolation.archived': 'Archived {archived}.',
   'settings.codexIsolation.noOldHhSessionsAre': 'No old sessions to archive.',
   'settings.codexIsolation.theResultIsUnconfirmedCheck':
-    'The result is unconfirmed. Check the number of archived sessions again.',
+    'Couldn’t confirm the archive status. Check it before trying again.',
   'settings.codexIsolation.codexDirectoryIsolation': 'Codex directory isolation',
   'settings.codexIsolation.newHhSessionsUseA':
     'New hi harness sessions use a separate directory when enabled. Changing this setting restarts the execution service.',
@@ -4142,9 +4244,9 @@ export const en = {
   'settings.computerUseAccess.noneAllowed': 'No saved permissions',
   'settings.computerUseAccess.allowedCount': 'Saved permissions: {count}',
   'settings.computerUseAccess.theseAppsAreAlwaysAllowed':
-    'Your agent can operate these apps. Revoking access prompts for approval on future runs.',
+    'Your assistant can use these apps. Remove a permission to require approval on future runs.',
   'settings.computerUseAccess.noPersistentPermissionsSelectAlways':
-    'Select “Always allow this app” the first time you use an app to manage its access here.',
+    'Choose “Always allow” in an app’s permission request to manage its access here.',
   'settings.computerUseAccess.runtime': 'Runtime · {profile}',
   'settings.computerUseAccess.revoking': 'Revoking…',
   'settings.computerUseAccess.revokeAccess': 'Revoke access',
@@ -4185,14 +4287,14 @@ export const en = {
   'settings.memorySettings.defaultModel': 'Default',
   'settings.memorySettings.defaultWithModel': 'Default ({model})',
   'settings.memorySettings.defaultAccountModel': 'Account default model',
-  'settings.memorySettings.followGeneration': 'Follow memory generation',
+  'settings.memorySettings.followGeneration': 'Use the memory generation model',
   'settings.memorySettings.extractionModel': 'Extraction model',
   'settings.memorySettings.currentModel': 'Currently using {model}.',
   'settings.memorySettings.recallModel': 'Recall scoring model',
   'settings.memorySettings.recallModelHint':
     'Judges whether retrieved memories can help answer the current chat.',
-  'settings.memorySettings.recallFollow': 'Follow event decisions',
-  'settings.memorySettings.recallFollowModel': 'Follow event decisions ({model})',
+  'settings.memorySettings.recallFollow': 'Use the event processing model',
+  'settings.memorySettings.recallFollowModel': 'Use the event processing model ({model})',
   'settings.memorySettings.recallModelSaveFailed':
     'Couldn’t save the recall scoring model. Try again.',
   'settings.memorySettings.graphOff': 'Graph extraction is off.',
@@ -4221,6 +4323,9 @@ export const en = {
   'settings.embedding.download.failed': 'Local model download or validation failed. You can retry.',
   'settings.embedding.download.cancelled': 'Local model download canceled.',
   'settings.embedding.loadError': 'Could not read embedding settings.',
+  'settings.embedding.loadingSettings': 'Loading embedding settings…',
+  'settings.embedding.managementUnavailable':
+    'The connected Runtime does not provide embedding model settings.',
   'settings.embedding.saveError':
     'Validation or save failed. Check the endpoint, credentials, and vector dimensions.',
   'settings.embedding.accountError':
@@ -4271,10 +4376,12 @@ export const en = {
   'settings.memorySettings.accountOrCustomModelSelected':
     'Account or custom model selected in Main Chat',
   'settings.memorySettings.mainChatRuntimeModel': 'Main Chat runtime model',
-  'settings.memorySettings.couldNotLoadGraphStatus':
-    'Could not load graph status. Reopen Memory settings.',
+  'settings.memorySettings.couldNotLoadGraphStatus': 'Could not load graph status.',
+  'settings.memorySettings.graphSettingsUnavailable':
+    'The connected Runtime does not provide graph extraction settings.',
+  'settings.memorySettings.retryLoad': 'Retry loading settings',
   'settings.memorySettings.theGraphChangeIsUnconfirmed':
-    'The graph change is unconfirmed. Checking again.',
+    'Couldn’t confirm the graph change. Checking its status…',
   'settings.memorySettings.graphExtraction': 'Graph extraction',
   'settings.memorySettings.enableGraph': 'Enable graph',
   'settings.memorySettings.graphExtractionIsOffKeyword':
@@ -4286,7 +4393,7 @@ export const en = {
     'Graph extraction is unavailable. See the graph job logs for details.',
   'settings.modelUsage.mainChat': 'Main Chat',
   'settings.modelUsage.sideChat': 'Side chat',
-  'settings.modelUsage.goalSession': 'Goal session',
+  'settings.modelUsage.goalSession': 'Goal chat',
   'settings.modelUsage.eventDecision': 'Event decision',
   'settings.modelUsage.memoryRecall': 'Memory recall evaluation',
   'settings.modelUsage.memoryGeneration': 'Memory generation',
@@ -4316,11 +4423,11 @@ export const en = {
   'settings.modelUsage.modelUnavailable': 'Model unavailable',
   'settings.modelUsage.overview': 'Overview',
   'settings.modelUsage.usageDetails': 'Usage details',
-  'settings.modelUsage.bySession': 'By session',
+  'settings.modelUsage.bySession': 'By chat',
   'settings.modelUsage.byModel': 'By model',
   'settings.modelUsage.filterByPurpose': 'Filter by purpose',
   'settings.modelUsage.all': 'All',
-  'settings.modelUsage.searchSessionsOrModels': 'Search sessions or models',
+  'settings.modelUsage.searchSessionsOrModels': 'Search chats or models',
   'settings.modelUsage.noUsageRecordsMatchThese': 'No usage records match these filters',
   'settings.modelUsage.taskGroups': 'task groups',
   'settings.modelUsage.sessions': 'sessions',
@@ -4332,9 +4439,9 @@ export const en = {
   'budget.taskQuota': 'Background quota',
   'budget.open': 'View background budget',
   'budget.paused':
-    'Background budget exhausted. Automatic work waits for renewal; you can still send messages.',
+    'Background budget used up. New automatic background work is paused. You can still send messages.',
   'budget.pauseDetails':
-    '{used} of {limit} tokens were used this cycle when work was paused. The next reset is {reset} ({timezone}).',
+    'Usage when new automatic work paused: {used} of {limit} tokens. Next reset: {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
@@ -4348,13 +4455,13 @@ export const en = {
   'budget.resetTimezone': '({timezone})',
   'budget.localTime': 'local time',
   'budget.settings': 'Quota settings',
-  'budget.remindersEnabled': 'Background savings prompts',
+  'budget.remindersEnabled': 'Budget reminders for the model',
   'budget.remindersOff': 'Reminders off',
   'budget.resetTime': 'Daily reset',
   'budget.resetHour': 'Reset hour',
   'budget.resetMinute': 'Reset minute',
   'budget.remindersHelp':
-    'Prompts the model to reduce optional background work as the budget gets tight.',
+    'Prompt the model to reduce optional background work as the budget runs low. The daily limit still applies when reminders are off.',
   'budget.editHelp': 'Changes to the limit or reset time keep current usage until the next reset.',
   'budget.seconds': 'seconds',
   'budget.limit': 'Daily limit',
@@ -4388,7 +4495,7 @@ export const en = {
   'budget.level.normal': 'Normal',
   'budget.level.restrained': 'Restrained',
   'budget.level.conservative': 'Conservative',
-  'budget.level.exhausted': 'Background tasks paused',
+  'budget.level.exhausted': 'New background work paused',
   'budget.reason.unlimited': 'Unlimited, no budget throttling',
   'budget.reason.within_budget': 'Usage is on pace',
   'budget.reason.ahead_of_time': 'Usage ahead of time progress',
@@ -4472,8 +4579,8 @@ export const en = {
   'settings.storageSpace.keepsTheCurrentAndPrevious': 'Keeps the current and previous logs',
   'settings.storageSpace.updatePackages': 'Update packages',
   'settings.storageSpace.removeInstallersThatAreNo': 'Remove installers that are no longer used',
-  'settings.storageSpace.removedFiles': 'Removed {removed} files.',
-  'settings.storageSpace.someFilesCouldNotBe': 'Some files could not be removed.',
+  'settings.storageSpace.removedFiles': 'Files removed: {removed}.',
+  'settings.storageSpace.someFilesCouldNotBe': 'Some files were skipped or couldn’t be removed.',
   'settings.storageSpace.theCleanupResultIsUnconfirmed': 'The cleanup result is unconfirmed.',
   'settings.storageSpace.couldNotReadStorageUsage':
     'Could not read storage usage. Refresh and try again.',
@@ -4654,24 +4761,24 @@ export const en = {
   'settings.ingestion.waitExpired': 'Wait expired',
   'settings.ingestion.makeDecisionAgain': 'Make decision again',
   'settings.ingestion.scheduleAgain': 'Schedule again',
-  'settings.activity.handedToSession': 'Handed to session',
-  'settings.activity.waitForMoreInformation': 'Wait for more information',
+  'settings.activity.handedToSession': 'Delivered to chat',
+  'settings.activity.waitForMoreInformation': 'Waiting for more information',
   'settings.activity.recorded': 'Recorded',
   'settings.activity.ignored': 'Ignored',
   'settings.activity.previousResultNeedsReview': 'Previous result needs review',
-  'settings.activity.handedToSessionOtherDecisions': 'Handed to session; other decisions expired',
+  'settings.activity.handedToSessionOtherDecisions': 'Delivered to chat · Other decisions expired',
   'settings.activity.sessionSelectedOtherDecisionsExpired':
-    'Session selected; other decisions expired',
+    'Chat selected · Other decisions expired',
   'settings.activity.expired': 'Expired',
   'settings.activity.waitingForDecision': 'Pending',
   'settings.activity.collected': 'Collected',
   'settings.activity.skippedBecauseContentExceededThe':
     'Skipped because content exceeded the limit',
-  'settings.activity.contentExceededTheDecisionLimit': 'Content exceeded the decision limit',
-  'settings.activity.decisionPendingRetry': 'Decision pending retry',
-  'settings.activity.handoffUnconfirmed': 'Handoff unconfirmed',
-  'settings.activity.waitingForHandoff': 'Waiting for handoff',
-  'settings.activity.memoryCandidate': 'Memory candidate',
+  'settings.activity.contentExceededTheDecisionLimit': 'Content is too large to process',
+  'settings.activity.decisionPendingRetry': 'Processing needs another attempt',
+  'settings.activity.handoffUnconfirmed': 'Couldn’t confirm delivery to chat',
+  'settings.activity.waitingForHandoff': 'Waiting to deliver to chat',
+  'settings.activity.memoryCandidate': 'Marked for memory review',
   'settings.activity.newMessage': 'New message',
   'settings.activity.me': 'Me',
   'settings.accountForm.emailOrPasswordIsIncorrect':
@@ -4689,7 +4796,7 @@ export const en = {
     'Could not save sign-in information. Allow hi harness to access the system keychain and try again.',
   'settings.accountForm.signInTimedOutSign': 'Sign-in timed out. Sign in again.',
   'settings.accountForm.couldNotOpenSignIn':
-    'Could not open sign-in. Allow pop-ups in the browser and try again.',
+    'Couldn’t open the sign-in page. Try signing in again.',
   'settings.accountForm.couldNotCompleteTheAction':
     'Could not complete the action. Try again shortly.',
   'settings.accountForm.signInToHh': 'Sign in to hi harness',
@@ -4702,8 +4809,8 @@ export const en = {
   'settings.accountForm.meetYourNewCompanion': 'Meet your new companion',
   'settings.accountForm.welcomeBack': 'Welcome back',
   'settings.accountForm.oneAccountForAgentsWith':
-    'One account for agents with different strengths.',
-  'settings.accountForm.signInToContinueWorking': 'Sign in to continue working with your agents.',
+    'One account for assistants with different strengths.',
+  'settings.accountForm.signInToContinueWorking': 'Sign in to keep working with your assistants.',
   'settings.accountForm.email': 'Email',
   'settings.accountForm.emailOrUsername': 'Email or username',
   'settings.accountForm.yourNickname': 'Your nickname',
@@ -4713,7 +4820,7 @@ export const en = {
     'Only available for accounts without local data. Guest mode starts fresh after the transfer.',
   'settings.accountForm.transferConflict':
     'Transfer unavailable. The email account has local data or the guest space changed. Uncheck the option to continue.',
-  'settings.accountForm.continueLocally': 'Continue with a local nickname',
+  'settings.accountForm.continueLocally': 'Continue without an email account',
   'settings.accountForm.whatShouldWeCallYou': 'What should we call you?',
   'settings.accountForm.password': 'Password',
   'settings.accountForm.atLeast10Characters': 'At least 10 characters',
@@ -4800,31 +4907,31 @@ export const en = {
   'settings.diagnostics.selectAValidStartAnd': 'Select a valid start and end time.',
   'settings.diagnostics.sendFeedback': 'Send feedback',
   'settings.diagnostics.selectWhenTheIssueOccurred':
-    'Select when the issue occurred and upload the logs.',
+    'Choose when the issue happened, then upload a diagnostic archive.',
   'settings.diagnostics.selectWhenTheIssueOccurred2':
-    'Select when the issue occurred and export the logs.',
+    'Choose when the issue happened, then save a diagnostic archive.',
   'settings.diagnostics.startTime': 'Start time',
   'settings.diagnostics.endTime': 'End time',
   'settings.diagnostics.timesUseThisDeviceS':
-    'Times use this device’s time zone. The archive is limited to 200 MB and may include original chats alongside runtime, decision, and execution logs.',
+    'Times use this device’s time zone. The ZIP can include original chats, tool activity, runtime logs, and decision records. Its filename includes part of your account name or your account ID. Limit: 200 MB.',
   'settings.diagnostics.working': 'Working…',
   'settings.diagnostics.workingInTheBackground': 'Working in the background…',
   'settings.diagnostics.uploadFeedback': 'Upload feedback',
   'settings.diagnostics.openLogs': 'Open log folder',
   'settings.diagnostics.couldNotOpenLogs': 'Could not open the log folder.',
   'settings.diagnostics.exportArchive': 'Export archive',
-  'settings.diagnostics.collectingAndCompressingLogs': 'Collecting and compressing logs…',
+  'settings.diagnostics.collectingAndCompressingLogs': 'Preparing the diagnostic archive…',
   'settings.diagnostics.confirmingUploadResult': 'Confirming upload result…',
   'settings.diagnostics.uploading': 'Uploading {value}%',
   'settings.diagnostics.feedbackUploadProgress': 'Feedback upload progress',
   'settings.diagnostics.theTaskContinuesIfYou':
-    'The task continues if you close this panel. Keep hi harness running.',
+    'You can close this panel while the upload continues. Keep hi harness running.',
   'settings.diagnostics.feedbackUploaded': 'Feedback uploaded',
   'settings.diagnostics.feedbackId': 'Feedback ID',
   'settings.diagnostics.refreshStatus': 'Refresh status',
   'settings.diagnostics.exported': 'Exported',
   'settings.diagnostics.theArchiveExceeds200Mb':
-    'The archive exceeds 200 MB. Select a shorter period and try again.',
+    'The archive exceeds 200 MB. Select a shorter time range and try again.',
   'settings.diagnostics.feedbackIsAlreadyBeingProcessed':
     'Feedback is already being processed. Check again later.',
   'settings.diagnostics.yourAccountChangedOrYour':
@@ -4885,7 +4992,7 @@ export const en = {
   'settings.onboarding.couldNotVerifyAgentStatus':
     'Could not verify agent status. Check again or enter hi harness and connect from Settings later.',
   'settings.onboarding.setupIsUnconfirmedCheckThe':
-    'Setup is unconfirmed. Check the current status before trying again.',
+    'Couldn’t confirm setup. Select Check again before retrying. hi harness won’t retry automatically.',
   'settings.onboarding.couldNotOpenConfigurationEnter':
     'Could not open configuration. Enter hi harness and configure it in Settings.',
   'settings.onboarding.theMainChatAgentSelection':
@@ -4895,7 +5002,8 @@ export const en = {
   'settings.onboarding.letSGetStarted': 'Let’s get started.',
   'settings.onboarding.talkThroughWhatSHappening':
     'Talk through what’s happening and keep track of what matters.',
-  'settings.onboarding.workWithYourAgentTo': 'Work with your agent to make progress on your goals.',
+  'settings.onboarding.workWithYourAgentTo':
+    'Work with your assistant to make progress on your goals.',
   'settings.onboarding.selectAnAgent': 'Select an agent',
   'settings.onboarding.01GetToKnowEach': '01 Welcome',
   'settings.onboarding.02ChooseARuntime': '02 Agent',
@@ -4969,27 +5077,27 @@ export const en = {
   'settings.schedules.minutes': 'minutes',
   'settings.schedules.every': 'Every {value} {unit}',
   'settings.schedules.everySeconds': 'Every {seconds} seconds',
-  'settings.schedules.eventRoutingDeliveryMayVary': 'Event routing · Delivery may vary',
-  'settings.schedules.decisionChoosesWhereToDeliver': 'Decision chooses where to deliver',
+  'settings.schedules.eventRoutingDeliveryMayVary': 'Automatic routing · Destination may vary',
+  'settings.schedules.decisionChoosesWhereToDeliver': 'Destination chosen automatically',
   'settings.schedules.mainChat': 'Main Chat',
-  'settings.schedules.goalSession': 'Goal session',
-  'settings.schedules.separateSession': 'Separate session',
-  'settings.schedules.reuseSession': 'Reuse session',
+  'settings.schedules.goalSession': 'Goal chat',
+  'settings.schedules.separateSession': 'Start with fresh history',
+  'settings.schedules.reuseSession': 'Reuse chat history',
   'settings.schedules.next': 'Next',
   'settings.schedules.scheduleDetails': 'Schedule details',
-  'settings.schedules.deliveryAndSession': 'Delivery and session',
+  'settings.schedules.deliveryAndSession': 'Destination and run context',
   'settings.schedules.status': 'Status',
   'settings.schedules.scheduleTimeZone': 'Schedule time zone',
   'settings.schedules.triggerRule': 'Trigger rule',
   'settings.schedules.scheduledTime': 'Scheduled time',
   'settings.schedules.lastTriggered': 'Last triggered',
-  'settings.schedules.recurringTask': 'Recurring task',
+  'settings.schedules.recurringTask': 'Recurring schedules',
   'settings.schedules.schedules': 'Schedules',
   'settings.schedules.showingAllSchedules': 'Showing all schedules.',
   'settings.schedules.showingSchedulesCreatedInThis':
-    'Showing schedules created in this goal session.',
+    'Showing schedules created in this goal chat.',
   'settings.schedules.showingSchedulesCreatedInMain':
-    'Showing schedules created in Main Chat or with no delivery session.',
+    'Showing Main Chat schedules and schedules routed automatically.',
   'settings.schedules.onlyThisGoal': 'Only this goal',
   'settings.schedules.backToMainChatSchedules': 'Back to Main Chat schedules',
   'settings.schedules.viewAllSchedules': 'View all schedules',
@@ -5014,8 +5122,8 @@ export const en = {
   'settings.App.tasks': 'Tasks',
   'settings.App.memory': 'Memory',
   'settings.App.proactiveFollowIsPausedAdd':
-    'Proactive follow is paused. Add a decision service token in Settings.',
-  'settings.App.runtimeProfileMissing': 'Configure a Runtime in Settings to start conversations.',
+    'Automatic follow-ups are paused. Add a decision service token in Settings.',
+  'settings.App.runtimeProfileMissing': 'Set up a runtime in Settings → Runtime to start chatting.',
   'settings.App.executionOrDecisionSettingsAre':
     'Execution or decision settings are unavailable. You can manage goals and connections, then fix the configuration in Settings.',
   'settings.App.viewCodexRepairOptions': 'View Codex repair options',
@@ -5034,15 +5142,15 @@ export const en = {
   'settings.App.newSideChat': 'New side chat',
   'settings.App.couldNotCreateASide':
     'Could not create a side chat. Check the runtime connection and try again.',
-  'settings.App.goalSession': 'Goal session',
+  'settings.App.goalSession': 'Goal chat',
   'settings.App.theGoalStateChangedWait':
     'The goal state changed. Wait for the refresh and try again.',
   'settings.App.theActionIsUnconfirmedWait':
-    'The action is unconfirmed. Wait for the state to refresh before retrying.',
+    'Couldn’t confirm the goal status. Wait for it to refresh before trying again.',
   'settings.App.couldNotOpenTheSide':
     'Could not open the side chat for this notification. Reconnect and try again.',
   'settings.App.couldNotOpenTheGoal':
-    'Could not open the goal session for this notification. Reconnect and try again.',
+    'Couldn’t open the goal chat from this notification. Reconnect and try again.',
   'settings.App.couldNotLoadGoalsReconnecting': 'Could not load goals. Reconnecting.',
   'settings.App.taskCategories': 'Task categories',
   'settings.App.tasks2': 'Tasks',
@@ -5051,7 +5159,7 @@ export const en = {
   'settings.App.storageIsAvailableInThe': 'Storage is available in the installed desktop app.',
   'settings.App.codexDirectoryIsolation': 'Codex directory isolation',
   'settings.App.thisLaunchModeDoesNot':
-    'This launch mode does not expose directory isolation. Open the hi harness desktop app or start it with pnpm dev.',
+    'Open the hi harness desktop app to manage Codex folder isolation.',
   'settings.App.runtimeModel': 'Runtime model',
   'settings.App.mainModelSummary': 'Used for Main Chat and as the default model for new goals',
   'settings.App.goalModelTitle': 'Goal model · {title}',
@@ -5069,7 +5177,7 @@ export const en = {
   'desktop.sessions.resize': 'Resize content area',
   'desktop.sessions.resizeHint':
     'Drag to resize, double-click to reset, or use the left and right arrow keys',
-  'settings.App.openGoalSession': 'Open goal session: {title}',
+  'settings.App.openGoalSession': 'Open goal chat: {title}',
   'settings.App.sideChats': 'Side chats',
   'settings.App.sideChatSource': 'Side chat source',
   'settings.App.searchSideChats': 'Search side chats',
@@ -5077,7 +5185,7 @@ export const en = {
   'settings.App.refresh': 'Refresh',
   'settings.App.couldNotOpenThisSide':
     'Could not open this side chat. Check that the original session is available.',
-  'settings.App.loadingSessions': 'Loading sessions…',
+  'settings.App.loadingSessions': 'Loading chats…',
   'settings.App.noMatchingSessions': 'No matching sessions',
   'settings.App.noSessionsAvailable': 'No sessions available',
   'settings.App.collapse': 'Collapse',
@@ -5087,7 +5195,7 @@ export const en = {
   'settings.App.thisPluginPageIsUnavailable':
     'This plugin page is unavailable. Check whether the plugin is enabled.',
   'settings.App.loadingPluginPage': 'Loading plugin page…',
-  'settings.App.openSession': 'Open session',
+  'settings.App.openSession': 'Open goal chat',
   'settings.App.endGoal': 'End goal',
   'settings.App.end': 'End',
   'settings.App.andStopFollowingItIts':
@@ -5115,7 +5223,8 @@ export const en = {
   'settings.connections.connectedCount': 'Connected ({count})',
   'settings.codexIsolation.foundSessions':
     'Found {count} old hi harness sessions. Archiving keeps their records. Codex may still list them in Recents until opened.',
-  'settings.storageSpace.cleanupSize': 'This removes about {size} of files.',
+  'settings.storageSpace.cleanupSize':
+    'This permanently deletes eligible files. Estimated size: {size}.',
   'settings.ingestion.batchCount': 'Messages in this batch ({count})',
   'settings.skills.confirmNamedDeletion': 'Delete “{name}”?',
   'chat.greeting': 'Hi, I’m {agent}.',
@@ -5125,7 +5234,7 @@ export const en = {
   'desktop.task.completed': 'Completed',
   'desktop.goal.ended': 'Ended',
   'desktop.goal.options': 'Options for {goal}',
-  'desktop.goal.openConversation': 'Open goal conversation',
+  'desktop.goal.openConversation': 'Open goal chat',
   'desktop.goal.details': 'View rules, tasks, and schedules',
   'desktop.goal.edit': 'Edit goal',
   'desktop.goal.resume': 'Resume tracking',
@@ -5147,11 +5256,11 @@ export const en = {
   'desktop.goal.ruleChanged':
     'The rule changed. Keep a copy of your draft, cancel editing, and review the latest rule before editing again.',
   'desktop.goal.ruleSaveUnconfirmed':
-    'Could not confirm the save. Keep a copy of your draft, cancel editing, and check the latest rule before submitting again.',
+    'Couldn’t confirm the change. Keep a copy of your draft, cancel editing, and check the latest rule before submitting again.',
   'desktop.goal.rules': 'Rules',
   'desktop.goal.addRule': 'Add rule',
   'desktop.goal.noRules': 'No rules yet',
-  'desktop.goal.confirmRuleDelete': 'Confirm deleting this rule',
+  'desktop.goal.confirmRuleDelete': 'Yes, delete this rule',
   'desktop.goal.deleteRule': 'Delete rule',
   'desktop.action.cancel': 'Cancel',
   'desktop.action.saving': 'Saving…',
@@ -5176,15 +5285,15 @@ export const en = {
   'desktop.task.changed':
     'The task changed. Keep a copy of your draft, cancel editing, and review the latest task before editing again.',
   'desktop.task.dependencyCycle':
-    'Prerequisite tasks cannot form a cycle. Cancel and choose again.',
+    'Some prerequisite tasks can’t be used here. Cancel and choose again.',
   'desktop.task.updateUnconfirmed':
-    'Could not confirm the result. Keep a copy of your draft, cancel, and check the latest task before submitting again.',
+    'Couldn’t confirm the change. Keep a copy of your draft, cancel editing, and check the latest task before submitting again.',
   'desktop.task.name': 'Title',
   'desktop.task.assignee': 'Assignee',
   'desktop.task.chooseAssignee': 'Select an assignee',
-  'desktop.task.assigneeHuman': 'I’ll do it. hi harness will organize and remind me.',
-  'desktop.task.assigneeAgent': 'hi harness will do it',
-  'desktop.task.reminderOptional': 'Reminder (optional)',
+  'desktop.task.assigneeHuman': 'I’ll do it',
+  'desktop.task.assigneeAgent': 'Let the assistant do it',
+  'desktop.task.reminderOptional': 'Check-in (optional)',
   'desktop.task.dueOptional': 'Deadline (optional)',
   'desktop.task.criteriaOptional': 'Completion criteria (one per line, optional)',
   'desktop.task.status': 'Status',
@@ -5193,14 +5302,14 @@ export const en = {
   'desktop.task.closed': 'Closed',
   'desktop.task.deletionEffect':
     'Deleting this task also removes it as a prerequisite for other tasks.',
-  'desktop.task.confirmDelete': 'Confirm deleting the task',
+  'desktop.task.confirmDelete': 'Yes, delete this task',
   'desktop.task.delete': 'Delete task',
   'desktop.action.processing': 'Processing…',
   'desktop.task.unset': 'Not set',
   'desktop.task.addCriterion': 'Add completion criterion',
-  'desktop.task.confirmDeletion': 'Confirm deletion',
+  'desktop.task.confirmDeletion': 'Yes, delete this criterion',
   'desktop.action.delete': 'Delete',
-  'desktop.goal.reconnecting': 'Could not load updates. Reconnecting…',
+  'desktop.goal.reconnecting': 'Couldn’t load updates. Retrying…',
   'desktop.goal.olderUpdatesFailed': 'Could not load older updates. Try again.',
   'desktop.goal.progress': 'Updates',
   'desktop.goal.updatesLoading': 'Loading updates…',
@@ -5214,13 +5323,13 @@ export const en = {
   'desktop.goal.today': 'Today',
   'desktop.items.group': '{action} task group: {group}',
   'desktop.items.notifyFailed':
-    'Changes saved. Delivery to the goal conversation is unconfirmed. Open its conversation to check what happens next.',
+    'Changes saved. Couldn’t confirm delivery. Check the related chat for the update. Don’t submit the changes again.',
   'desktop.items.statusUnconfirmed':
-    'Updates to {count} tasks are unconfirmed. Check their current status before taking further action.',
+    'Couldn’t confirm task updates ({count}). Check their status before retrying.',
   'desktop.items.standalone': 'Standalone task',
   'desktop.task.linkedGoal': 'Linked goal',
   'desktop.items.select': 'Select task:',
-  'desktop.task.assistant': 'Assigned to hi harness',
+  'desktop.task.assistant': 'Assigned to {name}',
   'desktop.task.mine': 'Assigned to me',
   'desktop.items.askForHelp': 'Ask {name} for help',
   'desktop.items.quickFilters': 'Quick task filters',
@@ -5233,7 +5342,7 @@ export const en = {
   'desktop.items.assignee': 'Assignee',
   'desktop.items.description': 'Description',
   'desktop.items.due': 'Due',
-  'desktop.items.reminder': 'Reminder',
+  'desktop.items.reminder': 'Check-in',
   'desktop.items.belongsTo': 'Linked goal',
   'desktop.items.waitingDependencies': 'Waiting for prerequisites',
   'desktop.items.closeTask': 'Close task',
@@ -5242,18 +5351,16 @@ export const en = {
   'desktop.task.awaiting': 'Awaiting confirmation',
   'desktop.task.needsMe': 'Needs my attention',
   'desktop.task.all': 'All',
-  'desktop.task.replySaved':
-    'Reply saved. hi harness received the request to continue the original task.',
-  'desktop.task.replyQueued':
-    'Reply saved. hi harness will check delivery of the request to continue. No need to submit again.',
+  'desktop.task.replySaved': 'Reply saved and delivered.',
+  'desktop.task.replyQueued': 'Reply saved. Delivery is pending. Don’t submit the reply again.',
   'desktop.task.replyUnconfirmed':
-    'Submission is unconfirmed. You can retry the same reply. If the proposal has changed, refresh and review it.',
+    'Couldn’t confirm submission. You can retry the same reply. If the proposal has changed, refresh and review it.',
   'desktop.task.proposal': 'Proposal',
   'desktop.task.afterConfirm': 'After confirmation',
   'desktop.task.required': '{field} (required)',
   'desktop.task.feedback': 'Feedback or changes requested',
   'desktop.task.retryReply': 'Retry the same reply',
-  'desktop.task.requestChanges': 'Give feedback and request changes',
+  'desktop.task.requestChanges': 'Request changes',
   'desktop.task.submitting': 'Submitting…',
   'desktop.task.confirm': 'Confirm and continue',
   'desktop.memory.reported': 'Reported',
@@ -5262,9 +5369,9 @@ export const en = {
   'desktop.memory.inferredPreference': 'Inferred',
   'desktop.memory.personal': 'Personal',
   'desktop.memory.workspace': 'Workspace',
-  'desktop.memory.conversation': 'Conversation',
+  'desktop.memory.conversation': 'Chat',
   'desktop.memory.keyword': 'Keyword',
-  'desktop.memory.similar': 'Similar',
+  'desktop.memory.similar': 'Similar meaning',
   'desktop.memory.title': 'Memory',
   'desktop.memory.personalContext': 'Personal context',
   'desktop.memory.view': 'Memory view',
@@ -5302,11 +5409,11 @@ export const en = {
   'desktop.memory.uncertainty': 'Uncertainty:',
   'desktop.memory.created': 'Created',
   'desktop.memory.updated': ' · Updated {time}',
-  'desktop.memory.sourceSession': 'Source conversation:',
+  'desktop.memory.sourceSession': 'Source chat:',
   'desktop.memory.group': 'Group chat',
   'desktop.memory.direct': 'Direct chat',
   'desktop.memory.connection': ' · Connection {id}',
-  'desktop.memory.sessionId': ' · Conversation ID {id}',
+  'desktop.memory.sessionId': ' · Chat ID {id}',
   'desktop.memory.messages': 'Messages:',
   'desktop.memory.thread': ' · Thread {id}',
   'desktop.memory.rootMessage': ' · Root message {id}',
@@ -5378,8 +5485,8 @@ export const en = {
   'desktop.graph.noJobDetails': 'The service did not return job details.',
   'desktop.graph.viewBuildLog': 'View graph build log',
   'desktop.graph.scope': 'Graph scope',
-  'desktop.graph.global': 'Global',
-  'desktop.graph.local': 'Local',
+  'desktop.graph.global': 'Full graph',
+  'desktop.graph.local': 'Node neighbors',
   'desktop.graph.toggleFacts': 'Expand or collapse facts for each entity',
   'desktop.graph.relationshipGraph': 'Memory relationship graph',
   'desktop.graph.linkCount': ' · {count} connections',
@@ -5401,7 +5508,7 @@ export const en = {
     'Could not confirm the save. Refresh and check the graph toggle.',
   'desktop.graph.memoryDeleted': 'This memory was deleted. Refresh to continue.',
   'desktop.graph.off': 'Off',
-  'desktop.graph.readOnly': 'Browsable · Extraction unavailable',
+  'desktop.graph.readOnly': 'View only · Extraction unavailable',
   'desktop.graph.noMatches': 'No matching graph results',
   'desktop.graph.adjustSearch': 'Change your search or filters and try again',
   'desktop.graph.noRelationships': 'No relationships yet',
@@ -5432,7 +5539,7 @@ export const en = {
   'desktop.graph.searchStillAvailable': 'Keyword and vector search remain available.',
   'desktop.graph.modelSource': 'Model source',
   'desktop.graph.supportedModels':
-    'The graph can reuse a runtime model that supports extraction, or use a separately authorized model. See docs/api/memory-store-integration.md for setup.',
+    'In Memory settings, use the memory generation model or choose a different extraction model.',
   'desktop.graph.instructions':
     'Drag nodes to move them · Drag the background to pan · Scroll to zoom · Double-click or press Enter for details',
   'desktop.graph.nodeDetails': 'Node details',
@@ -5466,12 +5573,12 @@ export const en = {
   'desktop.task.overdueDays': 'Overdue by {count}d',
   'desktop.task.overdueHours': 'Overdue by {count}h',
   'desktop.task.dueToday': 'Due at {time}',
-  'desktop.task.reminderToday': 'Reminder at {time} today',
+  'desktop.task.reminderToday': 'Check-in today at {time}',
   'desktop.task.dueHours': 'Due in {count}h',
-  'desktop.task.reminderHours': 'Reminder in {count}h',
+  'desktop.task.reminderHours': 'Check-in in {count}h',
   'desktop.task.dueDays': 'Due in {count}d',
-  'desktop.task.reminderDays': 'Reminder in {count}d',
-  'desktop.task.reminderReached': 'Reminder is due',
+  'desktop.task.reminderDays': 'Check-in in {count}d',
+  'desktop.task.reminderReached': 'Check-in time reached',
   'desktop.items.expand': 'Expand',
   'desktop.items.collapse': 'Collapse',
   'desktop.chat.collapse': 'Close',
@@ -5489,10 +5596,11 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
-  'desktop.chat.approveForMe': 'Approve for me',
-  'desktop.chat.approveForMeHint': 'Let the runtime review approval requests automatically',
+  'desktop.chat.approveForMe': 'Automatic review',
+  'desktop.chat.approveForMeHint': 'Let the runtime review permission requests automatically.',
   'desktop.chat.fullAccess': 'Full access',
-  'desktop.chat.fullAccessHint': 'Unrestricted access to the internet and files on your computer',
+  'desktop.chat.fullAccessHint':
+    'Use files and the internet without asking. System permissions still apply.',
   'desktop.chat.waiting': 'Queued',
   'desktop.chat.preparing': 'Preparing',
   'desktop.chat.processing': 'Processing',
@@ -5501,6 +5609,10 @@ export const en = {
   'desktop.chat.runFailed': 'Run failed',
   'desktop.chat.stopped': 'Stopped',
   'desktop.chat.incompleteOutcome': 'The runtime did not return a complete result',
+  'desktop.chat.imageInputUnsupported':
+    'The selected runtime or attachment storage does not support image input',
+  'desktop.chat.historySummaryOnlyNotice':
+    'Continuing the native session. Earlier transcript messages are not imported.',
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
@@ -5514,11 +5626,11 @@ export const en = {
     'Could not prepare the run. Check the runtime and model configuration.',
   'desktop.chat.deadlineMissed': 'The background task missed its scheduled start and was skipped.',
   'desktop.chat.codexBusy':
-    'Codex is still using the original conversation. Release it before sending again.',
+    'Codex is still using this chat. Your message wasn’t sent. Wait until the chat is available before trying again.',
   'desktop.chat.runtimeRejected':
     'The runtime refused to start. Check the runtime and model configuration.',
   'desktop.chat.sessionScopeUnconfirmed':
-    'The original conversation could not be verified. The message has not been delivered.',
+    'Couldn’t verify the original chat. The message wasn’t delivered.',
   'desktop.chat.modelToolsRequireResponses':
     'This model cannot use tools with reasoning over Chat Completions. In Settings → Models, change the protocol to Responses.',
   'desktop.chat.modelToolRegexUnsupported':
@@ -5534,8 +5646,8 @@ export const en = {
   'desktop.chat.messageTooLarge': 'The message is too long. Shorten it and try again.',
   'desktop.chat.signInExpired': 'Your session expired. Sign in again.',
   'desktop.chat.sendForbidden': 'This account does not have permission to send messages.',
-  'desktop.chat.chatMissing': 'The conversation was not found. Open it again.',
-  'desktop.chat.sendConflict': 'The conversation state changed. Refresh and check before sending.',
+  'desktop.chat.chatMissing': 'Couldn’t find this chat. Open it again.',
+  'desktop.chat.sendConflict': 'This chat changed. Refresh it and check before sending again.',
   'desktop.chat.sendRateLimited': 'Messages are being sent too quickly. Try again later.',
   'desktop.chat.queued': 'Queued',
   'desktop.chat.running': 'Running',
@@ -5589,9 +5701,9 @@ export const en = {
   'desktop.chat.goal': 'Goal',
   'desktop.chat.mainChat': 'Main Chat',
   'desktop.chat.namedGoal': 'Goal “{title}”',
-  'desktop.chat.nativeChatHistory': 'Native conversation history',
-  'desktop.chat.anotherChat': 'Another conversation',
-  'desktop.chat.viewTraceSuffix': ' · View trace',
+  'desktop.chat.nativeChatHistory': 'Chat history from the runtime',
+  'desktop.chat.anotherChat': 'Another chat',
+  'desktop.chat.viewTraceSuffix': ' · View run details',
   'desktop.chat.closeRunDetails': 'Close run details',
   'desktop.chat.runDetails': 'Run details',
   'desktop.chat.close': 'Close',
@@ -5610,24 +5722,24 @@ export const en = {
   'desktop.chat.codexFixFirst': 'Codex components could not start. Repair Codex below.',
   'desktop.chat.switchTimedOut':
     'The switch timed out. The current settings were restored. Try again later.',
-  'desktop.chat.switchFailed': 'Could not switch or open the conversation. Refresh and try again.',
+  'desktop.chat.switchFailed': 'Couldn’t switch to or open this chat. Refresh and try again.',
   'desktop.chat.modelListUnavailable': 'The model list is temporarily unavailable',
   'desktop.chat.refreshingRuntime': 'Refreshing the runtime list…',
   'desktop.chat.refreshRuntimeFailed':
     'Refresh failed. Showing the previous results. Reopen the list to try again.',
-  'desktop.chat.noAssistant': 'No assistant is available. Check the local service configuration.',
-  'desktop.chat.noAssistantTitle': 'No assistant is available',
-  'desktop.chat.noAssistantHint': 'Check the local service configuration.',
+  'desktop.chat.noAssistant': 'No runtime is available. Check Settings → Runtime.',
+  'desktop.chat.noAssistantTitle': 'No runtime available',
+  'desktop.chat.noAssistantHint': 'Check your setup in Settings → Runtime.',
   'desktop.chat.selectedAssistantUnavailable':
-    'The selected assistant is unavailable. Check the connection or select another assistant.',
+    'That runtime isn’t available. Check its setup or choose another runtime.',
   'desktop.chat.localServiceRetry': 'Could not connect to the local service. Retrying.',
   'desktop.chat.localServiceUnavailable':
     'Could not connect to the local service. Start it and reconnect.',
   'desktop.chat.syncInterrupted':
     'Sync was interrupted and is recovering. Messages will not be resent automatically.',
   'desktop.chat.traceUnavailable': 'Could not load the run trace.',
-  'desktop.chat.stopUnconfirmed': 'The stop request is unconfirmed. Check the run status.',
-  'desktop.chat.fromGoalTrace': 'From a goal · View trace',
+  'desktop.chat.stopUnconfirmed': 'Couldn’t confirm that it stopped. Check the run status.',
+  'desktop.chat.fromGoalTrace': 'From a goal · View run details',
   'desktop.chat.originalMessageMissing':
     'The original message is unavailable. Its quote is still included.',
   'desktop.chat.originalMessageUnavailable':
@@ -5641,16 +5753,18 @@ export const en = {
     'The message and quotes exceed the input limit. Shorten the message or remove some quotes.',
   'desktop.chat.appending': 'Adding instructions…',
   'desktop.chat.sending': 'Sending…',
-  'desktop.chat.deliveryUnconfirmed': 'Message delivery is unconfirmed. Check the conversation.',
+  'desktop.chat.deliveryUnconfirmed':
+    'Couldn’t confirm delivery. Check this chat before sending again.',
   'desktop.chat.sideChatCreationUnconfirmed':
     'Side chat creation is unconfirmed. Refresh the Codex side chat list to check.',
   'desktop.chat.sideChatNotConfirmed':
     'Could not verify the side chat project or open the conversation. The message has not been sent.',
   'desktop.chat.deliveryUnconfirmedNoRetry':
-    'Message delivery is unconfirmed. Check the conversation before retrying to avoid duplicate actions.',
-  'desktop.chat.approvalUnconfirmed': 'Approval is unconfirmed. Check the run status.',
+    'Couldn’t confirm delivery. Check this chat before sending again to avoid duplicates.',
+  'desktop.chat.approvalUnconfirmed':
+    'Couldn’t confirm your choice. Check the run status before trying again.',
   'desktop.chat.toolCalls': 'Tool calls: {count}',
-  'desktop.chat.openGoalRun': 'Materials from a goal. Click to view the original run.',
+  'desktop.chat.openGoalRun': 'View the run that sent this message.',
   'desktop.chat.messageDoesNotNeedAttention': 'Received a message that needs no action now',
   'desktop.chat.processNextRun': 'Handle it on the next run',
   'desktop.chat.loading': 'Loading…',
@@ -5659,7 +5773,7 @@ export const en = {
   'desktop.chat.currentSelection': 'Current selection',
   'desktop.chat.unavailable': 'Unavailable',
   'desktop.chat.customService': 'Custom service',
-  'desktop.chat.nativeRuntimeModel': 'Runtime native',
+  'desktop.chat.nativeRuntimeModel': 'Provided by the runtime',
   'desktop.chat.selectRuntime': 'Select runtime',
   'desktop.chat.noRuntime': 'No runtime available',
   'desktop.chat.model': 'Model',
@@ -5672,21 +5786,31 @@ export const en = {
   'desktop.modelPicker.more': 'More models',
   'desktop.modelPicker.levels': 'Reasoning effort',
   'desktop.modelPicker.adjust': 'Choose reasoning effort for {name}',
+  'desktop.modelPicker.effort.default': 'Default',
+  'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.none': 'None',
+  'desktop.modelPicker.effort.minimal': 'Minimal',
+  'desktop.modelPicker.effort.low': 'Low',
+  'desktop.modelPicker.effort.medium': 'Medium',
+  'desktop.modelPicker.effort.high': 'High',
+  'desktop.modelPicker.effort.xhigh': 'Extra high',
+  'desktop.modelPicker.effort.max': 'Max',
+  'desktop.modelPicker.effort.ultra': 'Ultra',
   'desktop.chat.modelSettingsMenu': 'Models…',
   'desktop.chat.online': 'Online',
   'desktop.chat.connecting': 'Connecting',
   'desktop.chat.offline': 'Offline',
   'desktop.chat.reconnecting': 'Connection lost. Reconnecting automatically.',
   'desktop.chat.waitingForAnswer': 'Waiting for your answer',
-  'desktop.chat.waitingForSync': 'Connection lost. Waiting to sync the run outcome.',
+  'desktop.chat.waitingForSync': 'Connection lost. Waiting for the run status.',
   'desktop.chat.modelRetry': 'The model request failed. The runtime is retrying.',
-  'desktop.chat.runStillActive': 'Turn still in progress',
+  'desktop.chat.runStillActive': 'Run still in progress',
   'desktop.chat.noNewProgress': 'The runtime has not reported new progress',
   'desktop.chat.activeAction': 'In progress · {action}',
   'desktop.chat.finishedAction': 'Finished · {action}',
   'desktop.chat.failedAction': 'Step failed · {action}',
   'desktop.chat.writingResponse': 'Composing a response',
-  'desktop.chat.compactedContext': 'Conversation context compacted',
+  'desktop.chat.compactedContext': 'Earlier chat context was shortened',
   'desktop.chat.lastActivity': 'Last update · {activity}',
   'desktop.chat.reminderExpired': 'This run reminder has expired.',
   'desktop.chat.approvalExpired': 'This approval has been handled or has expired.',
@@ -5716,16 +5840,16 @@ export const en = {
   'desktop.chat.configuredSoul': 'Assistant instructions (SOUL.md)',
   'desktop.memory.editHistory': 'Correction history',
   'desktop.chat.runHistory': 'Run history',
-  'desktop.chat.scheduledTasks': 'Scheduled tasks',
+  'desktop.chat.scheduledTasks': 'Schedules',
   'desktop.chat.traceScope': 'Run trace scope',
   'desktop.chat.humanOnly': 'From me',
   'desktop.activity.sourceHuman': 'You',
   'desktop.activity.sourceEvent': 'Message',
-  'desktop.activity.sourceSession': 'Delegation',
+  'desktop.activity.sourceSession': 'Another chat',
   'desktop.activity.sourcePlatform': 'System',
-  'desktop.activity.sourceGoal': 'Goal handoff',
-  'desktop.activity.held': 'Held for next run',
-  'desktop.activity.handoff': 'Handed off',
+  'desktop.activity.sourceGoal': 'Goal chat',
+  'desktop.activity.held': 'Queued for the next run',
+  'desktop.activity.handoff': 'Sent to chat',
   'desktop.activity.linkedRuns': '{count} linked runs',
   'desktop.activity.failedTools': '{count} failed',
   'desktop.chat.all': 'All',
@@ -5733,8 +5857,8 @@ export const en = {
   'desktop.chat.emptyHistoryDescription':
     'Send a message in the chat to see progress and results here.',
   'desktop.chat.unhandledMessages': 'Messages deferred for later',
-  'desktop.chat.goalRunTrace': 'Goal conversation trace',
-  'desktop.chat.mainRunTrace': 'Main Chat trace',
+  'desktop.chat.goalRunTrace': 'Goal run details',
+  'desktop.chat.mainRunTrace': 'Main Chat run details',
   'desktop.chat.sideChat': 'Side chat',
   'settings.runtimeModels.configured': 'Configured models',
   'settings.runtimeModels.inUse': 'In use',
@@ -5757,15 +5881,15 @@ export const en = {
   'desktop.chat.runtimeSettingsAction': 'Settings',
   'desktop.chat.goalComposePlaceholder': 'Talk about this goal or tell me what should change.',
   'desktop.chat.loadingCard': 'Loading card…',
-  'desktop.chat.viewTrace': 'View trace',
+  'desktop.chat.viewTrace': 'View run details',
   'desktop.chat.cardSkipped': 'Card skipped',
   'desktop.chat.cardSubmitted': 'Card submitted',
   'desktop.chat.answered': 'Answered',
   'desktop.chat.answerUnconfirmed':
-    'Answer delivery is pending confirmation. Check before sending again.',
+    'Couldn’t confirm delivery of your answer. Check this chat before sending it again.',
   'desktop.chat.stopping': 'Stopping…',
   'desktop.chat.codexInputLocked':
-    'Codex is using the original conversation. Release it to type here.',
+    'Codex is using this chat. You can type here when it’s available.',
   'desktop.chat.runFailedHint':
     'The run failed. See run details or check the runtime configuration.',
   'desktop.chat.viewRunDetails': 'View run details',
@@ -5784,11 +5908,11 @@ export const en = {
   'desktop.chat.allowOnce': 'Allow once',
   'desktop.chat.allowContinue': 'Allow and continue',
   'desktop.chat.approveOnce': 'Approve once',
-  'desktop.chat.allowThisApp': 'Always allow this app',
+  'desktop.chat.allowThisApp': 'Always allow',
   'desktop.chat.allowThisSession': 'Always allow in this conversation',
   'desktop.chat.steerPreparing': 'Preparing. You can add instructions once the run starts.',
   'desktop.chat.steerRunning':
-    'Sending now adds instructions to the current run. Check the assistant’s receipt for delivery.',
+    'Send additional instructions for this run. Check the status below your message.',
   'desktop.chat.foldersUnsupported': 'Folders are unsupported. Choose files.',
   'desktop.chat.remove': 'Remove',
   'desktop.chat.attachingFiles': 'Attaching files…',
@@ -5796,12 +5920,12 @@ export const en = {
   'desktop.chat.removeSideChatProject': 'Remove side chat project',
   'desktop.chat.removeProject': 'Remove project',
   'desktop.chat.projectListUnavailable': 'Could not load the project list',
-  'desktop.chat.waitForCodex': 'Waiting for Codex to release the original conversation…',
+  'desktop.chat.waitForCodex': 'Waiting for Codex to release this chat…',
   'desktop.chat.addContext': 'Add context',
   'desktop.chat.permission': 'Permissions: {mode}',
   'desktop.chat.confirmEnable': 'Select again to confirm',
   'desktop.chat.fullAccessEnabledHint':
-    'Enabling this allows unrestricted internet and file access without asking for approval.',
+    'Allow internet and file access without approval prompts. System permissions still apply.',
   'desktop.chat.askForCommandsAndEdits':
     'Ask for approval before running commands or editing files',
   'desktop.chat.addInstructions': 'Add instructions',
@@ -5869,7 +5993,7 @@ export const en = {
   'desktop.files.addToChat': 'Add to chat',
   'desktop.markdown.pathCopied': 'Path copied',
   'desktop.markdown.fileMissing': 'File not found. Check the path.',
-  'desktop.markdown.revealFailed': 'Could not show the file in Finder.',
+  'desktop.markdown.revealFailed': 'Couldn’t show the file in its folder.',
   'desktop.markdown.copyPathFailed': 'Copy failed. Copy the path manually.',
   'desktop.markdown.revealInExplorer': 'Show in File Explorer',
   'desktop.markdown.revealInFinder': 'Show in Finder',
@@ -5885,7 +6009,7 @@ export const en = {
   'desktop.referencePreview.copyFailed': 'Copy failed. Try again.',
   'desktop.referencePreview.originalLink': 'Original link',
   'desktop.referencePreview.unavailable': 'This reference is unavailable.',
-  'desktop.referencePreview.loading': 'Loading conversation…',
+  'desktop.referencePreview.loading': 'Loading chat…',
   'desktop.messageList.navigation': 'Quick chat navigation',
   'desktop.messageList.questionLabel': 'Question {number}: {text}',
   'desktop.messageList.messages': 'Chat messages',
@@ -5915,7 +6039,7 @@ export const en = {
   'desktop.quotes.copyText': 'Copy text',
   'desktop.quotes.openImagePreview': 'Enlarge preview',
   'desktop.quotes.quoteSelection': 'Quote selected text',
-  'desktop.referenceChips.untitled': 'Untitled session',
+  'desktop.referenceChips.untitled': 'Untitled chat',
   'desktop.referenceChips.viewReference': 'View reference {title}',
   'desktop.referenceChips.referencedChats': 'Referenced chats',
   'desktop.referenceComposer.messagePlaceholder': 'Message {agent}',
@@ -5938,7 +6062,7 @@ export const en = {
   'desktop.referenceLibrary.selectedCount': 'Selected: {count}',
   'desktop.referenceLibrary.selectChats': 'Select chats to reference',
   'desktop.referenceLibrary.limitReached': 'Reference limit reached',
-  'desktop.referenceLibrary.addToMessage': 'Add references to message',
+  'desktop.referenceLibrary.addToMessage': 'Add references to draft',
   'desktop.sessionReferences.limit': 'Reference up to 4 chats.',
   'desktop.sessionReferences.loadFailed': 'Could not load this chat. Try again later.',
   'desktop.sessionReferences.draftChanged':
@@ -5976,7 +6100,7 @@ export const en = {
   'desktop.questionnaire.invalid':
     'The questionnaire format is invalid. Ask the assistant to regenerate it.',
   'desktop.questionnaire.unconfirmed':
-    'Submission is unconfirmed. Check the chat history. This card will not resend automatically.',
+    'Couldn’t confirm your submission. Check the chat history before submitting again. The app won’t resend it automatically.',
   'desktop.questionnaire.skipped': 'Skipped',
   'desktop.questionnaire.submitted': 'Submitted',
   'desktop.questionnaire.reorder':
@@ -5990,14 +6114,13 @@ export const en = {
   'desktop.questionnaire.submitting': 'Submitting…',
   'desktop.questionnaire.confirmSelection': 'Confirm selection',
   'desktop.resourceApproval.noCommand': 'No command provided',
-  'desktop.toolDiagnostics.busy':
-    'The local runtime is busy. The call did not start (E_EXTENSION_BUSY).',
+  'desktop.toolDiagnostics.busy': 'The local runtime is busy. This tool call didn’t start.',
   'desktop.toolDiagnostics.failed': 'Call failed',
-  'desktop.toolDiagnostics.unresolved': '; {count} more tool calls have no result',
+  'desktop.toolDiagnostics.unresolved': ' · Other tool calls without a result: {count}',
   'desktop.toolDiagnostics.readSkill': 'Read skill {name}',
   'desktop.toolDiagnostics.summary': '{label}: {error}{suffix}',
   'desktop.userQuestion.deliveryUnconfirmed':
-    'Answer delivery is unconfirmed. Check the chat history. The question may already be closed.',
+    'Couldn’t confirm delivery. Check the chat history before answering again. The question may already be closed.',
   'desktop.userQuestion.progress': 'Needs your input · {current}/{total}',
   'desktop.userQuestion.needsInput': 'Needs your input',
   'desktop.userQuestion.next': 'Next question',
@@ -6051,7 +6174,7 @@ export const en = {
   'desktop.trace.errorPrefix': 'Error ·',
   'desktop.trace.refreshHint':
     'Completed spans refresh every 1.5 seconds. Wall-clock intervals may overlap. Hover to view attributes.',
-  'desktop.trace.retrying': 'Could not load Runtime Trace. Retrying…',
+  'desktop.trace.retrying': 'Couldn’t load the runtime trace. Retrying…',
   'desktop.trace.loading': 'Loading…',
   'desktop.trace.empty': 'No execution trace yet. Send a message to see how long it takes',
   'desktop.trace.firstTextTitle': 'Runtime received first text · {duration}',
@@ -6070,7 +6193,7 @@ export const en = {
   'desktop.dateInput.chooseDate': 'Choose date',
   'desktop.dateInput.chooseTime': 'Choose time',
   'desktop.cards.unconfirmed':
-    'Submission is unconfirmed. Check the chat history. This card will not resend automatically.',
+    'Couldn’t confirm your submission. Check the chat history before submitting again. The app won’t resend it automatically.',
   'desktop.cards.failed': 'The card could not complete the action. View the run details.',
   'desktop.cards.chooseOne': 'Choose one',
   'desktop.cards.chooseMany': 'Choose any',
@@ -6094,10 +6217,11 @@ export const en = {
   'desktop.steering.admitted':
     'The assistant received your message and may handle it in this run or the next turn.',
   'desktop.steering.nativeAccepted':
-    'The assistant received your follow-up. Whether it took effect is unconfirmed.',
+    'The assistant received your follow-up. Couldn’t confirm whether it took effect.',
   'desktop.steering.unsupported':
     'This runtime cannot accept messages during a run. The message was not queued.',
-  'desktop.steering.unknown': 'Delivery is unconfirmed. Avoid sending the message again.',
+  'desktop.steering.unknown':
+    'Couldn’t confirm delivery. Check this chat before sending the message again.',
   'desktop.questionPreview.projectProgress': 'Project progress',
   'desktop.questionPreview.followProject': 'Track this project’s progress for me.',
   'desktop.questionPreview.projectResponse': 'Sure. Let’s agree how often to summarize progress.',

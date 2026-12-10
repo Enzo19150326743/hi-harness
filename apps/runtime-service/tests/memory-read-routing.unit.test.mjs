@@ -215,7 +215,12 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
     },
   );
   const names = (await tools.list(ctx, 'native')).map(({ name }) => name);
-  assert.deepEqual(names, ['memory_search', 'memory_get', 'memory_search_local']);
+  assert.deepEqual(names, [
+    'memory_search',
+    'memory_get',
+    'memory_search_originals',
+    'memory_search_local',
+  ]);
   for (const kind of ['event', 'platform']) {
     const result = await tools.invoke(ctx, searchCall(kind));
     assert.deepEqual(result, {
@@ -812,4 +817,25 @@ test('a generated candidate supports an insight only while it stays at the recal
   lookupError = Error('Storage unavailable');
   await assert.rejects(publishable(sourceKey, memoryId), /Storage unavailable/);
   assert.equal(await publishable(sourceKey, 'plain'), true);
+});
+
+test('original search needs a managed Main call and rejects caller-specified scope', async () => {
+  const tools = withMemoryRead({}, () => ({}), {
+    getConversation: async () => managedConversation,
+  });
+  const request = {
+    ...searchCall('event'),
+    name: 'memory_search_originals',
+    input: { query: 'release' },
+  };
+  assert.equal((await tools.invoke(ctx, request)).output.error, 'main_required');
+  assert.equal(
+    (await tools.invoke(ctx, { ...request, origin: undefined })).output.error,
+    'managed_run_required',
+  );
+  assert.equal(
+    (await tools.invoke(ctx, { ...request, input: { query: 'release', goalId: 'other' } })).output
+      .error,
+    'invalid_input',
+  );
 });

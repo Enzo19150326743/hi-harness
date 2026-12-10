@@ -93,7 +93,7 @@ export async function describeProject(adapter: Harness) {
 
 在隔离的原生环境完成：创建 → 执行 → 原生历史读取 → 跨实例续聊；工具返回仅在实际调用中生成的标记，并在后续轮次保留上下文。分支须保留源会话不变，迁移须核对范围与损失。两个业务消费者应能使用相同 Adapter，新增 Driver 不要求修改产品业务分支。
 
-从仓库根运行。包测试同时发现四个 Driver 的包内单元与集成用例。离线集成使用临时目录、本地协议对端、Pi SDK 或本地 OTLP 接收器。
+从仓库根运行。包测试同时发现各 Driver 的包内单元与集成用例。[DeepSeek Harness](../harness-driver-dsh/README.md) 的原生测试入口见其说明。离线集成使用临时目录、本地协议对端、Pi SDK 或本地 OTLP 接收器。
 
 ```sh
 pnpm --filter @hh/harness-adapter test

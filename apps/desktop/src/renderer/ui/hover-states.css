@@ -37,6 +37,7 @@ summary {
     &:is(button):where(
         :not(
           .persona,
+          .account-switch,
           .composer,
           .wb-composer,
           .hh-ui-switch,
@@ -91,7 +92,6 @@ summary:not(:where(.tab-card-hit)):active {
   .pill,
   .icon-button,
   .nav-button,
-  .account-switch,
   .account-dropdown-options button,
   .rail-update-button,
   .permission-trigger,
@@ -284,9 +284,6 @@ summary:not(:where(.tab-card-hit)):active {
   --hh-hover-base: var(--hover-pressed);
 }
 .chat-drawer > button.selected {
-  --hh-hover-base: var(--hover);
-}
-.account-switch[aria-expanded='true'] {
   --hh-hover-base: var(--hover);
 }
 .chat-drawer > button.main-chat-card {

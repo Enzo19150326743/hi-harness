@@ -20,7 +20,7 @@ import { root } from '../dev/workspaces.mjs';
 import { dedupePackagedResources } from './dedupe-packaged-resources.mjs';
 import { installLocalHost } from './local-host.mjs';
 import { auditDistribution } from './audit-distribution.mjs';
-import { compactMacRuntime } from './compact-macos-runtime.mjs';
+import { compactRuntime } from './compact-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { installUniversalNode } from './macos-universal-node.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
@@ -223,11 +223,7 @@ async function inspect(directory) {
   }
 }
 console.info('Packaged resource deduplication:', await dedupePackagedResources(resources));
-if (
-  distribution.package === '@hh/distribution-public' &&
-  (universal || identity !== '-' || process.env.HH_COMPACT_MACOS_RELEASE === '1')
-)
-  await compactMacRuntime(resources, stage);
+if (distribution.package === '@hh/distribution-public') await compactRuntime(resources, stage);
 if (universal) await installUniversalNode(stage, join(resources, 'bin/node'));
 await auditBundleCredentials(app);
 await inspect(app);

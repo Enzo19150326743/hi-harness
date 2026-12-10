@@ -12,11 +12,12 @@ Driver selection makes a runtime available for configuration. Its live capabilit
 
 ## Bundled drivers
 
-| Driver   | What you provide                                                               | Reference module                   |
-| -------- | ------------------------------------------------------------------------------ | ---------------------------------- |
-| Codex    | A working Codex setup and authentication for the intended account.             | `packages/harness-driver-codex`    |
-| Pi       | A compatible Pi CLI on the service host and a reachable model.                 | `packages/harness-driver-pi`       |
-| OpenClaw | A reachable Gateway and the agent/profile binding required by the integration. | `packages/harness-driver-openclaw` |
-| OpenCode | A working OpenCode runtime and the connection information for its profile.     | `packages/harness-driver-opencode` |
+| Driver      | What you provide                                                               | Reference module                      |
+| ----------- | ------------------------------------------------------------------------------ | ------------------------------------- |
+| Codex       | A working Codex setup and authentication for the intended account.             | `packages/harness-driver-codex`       |
+| Pi          | A compatible Pi CLI on the service host and a reachable model.                 | `packages/harness-driver-pi`          |
+| OpenClaw    | A reachable Gateway and the agent/profile binding required by the integration. | `packages/harness-driver-openclaw`    |
+| OpenCode    | A working OpenCode runtime and the connection information for its profile.     | `packages/harness-driver-opencode`    |
+| Antigravity | An installed Antigravity CLI (`agy`) and an authenticated local session.       | `packages/harness-driver-antigravity` |
 
 The build selection is in `distributions/public/harness.build.json`. Check the active driver’s capability response for the session and runtime version you actually use.

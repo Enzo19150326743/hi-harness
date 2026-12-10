@@ -36,7 +36,13 @@ export function createSyncConnection(
   let stopped = false;
   let generation = 0;
   let retry = 0;
+  function releaseSocket() {
+    const closing = socket;
+    socket = undefined;
+    closing?.close();
+  }
   function open() {
+    timer = undefined;
     if (stopped) return;
     const version = ++generation;
     let retired = false;
@@ -45,19 +51,21 @@ export function createSyncConnection(
     let queued = 0;
     const current = () => !stopped && version === generation;
     options.onState(retry ? 'reconnecting' : 'connecting');
+    if (!current()) return;
     const disconnect = () => {
       if (retired || version !== generation) return;
       retired = true;
-      socket?.close();
+      releaseSocket();
       // Drain frames received before close, including errors and async consumers.
       void pending.finally(() => {
         if (version !== generation) return;
         if (stopped || options.reconnect === false) {
+          stopped = true;
           options.onState('disconnected');
           return;
         }
-        options.onState('reconnecting');
         timer = setTimeout(open, Math.min(500 * 2 ** retry++, 5000));
+        options.onState('reconnecting');
       });
     };
     const receiver: SyncReceiver = {
@@ -84,12 +92,14 @@ export function createSyncConnection(
             if (event.type === 'invalidate') cursor = event.cursor;
             if (event.type === 'caught_up') cursor = event.cursor;
             if (event.type === 'error') {
+              failed = true;
               if (event.code === 'cursor_expired') cursor = undefined;
               else if (!['unavailable', 'internal_error'].includes(event.code)) stopped = true;
               options.onError?.(new Error(event.code + ': ' + event.message));
               disconnect();
             }
           } catch (error) {
+            if (!current()) return;
             failed = true;
             options.onError?.(error instanceof Error ? error : new Error('Sync consumer failed'));
             disconnect();
@@ -103,11 +113,15 @@ export function createSyncConnection(
         disconnect();
       },
     };
+    let opened: SyncSocket;
     try {
-      socket = transport(cursor, receiver);
+      opened = transport(cursor, receiver);
     } catch (error) {
       receiver.error(error instanceof Error ? error : new Error('Sync connection failed'));
+      return;
     }
+    if (retired || !current()) opened.close();
+    else socket = opened;
   }
   open();
   return {
@@ -116,8 +130,7 @@ export function createSyncConnection(
       stopped = true;
       generation++;
       clearTimeout(timer);
-      socket?.close();
-      socket = undefined;
+      releaseSocket();
       options.onState('disconnected');
     },
     ping: () => socket?.ping(),

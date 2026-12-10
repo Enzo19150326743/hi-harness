@@ -224,6 +224,7 @@ dialog.settings-form-dialog.connector-dialog.connector-market {
   overflow: visible;
 }
 .connector-dialog .channel-detail-scroll {
+  flex: none;
   overflow: visible;
 }
 

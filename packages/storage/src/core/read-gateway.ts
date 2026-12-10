@@ -449,7 +449,14 @@ export class PrimaryReadGateway {
         const writeGen = this.getStreamWriteGeneration(streamKey);
         const currentRevision = await reader.records.getRevision(scope, collection, id);
         if (currentRevision === cached.revision) {
-          return this.cache.getItem(scope, collection, id, selector, itemKey);
+          const fromCache = this.cache.getItem(scope, collection, id, selector, itemKey);
+          if (fromCache) return fromCache;
+          // Entry was evicted from LRU while getRevision() was awaiting; project from local copy.
+          return {
+            id,
+            revision: cached.revision,
+            value: selector(JSON.parse(cached.json) as T, itemKey),
+          };
         }
         if (this.isGenerationCurrent(streamKey, primaryGen, writeGen)) {
           this.cache.delete(scope, collection, id);

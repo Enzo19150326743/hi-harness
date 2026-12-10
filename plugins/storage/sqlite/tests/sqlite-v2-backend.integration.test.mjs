@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { access, mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { PA_MAIN_SCHEMA_SQL } from '@hh/sqlite-store-shared';
 import {
   agentStreamKey,
   EVENT_COLLECTIONS,
@@ -1953,6 +1954,242 @@ test('SQLite v2 persists monotonic recent_message max ID across delete and reope
       await backend2.close().catch(() => undefined);
     }
     if (backend1) await backend1.close().catch(() => undefined);
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('SQLite v2 stamps PRAGMA user_version atomically, guards uninitialized DBs on RO open, preserves progress high-water mark, and scans via temporary RO handles', async () => {
+  const rootDir = await mkdtemp(path.join(os.tmpdir(), 'hh-v2-batch3-'));
+  let exclusiveBackend;
+  let sharedBackend;
+  try {
+    exclusiveBackend = await createSqliteV2Backend({
+      id: 'v2-b3-excl',
+      rootDir,
+      exclusive: true,
+    });
+
+    // 1. Insert goal_progress seq=50, delete it, and verify maxSeq('goal_progress') stays >= 50 via sqlite_sequence!
+    const mainKey = agentStreamKey(PA1, 'main');
+    await exclusiveBackend.writer.apply({
+      batchId: 'prog-put-50',
+      streamKey: mainKey,
+      committedAt: '2026-12-07T08:00:00.000Z',
+      mutations: [
+        {
+          op: 'entity.put',
+          entityType: 'goal_progress',
+          scope: PA1,
+          key: 'prog-50',
+          state: {
+            seq: 50,
+            progressId: 'prog-50',
+            ownerId: 'user-1',
+            subjectType: 'goal',
+            subjectId: 'goal-1',
+            operationId: 'op-50',
+            summary: 'Milestone 50',
+            content: 'Body',
+            evidenceRefs: [],
+            actorType: 'agent',
+            actorId: 'agent-1',
+            recordedAt: '2026-12-07T08:00:00.000Z',
+          },
+        },
+      ],
+    });
+    await exclusiveBackend.writer.apply({
+      batchId: 'prog-del-50',
+      streamKey: mainKey,
+      committedAt: '2026-12-07T08:00:01.000Z',
+      mutations: [
+        {
+          op: 'entity.delete',
+          entityType: 'goal_progress',
+          scope: PA1,
+          target: { kind: 'key', key: 'prog-50' },
+        },
+      ],
+    });
+
+    // Verify PRAGMA user_version was stamped and maxSeq('goal_progress') survives deletion + uses temp RO handles.
+    const pa1MainPath = exclusiveBackend.layout.agentDbPath(PA1, 'main');
+    const inspectDb = new DatabaseSync(pa1MainPath, { readOnly: true });
+    try {
+      assert.equal(inspectDb.prepare('PRAGMA user_version').get().user_version, 1);
+    } finally {
+      inspectDb.close();
+    }
+
+    await exclusiveBackend.close();
+    exclusiveBackend = undefined;
+
+    // 2. Reopen fresh exclusive backend -> activeRoHandles must stay 0 across maxSeq & memory fleet scans!
+    exclusiveBackend = await createSqliteV2Backend({
+      id: 'v2-b3-reopen',
+      rootDir,
+      exclusive: true,
+      existingOnly: true,
+    });
+    assert.equal(exclusiveBackend.layout.stats().activeRoHandles, 0);
+    assert.equal(await exclusiveBackend.reader.maxSeq('goal_progress'), 50);
+    assert.deepEqual(await exclusiveBackend.reader.memory.listProcessingJobs(), []);
+    assert.equal(
+      exclusiveBackend.layout.stats().activeRoHandles,
+      0,
+      'fleet-wide maxSeq and memory scans must use temporary RO handles without inflating persistent pool',
+    );
+
+    // 3. Create an uninitialized 0-table PA file for PA2 (simulating mid-create crash or concurrent non-exclusive open).
+    const pa2Dir = exclusiveBackend.layout.agentDirectory(PA2);
+    await mkdir(pa2Dir, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(pa2Dir, 'scope.json'), `${JSON.stringify(PA2)}\n`, 'utf8');
+    const emptyPa2Main = path.join(pa2Dir, 'pa-main.sqlite');
+    await writeFile(emptyPa2Main, '', 'utf8');
+
+    // Non-exclusive reader MUST throw retryable storage_initializing and never cache slot.ro.
+    sharedBackend = await createSqliteV2Backend({
+      id: 'v2-b3-shared',
+      rootDir,
+      exclusive: false,
+      existingOnly: true,
+    });
+    assert.throws(
+      () => sharedBackend.layout.getReadOnlyDb(PA2, 'main'),
+      (err) => err?.code === 'unavailable' && /storage_initializing/.test(err?.message ?? ''),
+    );
+    assert.equal(sharedBackend.layout.stats().activeRoHandles, 0);
+
+    // Exclusive reader discovering the leftover 0-table file treats it as unmaterialized (returns null) without crashing.
+    await exclusiveBackend.layout.discoverAgents();
+    assert.equal(exclusiveBackend.layout.getReadOnlyDb(PA2, 'main'), null);
+  } finally {
+    if (sharedBackend) await sharedBackend.close().catch(() => undefined);
+    if (exclusiveBackend) await exclusiveBackend.close().catch(() => undefined);
+    await rm(rootDir, { recursive: true, force: true });
+  }
+});
+
+test('pre-existing SQLite v2 pa-main.sqlite without AUTOINCREMENT progress preserves seq high-water mark across write -> delete -> reopen', async () => {
+  const rootDir = await createTempDir('hh-sqlite-v2-legacy-progress-hwm-');
+  let backend1;
+  let backend2;
+  try {
+    // 1. Seed a v2 instance and replace PA1's pa-main.sqlite with a pre-upgrade schema
+    // where `progress.seq` is `INTEGER PRIMARY KEY` (no AUTOINCREMENT, no sqlite_sequence table).
+    backend1 = await createSqliteV2Backend({ id: 'v2-legacy-hwm-1', rootDir, exclusive: true });
+    const pa1Dir = backend1.layout.agentDirectory(PA1);
+    const pa1MainPath = backend1.layout.agentDbPath(PA1, 'main');
+    await backend1.close();
+    backend1 = undefined;
+
+    await mkdir(pa1Dir, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(pa1Dir, 'scope.json'), `${JSON.stringify(PA1)}\n`, 'utf8');
+    const preUpgradeDb = new DatabaseSync(pa1MainPath);
+    try {
+      const legacyPaMainSchema = PA_MAIN_SCHEMA_SQL.replace(
+        'seq INTEGER PRIMARY KEY AUTOINCREMENT',
+        'seq INTEGER PRIMARY KEY',
+      );
+      preUpgradeDb.exec(legacyPaMainSchema);
+      preUpgradeDb.exec('DROP TABLE IF EXISTS sequence_high_water_marks;');
+      assert.equal(
+        preUpgradeDb
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
+          .get(),
+        undefined,
+        'pre-upgrade pa-main.sqlite must not have sqlite_sequence',
+      );
+      assert.equal(
+        preUpgradeDb
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+          )
+          .get(),
+        undefined,
+        'pre-upgrade pa-main.sqlite must not have sequence_high_water_marks',
+      );
+    } finally {
+      preUpgradeDb.close();
+    }
+
+    // 2. Reopen with current v2 backend: write high progress seq -> delete it -> close.
+    backend1 = await createSqliteV2Backend({
+      id: 'v2-legacy-hwm-open',
+      rootDir,
+      exclusive: true,
+      existingOnly: true,
+    });
+    const mainKey = agentStreamKey(PA1, 'main');
+    await backend1.writer.apply({
+      batchId: 'legacy-hwm-put-88',
+      streamKey: mainKey,
+      committedAt: '2026-12-08T08:00:00.000Z',
+      mutations: [
+        {
+          op: 'entity.put',
+          entityType: 'goal_progress',
+          scope: PA1,
+          key: 'prog-88',
+          state: {
+            seq: 88,
+            progressId: 'prog-88',
+            ownerId: PRINCIPAL_ID,
+            subjectType: 'goal',
+            subjectId: 'goal-legacy-hwm',
+            operationId: 'op-legacy-hwm-88',
+            summary: 'high water progress',
+            content: 'must not reuse 88',
+            evidenceRefs: [],
+            actorType: 'agent',
+            actorId: 'pa-alpha',
+            recordedAt: '2026-12-08T08:00:00.000Z',
+          },
+        },
+      ],
+    });
+    await backend1.writer.apply({
+      batchId: 'legacy-hwm-del-88',
+      streamKey: mainKey,
+      committedAt: '2026-12-08T08:00:01.000Z',
+      mutations: [
+        {
+          op: 'entity.delete',
+          entityType: 'goal_progress',
+          scope: PA1,
+          target: { kind: 'key', key: 'prog-88' },
+        },
+      ],
+    });
+    await backend1.close();
+    backend1 = undefined;
+
+    // Confirm sqlite_sequence is still absent on the pre-upgrade progress table,
+    // while sequence_high_water_marks durably preserves seq 88 across reopen!
+    const inspectDb = new DatabaseSync(pa1MainPath, { readOnly: true });
+    try {
+      assert.equal(
+        inspectDb
+          .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")
+          .get(),
+        undefined,
+      );
+      assert.equal(inspectDb.prepare('SELECT COUNT(*) AS n FROM progress').get().n, 0);
+    } finally {
+      inspectDb.close();
+    }
+
+    // 3. Reopen fresh backend & verify maxSeq('goal_progress') === 88 (no seq reuse).
+    backend2 = await createSqliteV2Backend({
+      id: 'v2-legacy-hwm-reopen',
+      rootDir,
+      exclusive: true,
+      existingOnly: true,
+    });
+    assert.equal(await backend2.reader.maxSeq('goal_progress'), 88);
+  } finally {
+    if (backend1) await backend1.close().catch(() => undefined);
+    if (backend2) await backend2.close().catch(() => undefined);
     await rm(rootDir, { recursive: true, force: true });
   }
 });

@@ -71,6 +71,7 @@ export interface StoreMemoryInput {
 export interface MemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
+  excludeSourceKinds?: readonly string[];
   tags?: readonly string[];
   /** Caller-supplied document classification. Missing types includes unclassified documents. */
   types?: readonly string[];
@@ -176,12 +177,13 @@ export interface MemoryStore {
     filter: MemorySearchFilter,
     limit: number,
   ): Promise<readonly StoredMemoryHit[]>;
-  /** Refuses over-capacity scans; no silent truncation before vector ranking. */
+  /** Visit each segment or return an array. Reject overflow in either mode. */
   vectorCandidates(
     scope: DataScope,
     profile: string,
     filter: MemorySearchFilter,
     limit: number,
+    visit?: (hit: StoredMemoryVectorHit) => void,
   ): Promise<readonly StoredMemoryVectorHit[]>;
   /** Refuses over-capacity reads; recall walks the bounded fact set in memory. */
   graphCandidates(

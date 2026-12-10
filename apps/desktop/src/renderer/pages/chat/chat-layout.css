@@ -156,7 +156,8 @@
   font-size: 12px;
   padding: 4px 0;
 }
-.messages:has(.chat-greeting) {
+.messages:has(.chat-greeting),
+.messages:has(.chat-greeting) .chat-messages-track {
   flex: 1;
 }
 .chat-greeting .bubble {

@@ -76,7 +76,7 @@ UI 刷新延续导航框架、业务事件、请求接口及权限语义。样�
 
 ## 用户头像与助手展示
 
-用户头像复用 AccountAvatar，导航实际头像 32×32、外部 account-switch 悬停区域 36×36，与 rail 导航按钮等高；设置/上传头像 64×64，均为 50% 纯圆。工作台使用真实 `.rail .account-switch` 包裹 AccountAvatar，不用裸头像代替这个尺寸关系。上传图圆形裁切，无图或图片失败时显示姓名首个完整字素。账号颜色按原色系反色：由 tenantId/accountId 维持稳定 hue，底为 `hsl(hue 32% 30%)`，字为 `hsl(hue 36% 89%)`。不是统一纯黑白头像，不提供无效的全局 avatar-background/foreground 两色参数。
+用户头像复用 AccountAvatar，导航实际头像 32×32、外部 account-switch 按钮 36×36，与 rail 导航按钮等高。头像悬停时外观保持一致，键盘聚焦和菜单展开仍有视觉反馈；设置/上传头像 64×64，均为 50% 纯圆。工作台使用真实 `.rail .account-switch` 包裹 AccountAvatar，不用裸头像代替这个尺寸关系。上传图圆形裁切，无图或图片失败时显示姓名首个完整字素。账号颜色按原色系反色：由 tenantId/accountId 维持稳定 hue，底为 `hsl(hue 32% 30%)`，字为 `hsl(hue 36% 89%)`。不是统一纯黑白头像，不提供无效的全局 avatar-background/foreground 两色参数。
 
 助手使用构建注入的真实默认 Pet；当前小嗨是奶白立体角色、红色顶球与挂绳，来源 `plugins/pets/xiaohai/pet.json` 及其声明的动画素材。助手外部展示无灰底、无圆形壳、不裁头脚，保持完整透明形体。`assistant-presentation.css` 仅清理外壳裁切；`.pet-frame` 为 atlas 选帧所需的矩形 overflow:hidden 必须保留，不能破坏姿态、帧动画或点击区域。
 
@@ -90,7 +90,7 @@ UI 刷新延续导航框架、业务事件、请求接口及权限语义。样�
 
 工作台复用产品 Icon、IconButton、Status、Drawer、UiSelect、UiSwitch、UiEmptyState 及共享 CSS。部分基础按钮/输入仍由 CSS 提供，不能误报为已全部封装成 React 组件。官方 BEM 实样是同一产品主题下的比较样本，不是另一份冻结主题。
 
-`responsive-controls.css` 定向修正紧凑区域，不给所有 button 统一 overflow:hidden。助手分段标签使用 minmax(0,1fr) 等分、最小 12px 容器字号和单行省略，完整 title/aria-label 和键盘行为保留；说明、状态及工具组优先换行或上下布局。UiSelect 工具栏主副文字可分行，日期和时分在窄表单中分行，不靠隐藏功能解决空间不足。
+`responsive-controls.css` 定向修正紧凑区域，不给所有 button 统一 overflow:hidden。助手分段标签按文字宽度分配空间，最小字号 12px，窄面板可单行省略。悬停提示、可访问名称和键盘行为保留；说明、状态及工具组优先换行或上下布局。UiSelect 工具栏主副文字可分行，日期和时分在窄表单中分行，不靠隐藏功能解决空间不足。
 
 设置滚动区首行不能负向伸出顶部：账号行仅保留横向 -6px，settings-body 顶部 6px，首个说明不使用负上边距；窄分类滚动区至少留 4px 焦点安全内距。
 

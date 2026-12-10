@@ -341,8 +341,8 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
             const canCleanup =
               instance.retainPermanently !== true && instance.actions.includes('cleanup');
             const canDismiss = instance.actions.includes('dismissCleaned');
-            const hasHeaderActions = canSwitchPrimary || canOpenFolder;
-            const hasSecondaryActions = canUpdateSchedule || canCleanup || canDismiss;
+            const hasHeaderActions = canSwitchPrimary || canOpenFolder || canDismiss;
+            const hasSecondaryActions = canUpdateSchedule || canCleanup;
             return (
               <div className="storage-instance-row" key={instance.id}>
                 <div className="storage-instance-top">
@@ -396,6 +396,26 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
                           onClick={() => void handleOpenFolder(instance.directoryPath!)}
                         >
                           <Icon name="folder" />
+                        </button>
+                      )}
+                      {canDismiss && (
+                        <button
+                          type="button"
+                          className="storage-cleanup-action"
+                          disabled={busy}
+                          onClick={() =>
+                            void runMutation(
+                              {
+                                action: 'dismissCleaned',
+                                operationId: crypto.randomUUID(),
+                                expectedRevision: snapshot.configRevision,
+                                targetId: instance.id,
+                              },
+                              () => t('settings.storageInstances.dismissedNotice'),
+                            )
+                          }
+                        >
+                          {t('settings.storageInstances.dismissAction')}
                         </button>
                       )}
                     </div>
@@ -491,26 +511,6 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
                         onClick={() => setCleanupTarget(instance)}
                       >
                         {t('settings.storageInstances.cleanupAction')}
-                      </button>
-                    )}
-                    {canDismiss && (
-                      <button
-                        type="button"
-                        className="storage-cleanup-action"
-                        disabled={busy}
-                        onClick={() =>
-                          void runMutation(
-                            {
-                              action: 'dismissCleaned',
-                              operationId: crypto.randomUUID(),
-                              expectedRevision: snapshot.configRevision,
-                              targetId: instance.id,
-                            },
-                            () => t('settings.storageInstances.dismissedNotice'),
-                          )
-                        }
-                      >
-                        {t('settings.storageInstances.dismissAction')}
                       </button>
                     )}
                   </div>

@@ -22,12 +22,14 @@ test('CI selects the union of checks for the changed paths', () => {
     'website',
     'pi',
   ]);
+  assert.deepEqual(flags(['packages/harness-driver-dsh/src/index.ts']), ['core', 'dsh']);
   assert.deepEqual(flags(['packages/harness-adapter/tests/driver-fixture.mjs']), [
     'core',
     'codex',
     'pi',
     'openclaw',
     'opencode',
+    'dsh',
   ]);
   assert.deepEqual(flags(['pnpm-lock.yaml']), [
     'core',
@@ -39,5 +41,6 @@ test('CI selects the union of checks for the changed paths', () => {
     'pi',
     'openclaw',
     'opencode',
+    'dsh',
   ]);
 });

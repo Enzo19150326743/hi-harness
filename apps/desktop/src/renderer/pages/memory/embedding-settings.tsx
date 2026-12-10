@@ -12,11 +12,15 @@ import { t } from '../../i18n/locale.js';
 import { SettingsFieldGroup } from '../settings/settings-field-group.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { UiSelect } from '../../ui/ui-select.js';
+import { LoadingLabel } from '../../ui/loading.js';
+import { isMissingMemorySettings, MemorySettingsLoadError } from './memory-settings-load.js';
 
 const mib = (bytes: number) => (bytes / 1048576).toFixed(1);
 
 export function EmbeddingSettings({ children }: { children?: ReactNode }) {
-  const [status, setStatus] = useState<DesktopEmbeddingStatus>();
+  const [status, setStatus] = useState<DesktopEmbeddingStatus | null>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [choosing, setChoosing] = useState<'custom' | 'keyword'>();
   const [saving, setSaving] = useState<DesktopEmbeddingChange['mode']>();
   const busy = Boolean(saving);
@@ -39,10 +43,16 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
         (value) => {
           if (!mounted) return;
           setStatus(value);
-          setError((previous) => (previous === t('settings.embedding.loadError') ? '' : previous));
+          setLoadFailed(false);
         },
-        () => {
-          if (mounted && !downloading) setError(t('settings.embedding.loadError'));
+        (failure: unknown) => {
+          if (!mounted) return;
+          if (isMissingMemorySettings(failure)) {
+            setStatus(null);
+            setLoadFailed(false);
+          } else {
+            setLoadFailed(true);
+          }
         },
       );
     };
@@ -58,7 +68,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
       mounted = false;
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [downloading]);
+  }, [downloading, loadAttempt]);
 
   useEffect(() => {
     let mounted = true;
@@ -183,6 +193,21 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
   return (
     <SettingsFieldGroup title={t('settings.embedding.title')} cardClassName="memory-settings">
       {children}
+      {loadFailed ? (
+        <MemorySettingsLoadError
+          message={t('settings.embedding.loadError')}
+          retry={() => {
+            setLoadFailed(false);
+            setLoadAttempt((attempt) => attempt + 1);
+          }}
+        />
+      ) : status === null ? (
+        <p className="memory-settings-hint" role="status">
+          {t('settings.embedding.managementUnavailable')}
+        </p>
+      ) : status === undefined ? (
+        <LoadingLabel>{t('settings.embedding.loadingSettings')}</LoadingLabel>
+      ) : null}
       {status && (
         <>
           <div className="memory-settings-row">
@@ -192,7 +217,7 @@ export function EmbeddingSettings({ children }: { children?: ReactNode }) {
               value={selection ?? status.selected}
               options={choices}
               selectFromMenuOnly
-              disabled={busy || status.active === 'disabled'}
+              disabled={busy || loadFailed || status.active === 'disabled'}
               onChange={choose}
             />
           </div>

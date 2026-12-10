@@ -1,3 +1,4 @@
+import { WIKI_VISIBLE } from '../schema.js';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -1014,8 +1015,7 @@ export function createSqliteRecordsReader(
     ): Promise<{ ids: string[]; counts: { type: string; count: number }[] }> {
       const db = resolveDb(scope, 'main');
       if (!db) return { ids: [], counts: [] };
-      const visible = `${OWNER} AND collection='memory-documents'
-        AND (json_extract(value,'$.type') <> 'observation' OR json_extract(value,'$.importance') IS NOT NULL)
+      const visible = `${OWNER} AND ${WIKI_VISIBLE}
         AND id NOT IN (SELECT value FROM json_each(?))`;
       const params: SQLInputValue[] = [...scopeTuple(scope), JSON.stringify(query.superseded)];
       const counts =
@@ -1024,13 +1024,13 @@ export function createSqliteRecordsReader(
           : prepareCached(
               db,
               `SELECT json_extract(value,'$.type') AS type, count(*) AS count
-        FROM ${table} INDEXED BY records_wiki_type_date WHERE ${visible} GROUP BY json_extract(value,'$.type')`,
+        FROM ${table} WHERE ${visible} GROUP BY json_extract(value,'$.type')`,
             )
               .all(...params)
               .map((row) => ({ type: String(row['type']), count: Number(row['count']) }));
       const ids = prepareCached(
         db,
-        `SELECT id FROM ${table} INDEXED BY ${query.type ? 'records_wiki_type_date' : 'records_wiki_date'}
+        `SELECT id FROM ${table}
         WHERE ${visible} ${query.type ? "AND json_extract(value,'$.type')=?" : ''}
         ORDER BY json_extract(value,'$.createdAt') DESC,id LIMIT ? OFFSET ?`,
       )

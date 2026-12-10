@@ -9,6 +9,8 @@ export interface RenderPromptInput {
   id: string;
   version: string;
   variables: Readonly<Record<string, string>>;
+  /** Omit instructions for user-facing output in a tool-restricted conversation. */
+  requestOutputAvailable?: boolean;
 }
 export interface RenderedPrompt {
   id: string;

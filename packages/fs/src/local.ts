@@ -745,3 +745,69 @@ export async function resolveCanonicalPath(targetPath: string): Promise<string> 
     }
   }
 }
+
+function strictlyRelativeInside(baseDir: string, candidatePath: string): string | undefined {
+  const normalizedBase = process.platform === 'win32' ? baseDir.toLowerCase() : baseDir;
+  const normalizedCandidate =
+    process.platform === 'win32' ? candidatePath.toLowerCase() : candidatePath;
+  const rel = path.relative(normalizedBase, normalizedCandidate);
+  if (rel === '' || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) {
+    return undefined;
+  }
+  return path.relative(baseDir, candidatePath);
+}
+
+/**
+ * Resolves `candidatePath` relative to `rootDir`, verifies it lies strictly inside `rootDir`
+ * (never equal to `rootDir`, no `..` traversal), and rejects any symlink component (including
+ * internal symlinks pointing elsewhere inside `rootDir` and dangling symlinks).
+ */
+export async function resolveContainedLocalPath(
+  rootDir: string,
+  candidatePath: string,
+): Promise<string> {
+  if (!path.isAbsolute(rootDir)) {
+    throw new Error('Containment root directory must be absolute');
+  }
+  if (
+    typeof candidatePath !== 'string' ||
+    candidatePath.length === 0 ||
+    candidatePath.includes('\0')
+  ) {
+    throw new Error('storage_path_outside_instances_root');
+  }
+  const resolvedRoot = path.resolve(rootDir);
+  const canonicalRoot = await resolveCanonicalPath(resolvedRoot);
+  const resolvedCandidate = path.isAbsolute(candidatePath)
+    ? path.resolve(candidatePath)
+    : path.resolve(canonicalRoot, candidatePath);
+
+  const rawRelative =
+    strictlyRelativeInside(canonicalRoot, resolvedCandidate) ??
+    strictlyRelativeInside(resolvedRoot, resolvedCandidate);
+  const canonicalCandidate = await resolveCanonicalPath(resolvedCandidate);
+  if (!strictlyRelativeInside(canonicalRoot, canonicalCandidate)) {
+    throw new Error('storage_path_outside_instances_root');
+  }
+  if (!rawRelative) {
+    throw new Error('storage_path_symlink_not_allowed');
+  }
+
+  // Reject any symlink component along the raw (pre-realpath) relative path inside canonicalRoot,
+  // catching internal symlinks pointing inside rootDir as well as dangling symlinks.
+  const segments = rawRelative.split(path.sep).filter((segment) => segment.length > 0);
+  let cursor = canonicalRoot;
+  for (const segment of segments) {
+    cursor = path.join(cursor, segment);
+    const statResult = await lstat(cursor).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return undefined;
+      throw error;
+    });
+    if (!statResult) break;
+    if (statResult.isSymbolicLink()) {
+      throw new Error('storage_path_symlink_not_allowed');
+    }
+  }
+
+  return canonicalCandidate;
+}

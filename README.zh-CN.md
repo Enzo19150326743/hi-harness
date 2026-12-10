@@ -181,6 +181,11 @@ Windows：
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
 
+<details>
+  <summary>加入 hi harness 微信交流群</summary>
+  <img src="docs/assets/readme/links/wechat-group.png" alt="微信交流群二维码" width="220">
+</details>
+
 ## 致谢
 
 感谢以下 Harness 项目开源：[Codex](https://github.com/openai/codex)、[Pi](https://github.com/earendil-works/pi)、[OpenClaw](https://github.com/openclaw/openclaw) 和 [OpenCode](https://github.com/anomalyco/opencode)。

@@ -1,4 +1,5 @@
 import { captureTokenUsage, parseModelUsage } from '@hh/model-usage';
+import { operationContext } from './generation-operations.js';
 import { spawn } from 'node:child_process';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -82,7 +83,17 @@ export function createCodexMemoryModel(
         const schema = path.join(directory, 'schema.json');
         const output = path.join(directory, 'result.json');
         await writePrivateTextFile(instructions, request.systemPrompt);
-        await writePrivateTextFile(schema, JSON.stringify(request.outputSchema));
+        const operations = request.outputSchema.type === 'array';
+        // Codex structured outputs require an object at the root and all keys required.
+        const wireSchema = operations
+          ? {
+              type: 'object',
+              additionalProperties: false,
+              required: ['operations'],
+              properties: { operations: request.outputSchema },
+            }
+          : request.outputSchema;
+        await writePrivateTextFile(schema, JSON.stringify(wireSchema));
         const args = [
           'exec',
           '--ignore-user-config',
@@ -179,7 +190,10 @@ export function createCodexMemoryModel(
           child.stdin.end(
             JSON.stringify({
               environment: request.environment,
-              existingContext: request.existingContext,
+              ...(operations
+                ? { existing_memories: operationContext(request) }
+                : { existingContext: request.existingContext }),
+              ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
               events: request.events,
               sessions: request.sessions,
               ...(request.adjudication ? { adjudication: request.adjudication } : {}),

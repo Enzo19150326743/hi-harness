@@ -12,12 +12,27 @@ function readSqliteSequenceValue(db: DatabaseSync, tableName: string): number {
   return Number(row?.['seq'] ?? 0);
 }
 
+function readSequenceHighWaterMark(db: DatabaseSync, tableName: string): number {
+  const hasHwmTable = db
+    .prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sequence_high_water_marks'",
+    )
+    .get();
+  if (!hasHwmTable) return 0;
+  const row = db
+    .prepare(
+      'SELECT COALESCE(max_seq, 0) AS max_seq FROM sequence_high_water_marks WHERE table_name = ?',
+    )
+    .get(tableName);
+  return Number(row?.['max_seq'] ?? 0);
+}
+
 /**
  * Reads the current maximum integer primary key for one of the 3 cursor-bearing entities
  * (`goal_progress`, `recent_message`, `recent_jsonl_chunk`) from a SQLite database.
- * Returns `MAX(table_max, sqlite_sequence.seq)` (safely ignoring `sqlite_sequence` on older DBs
- * where the internal sequence table does not exist) so deleting the newest rows never causes ID
- * reuse after restart or primary switch.
+ * Returns `MAX(table_max, sqlite_sequence.seq, sequence_high_water_marks.max_seq)` (safely
+ * ignoring metadata tables absent on older DBs) so deleting the newest rows never causes ID
+ * reuse after restart or primary switch — even on pre-existing v2 DBs created without AUTOINCREMENT.
  * Returns `0` when the table is empty or `db` is `null`.
  */
 export function readSqliteMaxSeq(
@@ -43,5 +58,9 @@ export function readSqliteMaxSeq(
   }
   const row = db.prepare(sql).get();
   const tableMax = Number(row?.['max_seq'] ?? 0);
-  return Math.max(tableMax, readSqliteSequenceValue(db, tableName));
+  return Math.max(
+    tableMax,
+    readSqliteSequenceValue(db, tableName),
+    readSequenceHighWaterMark(db, tableName),
+  );
 }

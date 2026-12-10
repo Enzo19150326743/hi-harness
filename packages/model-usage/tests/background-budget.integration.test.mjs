@@ -200,3 +200,64 @@ test('switching to unlimited resumes admission and uses normal execution policy 
   await assert.rejects(budget.checkAdmission(context), /usage query failed/);
   assert.equal((await f.budget.checkAdmission(context)).allowed, false);
 });
+
+test('a time zone change keeps the old boundary and starts a shortened transition cycle', async (t) => {
+  const f = await fixture(t, '2026-11-25T12:00:00Z', 'UTC');
+  await f.record(60_000_000);
+  const queued = await f.budget.update(context, { timezone: 'Asia/Shanghai' });
+  assert.equal(queued.timezone, 'UTC');
+  assert.equal(queued.pendingTimezone, 'Asia/Shanghai');
+  assert.equal(queued.cycleStart, '2026-11-25T08:00:00.000Z');
+  assert.equal(queued.cycleEnd, '2026-11-26T08:00:00.000Z');
+  assert.equal(queued.usedTokens, 60_000_000);
+  assert.equal(queued.timeProgress, 4 / 15);
+
+  await f.restart();
+  f.setTime(queued.cycleEnd);
+  const transition = await f.budget.snapshot(context);
+  assert.equal(transition.timezone, 'Asia/Shanghai');
+  assert.equal(transition.pendingTimezone, null);
+  assert.equal(transition.cycleStart, queued.cycleEnd);
+  assert.equal(transition.cycleEnd, '2026-11-27T00:00:00.000Z');
+  assert.equal(transition.usedTokens, 0);
+  assert.equal(transition.timeProgress, 0);
+
+  f.setTime('2026-11-26T12:00:00Z');
+  await f.record(70_000_000);
+  const observed = await f.budget.snapshot(context);
+  assert.equal(observed.timeProgress, 4 / 7);
+  assert.equal(observed.usedTokens, 70_000_000);
+  assert.equal(observed.mergeLevel, 'restrained');
+
+  f.setTime(transition.cycleEnd);
+  const normal = await f.budget.snapshot(context);
+  assert.equal(normal.cycleStart, transition.cycleEnd);
+  assert.equal(normal.cycleEnd, '2026-11-28T00:00:00.000Z');
+  assert.equal(normal.usedTokens, 0);
+  assert.equal(normal.timeProgress, 0);
+  assert.equal(normal.mergeLevel, 'normal');
+});
+
+test('rescheduling the reset recalculates progress without moving the cycle start or spend', async (t) => {
+  const f = await fixture(t, '2026-11-25T12:00:00Z', 'UTC');
+  await f.record(60_000_000);
+  const observed = await f.budget.snapshot(context);
+  assert.equal(observed.timeProgress, 4 / 15);
+  assert.equal(observed.mergeLevel, 'conservative');
+
+  const saved = await f.budget.update(context, { resetTime: '13:00' });
+  assert.equal(saved.cycleStart, observed.cycleStart);
+  assert.equal(saved.cycleEnd, '2026-11-25T13:00:00.000Z');
+  assert.equal(saved.usedTokens, observed.usedTokens);
+  assert.equal(saved.timeProgress, 4 / 5);
+
+  await f.restart();
+  assert.deepEqual(await f.budget.snapshot(context), saved);
+  f.setTime(saved.cycleEnd);
+  const next = await f.budget.snapshot(context);
+  assert.equal(next.cycleStart, saved.cycleEnd);
+  assert.equal(next.cycleEnd, '2026-11-26T13:00:00.000Z');
+  assert.equal(next.usedTokens, 0);
+  assert.equal(next.timeProgress, 0);
+  assert.equal(next.mergeLevel, 'normal');
+});

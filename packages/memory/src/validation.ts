@@ -26,6 +26,7 @@ export const sourceSchema = z.strictObject({
 export const documentSchema = z.strictObject({
   type: memoryType.nullable().optional(),
   title: z.string().max(512).optional(),
+  evidenceConfidence: z.number().min(0).max(1).optional(),
   content: z.string().min(1),
   format: z.enum(['text', 'markdown']),
   source: sourceSchema,
@@ -40,6 +41,7 @@ export const upsertSchema = z.strictObject({
   expectedRevision: revision.nullable(),
   type: memoryType.optional(),
   title: z.string().max(512).optional(),
+  evidenceConfidence: z.number().min(0).max(1).optional(),
   content: z.string().min(1),
   format: z.enum(['text', 'markdown']),
   source: sourceSchema,
@@ -75,6 +77,7 @@ export const recallSchema = z
       .strictObject({
         types: z.array(memoryType).min(1).max(32).optional(),
         sourceKinds: z.array(bounded(128)).min(1).max(32).optional(),
+        excludeSourceKinds: z.array(bounded(128)).min(1).max(32).optional(),
         tags: z.array(bounded(128)).min(1).max(32).optional(),
       })
       .optional(),

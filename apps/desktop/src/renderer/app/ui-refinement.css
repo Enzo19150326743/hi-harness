@@ -811,14 +811,13 @@
   line-height: 1.5;
 }
 .event-row .event-status-value {
-  max-width: 15ch;
   padding: 2px 8px;
   border-radius: var(--radius-2xl);
   background: var(--subtle);
   color: var(--muted);
   font-size: var(--hh-font-size-sm);
   line-height: 1.4;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
 .event-row .event-status-value.active {
   background: var(--success-soft);
@@ -1268,9 +1267,6 @@ dialog.run-modal:not([open]) {
   }
   .run-timeline-scroll {
     padding: 16px;
-  }
-  .event-row .event-status-value {
-    max-width: 10ch;
   }
 }
 @media (max-width: 640px) {

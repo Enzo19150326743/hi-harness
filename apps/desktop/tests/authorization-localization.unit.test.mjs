@@ -40,7 +40,7 @@ test('authorization and reference labels follow the App language while source la
     connectionFailure(new Error('unauthorized')),
     'Could not authorize this connection. Check your account or try connecting again.',
   );
-  assert.equal(referenceDisplayTitle(' '), 'Untitled session');
+  assert.equal(referenceDisplayTitle(' '), 'Untitled chat');
   assert.equal(referenceDisplayTitle('团队 {name}'), '团队 {name}');
 
   page.__hhDesktopLanguage = 'zh-CN';

@@ -59,6 +59,7 @@ export function allowsFreshBackgroundTool(name: string): boolean {
     'goals_advance',
     'goals_publish_progress',
     'ask_user_input',
+    'memory_modify',
   ].includes(name);
 }
 

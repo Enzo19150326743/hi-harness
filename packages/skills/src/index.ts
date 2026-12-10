@@ -13,8 +13,10 @@ import {
   readOptionalTextFile,
   readOptionalTextFilePrefix,
   removeDirectory,
+  resolveWorkspaceFile,
   syncDirectoryCopies,
   updatePrivateTextFile,
+  WorkspaceReadError,
   writePrivateTextFile,
 } from '@hh/fs';
 
@@ -574,7 +576,7 @@ export async function readSkillDocument(
     ],
   }: SkillReadOptions = {},
 ): Promise<{ content: string; skillRoot: string }> {
-  checkRelative(file);
+  const relativeParts = checkReadableRelative(file);
   const disabled = includeDisabled ? [] : await disabledSkills(workspace);
   if (disabled.includes(skill)) throw new SkillError('skill_not_found');
   const candidates =
@@ -604,9 +606,19 @@ export async function readSkillDocument(
     }
   }
   if (!directory) throw new SkillError('skill_not_found');
-  const text = await readOptionalTextFile(path.join(directory, ...file.split('/')));
+  const skillRoot = path.resolve(directory);
+  let target: string;
+  try {
+    target = await resolveWorkspaceFile(skillRoot, path.join(...relativeParts));
+  } catch (error) {
+    if (error instanceof WorkspaceReadError) {
+      throw new SkillError(error.code === 'not_found' ? 'file_not_found' : 'invalid_path');
+    }
+    throw error;
+  }
+  const text = await readOptionalTextFile(target);
   if (text === null) throw new SkillError('file_not_found');
-  if (path.dirname(path.resolve(directory)) === path.resolve(workspace, 'skills')) {
+  if (path.dirname(skillRoot) === path.resolve(workspace, 'skills')) {
     console.info('skill.workspace_read', {
       name: path.basename(directory),
       path: file,
@@ -617,7 +629,7 @@ export async function readSkillDocument(
           : 'workspace_fallback',
     });
   }
-  return { content: text, skillRoot: path.resolve(directory) };
+  return { content: text, skillRoot };
 }
 
 // Older hosts populated a native discovery directory. Only remove entries owned by their manifest.
@@ -718,6 +730,24 @@ function checkRelative(file: string): void {
   const parts = file.split('/');
   if (!/^[\w./-]+$/.test(file) || parts.some((part) => !part || part === '.' || part === '..'))
     throw new SkillError('invalid_path');
+}
+
+/**
+ * Allow Unicode and space-containing relative paths when reading existing skill files.
+ * Rejects `:` across all platforms to block Windows drive-relative paths and NTFS ADS.
+ */
+function checkReadableRelative(file: string): string[] {
+  if (!file || /[\\:\p{Cc}]/u.test(file) || path.isAbsolute(file))
+    throw new SkillError('invalid_path');
+  const parts = file.split('/');
+  if (
+    parts.some((part) => {
+      const trimmed = part.trim();
+      return !trimmed || trimmed === '.' || trimmed === '..';
+    })
+  )
+    throw new SkillError('invalid_path');
+  return parts;
 }
 
 /** 兼容已有的单行字段，多行描述按 YAML 的折叠、换行和引号规则读取。 */

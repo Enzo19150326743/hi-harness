@@ -108,6 +108,73 @@ test('OpenCode exposes the recursive JSON value used by the output tool', async 
   assert.deepEqual(tool.probe.args.data.parse(data), data);
   assert.throws(() => tool.probe.args.data.parse({ nested: [false] }));
 });
+test('OpenCode resolves legacy and current definitions in their own namespaces', async () => {
+  const ext = extension();
+  ext.tools[0].inputSchema = {
+    type: 'object',
+    additionalProperties: false,
+    definitions: {
+      filter: { type: 'array', items: { $ref: '#/definitions/a~1b~0c' } },
+      'a/b~c': { type: 'integer' },
+    },
+    $defs: { filter: { type: 'string' } },
+    properties: {
+      legacy: { description: 'Current source', allOf: [{ $ref: '#/definitions/filter' }] },
+      current: { $ref: '#/$defs/filter' },
+    },
+  };
+  const plugin = await createOpenCodePlugin({ extension: ext })();
+  const { legacy, current } = plugin.tool.probe.args;
+  assert.deepEqual(legacy.parse([3]), [3]);
+  assert.equal(legacy.safeParse(['three']).success, false);
+  assert.equal(current.parse('three'), 'three');
+  await plugin.dispose();
+});
+
+test('OpenCode publishes browser URIs and enforces the original URI format', async () => {
+  const ext = extension();
+  ext.tools[0].inputSchema.properties.value = { type: 'string', format: 'uri' };
+  const plugin = await createOpenCodePlugin({ extension: ext })();
+  const tool = plugin.tool.probe;
+  assert.equal(z.toJSONSchema(z.object(tool.args)).properties.value.format, 'uri');
+  const sessionID = 'ses_uri';
+  await assert.rejects(
+    tool.execute({ value: '/relative' }, { sessionID, callID: 'relative' }),
+    /Invalid tool input/,
+  );
+  assert.equal(
+    await tool.execute({ value: 'urn:isbn:0451450523' }, { sessionID, callID: 'urn' }),
+    '{"value":"urn:isbn:0451450523"}',
+  );
+  await plugin.dispose();
+});
+
+test('OpenCode publishes and checks every pattern in a Feishu string argument', async () => {
+  const ext = extension();
+  const value = {
+    type: 'string',
+    minLength: 3,
+    allOf: [{ type: 'string', pattern: '^a' }, { pattern: 'z$' }],
+  };
+  ext.tools[0].inputSchema.properties.value = value;
+  const plugin = await createOpenCodePlugin({ extension: ext })();
+  const { args } = plugin.tool.probe;
+  const published = z.toJSONSchema(z.object(args)).properties.value;
+  assert.deepEqual(
+    published.allOf.filter((s) => s.pattern).map((s) => s.pattern),
+    ['^a', 'z$'],
+  );
+  assert.ok(published.allOf.some((s) => s.minLength === 3));
+  assert.equal(args.value.parse('abz'), 'abz');
+  for (const invalid of ['az', 'abx', 'xbz'])
+    assert.equal(args.value.safeParse(invalid).success, false);
+  await plugin.dispose();
+  value.allOf[1] = { type: 'string', not: { const: 'abz' } };
+  assert.throws(
+    () => createOpenCodePlugin({ extension: ext }),
+    /Unsupported OpenCode schema keyword: not/,
+  );
+});
 test('OpenCode exposes product-style parameters and validates the original schema', async () => {
   const ext = extension();
   ext.tools[0].inputSchema = {

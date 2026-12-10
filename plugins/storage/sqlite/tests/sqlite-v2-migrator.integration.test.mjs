@@ -8,6 +8,7 @@ import {
   readFile,
   rm,
   symlink,
+  realpath,
   writeFile,
 } from 'node:fs/promises';
 import os from 'node:os';
@@ -114,7 +115,7 @@ function seedRichLegacyV1Database(filePath) {
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     const migrationInfo = migrateLegacyV1(db);
-    assert.equal(migrationInfo.schemaVersion, 35);
+    assert.equal(migrationInfo.schemaVersion, 37);
 
     db.exec('BEGIN IMMEDIATE');
 
@@ -1586,7 +1587,11 @@ test('migrator safety guardrails: alias, nesting, initialize vs replace, AbortSi
     await writeFile(keepFile, 'keep-file', 'utf8');
 
     const removed = await cleanupAbandonedStagingDirectories(cleanupParent);
-    assert.deepEqual([...removed].sort(), [stale1, stale2].sort());
+    const canonicalCleanupParent = await realpath(cleanupParent);
+    assert.deepEqual(
+      [...removed].sort(),
+      [stale1, stale2].map((d) => path.join(canonicalCleanupParent, path.basename(d))).sort(),
+    );
     assert.equal(await pathExists(stale1), false);
     assert.equal(await pathExists(stale2), false);
     assert.equal(await pathExists(keepDir), true);
@@ -1844,7 +1849,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r1 = await recoverInterruptedDirectorySwap(t1);
-    assert.deepEqual(r1, { recovered: true, action: 'completed_swap' });
+    assert.equal(r1.recovered, true);
+    assert.equal(r1.action, 'completed_swap');
     assert.equal(await readFile(path.join(t1, 'marker.txt'), 'utf8'), 'new-1');
     assert.equal(await pathExists(b1), false);
     assert.equal(await pathExists(s1), false);
@@ -1871,7 +1877,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r2 = await recoverInterruptedDirectorySwap(t2);
-    assert.deepEqual(r2, { recovered: true, action: 'cleaned_backup' });
+    assert.equal(r2.recovered, true);
+    assert.equal(r2.action, 'cleaned_backup');
     assert.equal(await readFile(path.join(t2, 'marker.txt'), 'utf8'), 'new-2');
     assert.equal(await pathExists(b2), false);
     assert.equal(await pathExists(directorySwapJournalPath(t2)), false);
@@ -1895,7 +1902,8 @@ test('recoverInterruptedDirectorySwap recovers mid-swap crashes (before staging 
     );
 
     const r3 = await recoverInterruptedDirectorySwap(t3);
-    assert.deepEqual(r3, { recovered: true, action: 'rolled_back' });
+    assert.equal(r3.recovered, true);
+    assert.equal(r3.action, 'rolled_back');
     assert.equal(await readFile(path.join(t3, 'marker.txt'), 'utf8'), 'old-3-restored');
     assert.equal(await pathExists(b3), false);
     assert.equal(await pathExists(directorySwapJournalPath(t3)), false);
@@ -2360,6 +2368,72 @@ test('v1 -> v2 auto-upgrades pre-v35 source on isolated staging copy without tou
       }),
       /storage_v1_schema_upgrade_required/,
     );
+  } finally {
+    await rm(workDir, { recursive: true, force: true });
+  }
+});
+
+test('cleanupAbandonedStagingDirectories handles hyphenated UUID target dirs and preserves active swap-journal staging dirs without creating lock files on clean swap checks', async () => {
+  const workDir = await mkdtemp(path.join(os.tmpdir(), 'hh-mig-swap-guard-'));
+  try {
+    // 1. Clean recoverInterruptedDirectorySwap fast-path must NOT create .migrate-lock-*.sqlite
+    const cleanTarget = path.join(workDir, 'standard-sqlite-v2-001');
+    await mkdir(cleanTarget, { recursive: true, mode: 0o700 });
+    const cleanResult = await recoverInterruptedDirectorySwap(cleanTarget);
+    assert.equal(cleanResult.recovered, false);
+    const entriesAfterFastPath = await readdir(workDir);
+    assert.equal(
+      entriesAfterFastPath.some((name) => name.startsWith('.migrate-lock-')),
+      false,
+      'lockless fast-path must not create lock files when no swap journal exists',
+    );
+
+    // 2. Staging dir referenced by .swap-<target>.json MUST survive cleanupAbandonedStagingDirectories
+    const swapTarget = path.join(workDir, 'standard-sqlite-v2-002');
+    const swapStaging = path.join(
+      workDir,
+      '.staging-standard-sqlite-v2-002-11111111-2222-3333-4444-555555555555',
+    );
+    const abandonedSibling = path.join(
+      workDir,
+      '.staging-standard-sqlite-v2-002-aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+    );
+    const backupDir = path.join(workDir, '.old-standard-sqlite-v2-002-backup');
+    await mkdir(swapStaging, { recursive: true, mode: 0o700 });
+    await writeFile(path.join(swapStaging, 'marker.txt'), 'swap-winner', 'utf8');
+    await mkdir(abandonedSibling, { recursive: true, mode: 0o700 });
+    await mkdir(backupDir, { recursive: true, mode: 0o700 });
+    await writeFile(
+      path.join(workDir, '.swap-standard-sqlite-v2-002.json'),
+      `${JSON.stringify({
+        version: 1,
+        targetDir: swapTarget,
+        stagingDir: swapStaging,
+        backupDir,
+        phase: 'swapping',
+      })}\n`,
+      'utf8',
+    );
+
+    const canonicalWorkDir = await realpath(workDir);
+    const removedParentScan = await cleanupAbandonedStagingDirectories(workDir);
+    assert.deepEqual(removedParentScan, [
+      path.join(canonicalWorkDir, path.basename(abandonedSibling)),
+    ]);
+    assert.equal(await pathExists(swapStaging), true, 'swap-referenced staging dir must survive');
+    assert.equal(await pathExists(abandonedSibling), false);
+
+    // Scoped cleanup with targetDir also preserves the journal-referenced staging dir.
+    const removedScoped = await cleanupAbandonedStagingDirectories(workDir, swapTarget);
+    assert.deepEqual(removedScoped, []);
+    assert.equal(await pathExists(swapStaging), true);
+
+    // Completing swap recovery promotes swapStaging -> swapTarget cleanly.
+    const recovered = await recoverInterruptedDirectorySwap(swapTarget);
+    assert.equal(recovered.recovered, true);
+    assert.equal(recovered.action, 'completed_swap');
+    assert.equal(await readFile(path.join(swapTarget, 'marker.txt'), 'utf8'), 'swap-winner');
+    assert.equal(await pathExists(backupDir), false);
   } finally {
     await rm(workDir, { recursive: true, force: true });
   }

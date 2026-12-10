@@ -146,7 +146,11 @@ export function createIdeaGuidance(ports: {
         await (await forDraft(context, input.draftId)).confirmFromChat(context, input, origin),
       );
     },
-    async promptDrafts(request: RequestContext, conversationId: string) {
+    async promptDrafts(
+      request: RequestContext,
+      conversationId: string,
+      requestOutputAvailable = true,
+    ) {
       const rows = await activeGoalFollowups<JsonValue>(ports.storage, request, conversationId);
       const enabled = new Set<string>();
       const ids = new Set(
@@ -167,6 +171,7 @@ export function createIdeaGuidance(ports: {
           text: (
             await prompts.render({
               id: 'goal.followup',
+              requestOutputAvailable,
               version: '1.8.0',
               variables: { drafts: JSON.stringify([draft]) },
             })

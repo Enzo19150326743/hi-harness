@@ -945,6 +945,12 @@ export class TopologyCoordinator {
               `Cannot promote auxiliary storage instance "${targetId}" to primary`,
             );
           }
+          if (!this.backends.has(targetId)) {
+            throw new ApplicationError(
+              'conflict',
+              `Cannot switch primary to "${targetId}": target_backend_detached`,
+            );
+          }
           const nowIso = this.now();
           const nextRevision = this.layout.configRevision + 1;
           const nextInstances = this.layout.instances.map((item) => {

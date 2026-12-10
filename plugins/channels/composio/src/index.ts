@@ -64,6 +64,7 @@ const projectConfigs = z.object({
   next_cursor: z.string().nullish(),
 });
 const accountFile = z.object({ project: z.string(), account: z.string() });
+const githubProfile = z.object({ login: z.string().trim().min(1) });
 async function pages<T>(
   read: (
     cursor?: string,
@@ -377,6 +378,24 @@ export const channelPlugin: ChannelPluginFactory = {
               let subscriptions: ChannelSettings['subscriptions'] = [];
               const titles = new Map<string, string>();
               const writes = new Set<Promise<unknown>>();
+              async function githubAccountLabel(connectedAccountId: string) {
+                try {
+                  const { status, data } = await sdk.tools.proxyExecute(
+                    {
+                      endpoint: 'https://api.github.com/user',
+                      method: 'GET',
+                      connectedAccountId,
+                      userId: user,
+                    },
+                    { signal: AbortSignal.any([host.signal, AbortSignal.timeout(5000)]) },
+                  );
+                  const profile = githubProfile.safeParse(data);
+                  if (status === 200 && profile.success) return '@' + profile.data.login;
+                } catch {
+                  // Profile lookup is optional for an active connection.
+                }
+                return 'GitHub account';
+              }
               async function getTool(name: string) {
                 const tool = remoteTool.parse(
                   await projectRequest(
@@ -514,8 +533,11 @@ export const channelPlugin: ChannelPluginFactory = {
                     const current = await sdk.connectedAccounts.get(linked);
                     if (current.status !== 'ACTIVE' || current.toolkit.slug.toLowerCase() !== id)
                       throw new ChannelError('unauthorized');
-                    accountLabel = current.alias || current.wordId || undefined;
-                    await reconcile();
+                    const label =
+                      id === 'github'
+                        ? githubAccountLabel(linked)
+                        : current.alias || current.wordId || undefined;
+                    [accountLabel] = await Promise.all([label, reconcile()]);
                   } else {
                     const info = await metadata(project);
                     if (!info.auth_config_details.some((s) => s.mode === 'NO_AUTH'))

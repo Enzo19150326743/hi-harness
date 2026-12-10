@@ -15,6 +15,13 @@ export function taskStatusLabel(state: Task['state']) {
   return t(taskStatusKeys[state]);
 }
 
+/** The assistant label names the configured assistant instead of a fixed product name. */
+export function assigneeLabel(worker: Task['worker'], agentName: string) {
+  return t(worker === 'agent' ? 'desktop.task.assistant' : 'desktop.task.mine', {
+    name: agentName,
+  });
+}
+
 /** Started tasks remain visible in Pending until the product exposes a separate progress group. */
 export function taskDisplayState(state: Task['state']) {
   return state === 'in_progress' ? 'open' : state;

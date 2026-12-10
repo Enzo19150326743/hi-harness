@@ -29,12 +29,11 @@ export function budgetCycleAt(
   timezone: string,
   resetTime = '08:00',
 ): { start: number; end: number } {
-  let day = dayAt(now, timezone);
-  if (clockOn(day, resetTime, timezone) > now) day -= dayMs;
-  return {
-    start: clockOn(day, resetTime, timezone),
-    end: clockOn(day + dayMs, resetTime, timezone),
-  };
+  const day = dayAt(now, timezone);
+  const boundary = clockOn(day, resetTime, timezone);
+  return now < boundary
+    ? { start: clockOn(day - dayMs, resetTime, timezone), end: boundary }
+    : { start: boundary, end: clockOn(day + dayMs, resetTime, timezone) };
 }
 
 /** Work hours carry weight 1; night hours carry weight 0.25, integrated in elapsed time. */
@@ -44,17 +43,17 @@ export function budgetTimeProgress(
   now: number,
   timezone: string,
 ): number {
-  const weighted = (until: number) => {
-    let value = (until - start) * 0.25;
-    for (let day = dayAt(start, timezone); day <= dayAt(until, timezone); day += dayMs) {
-      value +=
-        Math.max(
-          0,
-          Math.min(until, clockOn(day, '20:00', timezone)) -
-            Math.max(start, clockOn(day, '08:00', timezone)),
-        ) * 0.75;
-    }
-    return value;
-  };
-  return weighted(Math.max(start, Math.min(now, end))) / weighted(end);
+  if (now <= start) return 0;
+  if (now >= end) return 1;
+
+  let elapsedWeight = (now - start) * 0.25;
+  let cycleWeight = (end - start) * 0.25;
+  const endDay = dayAt(end, timezone);
+  for (let day = dayAt(start, timezone); day <= endDay; day += dayMs) {
+    const workStart = Math.max(start, clockOn(day, '08:00', timezone));
+    const workEnd = Math.min(end, clockOn(day, '20:00', timezone));
+    elapsedWeight += Math.max(0, Math.min(now, workEnd) - workStart) * 0.75;
+    cycleWeight += Math.max(0, workEnd - workStart) * 0.75;
+  }
+  return elapsedWeight / cycleWeight;
 }
