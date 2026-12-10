@@ -66,6 +66,7 @@ type RowProps = {
   choose(model: RuntimeModel, close?: boolean): void;
   inspect(group: PickerGroup, focusLevels?: boolean): void;
   active: string | undefined;
+  busy: boolean;
 };
 
 function ModelRow({
@@ -75,10 +76,11 @@ function ModelRow({
   choose,
   inspect,
   active,
+  busy,
 }: RowProps & { group: PickerGroup }) {
   const current = group.models.find((model) => modelKey(model) === selected);
   const model =
-    current ??
+    (current?.available !== false ? current : undefined) ??
     group.models.find(
       (m) =>
         m.available !== false &&
@@ -106,7 +108,7 @@ function ModelRow({
         type="button"
         className="model-picker-choice"
         aria-pressed={!!current}
-        disabled={model.available === false}
+        disabled={busy || model.available === false}
         data-ui-tooltip={[model.name, model.unavailableReason, model.budgetLabel]
           .filter(Boolean)
           .join(' · ')}
@@ -123,6 +125,7 @@ function ModelRow({
         <button
           type="button"
           className="model-picker-adjust"
+          disabled={busy}
           aria-label={t('desktop.modelPicker.adjust', { name: label })}
           aria-expanded={active === group.id}
           aria-controls="model-picker-levels"
@@ -143,6 +146,7 @@ export function ModelPicker({
   unlisted,
   label,
   disabled,
+  busy,
   onSelect,
   onSettings,
 }: {
@@ -153,6 +157,7 @@ export function ModelPicker({
   unlisted: string | undefined;
   label: string;
   disabled: boolean;
+  busy: boolean;
   onSelect(key: string): void;
   onSettings(): void;
 }) {
@@ -191,6 +196,7 @@ export function ModelPicker({
     kind,
     selected,
     active: activeGroup?.id,
+    busy,
     inspect(group: PickerGroup, focusLevels = false) {
       setActiveGroupId(group.id);
       if (focusLevels)
@@ -204,8 +210,9 @@ export function ModelPicker({
         });
     },
     choose(model: RuntimeModel, close = true) {
+      if (busy) return;
       if (close) setOpen(false);
-      onSelect(modelKey(model));
+      if (modelKey(model) !== selected) onSelect(modelKey(model));
     },
   };
   return (
@@ -218,7 +225,7 @@ export function ModelPicker({
     >
       <Popover.Trigger
         className="ui-select model-picker-trigger"
-        disabled={disabled}
+        disabled={disabled || (busy && !open)}
         aria-label={label}
         aria-description={modelName}
       >
@@ -327,7 +334,7 @@ export function ModelPicker({
                       className="model-picker-level"
                       key={modelKey(model)}
                       aria-pressed={modelKey(model) === selected}
-                      disabled={model.available === false}
+                      disabled={busy || model.available === false}
                       data-ui-tooltip={model.unavailableReason ?? model.name}
                       onClick={() => rows.choose(model)}
                     >

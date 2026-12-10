@@ -2309,7 +2309,8 @@ export function ChatView({
         placeholder={modelPlaceholder}
         selected={selectedModelKey}
         unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
-        disabled={!chat || selectionLocked || modelsLoading}
+        disabled={!chat || modelsLoading}
+        busy={selectionLocked}
         onSelect={(key) => selectModel(key, setError)}
         onSettings={() => onOpenSettings('models')}
       />
