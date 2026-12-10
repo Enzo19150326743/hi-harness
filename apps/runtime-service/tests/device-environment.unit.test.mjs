@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { testDirectory } from '../../../tests/support/test-directory.mjs';
 import {
   readAppDisplayLanguage,
+  renderCurrentTime,
   renderDeviceEnvironment,
 } from '../dist/bootstrap/device-environment.js';
 
@@ -60,4 +61,38 @@ test('Windows reports the displayed language across a WebView reload', async () 
       'app display language: ' + expected,
     );
   }
+});
+
+
+test('renders a compact current-time tag for the device language and timezone', async () => {
+  const directory = await testDirectory('current-time-');
+  const file = join(directory, 'desktop-environment.json');
+  const now = Date.parse('2026-12-10T08:19:00.000Z');
+
+  await writeFile(
+    file,
+    JSON.stringify({ interfaceLanguage: 'en', timeZone: 'Asia/Shanghai' }),
+  );
+  assert.equal(
+    await renderCurrentTime(file, now),
+    '<current_time>2026-12-10 16:19 Thu</current_time>',
+  );
+
+  await writeFile(
+    file,
+    JSON.stringify({ interfaceLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }),
+  );
+  assert.equal(
+    await renderCurrentTime(file, now),
+    '<current_time>2026-12-10 16:19 周四 农历十一月初二</current_time>',
+  );
+
+  await writeFile(
+    file,
+    JSON.stringify({ systemLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }),
+  );
+  assert.match(
+    await renderCurrentTime(file, now),
+    /^<current_time>\d{4}-\d{2}-\d{2} \d{2}:\d{2} 周四 农历.+<\/current_time>$/,
+  );
 });

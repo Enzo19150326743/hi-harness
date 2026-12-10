@@ -1,4 +1,5 @@
 import { resolve } from 'node:path';
+import { hostTimezone } from '@hh/contracts';
 import { readLocalConfigText } from '@hh/fs';
 
 function languageTag(value: unknown) {
@@ -69,6 +70,55 @@ function displayLanguage(
 
 export async function readAppDisplayLanguage(path: string) {
   return displayLanguage(await deviceEnvironment(path)) ?? 'en';
+}
+
+function chineseDay(day: number) {
+  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (day <= 10) return '初' + (day === 10 ? '十' : digits[day]!);
+  if (day < 20) return '十' + (day === 10 ? '' : digits[day - 10]!);
+  if (day === 20) return '二十';
+  if (day < 30) return '廿' + digits[day - 20]!;
+  return '三十';
+}
+
+/**
+ * Render the compact wall-clock tag injected once per agent loop by the runtime.
+ * Seconds are omitted to keep the tag small, and the lunar date keeps Chinese
+ * users aligned with the calendar used in everyday conversation.
+ */
+export async function renderCurrentTime(path?: string, now = Date.now()) {
+  const env = await deviceEnvironment(path);
+  let timezone = timeZone(env?.timeZone) ?? hostTimezone();
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: timezone });
+  } catch {
+    timezone = 'UTC';
+  }
+  const instant = new Date(now);
+  const stamp = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(instant);
+  const systemLanguage = languageTag(env?.systemLanguage);
+  const chinese = env?.interfaceLanguage === 'zh-CN' || systemLanguage?.startsWith('zh');
+  const weekday = new Intl.DateTimeFormat(chinese ? 'zh-CN' : 'en-US', {
+    timeZone: timezone,
+    weekday: 'short',
+  }).format(instant);
+  if (!chinese) return `<current_time>${stamp} ${weekday}</current_time>`;
+  const parts = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+    timeZone: timezone,
+    month: 'long',
+    day: 'numeric',
+  }).formatToParts(instant);
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const day = Number(parts.find((part) => part.type === 'day')?.value ?? 0);
+  return `<current_time>${stamp} ${weekday} 农历${month}${chineseDay(day)}</current_time>`;
 }
 
 export async function renderDeviceEnvironment(path?: string, mainConversationId?: string) {

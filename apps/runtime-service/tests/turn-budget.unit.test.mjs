@@ -177,3 +177,35 @@ test('disabled reminders never inject or overwrite the last accepted stage; re-e
   );
   assert.match(enabled.result.instruction, /back to normal/);
 });
+
+
+test('injects the current-time tag once per run input without moving the memory prefix', async () => {
+  const currentTime = '<current_time>2026-12-10 16:19 Thu</current_time>';
+  const result = await transformConversationPrompt(
+    plugins,
+    context,
+    input('human'),
+    pack,
+    undefined,
+    undefined,
+    currentTime,
+  );
+  assert.equal(result.instruction.split(currentTime).length - 1, 1);
+  assert.equal(result.continuation.split(currentTime).length - 1, 1);
+  assert.ok(result.instruction.startsWith('full input'));
+  assert.ok(result.continuation.startsWith('next input'));
+  assert.equal(result.promptMemoryPrefix.initial, 'full input'.length);
+  assert.equal(result.promptMemoryPrefix.continuation, 'next input'.length);
+
+  const history = await transformConversationPrompt(
+    plugins,
+    context,
+    input('human', { conversation: { conversationId: 'c', purpose: 'history' } }),
+    pack,
+    undefined,
+    undefined,
+    currentTime,
+  );
+  assert.equal(history.nativeInstruction.split(currentTime).length - 1, 1);
+  assert.ok(history.nativeInstruction.startsWith(currentTime));
+});
