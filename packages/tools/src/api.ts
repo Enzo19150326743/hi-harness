@@ -41,3 +41,7 @@ export interface ConversationHistoryToolServiceOptions {
 export interface WorkspaceReadToolServiceOptions {
   read(context: RequestContext, path: string): Promise<string>;
 }
+
+export interface RuntimeEnvironmentToolServiceOptions {
+  read(context: RequestContext, origin?: ToolOrigin): Promise<JsonValue>;
+}
