@@ -76,6 +76,7 @@ export function desktopAccounts(
   ]);
   let active = true;
   let generation = 0;
+  let storageMutationInFlight = false;
   const retired = new Set();
   const initial = {
     token: connection.token,
@@ -305,75 +306,87 @@ export function desktopAccounts(
             )
               throw error('identity_changed', 409);
           }
-          let upstreamResponse;
+          const mutation = command.action !== 'list';
+          if (mutation && (storageMutationInFlight || storageControl.restartPending?.()))
+            throw error('conflict', 409);
+          if (mutation) storageMutationInFlight = true;
           try {
-            upstreamResponse = await fetch(storageUrl, {
-              method: 'POST',
-              headers: {
-                authorization: 'Bearer ' + storageControl.token,
-                'content-type': 'application/json',
-              },
-              body: JSON.stringify(command),
-              redirect: 'error',
-              signal: AbortSignal.timeout(60_000),
-            });
-          } catch {
-            throw error('runtime_unavailable', 503);
-          }
-          const maxResponseBytes = 4 * 1024 * 1024;
-          const responseChunks = [];
-          let responseSize = 0;
-          try {
-            if (upstreamResponse.body) {
-              for await (const chunk of upstreamResponse.body) {
-                const bytes = Buffer.from(chunk);
-                responseSize += bytes.length;
-                if (responseSize > maxResponseBytes) {
-                  await upstreamResponse.body.cancel().catch(() => {});
-                  throw error('invalid_response', 502);
-                }
-                responseChunks.push(bytes);
-              }
-            }
-          } catch (readFailure) {
-            if (readFailure?.status) throw readFailure;
-            throw error('runtime_unavailable', 503);
-          }
-          if (!active || retired.has(previous) || generation !== requestedGeneration)
-            throw error('identity_changed', 409);
-          if (upstreamResponse.status === 200) {
-            let result;
+            let upstreamResponse;
             try {
-              result = JSON.parse(Buffer.concat(responseChunks, responseSize).toString('utf8'));
-            } catch {
-              throw error('invalid_response', 502);
-            }
-            if (!result || typeof result !== 'object' || Array.isArray(result))
-              throw error('invalid_response', 502);
-            if (result.restartRequired === true) {
-              if (typeof storageControl.scheduleRestart !== 'function')
-                throw error('runtime_unavailable', 503);
-              await storageControl.scheduleRestart({
-                action: typeof command.action === 'string' ? command.action : undefined,
-                operationId: result.storageStartupOperationId,
+              upstreamResponse = await fetch(storageUrl, {
+                method: 'POST',
+                headers: {
+                  authorization: 'Bearer ' + storageControl.token,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify(command),
+                redirect: 'error',
+                signal: AbortSignal.timeout(60_000),
               });
-            }
-            send(200, result);
-            return;
-          }
-          switch (upstreamResponse.status) {
-            case 400:
-              throw error('invalid_request', 400);
-            case 403:
-              throw error('forbidden', 403);
-            case 404:
-              throw error('storage_not_managed', 404);
-            case 409:
-              throw error('conflict', 409);
-            case 413:
-              throw error('too_large', 413);
-            default:
+            } catch {
               throw error('runtime_unavailable', 503);
+            }
+            const maxResponseBytes = 4 * 1024 * 1024;
+            const responseChunks = [];
+            let responseSize = 0;
+            try {
+              if (upstreamResponse.body) {
+                for await (const chunk of upstreamResponse.body) {
+                  const bytes = Buffer.from(chunk);
+                  responseSize += bytes.length;
+                  if (responseSize > maxResponseBytes) {
+                    await upstreamResponse.body.cancel().catch(() => {});
+                    throw error('invalid_response', 502);
+                  }
+                  responseChunks.push(bytes);
+                }
+              }
+            } catch (readFailure) {
+              if (readFailure?.status) throw readFailure;
+              throw error('runtime_unavailable', 503);
+            }
+            if (upstreamResponse.status === 200) {
+              let result;
+              try {
+                result = JSON.parse(Buffer.concat(responseChunks, responseSize).toString('utf8'));
+              } catch {
+                throw error('invalid_response', 502);
+              }
+              if (!result || typeof result !== 'object' || Array.isArray(result))
+                throw error('invalid_response', 502);
+              if (result.restartRequired === true) {
+                if (typeof storageControl.scheduleRestart !== 'function')
+                  throw error('runtime_unavailable', 503);
+                await storageControl.scheduleRestart({
+                  action: typeof command.action === 'string' ? command.action : undefined,
+                  operationId: result.storageStartupOperationId,
+                });
+              }
+              // The controller may already have persisted a restart-dependent mutation.
+              // Complete its restart even if the caller's identity changed meanwhile.
+              if (!active || retired.has(previous) || generation !== requestedGeneration)
+                throw error('identity_changed', 409);
+              send(200, result);
+              return;
+            }
+            if (!active || retired.has(previous) || generation !== requestedGeneration)
+              throw error('identity_changed', 409);
+            switch (upstreamResponse.status) {
+              case 400:
+                throw error('invalid_request', 400);
+              case 403:
+                throw error('forbidden', 403);
+              case 404:
+                throw error('storage_not_managed', 404);
+              case 409:
+                throw error('conflict', 409);
+              case 413:
+                throw error('too_large', 413);
+              default:
+                throw error('runtime_unavailable', 503);
+            }
+          } finally {
+            if (mutation) storageMutationInFlight = false;
           }
         }
         if (!['GET', 'POST'].includes(request.method)) throw error('invalid_request');

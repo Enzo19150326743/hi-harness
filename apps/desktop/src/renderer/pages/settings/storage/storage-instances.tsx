@@ -161,6 +161,13 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const awaitingRestart = useRef(false);
+  const pendingRestartEvent = useRef<string | undefined>(undefined);
+  const flushRestartEvent = () => {
+    const status = pendingRestartEvent.current;
+    pendingRestartEvent.current = undefined;
+    if (status && mounted.current)
+      window.dispatchEvent(new CustomEvent('hh-storage-restart', { detail: { status } }));
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -192,6 +199,7 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
     } finally {
       inFlight.current = false;
       if (mounted.current) setLoading(false);
+      flushRestartEvent();
     }
   }, []);
 
@@ -203,6 +211,10 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
     const onStorageRestart = (event: Event) => {
       const status = (event as CustomEvent<{ status?: string }>).detail?.status;
       if (status !== 'ready' && status !== 'recovered') return;
+      if (inFlight.current) {
+        pendingRestartEvent.current = status;
+        return;
+      }
       const wasAwaiting = awaitingRestart.current;
       awaitingRestart.current = false;
       if (status === 'recovered') {
@@ -259,6 +271,7 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
       } finally {
         inFlight.current = false;
         if (mounted.current) setBusy(false);
+        flushRestartEvent();
       }
     },
     [],

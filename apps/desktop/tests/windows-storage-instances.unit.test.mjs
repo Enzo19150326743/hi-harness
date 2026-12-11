@@ -182,6 +182,8 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
   const scheduledRestarts = [];
   let redirectNext = false;
   let gatewayDelayMs = 0;
+  let restartPending = false;
+  let onGatewayCommand;
 
   const gateway = createServer(async (req, res) => {
     if (req.url === '/_hh/runtime/storage-instances') {
@@ -211,6 +213,7 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
       }
       const command = parsed.data;
       seenCommands.push(command);
+      onGatewayCommand?.();
       if (gatewayDelayMs > 0) await delay(gatewayDelayMs);
       if (command.action === 'list') {
         res.end(JSON.stringify({ snapshot: makeSnapshot(3) }));
@@ -302,6 +305,7 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
       ownsManagementTarget: true,
       storageControl: {
         token,
+        restartPending: () => restartPending,
         scheduleRestart: async (info) => {
           scheduledRestarts.push(info);
         },
@@ -379,6 +383,45 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
   assert.equal(redirected.status, 503);
   assert.equal((await redirected.json()).error, 'runtime_unavailable');
 
+  // A pending restart must reject mutations before they reach the storage controller.
+  restartPending = true;
+  const beforePending = seenCommands.length;
+  const blocked = await callStorage({
+    action: 'cleanup',
+    operationId: 'op-blocked',
+    expectedRevision: 3,
+    targetId: 'inst-2',
+  });
+  assert.equal(blocked.status, 409);
+  assert.equal(seenCommands.length, beforePending);
+  assert.equal((await callStorage({ action: 'list' })).status, 200);
+  restartPending = false;
+
+  // Concurrent mutations must not both reach the controller before restart is scheduled.
+  gatewayDelayMs = 100;
+  const entered = new Promise((resolve) => {
+    onGatewayCommand = resolve;
+  });
+  const first = callStorage({
+    action: 'cleanup',
+    operationId: 'op-first',
+    expectedRevision: 3,
+    targetId: 'inst-2',
+  });
+  await entered;
+  onGatewayCommand = undefined;
+  const beforeConcurrent = seenCommands.length;
+  const second = await callStorage({
+    action: 'cleanup',
+    operationId: 'op-second',
+    expectedRevision: 3,
+    targetId: 'inst-2',
+  });
+  assert.equal(second.status, 409);
+  assert.equal(seenCommands.length, beforeConcurrent);
+  assert.equal((await first).status, 200);
+  gatewayDelayMs = 0;
+
   // 7. Full command suite: list, create (restartRequired), requestPrimary (online + offline), retire, updateSchedule, cleanup, dismissCleaned
   assert.equal((await callStorage({ action: 'list' })).status, 200);
   const created = await callStorage({
@@ -441,7 +484,7 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
     'must never forward Origin',
   );
 
-  // 8. Identity change mid-flight returns identity_changed and does NOT scheduleRestart
+  // 8. A committed mutation still schedules its restart after identity changes.
   gatewayDelayMs = 80;
   const restartsBefore = scheduledRestarts.length;
   const inflight = callStorage({
@@ -462,7 +505,8 @@ test('desktopAccounts /windows-host/storage-instances enforces loopback, no-orig
   gatewayDelayMs = 0;
   assert.equal(inflightRes.status, 409);
   assert.equal((await inflightRes.json()).error, 'identity_changed');
-  assert.equal(scheduledRestarts.length, restartsBefore);
+  assert.equal(scheduledRestarts.length, restartsBefore + 1);
+  assert.deepEqual(scheduledRestarts.at(-1), { action: 'create', operationId: 'op-inflight' });
 
   // 9. Portable / unmanaged mode & non-127.0.0.1 loopback rejected with storage_not_managed (404)
   const unmanagedBase = await startProxy(

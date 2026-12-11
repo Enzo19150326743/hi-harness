@@ -251,6 +251,7 @@ export async function runInstalledService(data, resources, pipe, edition, option
                 storageControl: {
                   token: ready.storageControlToken,
                   scheduleRestart: scheduleStorageRestart,
+                  restartPending: () => Boolean(pendingStorageRestart),
                 },
               }
             : {}),
