@@ -116,6 +116,12 @@ export async function transformConversationPrompt(
     return {
       ...pack,
       memoryContext: injection.hashes,
+      ...(injection.recalledMemories.length
+        ? {
+            recalledMemories: injection.recalledMemories,
+            initialRecalledMemories: injection.recalledMemories,
+          }
+        : {}),
       promptMemoryPrefix: { initial: injection.text.length, continuation: injection.text.length },
       nativeInstruction: withCurrentTime(
         [injection.text, pack.userProfileUpdate, native.text],
@@ -146,6 +152,10 @@ export async function transformConversationPrompt(
     ...pack,
     memoryContext: injection.hashes,
     initialMemoryContext: injection.initialHashes,
+    ...(injection.recalledMemories.length ? { recalledMemories: injection.recalledMemories } : {}),
+    ...(injection.initialRecalledMemories.length
+      ? { initialRecalledMemories: injection.initialRecalledMemories }
+      : {}),
     promptMemoryPrefix: {
       initial: injection.initialText.length,
       continuation: injection.text.length,

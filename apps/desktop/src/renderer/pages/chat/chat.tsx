@@ -52,6 +52,7 @@ import { UserMessage } from './messages/message-reference-chips.js';
 import { UserMessageText } from './messages/user-message-text.js';
 import { useSessionReferences } from './references/session-references.js';
 import { QuoteBlock, QuotableMessage } from './messages/message-quote.js';
+import { RecalledMemories } from './recalled-memories.js';
 import type { MessageQuoteInput, MessageQuote } from '@hh/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
@@ -3198,7 +3199,19 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
-                    footer={message.role === 'assistant' ? queryHints(message.id) : undefined}
+                    footer={
+                      message.role === 'assistant' ? (
+                        <>
+                          {purpose === 'main' && message.recalledMemories?.length ? (
+                            <RecalledMemories
+                              memories={message.recalledMemories}
+                              replyCreatedAt={message.createdAt}
+                            />
+                          ) : null}
+                          {queryHints(message.id)}
+                        </>
+                      ) : undefined
+                    }
                     onQuote={quoteMessage}
                     onAddFile={
                       chat?.canSend && !attachmentBusy
