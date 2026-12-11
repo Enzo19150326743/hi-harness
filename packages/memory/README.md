@@ -39,7 +39,7 @@ SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定
 `src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hh/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hh/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
 
 - `upsert(context, input)`：原文、配置、分块、FTS 与模型加工任务事务接收，按 operationId 幂等和 expectedRevision 并发控制；关键词立即可查，向量和图谱异步处理。
-- `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。
+- `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。传入对话 context 时，少于 8 个词的短追问连同 context 检索；短问题带有 context 未出现的缩写或代码（两个大写字母，或字母与数字、`_.:/-` 组合）时只按原问题检索。
 - `get(context, memoryId)`：当前原文、来源、配置、revision 和每路索引状态，或不含原文的删除墓碑。
 - `remove(context, input)`：使正文和派生索引失效，保存单调递增的墓碑 revision；旧任务不能复活资源。
 - `status(context)`：当前作用域的能力、模型版本、重建状态与队列统计。
