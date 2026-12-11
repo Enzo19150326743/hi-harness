@@ -10,7 +10,7 @@ const reviewContext = `
           nodes {
             number
             repository { nameWithOwner }
-            author { login ... on User { status { indicatesLimitedAvailability } } }
+            author { ... on User { login status { indicatesLimitedAvailability } } }
           }
         }
       }
@@ -85,26 +85,40 @@ export async function requestReview(repository, number, api = github, preview = 
   )
     return;
 
-  // Private org membership can be hidden in author_association. All org members
-  // have base access here. Outside collaborators still count as external.
+  // Actions can miss private members in both author_association and the list
+  // of collaborators. This org grants Write to members as its base permission.
   const [members, outside] = await Promise.all([
     collaborators(api, repo, 'all'),
     collaborators(api, repo, 'outside'),
   ]);
-  for (const login of outside.keys()) members.delete(login);
-  if (members.has(pr.user.login)) return;
+  async function memberId(login) {
+    if (!login || outside.has(login)) return;
+    if (!members.has(login)) {
+      const { permission, user } = await api(
+        repo + '/collaborators/' + encodeURIComponent(login) + '/permission',
+      );
+      const canWrite = ['admin', 'maintain', 'write'].includes(permission);
+      members.set(login, canWrite ? user.node_id : undefined);
+    }
+    return members.get(login);
+  }
+  if (pr.user.type !== 'Bot' && (await memberId(pr.user.login))) return;
 
   const [owner, name] = repository.split('/');
-  const ids = rotation.map((login) => members.get(login)).filter(Boolean);
+  const ids = (await Promise.all(rotation.map(memberId))).filter(Boolean);
   const { data } = await api('graphql', {
     query: reviewContext,
     variables: { owner, name, number, ids },
   });
-  const available = (user) =>
-    user && members.has(user.login) && !user.status?.indicatesLimitedAvailability;
-  const issue = data.repository.pullRequest.closingIssuesReferences.nodes.find(
-    (item) => item.repository.nameWithOwner === repository && available(item.author),
-  );
+  const available = (user) => user?.login && !user.status?.indicatesLimitedAvailability;
+  let issue;
+  for (const item of data.repository.pullRequest.closingIssuesReferences.nodes) {
+    if (item.repository.nameWithOwner !== repository || !available(item.author)) continue;
+    if (await memberId(item.author.login)) {
+      issue = item;
+      break;
+    }
+  }
   const reviewer =
     issue?.author.login ??
     (await rotate(

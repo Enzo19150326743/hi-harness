@@ -11,7 +11,7 @@ const issue = (login, nameWithOwner = repo) => ({
   author: login && { login },
 });
 
-function fixture({ pr = {}, issues = [], busy = [], events = [] } = {}) {
+function fixture({ pr = {}, issues = [], busy = [], events = [], hidden = [] } = {}) {
   const requests = [];
   const members = [...pool, 'reporter'].map((login) => ({ login, node_id: 'id-' + login }));
   const outsider = { login: 'contributor', node_id: 'outside' };
@@ -26,8 +26,17 @@ function fixture({ pr = {}, issues = [], busy = [], events = [] } = {}) {
         requested_teams: [],
         ...pr,
       };
-    if (url.includes('/collaborators?affiliation=all&')) return [...members, outsider];
+    if (url.includes('/collaborators?affiliation=all&'))
+      return [...members.filter((user) => !hidden.includes(user.login)), outsider];
     if (url.includes('/collaborators?affiliation=outside&')) return [outsider];
+    if (url.endsWith('/permission')) {
+      const login = url.split('/').at(-2);
+      const user = members.find((member) => member.login === login);
+      return {
+        user: user ?? { login },
+        permission: user || login === outsider.login ? 'write' : 'read',
+      };
+    }
     if (url === 'graphql') {
       const nodes = body.variables.ids.map((id) => members.find((user) => user.node_id === id));
       assert.deepEqual(
@@ -75,6 +84,20 @@ test('manual previews select the same reviewer without posting a request', async
   const { run, requests } = fixture({ issues: [issue('reporter')] });
   assert.deepEqual(await run(true), { reviewer: 'reporter', issue: 12 });
   assert.deepEqual(requests, []);
+});
+
+test('private membership is respected for PR authors, issue authors and the rotation', async () => {
+  const hidden = ['reporter', pool[0], pool[5]];
+  const internal = fixture({ hidden, pr: { user: { login: 'reporter' } } });
+  await internal.run();
+  assert.deepEqual(internal.requests, []);
+  const external = { hidden, pr: { user: { login: 'guest' } } };
+  for (const login of ['reporter', pool[5]]) {
+    const { run } = fixture({ ...external, issues: [issue('guest'), issue(login)] });
+    assert.deepEqual(await run(), { reviewer: login, issue: 12 });
+  }
+  const { run } = fixture(external);
+  assert.equal((await run()).reviewer, pool[0]);
 });
 
 test('round robin skips Busy users and accounts for earlier requests across pages', async () => {
