@@ -1,8 +1,8 @@
 import { once } from 'node:events';
-import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import { readLocalConfigText, writePrivateTextFile } from '@hi-harness/fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { configureLogging, createLogger } from '@hh/observability';
+import { configureLogging, createLogger } from '@hi-harness/observability';
 import { cleanupCodexDownloads, provisionBundledCodex } from './install/codex.js';
 import { createHarnessInstallations } from './install/harness-tools.js';
 import { startRuntimeService } from './bootstrap/application.js';

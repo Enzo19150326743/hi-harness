@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { hhColors, hhMetrics } from '@hh/design-tokens';
+import { hhColors, hhMetrics } from '@hi-harness/design-tokens';
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';

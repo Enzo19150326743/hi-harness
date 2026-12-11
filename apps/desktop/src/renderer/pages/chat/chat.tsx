@@ -20,8 +20,8 @@ import {
   pluginInstallOptions,
   pluginUninstallCommand,
   pluginUpdateCommand,
-} from '@hh/contracts/plugin';
-import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
+} from '@hi-harness/contracts/plugin';
+import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hi-harness/contracts';
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
@@ -40,7 +40,7 @@ import {
   type Attachment,
 } from './attachments.js';
 import { ArtifactCards, ArtifactPreviewPanel, artifactsByMessage } from './cards/artifact-cards.js';
-import type { ConversationArtifact, PreparedSessionReference } from '@hh/contracts';
+import type { ConversationArtifact, PreparedSessionReference } from '@hi-harness/contracts';
 import './cards/artifacts.css';
 import './chat-layout.css';
 import {
@@ -53,14 +53,14 @@ import { UserMessageText } from './messages/user-message-text.js';
 import { useSessionReferences } from './references/session-references.js';
 import { QuoteBlock, QuotableMessage } from './messages/message-quote.js';
 import { RecalledMemories } from './recalled-memories.js';
-import type { MessageQuoteInput, MessageQuote } from '@hh/contracts';
+import type { MessageQuoteInput, MessageQuote } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import {
   canQuoteMessage,
   computerUseApprovalDetails,
   genericFormTemplateId,
   questionnaireTemplateId,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { GenericFormCard, savedFormSchema } from './cards/generic-form-card.js';
 import { QuestionnaireCard, questionnaireSchema } from './cards/questionnaire-card.js';
 import './cards/questionnaire-card.css';
@@ -94,7 +94,7 @@ import {
   sidechatDisplayMessages,
   stripSidechatSystemText,
 } from './chat-timeline.js';
-import type { ChatSubscription, SyncState } from '@hh/client-sdk';
+import type { ChatSubscription, SyncState } from '@hi-harness/client-sdk';
 import type {
   AttentionItem,
   ChatMessage,
@@ -108,7 +108,7 @@ import type {
   ConversationRunSummary,
   MessageContent,
   RuntimeFailureReason,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { createPortal } from 'react-dom';
 import { ModelPicker } from '../models/model-picker.js';
 import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
@@ -787,7 +787,7 @@ export function RunModal({
 const historyPage = 200;
 
 function chatApprovals(chat: ChatSnapshot | undefined) {
-  const pending = new Map<string, import('@hh/contracts').RuntimeApproval>();
+  const pending = new Map<string, import('@hi-harness/contracts').RuntimeApproval>();
   if (chat?.status === 'awaiting_approval') {
     for (const { runId, event } of chat.events) {
       if (runId !== chat.runId) continue;
@@ -1095,7 +1095,7 @@ export function ChatView({
         clientMessageId: string;
         quote?: MessageQuoteInput;
         displayText?: string;
-        references?: import('@hh/contracts').MessageReference[];
+        references?: import('@hi-harness/contracts').MessageReference[];
       }
     | undefined
   >(undefined);
@@ -1680,7 +1680,7 @@ export function ChatView({
   const projections = useMemo(() => {
     const byRun = new Map<
       string,
-      { record: import('@hh/contracts').ChatRunAttachment; pluginId: string }[]
+      { record: import('@hi-harness/contracts').ChatRunAttachment; pluginId: string }[]
     >();
     const hints = new Map<
       string,

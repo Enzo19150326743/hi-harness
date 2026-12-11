@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { RequestContext, Page, PageQuery } from '@hh/contracts';
-import { SourceConversationSchema } from '@hh/contracts';
+import type { RequestContext, Page, PageQuery } from '@hi-harness/contracts';
+import { SourceConversationSchema } from '@hi-harness/contracts';
 
 const time = z.iso.datetime({ offset: true });
 export const sourceSchema = z.strictObject({

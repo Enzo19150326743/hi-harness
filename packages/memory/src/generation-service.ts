@@ -1,17 +1,17 @@
-import type { ModelUsageService } from '@hh/model-usage';
+import type { ModelUsageService } from '@hi-harness/model-usage';
 import {
   readOptionalTextFile,
   removePrivateFile,
   updatePrivateTextFile,
   writePrivateTextFile,
-} from '@hh/fs';
-import { ApplicationError, type RequestContext } from '@hh/contracts';
-import { createLogger } from '@hh/observability';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/fs';
+import { ApplicationError, type RequestContext } from '@hi-harness/contracts';
+import { createLogger } from '@hi-harness/observability';
+import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { z } from 'zod';
-import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import {
   manualSchema,
   adjudicationResultSchema,

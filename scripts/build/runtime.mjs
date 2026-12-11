@@ -69,7 +69,7 @@ try {
       '--prod',
       deployed,
     ]);
-    const packagedAdapter = join(deployed, 'node_modules/@hh/harness-adapter');
+    const packagedAdapter = join(deployed, 'node_modules/@hi-harness/harness-adapter');
     await rm(packagedAdapter, { recursive: true });
     await rename(adapter, packagedAdapter);
     for (const directory of [packagedAdapter, deployed])
@@ -134,7 +134,10 @@ try {
   const packagedCatalog = join(deployed, 'dist/plugin-catalog.json');
   await cp(catalog, packagedCatalog);
   const deployedReal = await realpath(deployed);
-  const service = join(await realpath(join(deployed, 'node_modules/@hh/runtime-service')), 'dist');
+  const service = join(
+    await realpath(join(deployed, 'node_modules/@hi-harness/runtime-service')),
+    'dist',
+  );
   const serviceRel = relative(deployedReal, service);
   if (
     !serviceRel ||

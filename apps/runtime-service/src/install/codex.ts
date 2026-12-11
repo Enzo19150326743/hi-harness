@@ -1,4 +1,4 @@
-import type { CodexLoginStatus } from '@hh/contracts';
+import type { CodexLoginStatus } from '@hi-harness/contracts';
 import { execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join } from 'node:path';
@@ -20,7 +20,7 @@ import {
   localFileSize,
   readLocalConfigText,
   writePrivateTextFile,
-} from '@hh/fs';
+} from '@hi-harness/fs';
 import { z } from 'zod';
 import { installEnvironment } from './environment.js';
 const exec = promisify(execFile);

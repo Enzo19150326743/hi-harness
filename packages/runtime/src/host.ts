@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { createLogger } from '@hh/observability';
+import { createLogger } from '@hi-harness/observability';
 import { listReferencePage, listReferenceProjects } from './reference-projects.js';
 import {
   EventDispatchSchema,
@@ -11,8 +11,13 @@ import {
   assertDataScope,
   dataScopeKey,
   isRuntimeKind,
-} from '@hh/contracts';
-import { WorkspaceError, type Harness, ExtensionBridge, type HookName } from '@hh/harness-adapter';
+} from '@hi-harness/contracts';
+import {
+  WorkspaceError,
+  type Harness,
+  ExtensionBridge,
+  type HookName,
+} from '@hi-harness/harness-adapter';
 import type {
   RequestContext,
   ChatProfile,
@@ -21,7 +26,7 @@ import type {
   RuntimeAdapter,
   RuntimeRunHandle,
   ToolOrigin,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   ConfiguredRuntimeHost,
   RuntimeHostOptions,
@@ -31,7 +36,7 @@ import type {
 } from './api.js';
 import { createToolExtension } from './tool-extension.js';
 import { managedModelProviderPrefix } from './model-settings.js';
-import type { PluginDefinition } from '@hh/plugin-sdk';
+import type { PluginDefinition } from '@hi-harness/plugin-sdk';
 
 interface RuntimeConnection {
   harness: Harness;
@@ -84,7 +89,7 @@ function productHistorySession({
   title,
   cwd,
   updatedAt,
-}: import('@hh/contracts').RuntimeHistorySession) {
+}: import('@hi-harness/contracts').RuntimeHistorySession) {
   return {
     nativeSessionId,
     nativeSessionVersion,
@@ -213,7 +218,10 @@ export function createRuntimeHost(
       ),
     );
   };
-  const nativePlugin: PluginDefinition<import('@hh/harness-adapter').Extension, RequestContext> = {
+  const nativePlugin: PluginDefinition<
+    import('@hi-harness/harness-adapter').Extension,
+    RequestContext
+  > = {
     manifest: {
       id: 'hh-tools',
       name: 'PA 工具接入',
@@ -247,7 +255,10 @@ export function createRuntimeHost(
             ...(extension.tools ?? []),
             ...eventDispatchTools.map((tool) => ({
               ...tool,
-              inputSchema: tool.inputSchema as Record<string, import('@hh/harness-adapter').Json>,
+              inputSchema: tool.inputSchema as Record<
+                string,
+                import('@hi-harness/harness-adapter').Json
+              >,
             })),
           ]),
         )
@@ -585,7 +596,7 @@ export function createRuntimeHost(
     context: RequestContext,
     requested: RuntimeProfile,
     selection?: {
-      model?: import('@hh/contracts').RuntimeModelSelection;
+      model?: import('@hi-harness/contracts').RuntimeModelSelection;
       conversationId: string;
       nativeSession?: boolean;
       nativeSessionId?: string;

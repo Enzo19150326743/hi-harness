@@ -1,12 +1,16 @@
-import { withModelUsageSource } from '@hh/model-usage';
+import { withModelUsageSource } from '@hi-harness/model-usage';
 import { rowOutputMessages } from './output-context.js';
-import { conversationMessageKey } from '@hh/storage';
+import { conversationMessageKey } from '@hi-harness/storage';
 import { attentionInput } from './attention-input.js';
 import { recoveryHistory } from './recovery-history.js';
-import { createLogger, createPreparationTiming, observePreparation } from '@hh/observability';
+import {
+  createLogger,
+  createPreparationTiming,
+  observePreparation,
+} from '@hi-harness/observability';
 import { recordWait, tracedSpan, traceServiceObject, traceScope } from './spans.js';
 import { createHash, randomUUID } from 'node:crypto';
-import { createPromptService } from '@hh/prompts';
+import { createPromptService } from '@hi-harness/prompts';
 import {
   ApplicationError,
   backgroundPauseChanged,
@@ -30,13 +34,13 @@ import {
   type TurnView,
   type RuntimeModelSelection,
   type RunTrigger,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   BackgroundRunPolicy,
   BackgroundRunTarget,
   MessageReceipt,
   SendMessageInput,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { ConversationService, DeliveryReceipt } from './api.js';
 import type {
   ConversationDependencies,
@@ -63,7 +67,7 @@ import {
 import { deleteWorkRequest, getWorkRequest, putWorkRequest } from './work-requests.js';
 
 import { ConversationRows, type Control, type Work } from './conversation-rows.js';
-import type { StorageTransaction } from '@hh/storage';
+import type { StorageTransaction } from '@hi-harness/storage';
 
 const backgroundWorkLog = createLogger('background-work');
 const recentMainWindowMs = 30 * 60_000;
@@ -431,7 +435,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
   type ReplyFallback = {
     context: RequestContext;
     text: string;
-    origin: import('@hh/contracts').ToolOrigin;
+    origin: import('@hi-harness/contracts').ToolOrigin;
   };
   async function deliverReplyFallbacks(context: RequestContext) {
     if (!deps.deliverReplyFallback) return;
@@ -1814,13 +1818,16 @@ export function createConversationService(deps: ConversationDependencies): Conve
     },
     sidechatFolders: (context) =>
       deps.storage.transaction(context, async (tx) => {
-        const folders: import('@hh/contracts').SidechatFolder[] = [];
+        const folders: import('@hi-harness/contracts').SidechatFolder[] = [];
         let cursor: string | undefined;
         do {
-          const page = await tx.list<import('@hh/contracts').SidechatFolder>('sidechat-folders', {
-            limit: 200,
-            ...(cursor ? { cursor } : {}),
-          });
+          const page = await tx.list<import('@hi-harness/contracts').SidechatFolder>(
+            'sidechat-folders',
+            {
+              limit: 200,
+              ...(cursor ? { cursor } : {}),
+            },
+          );
           folders.push(
             ...page.items.map((row) => ({ ...row.value, parentId: row.value.parentId ?? null })),
           );
@@ -1841,7 +1848,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
           input.action === 'folder-delete'
         ) {
           const folderId = input.folderId;
-          const stored = await state.tx.get<import('@hh/contracts').SidechatFolder>(
+          const stored = await state.tx.get<import('@hi-harness/contracts').SidechatFolder>(
             'sidechat-folders',
             folderId,
           );
@@ -1861,7 +1868,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             while (parentId) {
               if (parentId === folderId)
                 throw new ApplicationError('invalid_request', 'Folder cannot contain itself');
-              const parent = await state.tx.get<import('@hh/contracts').SidechatFolder>(
+              const parent = await state.tx.get<import('@hi-harness/contracts').SidechatFolder>(
                 'sidechat-folders',
                 parentId,
               );
@@ -1899,7 +1906,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
             }
             let cursor: string | undefined;
             do {
-              const page = await state.tx.list<import('@hh/contracts').SidechatFolder>(
+              const page = await state.tx.list<import('@hi-harness/contracts').SidechatFolder>(
                 'sidechat-folders',
                 { limit: 200, ...(cursor ? { cursor } : {}) },
               );
@@ -2385,7 +2392,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       if ('runId' in admitted && admitted.runId)
         await orderedInput(context, input.conversationId, async () => {
           const runId = admitted.runId!;
-          let receipt: import('@hh/contracts').RuntimeControlReceipt;
+          let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
           let dispatched = false;
           let stage = '检查当前轮追加能力';
           try {
@@ -2884,7 +2891,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       if (!admitted.dispatch) return admitted.message;
       return orderedInput(context, input.conversationId, async () => {
-        let receipt: import('@hh/contracts').RuntimeControlReceipt;
+        let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
         try {
           if (!deps.execution?.respondUserInput) throw new Error('User input not supported');
           await deps.execution.respondUserInput(
@@ -2996,7 +3003,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
       });
       if (!admitted.dispatch) return admitted.message;
       return orderedInput(context, input.conversationId, async () => {
-        let receipt: import('@hh/contracts').RuntimeControlReceipt;
+        let receipt: import('@hi-harness/contracts').RuntimeControlReceipt;
         try {
           observeQuery(context, admitted.message);
           receipt = deps.execution?.steer

@@ -1,5 +1,5 @@
-import type { GoalMutationHooks } from '@hh/goals';
-import type { JsonValue, RequestContext, TaskOwner, ToolOrigin } from '@hh/contracts';
+import type { GoalMutationHooks } from '@hi-harness/goals';
+import type { JsonValue, RequestContext, TaskOwner, ToolOrigin } from '@hi-harness/contracts';
 import type { GoalToolName } from './goal-definitions.js';
 
 export interface GoalToolServiceOptions extends GoalMutationHooks {
@@ -29,12 +29,12 @@ export interface GoalToolServiceOptions extends GoalMutationHooks {
   ): Promise<unknown>;
 }
 
-export type { ToolInvocation, ToolResult, ToolService } from '@hh/contracts';
+export type { ToolInvocation, ToolResult, ToolService } from '@hi-harness/contracts';
 
 export interface ConversationHistoryToolServiceOptions {
   history(
     context: RequestContext,
-    input: import('@hh/contracts').ConversationHistoryQuery,
+    input: import('@hi-harness/contracts').ConversationHistoryQuery,
   ): Promise<JsonValue>;
 }
 

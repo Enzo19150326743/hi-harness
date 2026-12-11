@@ -1,5 +1,5 @@
-import { petAssetsMaxBytes, petZipMaxBytes } from '@hh/contracts';
-import { isVisibleDirectoryName } from '@hh/fs';
+import { petAssetsMaxBytes, petZipMaxBytes } from '@hi-harness/contracts';
+import { isVisibleDirectoryName } from '@hi-harness/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';

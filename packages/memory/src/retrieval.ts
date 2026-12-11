@@ -8,7 +8,7 @@ import {
   type MemorySource,
   type RecallChannelStatus,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   MemorySearchFilter,
   MemoryStore,

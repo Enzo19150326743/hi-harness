@@ -1,5 +1,5 @@
-import type { OpenCodeOptions } from '@hh/harness-driver-opencode/contract';
-export type { OpenCodeOptions } from '@hh/harness-driver-opencode/contract';
+import type { OpenCodeOptions } from '@hi-harness/harness-driver-opencode/contract';
+export type { OpenCodeOptions } from '@hi-harness/harness-driver-opencode/contract';
 import { randomBytes } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openCodeToolArguments } from '../plugins/opencode.js';
@@ -15,8 +15,8 @@ import type {
   HarnessModel,
   HarnessInfo,
   DriverExecution,
-} from '@hh/harness-adapter/driver';
-import { customModels, customCatalog } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
+import { customModels, customCatalog } from '@hi-harness/harness-adapter/driver';
 
 interface NativeSession {
   id: string;

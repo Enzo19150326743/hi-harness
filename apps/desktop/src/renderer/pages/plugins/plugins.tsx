@@ -1,13 +1,13 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { TextArea } from '@heroui/react/textarea';
-import { localizePluginDisplay } from '@hh/plugin-sdk/browser';
+import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
-import { pluginPackageSpec } from '@hh/contracts/plugin';
-import type { JsonValue, PluginCatalogEntry, PluginView } from '@hh/contracts';
+import { pluginPackageSpec } from '@hi-harness/contracts/plugin';
+import type { JsonValue, PluginCatalogEntry, PluginView } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 
 const stateNames = {

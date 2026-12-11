@@ -17,10 +17,10 @@ import {
   type AuthorizationStatus,
   type ChannelSyncStatus,
   type ChannelErrorCode,
-} from '@hh/contracts';
-import { singleApplication, type ChannelRegistration } from '@hh/plugin-sdk';
+} from '@hi-harness/contracts';
+import { singleApplication, type ChannelRegistration } from '@hi-harness/plugin-sdk';
 import { randomUUID, createHash } from 'node:crypto';
-import { createLogger } from '@hh/observability';
+import { createLogger } from '@hi-harness/observability';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { ChannelHost } from './api.js';
 import type { ChannelHostDependencies } from './ports.js';

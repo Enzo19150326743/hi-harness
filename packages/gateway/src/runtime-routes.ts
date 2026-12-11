@@ -5,7 +5,7 @@ import {
   SessionReferenceListSchema,
   SessionReferenceProjectsSchema,
   SessionReferencePrepareSchema,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   isRuntimeKind,
@@ -19,7 +19,7 @@ import {
   type JsonValue,
   type RequestContext,
   type Task,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 export async function routeRuntime(
@@ -185,12 +185,12 @@ export async function routeRuntime(
       (parts.length === 2 || (parts.length === 3 && parts[2] === 'test'))
     ) {
       const value =
-        (await input()) as unknown as import('@hh/contracts').SaveDecisionModelConfiguration;
+        (await input()) as unknown as import('@hi-harness/contracts').SaveDecisionModelConfiguration;
       if (parts.length === 2 && 'mode' in value && services.decisions.saveProcessing) {
         send(
           await services.decisions.saveProcessing(
             context,
-            value as unknown as import('@hh/contracts').SaveEventProcessingSettings,
+            value as unknown as import('@hi-harness/contracts').SaveEventProcessingSettings,
           ),
         );
         return true;
@@ -229,7 +229,7 @@ export async function routeRuntime(
         send(
           await services.models.discoverGptModels(
             context,
-            (await input()) as unknown as import('@hh/contracts').ModelCatalogCredential,
+            (await input()) as unknown as import('@hi-harness/contracts').ModelCatalogCredential,
           ),
         );
         return true;
@@ -252,7 +252,7 @@ export async function routeRuntime(
       send(
         await services.models.save(
           context,
-          (await input()) as unknown as import('@hh/contracts').SaveRuntimeModelConfiguration,
+          (await input()) as unknown as import('@hi-harness/contracts').SaveRuntimeModelConfiguration,
         ),
       );
       return true;
@@ -1146,7 +1146,7 @@ export async function routeRuntime(
       !['ask', 'auto', 'full'].includes(v.permission as string)
     )
       throw new ChannelError('invalid_input');
-    let model: import('@hh/contracts').RuntimeModelSelection | null | undefined;
+    let model: import('@hi-harness/contracts').RuntimeModelSelection | null | undefined;
     if (v.model === null) model = null;
     else if (v.model !== undefined) {
       if (!v.model || typeof v.model !== 'object' || Array.isArray(v.model))
@@ -1202,7 +1202,7 @@ export async function routeRuntime(
         profileId: text(v.profileId),
         ...(model !== undefined ? { model } : {}),
         ...(v.permission !== undefined
-          ? { permission: v.permission as import('@hh/contracts').RuntimePermission | null }
+          ? { permission: v.permission as import('@hi-harness/contracts').RuntimePermission | null }
           : {}),
       }),
     );
@@ -1327,7 +1327,7 @@ export async function routeRuntime(
         conversationId: id,
         runId: text(v.runId),
         requestId: text(v.requestId),
-        answers: v.answers as import('@hh/contracts').RuntimeUserInputAnswers,
+        answers: v.answers as import('@hi-harness/contracts').RuntimeUserInputAnswers,
       }),
     );
     return true;
@@ -1350,7 +1350,11 @@ function legacyDesktopGoals(
 ): import('./ports.js').DesktopGoals | undefined {
   const tools = services.tools;
   if (!tools) return undefined;
-  const invoke = (name: string, input: JsonValue, owner?: import('@hh/contracts').TaskOwner) =>
+  const invoke = (
+    name: string,
+    input: JsonValue,
+    owner?: import('@hi-harness/contracts').TaskOwner,
+  ) =>
     tools.invoke(context, {
       name,
       input,

@@ -1,8 +1,8 @@
 import { sidechatTitleGenerator } from './sidechat-title.js';
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import { traceServiceObject } from './spans.js';
-import { parseCardResult } from '@hh/contracts';
-import { createPromptService } from '@hh/prompts';
+import { parseCardResult } from '@hi-harness/contracts';
+import { createPromptService } from '@hi-harness/prompts';
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ApplicationError,
@@ -28,10 +28,10 @@ import {
   type RuntimeAdapter,
   type RuntimeSession,
   type RunTrigger,
-} from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
-import { createExecutionService, executionRunId } from '@hh/execution';
-import { compileConversationContext } from '@hh/context';
+} from '@hi-harness/contracts';
+import type { StorageTransaction } from '@hi-harness/storage';
+import { createExecutionService, executionRunId } from '@hi-harness/execution';
+import { compileConversationContext } from '@hi-harness/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
 import type {
   ConversationContextPort,
@@ -1380,7 +1380,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     messageWindow: number | { messageId: string } = 200,
-    historyPage?: import('@hh/contracts').RuntimeHistoryPage,
+    historyPage?: import('@hi-harness/contracts').RuntimeHistoryPage,
     before?: { beforeSeq: number } | { beforeMessageId: string },
     nativePage?: { cursor?: string; limit?: number; localOnly?: boolean; nativeOnly?: boolean },
   ): Promise<ChatSnapshot | null> {
@@ -1591,7 +1591,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
     }
     const latestRun = details.find((detail) => detail.run.runId === latest?.runId);
-    const questions = new Map<string, import('@hh/contracts').RuntimeUserInputRequest>();
+    const questions = new Map<string, import('@hi-harness/contracts').RuntimeUserInputRequest>();
     if (latestRun && ['running', 'awaiting_approval'].includes(latestRun.run.status)) {
       for (const event of latestRun.events) {
         if (event.type === 'user_input_required') questions.set(event.request.id, event.request);
@@ -1856,8 +1856,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     context: RequestContext,
     id: string,
     profileId: string,
-    model?: import('@hh/contracts').RuntimeModelSelection | null,
-    permission?: import('@hh/contracts').RuntimePermission | null,
+    model?: import('@hi-harness/contracts').RuntimeModelSelection | null,
+    permission?: import('@hi-harness/contracts').RuntimePermission | null,
   ) {
     const selectedProfile = profile(context, profileId);
     if (
@@ -2091,7 +2091,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
   async function quotedInput(
     context: RequestContext,
     input: import('./chat-api.js').AppendMessageInput,
-  ): Promise<import('@hh/contracts').SendMessageInput> {
+  ): Promise<import('@hi-harness/contracts').SendMessageInput> {
     const { quote: requested, ...message } = input;
     if (requested === undefined) return message;
     const parsed = MessageQuoteInputSchema.safeParse(requested);
@@ -2141,7 +2141,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         conversations.sidechatConversations(context, page && { ...page, limit: page.limit + 1 }),
         page ? [] : conversations.sidechatFolders(context),
       ]);
-      const sessions: import('@hh/contracts').SidechatSummary[] = [];
+      const sessions: import('@hi-harness/contracts').SidechatSummary[] = [];
       let pendingOrigins = 0;
       const nextCursor =
         page && views.length > page.limit ? views[page.limit - 1]!.conversationId : undefined;

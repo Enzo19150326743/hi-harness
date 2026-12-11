@@ -9,8 +9,8 @@ import {
   listDirectories,
   installPrivateDirectory,
   hashLocalFile,
-} from '@hh/fs';
-import type { DataScope, PluginHttpRequest, PluginHttpResponse } from '@hh/contracts';
+} from '@hi-harness/fs';
+import type { DataScope, PluginHttpRequest, PluginHttpResponse } from '@hi-harness/contracts';
 import { z } from 'zod';
 
 const statusTimeout = 40_000;

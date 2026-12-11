@@ -5,10 +5,10 @@ import { taskDisplayState, taskStatusOrder } from './task-status.js';
 import { TaskStatusChip } from './task-status-chip.js';
 import { TaskConfirmationPanel } from '../chat/cards/task-confirmation.js';
 import { useState } from 'react';
-import type { GoalEditResult } from '@hh/client-sdk';
+import type { GoalEditResult } from '@hi-harness/client-sdk';
 import { TextArea } from '@heroui/react/textarea';
 import { TaskEditor, TaskConditions, type TaskActions } from './goal-task-editor.js';
-import type { Goal, Task } from '@hh/contracts';
+import type { Goal, Task } from '@hi-harness/contracts';
 import { taskUrgency } from './task-time.js';
 import { Icon } from '../../ui/components.js';
 
@@ -210,7 +210,7 @@ export function GoalTasks({
 }: {
   tasks: readonly Task[];
   actions: TaskActions;
-  counts?: readonly import('@hh/contracts').TaskGroupCount[] | undefined;
+  counts?: readonly import('@hi-harness/contracts').TaskGroupCount[] | undefined;
   onChanged(result?: import('./goal-task-editor.js').TaskSaveResult): void;
 }) {
   const [editing, setEditing] = useState<Task | 'new'>();

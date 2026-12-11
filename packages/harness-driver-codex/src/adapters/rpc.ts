@@ -4,8 +4,8 @@ import {
   type SpawnOptionsWithoutStdio,
 } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { UserInputDeniedError } from '@hh/harness-adapter/driver';
-import type { CodexStartupEvent } from '@hh/harness-driver-codex/contract';
+import { UserInputDeniedError } from '@hi-harness/harness-adapter/driver';
+import type { CodexStartupEvent } from '@hi-harness/harness-driver-codex/contract';
 type Message = {
   id?: number | string;
   method?: string;

@@ -1,5 +1,10 @@
-import { type GoalProgress, type GoalUpdate, type Page, type RequestContext } from '@hh/contracts';
-import type { SqliteStorageHandle } from '@hh/storage';
+import {
+  type GoalProgress,
+  type GoalUpdate,
+  type Page,
+  type RequestContext,
+} from '@hi-harness/contracts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 
 /** 动态即 progress；这里只做 GoalUpdate 视图映射，存储统一在 progress 表。 */
 function toUpdate(progress: GoalProgress): GoalUpdate {

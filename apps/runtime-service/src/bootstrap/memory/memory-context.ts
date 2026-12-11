@@ -4,8 +4,8 @@ import {
   type PromptMemoryRecall,
   type RecalledMemorySummary,
   type RequestContext,
-} from '@hh/contracts';
-import type { MemoryReranker } from '@hh/memory';
+} from '@hi-harness/contracts';
+import type { MemoryReranker } from '@hi-harness/memory';
 
 export interface MemoryContextAssessor {
   assess?(

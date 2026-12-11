@@ -1,4 +1,4 @@
-import { isLocalExecutableFile } from '@hh/fs';
+import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
@@ -12,12 +12,12 @@ import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
-import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
-import { createGoalTaskService } from '@hh/goals';
+import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
+import { createGoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
-import { createGoalWorkspace, type GoalMutationHooks } from '@hh/goals';
-import { runHarnessInference } from '@hh/execution';
-import { createAttentionReader, createAttentionReadReceipts } from '@hh/notifications';
+import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
+import { runHarnessInference } from '@hi-harness/execution';
+import { createAttentionReader, createAttentionReadReceipts } from '@hi-harness/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -28,7 +28,7 @@ import {
   createModelUsageService,
   createBackgroundBudgetService,
   observeForConversation,
-} from '@hh/model-usage';
+} from '@hi-harness/model-usage';
 import { transformConversationPrompt } from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
@@ -37,9 +37,9 @@ import {
 } from './memory/memory-recall-decision.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
-import { createManagedPets } from '@hh/plugin-sdk';
+import { createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
-import { createSessionReferenceService } from '@hh/context';
+import { createSessionReferenceService } from '@hi-harness/context';
 import {
   createMemoryService,
   createRecentMemoryService,
@@ -47,21 +47,25 @@ import {
   createGraphExtractor,
   requestModelJson,
   type EmbeddingProvider,
-} from '@hh/memory';
-import { createDiagnosticService } from '@hh/diagnostics';
+} from '@hi-harness/memory';
+import { createDiagnosticService } from '@hi-harness/diagnostics';
 import { createDesktopDiagnosticReports } from './desktop-diagnostic-reports.js';
-import { localDirectoryHasEntries, readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import {
+  localDirectoryHasEntries,
+  readLocalConfigText,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import { assembleRuntime, runtimeToken } from './runtime.js';
-import { createRuntimeModelSettings } from '@hh/runtime';
+import { createRuntimeModelSettings } from '@hi-harness/runtime';
 import {
   createScopedSecretStore,
   createRuntimeSecretStore,
   prepareIsolatedCodexLogin,
-} from '@hh/credentials';
+} from '@hi-harness/credentials';
 import { prepareMainReplyStyle } from './conversations/reply-style.js';
 import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
-import { upgradeEventStorage } from '@hh/events';
+import { upgradeEventStorage } from '@hi-harness/events';
 import {
   createScheduledConversationRouting,
   startEventProcessing,
@@ -70,7 +74,7 @@ import {
 import { createConfiguredDecisionProvider } from './decisions/decision.js';
 import { readAppDisplayLanguage, renderCurrentTime } from './device-environment.js';
 import { createDefaultSchedules, defaultScheduleIds } from './schedules/default-schedules.js';
-import { createTaskConfirmationService } from '@hh/goals';
+import { createTaskConfirmationService } from '@hi-harness/goals';
 import {
   createGoalDefaultSchedules,
   type GoalDefaultSchedules,
@@ -87,13 +91,13 @@ import {
   type MemoryModel,
   type MemoryGenerationModelRef,
   type MemoryGenerationProfileModel,
-} from '@hh/memory/generation';
+} from '@hi-harness/memory/generation';
 import {
   createSkillToolService,
   createSourceToolService,
   createWorkspaceReadToolService,
   type ToolService,
-} from '@hh/tools';
+} from '@hi-harness/tools';
 import { createWorkspaceReader } from './workspace-read.js';
 import {
   deleteSkill,
@@ -104,7 +108,7 @@ import {
   SkillError,
   skillSummaries,
   prewarmSkillCatalog,
-} from '@hh/skills';
+} from '@hi-harness/skills';
 import { assembleIngestion } from './events/ingestion.js';
 import { withGoalContext } from './goals/goal-context.js';
 import {
@@ -120,13 +124,13 @@ import {
   readEnterpriseContext,
   readMemory,
   writeMemory,
-} from '@hh/context';
+} from '@hi-harness/context';
 import {
   startGateway,
   type GatewayHandle,
   type GatewayMemory,
   type GatewayMemoryWiki,
-} from '@hh/gateway';
+} from '@hi-harness/gateway';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import {
   ApplicationError,
@@ -141,31 +145,35 @@ import {
   type AgentDefineProvider,
   type MemoryGenerationModelSelection,
   type MemoryServiceStatus,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import {
   createConversationService,
   type ConversationContextPort,
   type ConversationExecutionPort,
   type ConversationService,
-} from '@hh/conversations';
-import { createDebugExecution, debugContext } from '@hh/conversations/debug';
+} from '@hi-harness/conversations';
+import { createDebugExecution, debugContext } from '@hi-harness/conversations/debug';
 import type {
   PlannedMemoryStores,
   PlannedStatsStores,
   SqliteStorageHandle,
   StandaloneStorageHandle,
   StorageManager,
-} from '@hh/storage';
-import type { StorageInstancesController } from '@hh/contracts';
-import { createPluginHost, createAgentDefineProvider, createPluginRegistry } from '@hh/plugin-sdk';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/storage';
+import type { StorageInstancesController } from '@hi-harness/contracts';
+import {
+  createPluginHost,
+  createAgentDefineProvider,
+  createPluginRegistry,
+} from '@hi-harness/plugin-sdk';
+import { createPromptService } from '@hi-harness/prompts';
 import {
   configureLogging,
   createLogger,
   observePreparation,
   registerDebugTracing,
-} from '@hh/observability';
-import { createAgentDirectory, createAccountAuthentication } from '@hh/identity';
+} from '@hi-harness/observability';
+import { createAgentDirectory, createAccountAuthentication } from '@hi-harness/identity';
 import type {
   RuntimeServiceConfig,
   RuntimeServiceDependencies,
@@ -782,7 +790,7 @@ async function startWithProvider(
     },
   });
   let ingestion: Awaited<ReturnType<typeof assembleIngestion>> | undefined;
-  const discoveredDeployments: import('@hh/plugin-sdk').ChannelDeployment[] = [];
+  const discoveredDeployments: import('@hi-harness/plugin-sdk').ChannelDeployment[] = [];
   const closeDiscoveredDeployments = () => Promise.all(discoveredDeployments.map((d) => d.close()));
   let processing: ReturnType<typeof startEventProcessing> | undefined;
   let decisionEnabled: ((context: RequestContext) => Promise<boolean>) | undefined;
@@ -793,7 +801,7 @@ async function startWithProvider(
   let memoryProcessing: ReturnType<typeof createMemoryProcessing> | undefined;
   let localMemoryReader: LocalMemoryReader | undefined;
   let memoryWriter:
-    | ((context: RequestContext) => Promise<import('@hh/memory/generation').MemoryService>)
+    | ((context: RequestContext) => Promise<import('@hi-harness/memory/generation').MemoryService>)
     | undefined;
   let sourceTools: ToolService | undefined;
   const memoryModifyTools = createMemoryModifyTools({
@@ -840,7 +848,7 @@ async function startWithProvider(
         ...dependencies.memoryReranker,
         assess: (
           context: RequestContext,
-          input: Parameters<NonNullable<import('@hh/memory').MemoryReranker['assess']>>[1],
+          input: Parameters<NonNullable<import('@hi-harness/memory').MemoryReranker['assess']>>[1],
         ) =>
           modelUsage.observe(
             context,
@@ -1246,7 +1254,7 @@ async function startWithProvider(
             goalId: string,
             input: {
               note: string;
-              eventReference: import('@hh/contracts').MessageEventReference;
+              eventReference: import('@hi-harness/contracts').MessageEventReference;
             },
           ) {
             const goal = await scopedGoal(context, goalId);
@@ -2593,7 +2601,7 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
-    const harnessInstallations: import('@hh/gateway').GatewayServices['harnessInstallations'] =
+    const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
         async codexStatus(context, selectedOnly) {

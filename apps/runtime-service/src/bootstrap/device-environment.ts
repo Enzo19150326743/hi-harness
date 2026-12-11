@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
-import { hostTimezone } from '@hh/contracts';
-import { readLocalConfigText } from '@hh/fs';
+import { hostTimezone } from '@hi-harness/contracts';
+import { readLocalConfigText } from '@hi-harness/fs';
 
 function languageTag(value: unknown) {
   if (typeof value !== 'string') return undefined;

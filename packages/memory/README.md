@@ -1,4 +1,4 @@
-# @hh/memory
+# @hi-harness/memory
 
 本地记忆资源库，向写入方和消费方提供独立接口。模块接收原文，进行结构分块、关键词索引、可配置向量化及LLM 图谱抽取；召回返回原文片段、UTF-16 来源范围与完整图谱证据。它不采集业务数据、不把结果自动注入聊天，也不修改现有 AGENT.md/USER.md。
 
@@ -36,7 +36,7 @@ SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定
 
 近期消息使用 `createRecentMemoryService(storage.recentMemory, storage.recentJsonl)`。可信接收方写入后即可关键词召回；提炼方通过领取和确认接口消费窗口。长期召回可显式追加单独的近期消息结果，详见[短期消息接入](../../docs/api/recent-memory-integration.md)。 调用方选定的 JSONL 窗口可以分批导入本地 SQLite，按导入 ID 分页读取或删除，详见[JSONL 接入](../../docs/api/recent-jsonl.md)。
 
-`src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hh/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hh/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
+`src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hi-harness/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hi-harness/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
 
 - `upsert(context, input)`：原文、配置、分块、FTS 与模型加工任务事务接收，按 operationId 幂等和 expectedRevision 并发控制；关键词立即可查，向量和图谱异步处理。
 - `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。传入对话 context 时，少于 8 个词的短追问连同 context 检索；短问题带有 context 未出现的缩写或代码（两个大写字母，或字母与数字、`_.:/-` 组合）时只按原问题检索。
@@ -93,7 +93,7 @@ Mac 安装版由桌面宿主装配模型，包含关键词检索及可选的在�
 
 图谱整理（`maintain` / `maintenance`）在后台复核实体合并候选和跨资料因果候选，结论记录在存储层，召回、浏览、冲突检测和抽取复用实体时套用。可手动请求；图谱抽取写入新事实、队列处理完后，也会自动整理对应 Agent。自动整理距该 Agent 上次整理开始满 24 小时才运行（记录在进程内，重启后首批新事实即可触发），先经过后台预算准入，用量记为后台。状态的 `trigger` 区分手动和自动。同一个 Agent 同时只跑一次，不监听空闲状态。抽取时会把已有的同名实体交给模型复用。见接口文档 7.1。
 
-记忆生成及图谱生成/复核可由应用注入 `@hh/model-usage` 切面。直连 HTTP、模型设置和隔离 Codex Profile 的原始用量在解析业务输出前捕获，统一归 memory_generation；本地 Embedding 不估算 LLM Token。
+记忆生成及图谱生成/复核可由应用注入 `@hi-harness/model-usage` 切面。直连 HTTP、模型设置和隔离 Codex Profile 的原始用量在解析业务输出前捕获，统一归 memory_generation；本地 Embedding 不估算 LLM Token。
 
 远程 Embedding 可向 createEmbeddingProvider / 记忆生成服务注入用量切面；查询、文档和事实向量请求透传当前 RequestContext，每个 HTTP 批次独立采集输入消耗，输出记为 0。本地向量不计远端消耗。
 

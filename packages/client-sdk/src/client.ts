@@ -8,7 +8,7 @@ import type {
   MessageView,
   Page,
   TurnView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 import {
   createSyncConnection,

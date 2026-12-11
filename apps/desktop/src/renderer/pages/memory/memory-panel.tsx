@@ -9,7 +9,7 @@ import type {
   MemoryGraphResult,
   MemoryListResult,
   MemoryServiceStatus,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { memoryClient } from '../../host/chat-client.js';
 import { IconButton, Icon } from '../../ui/components.js';
 import {

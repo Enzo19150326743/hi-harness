@@ -492,7 +492,7 @@
       </aside>
       <main id="main">
         <div class="intro">
-          <div class="eyebrow">@hh/harness-adapter</div>
+          <div class="eyebrow">@hi-harness/harness-adapter</div>
           <h1>
             <span data-lang="zh">Driver 接入协议</span
             ><span data-lang="en">Driver integration protocol</span>
@@ -534,7 +534,7 @@
             <code>./native-plugins</code>. Consumers obtain a Harness with
             <code>createHarness(kind, options)</code>.
           </p>
-          <pre><code>import type { DriverPort } from '@hh/harness-adapter/driver';
+          <pre><code>import type { DriverPort } from '@hi-harness/harness-adapter/driver';
 
 import type { HarnessConfiguration } from './contract.js';
 import { CodexDriver } from './adapters/codex.js';
@@ -1410,9 +1410,10 @@ readSubagentResult?(nativeThreadId) → Promise&lt;RunResult | null&gt;</code></
                   <td><code>HarnessDriver → DriverPort</code></td>
                   <td>
                     <span data-lang="zh"
-                      >从 @hh/harness-adapter/driver 导入；实现 describeCapabilities。</span
+                      >从 @hi-harness/harness-adapter/driver 导入；实现 describeCapabilities。</span
                     ><span data-lang="en"
-                      >Import from @hh/harness-adapter/driver; implement describeCapabilities.</span
+                      >Import from @hi-harness/harness-adapter/driver; implement
+                      describeCapabilities.</span
                     >
                   </td>
                 </tr>

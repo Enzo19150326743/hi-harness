@@ -9,7 +9,7 @@ import {
   type SyncConnection,
   type SyncOptions,
   type SyncState,
-} from '@hh/client-sdk';
+} from '@hi-harness/client-sdk';
 import { nativeSyncTransport } from './native-sync.js';
 import { desktopIdentity } from './account-client.js';
 

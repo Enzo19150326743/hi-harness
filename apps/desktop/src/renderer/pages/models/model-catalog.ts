@@ -1,5 +1,5 @@
 import { t } from '../../i18n/locale.js';
-import type { RuntimeModel, RuntimeModelSelection } from '@hh/contracts';
+import type { RuntimeModel, RuntimeModelSelection } from '@hi-harness/contracts';
 
 export const modelKey = (model: RuntimeModelSelection) =>
   model.configurationId ??
@@ -29,7 +29,7 @@ function effortLabel(level: string) {
 
 export function runtimeModelChoices(
   models: readonly RuntimeModel[],
-  kind?: import('@hh/contracts').RuntimeKind,
+  kind?: import('@hi-harness/contracts').RuntimeKind,
 ): RuntimeModel[] {
   // ACP exposes each Antigravity effort as a distinct model ID. Group only IDs
   // actually returned by the runtime and keep each ID as the execution identity.

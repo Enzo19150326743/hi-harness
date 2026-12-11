@@ -4,7 +4,7 @@ import {
   TaskTimeInputSchema,
   type JsonValue,
   type ToolDefinition,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 const text = z.string().min(1).regex(/\S/);
 const strings = z.array(text);

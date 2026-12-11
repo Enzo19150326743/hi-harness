@@ -5,7 +5,7 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type DragEvent } from 'react';
-import type { SkillPackage, SkillSummary } from '@hh/client-sdk';
+import type { SkillPackage, SkillSummary } from '@hi-harness/client-sdk';
 import { client } from '../../host/chat-client.js';
 import { Drawer } from '../../ui/components.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';

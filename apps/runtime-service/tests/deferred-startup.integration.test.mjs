@@ -6,7 +6,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { loadInstalledPlugins } from '@hh/plugin-sdk';
+import { loadInstalledPlugins } from '@hi-harness/plugin-sdk';
 import { startRuntimeService } from '../dist/index.js';
 import { createManagedHarnesses } from '../dist/launch/managed-harnesses.js';
 

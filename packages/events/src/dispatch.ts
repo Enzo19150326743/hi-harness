@@ -11,11 +11,11 @@ import {
   type EventRecord,
   type EventTarget,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { withDispatchMaterial } from './dispatch-material.js';
 import { requeuePendingDeliveries } from './delivery.js';
-import { compileEventDispatch } from '@hh/context';
-import type { StorageTransaction } from '@hh/storage';
+import { compileEventDispatch } from '@hi-harness/context';
+import type { StorageTransaction } from '@hi-harness/storage';
 import type { EventBatch } from './api.js';
 import type { EventDependencies } from './ports.js';
 import { lastAdvancement, listRecords, targetKey, type IngressEntry } from './records.js';
@@ -140,7 +140,7 @@ export async function processDispatch(
         .map(({ record }) => record.received),
       routing_rules: [...rules.values()],
     };
-    const submit = async (value: import('@hh/contracts').EventDispatch) => {
+    const submit = async (value: import('@hi-harness/contracts').EventDispatch) => {
       const dispatch = EventDispatchSchema.parse(value);
       await deps.storage.transaction(context, async (tx) => {
         const previous = (await tx.get<EventBatch>('event_batches', attemptId))?.value.dispatch;

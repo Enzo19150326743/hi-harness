@@ -1,12 +1,12 @@
-import { createScopedSecretStore } from '@hh/credentials';
+import { createScopedSecretStore } from '@hi-harness/credentials';
 import { createServer, type Socket, type Server } from 'node:net';
 
 import { basename, join } from 'node:path';
 import { once } from 'node:events';
 import { z } from 'zod';
-import { ApplicationError, type RequestContext } from '@hh/contracts';
-import { GatewayClientError } from '@hh/client-sdk';
-import { writePrivateTextFile, removePrivateFile } from '@hh/fs';
+import { ApplicationError, type RequestContext } from '@hi-harness/contracts';
+import { GatewayClientError } from '@hi-harness/client-sdk';
+import { writePrivateTextFile, removePrivateFile } from '@hi-harness/fs';
 import { parsePairingFile, readPairingFile, type Peer } from './pairing-file.js';
 import { hash, installChromeHost, publishInstance } from './discovery.js';
 import { browserOperation, withCommandReminder, type BrowserOperations } from './operations.js';

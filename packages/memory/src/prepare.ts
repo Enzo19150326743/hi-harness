@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { createPromptService } from '@hh/prompts';
+import { createPromptService } from '@hi-harness/prompts';
 import {
   inputSchema,
   type MemoryModel,

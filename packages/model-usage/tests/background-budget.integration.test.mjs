@@ -4,7 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { openSqliteStorage } from '../../../plugins/storage/sqlite/dist/index.js';
-import { createBackgroundBudgetService, createModelUsageService } from '@hh/model-usage';
+import { createBackgroundBudgetService, createModelUsageService } from '@hi-harness/model-usage';
 
 const context = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },

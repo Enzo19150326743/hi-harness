@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { ApplicationError, dataScopeKey, type RequestContext } from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import type { ConfiguredRuntimeHost, RuntimeSubagentActivity } from '@hh/runtime';
-import type { SqliteStorageHandle } from '@hh/storage';
+import { ApplicationError, dataScopeKey, type RequestContext } from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import type { ConfiguredRuntimeHost, RuntimeSubagentActivity } from '@hi-harness/runtime';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 type RunResult = NonNullable<Awaited<ReturnType<ConfiguredRuntimeHost['readSubagentResult']>>>;
-import { writePrivateTextFile } from '@hh/fs';
-import { createPromptService } from '@hh/prompts';
+import { writePrivateTextFile } from '@hi-harness/fs';
+import { createPromptService } from '@hi-harness/prompts';
 
 type RecordValue = {
   activity: RuntimeSubagentActivity;
@@ -38,7 +38,7 @@ export function createSubagentResults(options: {
     Partial<Pick<ConfiguredRuntimeHost, 'historyRoute'>>;
   conversations: ConversationService;
   directory: string;
-  modelUsage?: Pick<import('@hh/model-usage').ModelUsageService, 'record'>;
+  modelUsage?: Pick<import('@hi-harness/model-usage').ModelUsageService, 'record'>;
   onError(error: unknown): void;
 }) {
   const contexts = new Map<string, RequestContext>();

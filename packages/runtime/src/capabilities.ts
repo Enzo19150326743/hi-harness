@@ -1,5 +1,5 @@
-import type { RuntimeCapabilities, RuntimeKind } from '@hh/contracts';
-import type { HarnessInfo, ConversationActions } from '@hh/harness-adapter';
+import type { RuntimeCapabilities, RuntimeKind } from '@hi-harness/contracts';
+import type { HarnessInfo, ConversationActions } from '@hi-harness/harness-adapter';
 
 /** Project the current native status and Adapter action reasons onto a hi harness Profile. */
 export function runtimeCapabilities(

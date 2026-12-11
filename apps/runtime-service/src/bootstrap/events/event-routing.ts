@@ -1,16 +1,16 @@
-import { goalEventMaterial } from '@hh/context';
-import { observePreparation } from '@hh/observability';
+import { goalEventMaterial } from '@hi-harness/context';
+import { observePreparation } from '@hi-harness/observability';
 import {
   ApplicationError,
   type DecisionSnapshot,
   type Goal,
   type RequestContext,
-} from '@hh/contracts';
-import type { ConversationContextPort, ConversationService } from '@hh/conversations';
-import type { EventDeliveryReceiver, EventService } from '@hh/events';
-import { listActiveGoals } from '@hh/goals';
-import { createPromptService } from '@hh/prompts';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { ConversationContextPort, ConversationService } from '@hi-harness/conversations';
+import type { EventDeliveryReceiver, EventService } from '@hi-harness/events';
+import { listActiveGoals } from '@hi-harness/goals';
+import { createPromptService } from '@hi-harness/prompts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { defaultScheduleIds } from '../schedules/default-schedules.js';
 
 /** 按实际触发执行的事件分类，不让同批暂存材料改变 query 来源。 */
@@ -150,7 +150,10 @@ export function createConversationEventReceiver(
   storage: SqliteStorageHandle,
   conversations: ConversationService,
 ): EventDeliveryReceiver {
-  async function resolve(context: RequestContext, target: import('@hh/contracts').EventTarget) {
+  async function resolve(
+    context: RequestContext,
+    target: import('@hi-harness/contracts').EventTarget,
+  ) {
     if (target.type === 'goal_session') {
       const goal = await storage.goals.getBySession(context.scope, target.id);
       if (!goal || goal.ownerPrincipalId !== context.principalId)
@@ -167,7 +170,7 @@ export function createConversationEventReceiver(
   }
   async function admission(
     context: RequestContext,
-    target: import('@hh/contracts').EventTarget,
+    target: import('@hi-harness/contracts').EventTarget,
     deliveryId?: string,
   ) {
     const resolved = await resolve(context, target);

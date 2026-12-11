@@ -10,7 +10,7 @@ import {
   type BackgroundBudgetSnapshot,
   type BackgroundBudgetUpdate,
   type BackgroundPause,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { SettingsFormRow } from '../settings/settings-form-row.js';

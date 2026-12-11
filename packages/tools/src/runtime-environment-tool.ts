@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApplicationError, type JsonValue, type ToolDefinition } from '@hh/contracts';
+import { ApplicationError, type JsonValue, type ToolDefinition } from '@hi-harness/contracts';
 import type { RuntimeEnvironmentToolServiceOptions, ToolService } from './api.js';
 
 const runtimeEnvironmentInput = z.strictObject({});

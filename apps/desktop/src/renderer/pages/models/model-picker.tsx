@@ -1,6 +1,6 @@
 import * as Popover from '@radix-ui/react-popover';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
-import type { RuntimeKind, RuntimeModel } from '@hh/contracts';
+import type { RuntimeKind, RuntimeModel } from '@hi-harness/contracts';
 import { Icon } from '../../ui/components.js';
 import { harnessLabels, runtimeIcons } from '../harnesses/harness-settings.js';
 import { t } from '../../i18n/locale.js';

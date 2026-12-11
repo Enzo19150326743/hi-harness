@@ -7,7 +7,7 @@ import { Chip } from '@heroui/react/chip';
 import { connectionFailure as failure, useChannelAuthorization } from './channel-authorization.js';
 import { presentation, hasSetup, setupHost } from '../../app/desktop-presentation.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
-import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
+import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { ApplicationPicker, ConnectionSettings } from './channel-settings.js';
 import { CapabilityDirectory } from './channel-capabilities.js';
 import { ConnectionState } from './connection-progress.js';
@@ -27,7 +27,7 @@ import type {
   ChannelIdentity,
   ChannelIcon,
   PluginUiView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { Icon, type IconName } from '../../ui/components.js';

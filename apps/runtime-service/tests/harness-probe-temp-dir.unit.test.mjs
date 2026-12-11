@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import test from 'node:test';
-import { isPrivateTempDirectoryError } from '@hh/fs';
+import { isPrivateTempDirectoryError } from '@hi-harness/fs';
 import {
   createHarnessInstallations,
   probeHarness,

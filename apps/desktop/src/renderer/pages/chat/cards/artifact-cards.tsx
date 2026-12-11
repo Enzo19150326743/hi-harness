@@ -4,7 +4,7 @@ import { t } from '../../../i18n/locale.js';
 import { LoadingLabel } from '../../../ui/loading.js';
 import { attachmentRequest } from '../attachments.js';
 import { useEffect, useState } from 'react';
-import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hh/contracts';
+import type { ArtifactPreview, ChatMessage, ConversationArtifact } from '@hi-harness/contracts';
 import { ArtifactMenu } from './artifact-menu.js';
 import { IconButton, Drawer, Icon } from '../../../ui/components.js';
 import { MessageMarkdown } from '../messages/message-markdown.js';

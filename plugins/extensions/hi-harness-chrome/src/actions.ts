@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
 import { setImmediate } from 'node:timers/promises';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import { isDeepStrictEqual } from 'node:util';
-import type { MessageView, RequestContext, Task, OutputService, ToolOrigin } from '@hh/contracts';
-import type { SqliteStorage, StorageTransaction, StoredRecord } from '@hh/storage';
+import type {
+  MessageView,
+  RequestContext,
+  Task,
+  OutputService,
+  ToolOrigin,
+} from '@hi-harness/contracts';
+import type { SqliteStorage, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import { pageAddress } from './browser-state.js';
 
 export type BrowserCommand =

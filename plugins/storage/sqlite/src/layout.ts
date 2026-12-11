@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { ApplicationError, assertDataScope, type DataScope } from '@hh/contracts';
+import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
 import {
   isLocalRegularFile,
   listDirectories,
@@ -10,7 +10,7 @@ import {
   recoverInterruptedDirectorySwap,
   resolveCanonicalPath,
   writePrivateTextFile,
-} from '@hh/fs';
+} from '@hi-harness/fs';
 import {
   configureSqliteConnection,
   PA_EVENTS_SCHEMA_SQL,
@@ -19,14 +19,14 @@ import {
   PA_MEMORY_SCHEMA_SQL,
   SHARED_SCHEMA_SQL,
   SQLITE_V2_SCHEMA_VERSION,
-} from '@hh/sqlite-store-shared';
+} from '@hi-harness/sqlite-store-shared';
 import {
   parseStreamKey,
   toPhysicalAgentDomain,
   type AgentStreamDomain,
   type PhysicalAgentDomain,
   type StreamKey,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 
 const AGENT_DOMAINS: readonly PhysicalAgentDomain[] = ['main', 'events', 'memory'];
 
@@ -602,7 +602,7 @@ export class SqliteV2Layout {
   }
 
   /**
-   * Scans `<instanceRoot>/agents/` via `@hh/fs` to discover persisted PA scopes and existing
+   * Scans `<instanceRoot>/agents/` via `@hi-harness/fs` to discover persisted PA scopes and existing
    * domain `.sqlite` files across restarts.
    */
   async discoverAgents(): Promise<readonly DataScope[]> {

@@ -11,7 +11,7 @@ import {
   type Page,
   type PageQuery,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   ConversationRowQuery,
   EventDeliveryMetadata,

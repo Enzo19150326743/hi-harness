@@ -1,11 +1,11 @@
-import { observePreparation, observePreparationSync } from '@hh/observability';
+import { observePreparation, observePreparationSync } from '@hi-harness/observability';
 import { trace, SpanStatusCode, type Span } from '@opentelemetry/api';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { eventIdFromRequestId } from '@hh/contracts/event-id';
-import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hh/fs';
-import { createPromptService } from '@hh/prompts';
-import { enabledSkills, type Skill } from '@hh/skills';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
+import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hi-harness/fs';
+import { createPromptService } from '@hi-harness/prompts';
+import { enabledSkills, type Skill } from '@hi-harness/skills';
 import { ensureMemory, isCurrentAgentDefault, memoryFiles, memoryMaxChars } from './memory.js';
 import { readEnterpriseContext } from './enterprise-context.js';
 import { restoredHistory, restoredHistoryMaxChars, writeTranscript } from './transcript.js';
@@ -37,7 +37,7 @@ import {
   type MessageView,
   type RequestContext,
   type RunTrigger,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export function goalEventMaterial(batch: DecidedEventsBatch & { summary?: string }): string {
   const events = batch.events.map(({ event }) => ({
@@ -55,7 +55,7 @@ async function observeAction<T>(
 ): Promise<T> {
   let span: Span | undefined;
   try {
-    span = trace.getTracer('@hh/context').startSpan('conversation.context.' + name);
+    span = trace.getTracer('@hi-harness/context').startSpan('conversation.context.' + name);
   } catch {
     /* Observation is optional. */
   }

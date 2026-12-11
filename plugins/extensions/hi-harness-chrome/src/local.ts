@@ -4,9 +4,9 @@ import type {
   Task,
   ToolOrigin,
   ToolInvocation,
-} from '@hh/contracts';
-import type { SqliteStorageHandle } from '@hh/storage';
-import { fileModifiedAt } from '@hh/fs';
+} from '@hi-harness/contracts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
+import { fileModifiedAt } from '@hi-harness/fs';
 import {
   CorruptPairingFileError,
   readPairingFile,

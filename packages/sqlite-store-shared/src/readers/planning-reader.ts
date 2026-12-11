@@ -13,7 +13,7 @@ import {
   type TaskConfirmationReceipt,
   type TaskGroupCount,
   type TaskOwner,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   GoalRecord,
   GoalStorageScope,
@@ -21,7 +21,7 @@ import type {
   ListStoredTasksQuery,
   PlanningBackendReader,
   TaskTiming,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 
 type Row = Record<string, SQLOutputValue>;
 

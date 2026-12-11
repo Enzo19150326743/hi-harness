@@ -1,4 +1,4 @@
-# @hh/context
+# @hi-harness/context
 
 An explicit communication-language choice occupies a dedicated line in USER.md. AGENT.md points to that preference. The host updates both with the same per-file locks used by profile settings and memory projection. Changes preserve user-authored content and the system-managed memory block. Clearing the choice removes only these lines.
 
@@ -32,7 +32,7 @@ See [Event and Decision](../../docs/api/event-decision.md).
 
 主聊自我介绍以每轮 AgentDefinition.name 为准，旧人设、Soul、事件和历史名称不覆盖当前名称。新建 AGENT.md 不再写死助手名称；已有文件保持原文。更名通过下一轮上下文增量送达，不改变 continuationKey 或底层 Session。
 
-compileConversationContext 已实现会话上下文：消费上层 Provider 解析的 AgentDefinition，经 @hh/fs 准备 PA Runtime Service workspace、读取 Soul。主聊用 conversation.main，Goal 会话用 conversation.goal，只渲染随会话变化的名称、资料与目录；共享原则和固定职责由 Runtime Service 放入原生 system，当前会话类型取自 conversation.purpose。主聊额外注入 workspace 内的 AGENT.md / USER.md，缺失时由模板生成，Agent 可直接编辑，下一轮生效。Goal 会话只读 USER.md，不读 AGENT.md，也不创建文件：文件缺失或仍是未填写的产品模板时省略。入参 `userIdentity` 由宿主解析后传入，身份首次全量注入，后续只在变化或增量基线失效时补发，不改变 continuationKey。USER.md 在会话进行中被修改时，Goal 会话也会收到更新提醒。每次编译产出两份输入并随请求冻结：instruction 用于新的原生会话，含会话上下文与恢复历史；continuation 用于仍在的原生会话，只含本轮消息，必要时附记忆更新提醒。continuationKey 标识会话上下文，变化时改发完整输入。恢复历史取最近 5 轮完整 Agent Loop，64K 字符以内再补更早的人类消息，其余截断；完整记录写入 workspace/conversations/<id>.jsonl 供 Agent 查阅。PA 目录与底层 Runtime 的 cwd/workspace 独立。Provider 可以来自本地或云端，Context 不负责获取远程配置。原生私有推理不用于交接；切换 Runtime 时的自动摘要尚待实现。Prompt hooks 在 Runtime Service 装配层应用后随请求冻结。
+compileConversationContext 已实现会话上下文：消费上层 Provider 解析的 AgentDefinition，经 @hi-harness/fs 准备 PA Runtime Service workspace、读取 Soul。主聊用 conversation.main，Goal 会话用 conversation.goal，只渲染随会话变化的名称、资料与目录；共享原则和固定职责由 Runtime Service 放入原生 system，当前会话类型取自 conversation.purpose。主聊额外注入 workspace 内的 AGENT.md / USER.md，缺失时由模板生成，Agent 可直接编辑，下一轮生效。Goal 会话只读 USER.md，不读 AGENT.md，也不创建文件：文件缺失或仍是未填写的产品模板时省略。入参 `userIdentity` 由宿主解析后传入，身份首次全量注入，后续只在变化或增量基线失效时补发，不改变 continuationKey。USER.md 在会话进行中被修改时，Goal 会话也会收到更新提醒。每次编译产出两份输入并随请求冻结：instruction 用于新的原生会话，含会话上下文与恢复历史；continuation 用于仍在的原生会话，只含本轮消息，必要时附记忆更新提醒。continuationKey 标识会话上下文，变化时改发完整输入。恢复历史取最近 5 轮完整 Agent Loop，64K 字符以内再补更早的人类消息，其余截断；完整记录写入 workspace/conversations/<id>.jsonl 供 Agent 查阅。PA 目录与底层 Runtime 的 cwd/workspace 独立。Provider 可以来自本地或云端，Context 不负责获取远程配置。原生私有推理不用于交接；切换 Runtime 时的自动摘要尚待实现。Prompt hooks 在 Runtime Service 装配层应用后随请求冻结。
 
 默认应用每轮从当前可信账号读取安全 AccountView，将显示名和登录标识渲染为 userIdentity。首次在 USER.md 内容前插入宿主身份段，continuation 复用成功快照，只在身份变化或基线失效时通过上下文提醒补发，统一 deliver 的追加也沿相同编译路径。身份段不写回 USER.md；文件被修改或清空不影响它。未知账号资料时不编造姓名等信息，旧显式 chat.steer 仍不经过该编译链。身份和 USER.md 目前都位于 instruction/续轮文本，不在原生 systemPrompt。
 

@@ -21,13 +21,13 @@ import type {
   AuthorizationStatus,
   PluginHttpRequest,
   PluginHttpResponse,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 export interface ChannelHost {
   mountPackage(
     context: RequestContext,
-    plugin: import('@hh/plugin-sdk').PackageChannel,
+    plugin: import('@hi-harness/plugin-sdk').PackageChannel,
     restore: boolean,
-  ): Promise<import('@hh/plugin-sdk').PluginLifecycle>;
+  ): Promise<import('@hi-harness/plugin-sdk').PluginLifecycle>;
   applications(
     context: RequestContext,
     query?: ChannelCatalogQuery,
@@ -67,10 +67,10 @@ export interface ChannelHost {
   revoke(context: RequestContext, connectionId: string): Promise<void>;
   readOutputReplies(
     context: RequestContext,
-    event: import('@hh/contracts').Event,
+    event: import('@hi-harness/contracts').Event,
     messageId: string | undefined,
     signal: AbortSignal,
-  ): Promise<import('@hh/contracts').OutputReplyEvidence | null>;
+  ): Promise<import('@hi-harness/contracts').OutputReplyEvidence | null>;
   invokeTool(context: RequestContext, name: string, input: JsonValue): Promise<JsonValue>;
   request(
     context: RequestContext,

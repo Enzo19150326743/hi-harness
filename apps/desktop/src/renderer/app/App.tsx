@@ -50,7 +50,7 @@ import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/de
 import { appendDraftText, ConversationDrafts } from '../pages/chat/composer-draft.js';
 import { ChatView, type AttentionNavigation, type MainDraftRequest } from '../pages/chat/chat.js';
 import { SchedulesPanel } from '../pages/schedules/schedules.js';
-import type { IdeaView } from '@hh/contracts';
+import type { IdeaView } from '@hi-harness/contracts';
 import {
   IdeaChoice,
   IdeaDialog,
@@ -62,7 +62,7 @@ import {
   ideaOpensDialog,
 } from '../pages/ideas/ideas.js';
 import { GoalUpdatesPanel, useGoalUpdates } from '../pages/goals/goal-updates.js';
-import { dataScopeKey } from '@hh/contracts';
+import { dataScopeKey } from '@hi-harness/contracts';
 import { GoalRules, GoalTasks } from '../pages/goals/goal-detail.js';
 import { ItemsPage } from '../pages/goals/items-page.js';
 import { GoalActions, GoalPage } from '../pages/goals/goal-page.js';
@@ -78,7 +78,7 @@ import type {
   GoalSummary,
   AccountSessionView,
   ChatSnapshot,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Drawer, Icon, SettingsDetailContext } from '../ui/components.js';
