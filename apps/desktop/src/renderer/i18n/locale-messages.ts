@@ -1372,6 +1372,11 @@ export const zhCN = {
   'budget.pauseDetails':
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.userPaused': '自动工作已暂停，恢复后继续；你仍可发送消息。',
+  'budget.resume': '前往恢复',
+  'budget.pauseAll': '暂停自动工作',
+  'budget.pauseAllHelp':
+    '定时任务、事件处理和后台记忆整理会等到恢复后再继续；新消息照常接收，你发的消息不受影响。正在运行的任务不会被中断。',
   'budget.scope': '仅限制后台任务，本机同账号的助理共享。',
   'budget.tokenAmount': '{amount} Token',
   'budget.unlimitedUnit': 'Token · 不限量',
@@ -1423,6 +1428,7 @@ export const zhCN = {
   'budget.level.restrained': '节制',
   'budget.level.conservative': '保守',
   'budget.level.exhausted': '后台任务已暂停',
+  'budget.level.userPaused': '自动工作已暂停',
   'budget.reason.unlimited': '不限量，不按预算降频',
   'budget.reason.within_budget': '消耗进度正常',
   'budget.reason.ahead_of_time': '消耗领先时间进度',
@@ -4542,6 +4548,12 @@ export const en = {
   'budget.pauseDetails':
     'Usage when new automatic work paused: {used} of {limit} tokens. Next reset: {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.userPaused':
+    'Automatic work is paused and continues when you resume. You can still send messages.',
+  'budget.resume': 'Resume',
+  'budget.pauseAll': 'Pause automatic work',
+  'budget.pauseAllHelp':
+    'Schedules, event handling and background memory work wait until you resume. New messages are still received, and your own messages work as usual. Work already running is not interrupted.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
   'budget.tokenAmount': '{amount} tokens',
@@ -4595,6 +4607,7 @@ export const en = {
   'budget.level.restrained': 'Restrained',
   'budget.level.conservative': 'Conservative',
   'budget.level.exhausted': 'New background work paused',
+  'budget.level.userPaused': 'Automatic work paused',
   'budget.reason.unlimited': 'Unlimited, no budget throttling',
   'budget.reason.within_budget': 'Usage is on pace',
   'budget.reason.ahead_of_time': 'Usage ahead of time progress',
