@@ -981,7 +981,7 @@ export function ChatView({
   const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
   const rawModels =
     chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
-  const models = runtimeModelChoices(rawModels);
+  const models = runtimeModelChoices(rawModels, historyKind ?? selectedProfile?.kind ?? chat?.kind);
   const listedModel = currentModelChoice(models, chat?.model);
   const selectedModelKey = listedModel
     ? modelKey(listedModel)
@@ -997,6 +997,11 @@ export function ChatView({
   );
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
+  const [optimisticModel, setOptimisticModel] = useState<{
+    key: string;
+    conversationId: string;
+    profileId: string | undefined;
+  } | null>(null);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
@@ -2292,16 +2297,28 @@ export function ChatView({
   ];
   const selectModel = async (key: string, reportError: (message: string) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false) return false;
-    const updated = await open(profileId, reportError, {
-      id: selected.id,
-      ...(selected.provider ? { provider: selected.provider } : {}),
-      ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
-      ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-      ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-    });
-    return Boolean(updated);
+    if (!selected || selected.available === false || selectionPending.current || !chat)
+      return false;
+    const currentChat = chatRef.current ?? chat;
+    const pending = { key, conversationId: currentChat.conversationId, profileId };
+    setOptimisticModel(pending);
+    try {
+      const updated = await open(profileId, reportError, {
+        id: selected.id,
+        ...(selected.provider ? { provider: selected.provider } : {}),
+        ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
+        ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
+        ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
+      });
+      return Boolean(updated);
+    } finally {
+      setOptimisticModel((cur) => (cur === pending ? null : cur));
+    }
   };
+  const hasOptimistic =
+    optimisticModel &&
+    optimisticModel.conversationId === chat?.conversationId &&
+    optimisticModel.profileId === profileId;
   const selectionLocked = switching;
   const modelAccessibleLabel = goal
     ? t('desktop.chat.selectGoalModel', { title: goal.title })
@@ -2314,9 +2331,16 @@ export function ChatView({
         kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={selectedModelKey}
-        unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
-        disabled={!chat || selectionLocked || modelsLoading}
+        selected={hasOptimistic ? optimisticModel.key : selectedModelKey}
+        unlisted={
+          hasOptimistic
+            ? undefined
+            : selectedModelKey && !listedSelection
+              ? chat?.model?.id
+              : undefined
+        }
+        disabled={!chat || modelsLoading}
+        busy={selectionLocked}
         onSelect={(key) => selectModel(key, setError)}
         onSettings={() => onOpenSettings('models')}
       />
@@ -3570,7 +3594,7 @@ export function ChatView({
               >
                 <Icon name="plus" />
               </button>
-              {chat && ['codex', 'pi', 'claude-code'].includes(chat.kind) && (
+              {chat && ['codex', 'pi', 'claude-code', 'antigravity'].includes(chat.kind) && (
                 <PermissionMenu
                   label={t('desktop.chat.permission', {
                     mode: String(
@@ -3588,7 +3612,7 @@ export function ChatView({
                   onOpen={() => setFullConfirm(false)}
                 >
                   {(close) =>
-                    (chat.kind === 'pi'
+                    (chat.kind === 'pi' || chat.kind === 'antigravity'
                       ? (['ask', 'full'] as const)
                       : (['ask', 'auto', 'full'] as const)
                     ).map((level) => (
@@ -3613,10 +3637,18 @@ export function ChatView({
                         </strong>
                         <span>
                           {level === 'full' && fullConfirm
-                            ? t('desktop.chat.fullAccessEnabledHint')
-                            : level === 'ask' && chat.kind === 'pi'
-                              ? t('desktop.chat.askForCommandsAndEdits')
-                              : t(permissionLabels[level].hint)}
+                            ? t(
+                                chat.kind === 'antigravity'
+                                  ? 'desktop.chat.antigravityFullConfirmHint'
+                                  : 'desktop.chat.fullAccessEnabledHint',
+                              )
+                            : level === 'full' && chat.kind === 'antigravity'
+                              ? t('desktop.chat.antigravityFullHint')
+                              : level === 'ask' && chat.kind === 'antigravity'
+                                ? t('desktop.chat.antigravityAskHint')
+                                : level === 'ask' && chat.kind === 'pi'
+                                  ? t('desktop.chat.askForCommandsAndEdits')
+                                  : t(permissionLabels[level].hint)}
                         </span>
                       </button>
                     ))

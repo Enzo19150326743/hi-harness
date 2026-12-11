@@ -323,14 +323,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ));
 
       const userPermission =
-        selectedProfile && ['codex', 'pi', 'claude-code'].includes(selectedProfile.kind)
+        selectedProfile &&
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
           ? input.conversation.runtimePermission
           : undefined;
       // 后台任务显式要求审批时，即使用户选了完全访问，也须保留该约束。
-      const runtimePermission =
+      const requestedPermission =
         pack.runtime?.permission === 'ask'
           ? 'ask'
           : (userPermission ?? pack.runtime?.permission ?? selectedProfile?.defaultPermission);
+      const runtimePermission =
+        selectedProfile?.kind === 'antigravity' && requestedPermission === 'auto'
+          ? 'ask'
+          : requestedPermission;
       if (runtimeModel || runtimePermission) {
         pack.runtime = {
           ...pack.runtime,
@@ -1408,10 +1413,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const permission = ['codex', 'pi', 'claude-code'].includes(kind)
+    const selectedPermission = ['codex', 'pi', 'claude-code', 'antigravity'].includes(kind)
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
+    const permission =
+      kind === 'antigravity' && selectedPermission === 'auto' ? 'ask' : selectedPermission;
     const nativeSessionId =
       conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd
@@ -1819,13 +1826,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     permission?: import('@hh/contracts').RuntimePermission | null,
   ) {
     const selectedProfile = profile(context, profileId);
-    if (permission != null && !['codex', 'pi', 'claude-code'].includes(selectedProfile.kind))
+    if (
+      permission != null &&
+      !['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+    )
       throw new ApplicationError(
         'invalid_request',
-        'Session permissions require a Codex, Pi, or Claude Code profile',
+        'Session permissions require a Codex, Pi, Claude Code, or Antigravity profile',
       );
-    if (selectedProfile.kind === 'pi' && permission === 'auto')
-      throw new ApplicationError('invalid_request', 'Pi supports ask or full permission');
+    if (
+      (selectedProfile.kind === 'pi' || selectedProfile.kind === 'antigravity') &&
+      permission === 'auto'
+    )
+      throw new ApplicationError('invalid_request', 'This profile supports ask or full permission');
     const previous = await conversations.get(context, id);
     let resolvedModel = model;
     const sidechatDefault =
@@ -1942,7 +1955,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         id,
         profileId,
         resolvedModel,
-        ['codex', 'pi', 'claude-code'].includes(selectedProfile.kind) ? permission : null,
+        ['codex', 'pi', 'claude-code', 'antigravity'].includes(selectedProfile.kind)
+          ? permission
+          : null,
         sidechatDefault,
       );
       if (confirmedLiveUpdate) {

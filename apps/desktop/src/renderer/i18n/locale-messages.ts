@@ -2438,6 +2438,9 @@ export const zhCN = {
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
+  'desktop.chat.antigravityAskHint': '对运行时提交审批的操作由你决定是否批准',
+  'desktop.chat.antigravityFullHint': '自动允许运行时请求的操作，实际访问范围由运行环境决定',
+  'desktop.chat.antigravityFullConfirmHint': '确认自动允许运行时请求的操作？',
   'desktop.chat.approveForMe': '替我审批',
   'desktop.chat.approveForMeHint': '由运行时自动审核审批请求',
   'desktop.chat.fullAccess': '完全访问权限',
@@ -5712,6 +5715,11 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
+  'desktop.chat.antigravityAskHint':
+    'Decide whether to approve operations submitted for approval by the runtime.',
+  'desktop.chat.antigravityFullHint':
+    'Automatically allow runtime requests; access depends on the execution environment.',
+  'desktop.chat.antigravityFullConfirmHint': 'Confirm automatic approval of runtime requests?',
   'desktop.chat.approveForMe': 'Automatic review',
   'desktop.chat.approveForMeHint': 'Let the runtime review permission requests automatically.',
   'desktop.chat.fullAccess': 'Full access',

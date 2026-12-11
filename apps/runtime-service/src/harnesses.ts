@@ -177,7 +177,7 @@ function configureRuntimeProfile(
           }
         : {}),
     ...(configured.kind === 'pi' ? { defaultPermission: 'ask' as const } : {}),
-    ...(configured.kind === 'antigravity' ? { defaultPermission: 'auto' as const } : {}),
+    ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
