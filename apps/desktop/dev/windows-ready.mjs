@@ -41,7 +41,6 @@ export async function waitForReady(data, nonce, child, expectedPid, options = {}
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS;
   const abortGraceMs = options.abortGraceMs ?? DEFAULT_ABORT_GRACE_MS;
   const onMigrationProgress = options.onMigrationProgress;
-  const onAbortStartup = options.onAbortStartup;
 
   const startedAt = Date.now();
   let extended = false;
@@ -94,9 +93,7 @@ export async function waitForReady(data, nonce, child, expectedPid, options = {}
     if (Date.now() - startedAt >= limit) {
       if (extended) onMigrationProgress?.(null, 0);
       if (lastAttemptId) {
-        if (onAbortStartup) {
-          onAbortStartup(lastAttemptId);
-        } else if (child.stdin?.writable) {
+        if (child.stdin?.writable) {
           child.stdin.write(
             JSON.stringify({ kind: 'abort_startup', attemptId: lastAttemptId }) + '\n',
           );
@@ -158,8 +155,6 @@ export async function waitForReady(data, nonce, child, expectedPid, options = {}
       return {
         config: ready.config,
         ...(storageControlToken ? { storageControlToken } : {}),
-        ...(typeof ready.workerPid === 'number' ? { workerPid: ready.workerPid } : {}),
-        ...(typeof ready.hostPid === 'number' ? { hostPid: ready.hostPid } : {}),
       };
     }
 

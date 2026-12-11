@@ -136,7 +136,6 @@ test('waitForReady preserves storageControlToken, extends deadline on migration 
   });
   assert.equal(ready.storageControlToken, token);
   assert.equal(ready.config.url, `http://127.0.0.1:${gateway.address().port}`);
-  assert.equal(ready.workerPid, child1.pid + 1);
   assert.equal(progressEvents[0]?.progress?.phase, 'copy');
   assert.equal(progressEvents[0]?.progress?.completed, 3);
   assert.equal(progressEvents.at(-1)?.progress, null);

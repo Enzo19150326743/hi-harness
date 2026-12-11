@@ -10,48 +10,6 @@ import { waitForReady } from '../dev/windows-ready.mjs';
 const isStorageStartupOperationId = (value) =>
   typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value);
 
-function parseSupervisorCommand(line) {
-  if (line.length > 8192) return null;
-  if (line === '{"kind":"apply_embedding_settings"}' || line === '{"kind":"apply_codex_account"}') {
-    return { kind: JSON.parse(line).kind, raw: line };
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(line);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  if (parsed.kind === 'apply_storage_primary') {
-    const operationId = parsed.storageStartupOperationId;
-    if (operationId !== undefined && !isStorageStartupOperationId(operationId)) return null;
-    const relaunchDesktop = operationId === undefined && parsed.relaunchDesktop === true;
-    return {
-      kind: 'apply_storage_primary',
-      operationId,
-      relaunchDesktop,
-      raw: JSON.stringify({
-        kind: 'apply_storage_primary',
-        ...(operationId ? { storageStartupOperationId: operationId } : {}),
-        ...(relaunchDesktop ? { relaunchDesktop: true } : {}),
-      }),
-    };
-  }
-  if (
-    parsed.kind === 'abort_startup' &&
-    typeof parsed.attemptId === 'string' &&
-    parsed.attemptId.length > 0 &&
-    parsed.attemptId.length <= 128
-  ) {
-    return {
-      kind: 'abort_startup',
-      attemptId: parsed.attemptId,
-      raw: JSON.stringify({ kind: 'abort_startup', attemptId: parsed.attemptId }),
-    };
-  }
-  return null;
-}
-
 export async function runInstalledService(data, resources, pipe, edition, options) {
   const settings = options && typeof options === 'object' ? options : {};
   const busyRetryMs = settings.busyRetryMs ?? 12_000;
@@ -145,21 +103,11 @@ export async function runInstalledService(data, resources, pipe, edition, option
   const commands = createInterface({ input: process.stdin });
   commands.once('close', stop);
   commands.on('line', (line) => {
-    if (stopping) return;
-    const command = parseSupervisorCommand(line);
-    if (!command) return;
-    if (command.kind === 'apply_storage_primary') {
-      if (pendingStorageRestart) return;
-      pendingStorageRestart = {
-        ...(command.operationId ? { operationId: command.operationId } : {}),
-        relaunchDesktop: command.relaunchDesktop,
-      };
-      void writeWorkerLine(command.raw).catch(() => {
-        pendingStorageRestart = undefined;
-      });
-      return;
-    }
-    void writeWorkerLine(command.raw).catch(() => {});
+    if (
+      !stopping &&
+      (line === '{"kind":"apply_embedding_settings"}' || line === '{"kind":"apply_codex_account"}')
+    )
+      void writeWorkerLine(line).catch(() => {});
   });
 
   let until = Date.now() + busyRetryMs;
