@@ -67,7 +67,7 @@ type SearchMode = (typeof searchModes)[number]['value'];
 type MemoryFields = Pick<MemoryEntryInput, 'type' | 'title' | 'content'>;
 
 /** showModal 弹窗外壳：打开时聚焦、Esc 关闭、关闭后还原焦点。 */
-function MemoryDialog({
+export function MemoryDialog({
   className,
   label,
   trigger,
@@ -617,7 +617,7 @@ function MemoryEntries() {
   );
 }
 
-function MemoryDetail({
+export function MemoryDetail({
   entry,
   onClose,
   onChanged,

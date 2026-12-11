@@ -1029,6 +1029,18 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const runTrigger = structuredClone<RunTrigger>(
         request.trigger ?? { kind: 'human', messageId: request.triggerMessageId },
       );
+      const entry = retained ?? live.get(sessionKey);
+      const continued =
+        request.historyMode === 'continuation' ||
+        (request.historyMode !== 'restore' &&
+          !fresh &&
+          request.binding?.bindingId === session.sessionId &&
+          (Boolean(request.background) ||
+            (request.context.continuationKey !== undefined &&
+              entry?.continuationKey === request.context.continuationKey)));
+      const recalledMemories = continued
+        ? request.context.recalledMemories
+        : (request.context.initialRecalledMemories ?? request.context.recalledMemories);
       const record: ConversationRunDetail = {
         session,
         events: [],
@@ -1039,6 +1051,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           trigger: runTrigger,
           status: 'starting',
           startedAt: now(),
+          ...(recalledMemories?.length
+            ? { recalledMemories: structuredClone([...recalledMemories]) }
+            : {}),
           messages: [
             {
               id: request.triggerMessageId,
@@ -1091,6 +1106,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         followupDrafts: _drafts,
         freshBackground: _compilerFresh,
         backgroundTask: _compilerTask,
+        recalledMemories: _recalledMemories,
+        initialRecalledMemories: _initialRecalledMemories,
         ...compiled
       } = request.context;
       // The queue owns the Run's provenance; a compiler cannot turn a background Run into human input.
@@ -1112,14 +1129,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             : {}),
         ...(fresh ? { freshBackground: true as const } : {}),
       };
-      const entry = retained ?? live.get(sessionKey);
-      const continued =
-        request.historyMode === 'continuation' ||
-        (request.historyMode !== 'restore' &&
-          !fresh &&
-          request.binding?.bindingId === session.sessionId &&
-          (Boolean(request.background) ||
-            (continuationKey !== undefined && entry?.continuationKey === continuationKey)));
       if (entry && continuationKey !== undefined && !request.background)
         entry.continuationKey = continuationKey;
       const memoryContext = continued
@@ -1556,6 +1565,31 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       }
     }
     messages.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    if ((conversation.purpose ?? 'main') === 'main') {
+      const recalledByRun = new Map<string, NonNullable<ConversationRun['recalledMemories']>>();
+      for (const detail of details) {
+        if (detail.run.recalledMemories?.length)
+          recalledByRun.set(detail.run.runId, detail.run.recalledMemories);
+      }
+      if (recalledByRun.size) {
+        const lastReplyByRun = new Map<string, ChatMessage>();
+        for (const message of messages) {
+          if (
+            message.role !== 'assistant' ||
+            message.card ||
+            message.userInputRequest ||
+            message.source?.kind === 'goal'
+          )
+            continue;
+          const runId =
+            message.runId ?? (message.source?.kind === 'speak' ? message.source.runId : undefined);
+          if (runId && recalledByRun.has(runId)) lastReplyByRun.set(runId, message);
+        }
+        for (const [runId, message] of lastReplyByRun) {
+          message.recalledMemories = structuredClone(recalledByRun.get(runId)!);
+        }
+      }
+    }
     const latestRun = details.find((detail) => detail.run.runId === latest?.runId);
     const questions = new Map<string, import('@hh/contracts').RuntimeUserInputRequest>();
     if (latestRun && ['running', 'awaiting_approval'].includes(latestRun.run.status)) {
