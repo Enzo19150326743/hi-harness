@@ -48,9 +48,14 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
     ],
   });
 
+  await assert.rejects(
+    () => harness.createConversation({ permission: 'auto' }),
+    /Antigravity supports ask or full permission/,
+  );
+
   const session = await harness.createConversation({
     model: { id: 'claude-opus-5-5-high' },
-    permission: 'auto',
+    permission: 'full',
     systemPrompt: 'SYS_SESSION',
   });
 

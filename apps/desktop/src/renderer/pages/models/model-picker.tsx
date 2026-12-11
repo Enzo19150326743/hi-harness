@@ -242,13 +242,16 @@ export function ModelPicker({
           sideOffset={6}
           collisionPadding={8}
           onOpenAutoFocus={(event) => {
-            event.preventDefault();
-            (
+            const target =
               panel.current?.querySelector<HTMLButtonElement>(
-                '.model-picker-choice[aria-pressed="true"]',
+                '.model-picker-choice[aria-pressed="true"]:not(:disabled)',
               ) ??
-              panel.current?.querySelector<HTMLButtonElement>('.model-picker-choice:not(:disabled)')
-            )?.focus();
+              panel.current?.querySelector<HTMLButtonElement>(
+                '.model-picker-choice:not(:disabled)',
+              );
+            if (!target) return;
+            event.preventDefault();
+            target.focus();
           }}
         >
           {source && sources.length > 1 && (
