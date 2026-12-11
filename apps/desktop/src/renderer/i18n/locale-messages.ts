@@ -1024,9 +1024,6 @@ export const zhCN = {
   'settings.harnessSettings.connect': '连接',
   'settings.harnessSettings.connecting2': '连接中…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration': '暂时无法打开本机配置，请重试。',
-  'settings.harnessSettings.configureLocalRuntime': '配置本机执行器',
-  'settings.harnessSettings.localSettings': '本机执行器',
-  'settings.harnessSettings.configure': '配置',
   'settings.modelSettings.theConfigurationChangedOrThe':
     '配置已变化，或当前个人助理仍在使用。请重新打开模型设置核对；删除前先切换模型并等待相关任务结束。',
   'settings.modelSettings.signInAgainToConfigure': '请重新登录后再配置模型。',
@@ -4154,9 +4151,6 @@ export const en = {
   'settings.harnessSettings.connecting2': 'Connecting…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration':
     'Could not open local configuration. Try again.',
-  'settings.harnessSettings.configureLocalRuntime': 'Configure local runtime',
-  'settings.harnessSettings.localSettings': 'Local runtime',
-  'settings.harnessSettings.configure': 'Configure',
   'settings.modelSettings.theConfigurationChangedOrThe':
     'The configuration changed or the current personal agent still uses this model. Reopen Models to check. Switch models and wait for active tasks before deleting.',
   'settings.modelSettings.signInAgainToConfigure': 'Sign in again to configure models.',

@@ -1417,18 +1417,6 @@ export function HarnessSettingsPanel({
             </Fragment>
           );
         })}
-        {bridge && settingsAvailable && (
-          <button
-            className="runtime-local-configuration"
-            type="button"
-            onClick={openLocalConfiguration}
-            aria-label={t('settings.harnessSettings.configureLocalRuntime')}
-          >
-            <Icon name="sliders" />
-            <span>{t('settings.harnessSettings.localSettings')}</span>
-            <span className="configuration-link">{t('settings.harnessSettings.configure')}</span>
-          </button>
-        )}
       </div>
       <p className="runtime-help">{t('desktop.chat.runtimeAppliesNext')}</p>
       {!localHarnesses?.canManage && !codexBridge && (
