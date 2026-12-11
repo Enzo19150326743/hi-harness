@@ -993,6 +993,10 @@ export function ChatView({
   );
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
+  const [optimisticModel, setOptimisticModel] = useState<{
+    key: string;
+    conversationId: string;
+  } | null>(null);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
@@ -2285,15 +2289,21 @@ export function ChatView({
   ];
   const selectModel = async (key: string, reportError: (message: string) => void) => {
     const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false) return false;
-    const updated = await open(profileId, reportError, {
-      id: selected.id,
-      ...(selected.provider ? { provider: selected.provider } : {}),
-      ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
-      ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-      ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-    });
-    return Boolean(updated);
+    if (!selected || selected.available === false || selectionPending.current || !chat)
+      return false;
+    setOptimisticModel({ key, conversationId: chat.conversationId });
+    try {
+      const updated = await open(profileId, reportError, {
+        id: selected.id,
+        ...(selected.provider ? { provider: selected.provider } : {}),
+        ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
+        ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
+        ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
+      });
+      return Boolean(updated);
+    } finally {
+      setOptimisticModel(null);
+    }
   };
   const selectionLocked = switching;
   const modelAccessibleLabel = goal
@@ -2307,7 +2317,11 @@ export function ChatView({
         kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={selectedModelKey}
+        selected={
+          optimisticModel && optimisticModel.conversationId === chat?.conversationId
+            ? optimisticModel.key
+            : selectedModelKey
+        }
         unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
         disabled={!chat || modelsLoading}
         busy={selectionLocked}

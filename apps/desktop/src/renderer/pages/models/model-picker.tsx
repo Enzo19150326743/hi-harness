@@ -114,7 +114,7 @@ function ModelRow({
           .join(' · ')}
         onClick={() => {
           inspect(group);
-          choose(model, false);
+          choose(model, !multiple);
         }}
       >
         <ModelIcon model={model} kind={kind} />
@@ -163,6 +163,8 @@ export function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [sourceId, setSourceId] = useState('');
+  const [draftKey, setDraftKey] = useState(selected);
+  const cancelClose = useRef(false);
   const [activeGroupId, setActiveGroupId] = useState<string>();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -182,11 +184,14 @@ export function ModelPicker({
   const selectedSourceId = selectedModel && pickerSourceId(selectedModel);
   const source = sources.find((s) => s.id === (sourceId || selectedSourceId)) ?? sources[0];
   const groups = [...(source?.groups.values() ?? [])];
-  const selectedGroup = groups.find((group) => group.models.some((m) => modelKey(m) === selected));
+  const visualKey = open ? draftKey : selected;
+  const selectedGroup = groups.find((group) => group.models.some((m) => modelKey(m) === visualKey));
   const activeGroup =
     groups.find((group) => group.id === activeGroupId) ?? selectedGroup ?? groups[0];
 
   function openPicker() {
+    setDraftKey(selected);
+    cancelClose.current = false;
     setSourceId(selectedSourceId ?? '');
     setActiveGroupId(undefined);
     setOpen(true);
@@ -194,7 +199,7 @@ export function ModelPicker({
 
   const rows = {
     kind,
-    selected,
+    selected: visualKey,
     active: activeGroup?.id,
     busy,
     inspect(group: PickerGroup, focusLevels = false) {
@@ -211,8 +216,12 @@ export function ModelPicker({
     },
     choose(model: RuntimeModel, close = true) {
       if (busy) return;
-      if (close) setOpen(false);
-      if (modelKey(model) !== selected) onSelect(modelKey(model));
+      const key = modelKey(model);
+      setDraftKey(key);
+      if (close) {
+        setOpen(false);
+        if (key !== selected) onSelect(key);
+      }
     },
   };
   return (
@@ -220,7 +229,18 @@ export function ModelPicker({
       open={open && !disabled}
       onOpenChange={(next) => {
         if (next) openPicker();
-        else setOpen(false);
+        else {
+          setOpen(false);
+          if (
+            !cancelClose.current &&
+            !busy &&
+            draftKey !== selected &&
+            models.some((m) => modelKey(m) === draftKey && m.available !== false)
+          )
+            onSelect(draftKey);
+          cancelClose.current = false;
+          setDraftKey(selected);
+        }
       }}
     >
       <Popover.Trigger
@@ -241,6 +261,9 @@ export function ModelPicker({
           align="end"
           sideOffset={6}
           collisionPadding={8}
+          onEscapeKeyDown={() => {
+            cancelClose.current = true;
+          }}
           onOpenAutoFocus={(event) => {
             const target =
               panel.current?.querySelector<HTMLButtonElement>(
@@ -336,20 +359,25 @@ export function ModelPicker({
                       type="button"
                       className="model-picker-level"
                       key={modelKey(model)}
-                      aria-pressed={modelKey(model) === selected}
+                      aria-pressed={modelKey(model) === visualKey}
                       disabled={busy || model.available === false}
                       data-ui-tooltip={model.unavailableReason ?? model.name}
                       onClick={() => rows.choose(model)}
                     >
                       {model.levelLabel || model.levelKey || model.name}
-                      {modelKey(model) === selected && <Icon name="check" />}
+                      {modelKey(model) === visualKey && <Icon name="check" />}
                     </button>
                   ))}
               </div>
             )}
           </div>
           <div className="model-picker-footer">
-            <Popover.Close onClick={onSettings}>
+            <Popover.Close
+              onClick={() => {
+                cancelClose.current = true;
+                onSettings();
+              }}
+            >
               <Icon name="sliders" />
               {t('desktop.chat.modelSettingsMenu')}
             </Popover.Close>
