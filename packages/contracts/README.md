@@ -6,7 +6,7 @@
 
 `ContextPack.backgroundBudgetStage` 保存当前冻结输入的预算提醒档位，供 Run 内已确认追加的基线比较；它不是额度预占、扣款或模型配置。
 
-后台预算契约包含账户周期配置、来源用量覆盖、合并窗口与主动性阶段。`BackgroundBudgetService` 只读取快照或修改额度/时区，不提供运行中扣款或预占接口。
+后台预算契约包含账户周期配置、来源用量覆盖、合并窗口、主动性阶段和用户暂停开关。`BackgroundBudgetService` 只读取快照或修改额度、时区和暂停状态，不提供运行中扣款或预占接口。`BackgroundPause` 的 `background_paused_by_user` 表示用户暂停自动工作；兼容字段 `pauseReason`、`backgroundPauseReason` 仍只表示额度耗尽。
 
 `BackgroundRunPolicy` 仅供可信宿主入队，包含 fresh/reuse 和可选的最迟开始时刻 latestStartAt；不扩展前端消息 Schema。ContextPack.latestStartAt 由会话队列冻结，RuntimeFailureReason.background_start_expired 表示原生提交前窗口已过期，不是运行超时或已提交执行的取消证明。
 
