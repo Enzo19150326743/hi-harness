@@ -100,7 +100,7 @@ function ModelRow({
   const detail =
     model.available === false
       ? model.unavailableReason || t('desktop.chat.unavailable')
-      : model.consumptionLabel || model.levelLabel || model.budgetLabel;
+      : model.consumptionLabel || (multiple ? undefined : model.levelLabel) || model.budgetLabel;
   return (
     <div
       className="model-picker-row"
@@ -125,19 +125,6 @@ function ModelRow({
         <span>{label}</span>
         {detail && <small>{detail}</small>}
       </button>
-      {multiple && (
-        <button
-          type="button"
-          className="model-picker-adjust"
-          disabled={busy}
-          aria-label={t('desktop.modelPicker.adjust', { name: label })}
-          aria-expanded={active === group.id}
-          aria-controls="model-picker-levels"
-          onClick={() => inspect(group, true)}
-        >
-          <Icon name="sliders" />
-        </button>
-      )}
     </div>
   );
 }
@@ -326,9 +313,13 @@ export function ModelPicker({
                 event.key === 'ArrowLeft' &&
                 (event.target as HTMLElement).closest('.model-picker-levels')
               ) {
-                const row = event.currentTarget.querySelector<HTMLButtonElement>(
-                  '.model-picker-adjust[aria-expanded="true"]',
-                );
+                const row =
+                  event.currentTarget.querySelector<HTMLButtonElement>(
+                    '[data-active="true"] .model-picker-choice:not(:disabled)',
+                  ) ??
+                  event.currentTarget.querySelector<HTMLButtonElement>(
+                    '.model-picker-choice:not(:disabled)',
+                  );
                 if (row) {
                   event.preventDefault();
                   row.focus();

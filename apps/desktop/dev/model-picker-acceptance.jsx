@@ -61,6 +61,31 @@ const open = async () =>
   });
 await act(async () => root.render(<Fixture />));
 await open();
+check(!document.querySelector('.model-picker-adjust'), 'no redundant sliders button on rows');
+check(
+  !document.querySelector('[data-group-id="carbon"] .model-picker-choice small'),
+  'no redundant effort badge on multi-variant rows',
+);
+await act(async () => {
+  const carbonChoice = document.querySelector('[data-group-id="carbon"] .model-picker-choice');
+  carbonChoice.focus();
+  carbonChoice.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+});
+check(
+  document.activeElement?.classList.contains('model-picker-level'),
+  'ArrowRight focuses reasoning levels',
+);
+await act(async () => {
+  document.activeElement.dispatchEvent(
+    new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowLeft' }),
+  );
+});
+check(
+  document.activeElement ===
+    document.querySelector('[data-group-id="carbon"] .model-picker-choice'),
+  'ArrowLeft returns focus to active model choice',
+);
 await click('[data-group-id="neon"] .model-picker-choice');
 check(calls.length === 0 && document.querySelector('.model-picker-panel'), 'draft remains open');
 check(
