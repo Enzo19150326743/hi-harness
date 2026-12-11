@@ -1,5 +1,18 @@
 [
   {
+    "slug": "personal-agent-delegation",
+    "en": {
+      "title": "How personal agents follow through on long-term goals",
+      "summary": "A technical breakdown of four message-routing patterns in personal agents, how Goal Sessions filter ongoing event streams, and the four design constraints long-running delegation cannot avoid.",
+      "cover": "/assets/blog/personal-agent-delegation/cover-en.png"
+    },
+    "zh": {
+      "title": "拆解 Personal Agent 的长期委托：机制与基础约束",
+      "summary": "对比工单直通、统一入口、岗位花名册与 Goal 会话四种消息分发路线，拆解 Personal Agent 长期委托的工作机制与四个基础约束。",
+      "cover": "/assets/blog/personal-agent-delegation/cover-zh.png"
+    }
+  },
+  {
     "slug": "user-guide",
     "en": {
       "title": "The hi harness user guide",

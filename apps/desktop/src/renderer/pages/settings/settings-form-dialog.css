@@ -269,6 +269,7 @@ dialog.settings-form-dialog.connector-market {
 .media-model-settings .media-model-text-action,
 .media-model-dialog .media-model-text-action {
   border: 0;
+  outline: none;
   background: transparent;
   box-shadow: none;
   padding: 3px 0;
@@ -284,9 +285,18 @@ dialog.settings-form-dialog.connector-market {
   background: transparent;
   color: var(--blue);
 }
-.media-model-text-action:focus-visible {
-  outline: 2px solid var(--focus-ring, var(--ink));
-  outline-offset: 4px;
+.media-model-dialog .settings-key-link {
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}
+.media-model-settings .media-model-text-action:focus-visible,
+.media-model-dialog .media-model-text-action:focus-visible,
+.media-model-dialog .settings-key-link:focus-visible {
+  outline: none;
+  color: var(--blue);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .media-model-dialog .media-model-voice-row {
   display: grid;

@@ -27,6 +27,19 @@ type ReadBudgetPolicy = (
   >
 >;
 
+/**
+ * Keep recalled memory and the prompt body at the front so new sessions share
+ * a stable prompt cache prefix, and place the volatile <current_time> tag
+ * after the prompt body, immediately before any trailing feedback block.
+ */
+function withCurrentTime(
+  stable: readonly (string | undefined)[],
+  feedback: string | undefined,
+  currentTime?: string,
+) {
+  return [...stable, currentTime, feedback].filter(Boolean).join('\n\n');
+}
+
 /** Apply outer-conversation recall after event material has been resolved. */
 export async function transformConversationPrompt(
   plugins: Pick<PluginHost, 'transformPrompt'>,
@@ -38,6 +51,7 @@ export async function transformConversationPrompt(
     assessor?: MemoryContextAssessor | undefined;
   } = {},
   readBudgetPolicy?: ReadBudgetPolicy,
+  currentTime?: string,
 ): Promise<ContextPack> {
   const prompts = createPromptService();
   const feedback = await backgroundFeedback(context, input, readBudgetPolicy);
@@ -103,9 +117,11 @@ export async function transformConversationPrompt(
       ...pack,
       memoryContext: injection.hashes,
       promptMemoryPrefix: { initial: injection.text.length, continuation: injection.text.length },
-      nativeInstruction: [injection.text, pack.userProfileUpdate, native.text, feedback.text]
-        .filter(Boolean)
-        .join('\n\n'),
+      nativeInstruction: withCurrentTime(
+        [injection.text, pack.userProfileUpdate, native.text],
+        feedback.text,
+        currentTime,
+      ),
       promptTransforms: native.applied,
     };
   }
@@ -134,12 +150,14 @@ export async function transformConversationPrompt(
       initial: injection.initialText.length,
       continuation: injection.text.length,
     },
-    instruction: [injection.initialText, prompt.text, feedback.text].filter(Boolean).join('\n\n'),
+    instruction: withCurrentTime([injection.initialText, prompt.text], feedback.text, currentTime),
     ...(continuation
       ? {
-          continuation: [injection.text, continuation.text, feedback.text]
-            .filter(Boolean)
-            .join('\n\n'),
+          continuation: withCurrentTime(
+            [injection.text, continuation.text],
+            feedback.text,
+            currentTime,
+          ),
         }
       : {}),
     promptTransforms: prompt.applied,

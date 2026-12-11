@@ -8,7 +8,7 @@ Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生
 
 生成器使用 `memory.organize@1.19.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
 
-自动提炼按本机 o200k_base 估算每次输入，最多 100,000 Token，同时按模型上下文为输出和消息封装预留空间。隔离 Codex CLI 另计协议预留。相同信源会话尽量保持完整，超长正文按原始 Unicode 文本拆分。真实用量取模型回执。每条新操作必须引用本批 sourceId 与连续原文 quote，日期按原消息时区解析。
+自动提炼按本机 o200k_base 估算每次输入，最多 100,000 Token，同时按模型上下文为输出和消息封装预留空间。隔离 Codex CLI 另计协议预留。相同信源会话尽量保持完整，超长正文按原始 Unicode 文本拆分。真实用量取模型回执。每条新操作必须引用本批 sourceId 与连续原文 quote，日期按原消息时区解析。核对引文时全角与半角标点、英文大小写视为相同，保存的仍是原文片段；找不到引文的候选单独丢弃并记日志，本批没有任何候选能核对到原文时整批失败重试。
 
 新证据的置信度 a 由模型给出。用户确认或世界事实 0.8–0.95，本人言行推断 0.6–0.8，他人言行推断 0.4–0.6。合并为 c + a × (1 − c)，冲突保留新结论并把旧分降至 c × (1 − a)。编辑同一记忆时只计一次新证据。重复或早于已有证据的材料不重复调整。
 
@@ -39,7 +39,7 @@ SQLite 生成记录、Wiki、客户端来源列表保留每条来源的会话定
 `src/api.ts` 导出 `MemoryService` 和公共 DTO。使用 `createMemoryService({storage, config, embedding?, graph?, reranker?, authorizeGoal?, onError?})` 创建服务，返回 Promise；完成初始化后才能对外接收请求。`storage` 由 bootstrap 调用 `@hh/memory/sqlite` 的 `attachMemorySqlite` 显式装配。该适配器负责长期和短期 Memory 的专用 SQL，并复用 `@hh/storage` 的同一连接、串行队列、关闭生命周期和0016–0021 迁移。模型依赖由 bootstrap 通过 `createEmbeddingProvider` / `createGraphExtractor` / `createMemoryReranker` 显式装配。
 
 - `upsert(context, input)`：原文、配置、分块、FTS 与模型加工任务事务接收，按 operationId 幂等和 expectedRevision 并发控制；关键词立即可查，向量和图谱异步处理。
-- `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。
+- `recall(context, input)`：keyword/vector/graph/hybrid 模式；召回前用规则识别 query 的时间窗口与 current/history/causal 意图并随结果返回，有时间窗口时 hybrid 增加 temporal 通道；默认混合召回后调用 JEV 过滤。传入对话 context 时，少于 8 个词的短追问连同 context 检索；短问题带有 context 未出现的缩写或代码（两个大写字母，或字母与数字、`_.:/-` 组合）时只按原问题检索。
 - `get(context, memoryId)`：当前原文、来源、配置、revision 和每路索引状态，或不含原文的删除墓碑。
 - `remove(context, input)`：使正文和派生索引失效，保存单调递增的墓碑 revision；旧任务不能复活资源。
 - `status(context)`：当前作用域的能力、模型版本、重建状态与队列统计。

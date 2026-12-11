@@ -474,6 +474,14 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       await request('/v1/plugins/install', 'POST', { conversationId, text, clientMessageId });
       return get(conversationId);
     },
+    uninstallPlugin: (target: string) =>
+      request<import('@hh/contracts').PluginUninstallResult>('/v1/plugins/uninstall', 'POST', {
+        target,
+      }),
+    async uninstallPluginFromChat(conversationId: string, text: string, clientMessageId: string) {
+      await request('/v1/plugins/uninstall', 'POST', { conversationId, text, clientMessageId });
+      return get(conversationId);
+    },
     pluginCatalog: () => request<readonly PluginCatalogEntry[]>('/v1/plugins/catalog'),
     pets: () => request<import('@hh/contracts').PetCatalog>('/v1/pets?petApiVersion=1'),
     deletePet: (id: string, contentDigest: string) =>

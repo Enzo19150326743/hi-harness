@@ -1680,6 +1680,14 @@ function PersonalAgentApp({
   return (
     <div
       className="desktop-app"
+      // WebKit can report keyboard-visible focus when a pointer-dismissed dialog restores it.
+      onPointerDownCapture={({ currentTarget }) =>
+        currentTarget.setAttribute('data-pointer-navigation', '')
+      }
+      onKeyDownCapture={({ currentTarget, key }) => {
+        if (['Tab', 'Enter', ' ', 'Escape'].includes(key) || key.startsWith('Arrow'))
+          currentTarget.removeAttribute('data-pointer-navigation');
+      }}
       data-hh-releasable={
         page === 'chat' &&
         chatTarget.kind === 'main' &&

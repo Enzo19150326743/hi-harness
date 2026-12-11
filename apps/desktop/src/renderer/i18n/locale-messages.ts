@@ -684,6 +684,28 @@ export const zhCN = {
   'plugins.configLabel': '插件配置',
   'plugins.credentialsHelp': '凭据请使用引用，不要在此保存原始密钥。',
   'plugins.saveConfig': '保存配置',
+  'plugins.uninstall': '卸载',
+  'plugins.uninstallName': '卸载 {name}',
+  'plugins.uninstallConfirm':
+    '卸载后将从当前助手移除该插件并停止其界面与后台任务，之后可通过 hh install 重新安装。',
+  'plugins.confirmUninstall': '确认卸载',
+  'plugins.update': '更新',
+  'plugins.upToDate': '{name} 已是最新版本（{version}）。',
+  'plugins.updatedTo': '已将 {name} 更新至 {version}。',
+  'plugins.updatePermissionsRequired':
+    '更新需要新权限，请在主聊执行：hh update {package} --allow={permissions}',
+  'plugins.updateFailed': '更新 {name} 失败，已保留当前版本。',
+  'plugins.install': '安装插件',
+  'plugins.installTitle': '安装 npm 插件',
+  'plugins.installPackageLabel': 'npm 包名（可选 @版本号）',
+  'plugins.installPlaceholder': '@scope/package 或 package@version',
+  'plugins.installSubmit': '安装',
+  'plugins.installGrantSubmit': '授权并安装',
+  'plugins.installPermissionsPrompt': '该插件申请以下权限，请核对后授权安装：',
+  'plugins.installInvalidSpec': '请输入有效的 npm 包名（可带 @版本号）。',
+  'plugins.installSuccess': '已安装并启用 {name}（{version}）。',
+  'plugins.installFailed': '安装插件失败，请检查包名或网络后重试。',
+  'plugins.uninstallSuccess': '已卸载 {name}。',
   'settings.pets.couldNotLoadThePet': '暂时无法读取宠物目录，请重试。',
   'settings.pets.theSelectedPetChangedCheck': '当前选择已变化，请核对后重试。',
   'settings.pets.yourCurrentPetIsStill': '切换未完成，已保留当前宠物。请核对后重试。',
@@ -1002,9 +1024,6 @@ export const zhCN = {
   'settings.harnessSettings.connect': '连接',
   'settings.harnessSettings.connecting2': '连接中…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration': '暂时无法打开本机配置，请重试。',
-  'settings.harnessSettings.configureLocalRuntime': '配置本机执行器',
-  'settings.harnessSettings.localSettings': '本机执行器',
-  'settings.harnessSettings.configure': '配置',
   'settings.modelSettings.theConfigurationChangedOrThe':
     '配置已变化，或当前个人助理仍在使用。请重新打开模型设置核对；删除前先切换模型并等待相关任务结束。',
   'settings.modelSettings.signInAgainToConfigure': '请重新登录后再配置模型。',
@@ -1353,6 +1372,11 @@ export const zhCN = {
   'budget.pauseDetails':
     '暂停时，本周期已用 {used} / {limit} Token。下次重置为 {reset}（{timezone}）。',
   'budget.unavailable': '暂时无法读取后台预算，自动任务稍后重试。',
+  'budget.userPaused': '自动工作已暂停，恢复后继续；你仍可发送消息。',
+  'budget.resume': '前往恢复',
+  'budget.pauseAll': '暂停自动工作',
+  'budget.pauseAllHelp':
+    '定时任务、事件处理和后台记忆整理会等到恢复后再继续；新消息照常接收，你发的消息不受影响。正在运行的任务不会被中断。',
   'budget.scope': '仅限制后台任务，本机同账号的助理共享。',
   'budget.tokenAmount': '{amount} Token',
   'budget.unlimitedUnit': 'Token · 不限量',
@@ -1404,6 +1428,7 @@ export const zhCN = {
   'budget.level.restrained': '节制',
   'budget.level.conservative': '保守',
   'budget.level.exhausted': '后台任务已暂停',
+  'budget.level.userPaused': '自动工作已暂停',
   'budget.reason.unlimited': '不限量，不按预算降频',
   'budget.reason.within_budget': '消耗进度正常',
   'budget.reason.ahead_of_time': '消耗领先时间进度',
@@ -1537,6 +1562,9 @@ export const zhCN = {
   'settings.storageInstances.switchingPrimary': '切换中…',
   'settings.storageInstances.switchedPrimary': '已切换为主存储。',
   'settings.storageInstances.restartingForPrimary': '已发起切换，本地服务正在重启…',
+  'settings.storageInstances.restartCompleted': '本地服务已重启，存储实例状态已更新。',
+  'settings.storageInstances.restartRecoveredError':
+    '存储切换超时，本地服务已恢复到之前的存储配置。',
   'settings.storageInstances.adjustSchedule': '调整双写与清理时间',
   'settings.storageInstances.adjustCleanupSchedule': '调整清理时间',
   'settings.storageInstances.scheduleDialogTitle': '调整双写与清理时间',
@@ -3753,6 +3781,30 @@ export const en = {
   'plugins.credentialsHelp':
     'Use credential references here and keep raw secrets out of this form.',
   'plugins.saveConfig': 'Save configuration',
+  'plugins.uninstall': 'Uninstall',
+  'plugins.uninstallName': 'Uninstall {name}',
+  'plugins.uninstallConfirm':
+    'Uninstalling removes this plugin from the current assistant and stops its UI and background tasks. You can reinstall it later with hh install.',
+  'plugins.confirmUninstall': 'Uninstall plugin',
+  'plugins.update': 'Update',
+  'plugins.upToDate': '{name} is up to date ({version}).',
+  'plugins.updatedTo': 'Updated {name} to {version}.',
+  'plugins.updatePermissionsRequired':
+    'New permissions are required. Run in chat: hh update {package} --allow={permissions}',
+  'plugins.updateFailed': 'Could not update {name}. The current version was kept.',
+  'plugins.install': 'Install plugin',
+  'plugins.installTitle': 'Install npm plugin',
+  'plugins.installPackageLabel': 'npm package (optional @version)',
+  'plugins.installPlaceholder': '@scope/package or package@version',
+  'plugins.installSubmit': 'Install',
+  'plugins.installGrantSubmit': 'Grant & install',
+  'plugins.installPermissionsPrompt':
+    'Review the permissions requested by this plugin before installing:',
+  'plugins.installInvalidSpec': 'Enter a valid npm package name (with optional @version).',
+  'plugins.installSuccess': 'Installed and enabled {name} ({version}).',
+  'plugins.installFailed':
+    'Could not install the plugin. Check the package name or network and try again.',
+  'plugins.uninstallSuccess': 'Uninstalled {name}.',
   'settings.pets.couldNotLoadThePet': 'Could not load the pet catalog. Try again.',
   'settings.pets.theSelectedPetChangedCheck':
     'The selected pet changed. Check the current selection and try again.',
@@ -4111,9 +4163,6 @@ export const en = {
   'settings.harnessSettings.connecting2': 'Connecting…',
   'settings.harnessSettings.couldNotOpenLocalConfiguration':
     'Could not open local configuration. Try again.',
-  'settings.harnessSettings.configureLocalRuntime': 'Configure local runtime',
-  'settings.harnessSettings.localSettings': 'Local runtime',
-  'settings.harnessSettings.configure': 'Configure',
   'settings.modelSettings.theConfigurationChangedOrThe':
     'The configuration changed or the current personal agent still uses this model. Reopen Models to check. Switch models and wait for active tasks before deleting.',
   'settings.modelSettings.signInAgainToConfigure': 'Sign in again to configure models.',
@@ -4502,6 +4551,12 @@ export const en = {
   'budget.pauseDetails':
     'Usage when new automatic work paused: {used} of {limit} tokens. Next reset: {reset} ({timezone}).',
   'budget.unavailable': 'Background budget is unavailable. Automatic work will retry.',
+  'budget.userPaused':
+    'Automatic work is paused and continues when you resume. You can still send messages.',
+  'budget.resume': 'Resume',
+  'budget.pauseAll': 'Pause automatic work',
+  'budget.pauseAllHelp':
+    'Schedules, event handling and background memory work wait until you resume. New messages are still received, and your own messages work as usual. Work already running is not interrupted.',
   'budget.scope':
     'Applies to background work and is shared by all assistants on this account and device.',
   'budget.tokenAmount': '{amount} tokens',
@@ -4555,6 +4610,7 @@ export const en = {
   'budget.level.restrained': 'Restrained',
   'budget.level.conservative': 'Conservative',
   'budget.level.exhausted': 'New background work paused',
+  'budget.level.userPaused': 'Automatic work paused',
   'budget.reason.unlimited': 'Unlimited, no budget throttling',
   'budget.reason.within_budget': 'Usage is on pace',
   'budget.reason.ahead_of_time': 'Usage ahead of time progress',
@@ -4695,6 +4751,10 @@ export const en = {
   'settings.storageInstances.switchedPrimary': 'Switched primary storage.',
   'settings.storageInstances.restartingForPrimary':
     'Switch requested. The local service is restarting…',
+  'settings.storageInstances.restartCompleted':
+    'Local service restarted. Storage instances refreshed.',
+  'settings.storageInstances.restartRecoveredError':
+    'Storage switch timed out. The local service recovered the previous storage layout.',
   'settings.storageInstances.adjustSchedule': 'Adjust schedule',
   'settings.storageInstances.adjustCleanupSchedule': 'Adjust cleanup schedule',
   'settings.storageInstances.scheduleDialogTitle': 'Adjust dual-write & cleanup schedule',

@@ -203,6 +203,9 @@ export class Rpc {
       this.exits.delete(listener);
     };
   }
+  get pid(): number | undefined {
+    return this.stopped ? undefined : this.child.pid;
+  }
   get processExited(): boolean {
     return this.child.exitCode !== null || this.child.signalCode !== null;
   }

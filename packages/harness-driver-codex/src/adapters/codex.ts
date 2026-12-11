@@ -5,6 +5,7 @@ import type {
 } from '@hh/harness-driver-codex/contract';
 export type { CodexOptions } from '@hh/harness-driver-codex/contract';
 import { WorkspaceError, type WorkspacePort } from '@hh/harness-adapter/driver';
+import { channel } from 'node:diagnostics_channel';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { readCodexDesktopProjects } from './codex-desktop-projects.js';
@@ -234,6 +235,8 @@ function nativeOutput(item: Record<string, unknown>): unknown {
   if (item['type'] === 'webSearch') return item['error'] ?? item['results'];
   return item['error'] ?? item['result'];
 }
+const processDiagnostics = channel('hh.codex.processes');
+const activityDiagnostics = channel('hh.codex.activity');
 function logTiming(
   level: 'INFO' | 'WARN',
   event: string,
@@ -289,6 +292,7 @@ export class CodexDriver implements DriverPort {
   private version: string | null = null;
   private disposed = false;
   private disposing?: Promise<void>;
+  private activityRevision = 0;
   private readonly activeRuns = new Map<
     string,
     {
@@ -507,7 +511,21 @@ export class CodexDriver implements DriverPort {
           }
         : undefined,
     );
+    const processSnapshot = (message: unknown) => {
+      if (!Array.isArray(message) || rpc.pid === undefined) return;
+      const runs = [...this.activeRuns.values()].filter((run) => run.rpc === rpc);
+      const execution = runs.length === 1 ? runs[0]?.execution : undefined;
+      message.push({
+        pid: rpc.pid,
+        revision: this.activityRevision,
+        active: runs.length > 0,
+        activity: execution?.diagnosticActivity ?? 'other',
+        conversation: execution?.diagnosticConversation,
+      });
+    };
+    processDiagnostics.subscribe(processSnapshot);
     rpc.onExit(() => {
+      processDiagnostics.unsubscribe(processSnapshot);
       if (this.disposed) return;
       options.onConnectionLost?.();
     });
@@ -1526,6 +1544,8 @@ export class CodexDriver implements DriverPort {
       },
     };
     this.activeRuns.set(nativeId, active);
+    this.activityRevision++;
+    if (activityDiagnostics.hasSubscribers) activityDiagnostics.publish(undefined);
     let turnId = '';
     const streamedItems = new Set<string>();
     let pendingError: TurnError | undefined;
@@ -1805,6 +1825,8 @@ export class CodexDriver implements DriverPort {
       signal?.removeEventListener('abort', abort);
       this.tools.delete(nativeId);
       this.activeRuns.delete(nativeId);
+      this.activityRevision++;
+      if (activityDiagnostics.hasSubscribers) activityDiagnostics.publish(undefined);
     }
   }
   subscribeSubagents(listener: (activity: SubagentActivity) => void): () => void {

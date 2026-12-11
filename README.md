@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://hi-harness.com/#wechat"><img src="docs/assets/readme/links/wechat-en.svg" alt="WeChat group (Chinese)" width="106" height="28"></a>&nbsp;
   <a href="https://x.com/hi_harness_x"><img src="docs/assets/readme/links/x.png" alt="Follow hi harness on X" width="52" height="28"></a>&nbsp;
   <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw"><img src="docs/assets/readme/links/youtube.png" alt="hi harness on YouTube" width="106" height="28"></a>&nbsp;
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness on Reddit" width="94" height="28"></a>&nbsp;
@@ -90,6 +91,10 @@ hi harness then checks your current activity, quiet hours, and notification budg
 | <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [Build from source](docs/developers/source-dev.md#build-the-standalone-desktop-client) |
 
 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+
+<p align="center"><strong>Join our WeChat group</strong><br>Chat with the team in Chinese, ask questions, and share feedback.</p>
+
+<p align="center"><a href="https://hi-harness.com/#wechat"><img src="docs/assets/readme/links/wechat-group.png" alt="QR code for the hi harness WeChat group" width="180"></a></p>
 
 ### Run from source
 
@@ -172,11 +177,6 @@ You can also reach us here.
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness on Reddit" width="94" height="28"></a>&nbsp;
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
-
-<details>
-  <summary>Join our WeChat group (中文)</summary>
-  <img src="docs/assets/readme/links/wechat-group.png" alt="WeChat group QR code" width="220">
-</details>
 
 ## Acknowledgements
 

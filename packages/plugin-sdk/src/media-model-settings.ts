@@ -58,13 +58,14 @@ export function registerMediaModelSettings(
     const row = await api.storage.get(recordId());
     return row && { ...stored.parse(row.value), revision: row.revision };
   }
-  function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
+  async function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
     const { secretRef, models, ...config } = row;
+    const hasApiKey = Boolean(secretRef && (await api.secrets.read(secretRef)));
     return {
       ...config,
-      ...(models && { models }),
-      verified: config.verified === true,
-      hasApiKey: Boolean(secretRef),
+      ...(hasApiKey && models && { models }),
+      verified: hasApiKey && config.verified === true,
+      hasApiKey,
     };
   }
   const discovery = z.strictObject({
@@ -141,9 +142,10 @@ export function registerMediaModelSettings(
     if (routerImages) return [...new Set(ids)].sort();
     const matching = ids.filter((id) =>
       host === 'api.openai.com' && kind !== 'image'
-        ? (kind === 'asr' ? /^gpt-transcribe(?:-|$)/ : /^gpt-realtime-(?:2(?:[.-]|$)|[3-9])/).test(
-            id,
-          )
+        ? (kind === 'asr'
+            ? /^gpt-(?:transcribe|live-transcribe)(?:-|$)/
+            : /^gpt-realtime-(?:2(?:[.-]|$)|[3-9])/
+          ).test(id)
         : mediaModel.test(id),
     );
     // Compatible services may publish deployment aliases without modality metadata.
@@ -177,7 +179,7 @@ export function registerMediaModelSettings(
         verified: verified === true,
       };
       const row = await api.storage.put({ id: recordId(), expectedRevision: revision, value });
-      return { body: view({ ...value, revision: row.revision }) };
+      return { body: await view({ ...value, revision: row.revision }) };
     },
   });
   api.http.register({
@@ -185,7 +187,7 @@ export function registerMediaModelSettings(
     path: '/settings',
     async handle() {
       const row = await read();
-      return { body: row ? view(row) : null };
+      return { body: row ? await view(row) : null };
     },
   });
   api.http.register({
@@ -246,7 +248,7 @@ export function registerMediaModelSettings(
       }
       if (previous?.secretRef && previous.secretRef !== secretRef)
         await api.secrets.delete(previous.secretRef);
-      return { body: view({ ...value, revision: row.revision }) };
+      return { body: await view({ ...value, revision: row.revision }) };
     },
   });
   return {

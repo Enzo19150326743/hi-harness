@@ -255,6 +255,7 @@ export async function compileConversationContext(
     scope: { ...context.scope },
     contextId: randomUUID(),
     owner: { kind: 'conversation', conversationId: input.conversation.conversationId },
+    conversationTitle: input.conversation.title,
     checkpointVersion: 0,
     ...(enterpriseContext
       ? {

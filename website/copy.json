@@ -295,6 +295,26 @@
     "en": "Resources & community",
     "zh": "资源与社区"
   },
+  "wechatGroup": {
+    "en": "WeChat Group",
+    "zh": "微信交流群"
+  },
+  "wechatTitle": {
+    "en": "hi harness on WeChat",
+    "zh": "hi harness 微信交流群"
+  },
+  "wechatHint": {
+    "en": "Scan with WeChat to join our Chinese-speaking community.",
+    "zh": "打开微信扫一扫，和开发团队聊聊"
+  },
+  "wechatCode": {
+    "en": "QR code for the hi harness WeChat group",
+    "zh": "hi harness 微信交流群二维码"
+  },
+  "saveWechatCode": {
+    "en": "Save QR code",
+    "zh": "保存二维码"
+  },
   "communityQA": {
     "en": "Community Q&A",
     "zh": "社区问答"

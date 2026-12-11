@@ -80,4 +80,42 @@ test('Windows calls correlate out-of-order replies and discard replies after ide
   assert.equal(typeof request.identity, 'string');
   host.dispatchEvent(new MessageEvent('message', { data: { id: call.id, value: null } }));
   await selection;
+
+  const storageEvents: string[] = [];
+  page.addEventListener('hh-storage-restart', (event) => {
+    const status = (event as CustomEvent<{ status?: string }>).detail?.status;
+    if (status) storageEvents.push(status);
+  });
+  host.dispatchEvent(new MessageEvent('message', { data: { storageReady: true } }));
+  host.dispatchEvent(new MessageEvent('message', { data: { storageRecovered: true } }));
+  assert.deepEqual(storageEvents, ['ready', 'recovered']);
+
+  const storageCall = windowsRequest(
+    'storageInstances',
+    JSON.stringify({
+      method: 'storageInstances',
+      identity: 'current',
+      command: { action: 'list' },
+    }),
+  );
+  const storageReq = calls.at(-1)!;
+  assert.equal(storageReq.action, 'storageInstances');
+  host.dispatchEvent(
+    new MessageEvent('message', {
+      data: { id: storageReq.id, value: JSON.stringify({ snapshot: { configRevision: 1 } }) },
+    }),
+  );
+  assert.equal(await storageCall, JSON.stringify({ snapshot: { configRevision: 1 } }));
+
+  const conflictCall = windowsRequest('storageInstances', '{}');
+  host.dispatchEvent(
+    new MessageEvent('message', { data: { id: calls.at(-1)!.id, error: 'conflict' } }),
+  );
+  await assert.rejects(conflictCall, /^Error: conflict$/);
+
+  const identityCall = windowsRequest('storageInstances', '{}');
+  host.dispatchEvent(
+    new MessageEvent('message', { data: { id: calls.at(-1)!.id, error: 'identity_changed' } }),
+  );
+  await assert.rejects(identityCall, /^Error: identity_changed$/);
 });

@@ -67,7 +67,7 @@ import {
   startLoop,
 } from './events/event-processing.js';
 import { createConfiguredDecisionProvider } from './decisions/decision.js';
-import { readAppDisplayLanguage } from './device-environment.js';
+import { readAppDisplayLanguage, renderCurrentTime } from './device-environment.js';
 import { createDefaultSchedules, defaultScheduleIds } from './schedules/default-schedules.js';
 import { createTaskConfirmationService } from '@hh/goals';
 import {
@@ -896,7 +896,7 @@ async function startWithProvider(
                   ? undefined
                   : observePreparation('context.recall_memory', () => recall(context, input));
               const compileAndTransform = async () => {
-                const [agentDefinition, identity, scopedPreferences, replyStyleText] =
+                const [agentDefinition, identity, scopedPreferences, replyStyleText, currentTime] =
                   await Promise.all([
                     observePreparation('context.read_agent', () => agents.getDefinition(context)),
                     observePreparation('context.read_account', async () => {
@@ -924,6 +924,7 @@ async function startWithProvider(
                     isMain
                       ? prepareMainReplyStyle((signal) => agents.readReplyStyle(context, signal))
                       : undefined,
+                    renderCurrentTime(deviceEnvironmentFile),
                   ]);
                 const {
                   replyStyleText: _suppliedReplyStyle,
@@ -960,6 +961,7 @@ async function startWithProvider(
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                         },
                     backgroundBudget.executionPolicy,
+                    currentTime,
                   ),
                 );
               };

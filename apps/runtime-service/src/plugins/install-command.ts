@@ -2,6 +2,7 @@ import {
   PluginPermissionError,
   ApplicationError,
   pluginInstallOptions,
+  pluginUninstallCommand,
   pluginUpdateCommand,
   type PluginUpdateResult,
   type RequestContext,
@@ -47,7 +48,7 @@ function updateReceipt(results: PluginUpdateResult[], zh: boolean) {
 export async function runPluginCommandFromChat(
   context: RequestContext,
   input: { conversationId: string; clientMessageId: string; text: string },
-  action: 'install' | 'update',
+  action: 'install' | 'update' | 'uninstall',
   conversations: ConversationService,
   plugins: PluginHost,
   language: 'en' | 'zh-CN',
@@ -55,8 +56,9 @@ export async function runPluginCommandFromChat(
   const install = action === 'install' ? pluginInstallOptions(input.text) : undefined;
   const spec = install?.spec;
   const update = action === 'update' ? pluginUpdateCommand(input.text) : undefined;
+  const uninstall = action === 'uninstall' ? pluginUninstallCommand(input.text) : undefined;
   if (
-    (!spec && !update) ||
+    (!spec && !update && !uninstall) ||
     (await conversations.main(context)).conversationId !== input.conversationId
   )
     throw new ApplicationError('invalid_request', 'Expected a plugin command in main chat');
@@ -68,6 +70,10 @@ export async function runPluginCommandFromChat(
   try {
     if (update) {
       text = updateReceipt(await plugins.update(context, update), zh);
+    } else if (uninstall) {
+      const removed = await plugins.uninstall(context, uninstall.target);
+      const label = removed.name + '@' + removed.version + ' (' + removed.pluginId + ')';
+      text = zh ? '已卸载 ' + label + '。' : 'Uninstalled ' + label + '.';
     } else {
       const installed = await plugins.install(context, spec!, install?.allow);
       const label = installed.name + '@' + installed.version + ' (' + installed.pluginId + ')';
@@ -90,9 +96,17 @@ export async function runPluginCommandFromChat(
       ? zh
         ? '插件更新请求失败（' + code + '）。'
         : 'Plugin update request failed (' + code + ').'
-      : zh
-        ? '插件 ' + spec + ' 安装失败（' + code + '）。'
-        : 'Could not install ' + spec + ' (' + code + ').';
+      : uninstall
+        ? error instanceof ApplicationError && error.code === 'forbidden'
+          ? zh
+            ? '系统内置插件无法卸载。'
+            : 'Built-in system plugins cannot be uninstalled.'
+          : zh
+            ? '插件 ' + uninstall.target + ' 卸载失败（' + code + '）。'
+            : 'Could not uninstall ' + uninstall.target + ' (' + code + ').'
+        : zh
+          ? '插件 ' + spec + ' 安装失败（' + code + '）。'
+          : 'Could not install ' + spec + ' (' + code + ').';
     if (spec && error instanceof PluginPermissionError) {
       text =
         (zh ? '请核对权限后执行 ' : 'Review permissions before running ') +

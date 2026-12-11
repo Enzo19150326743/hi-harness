@@ -96,6 +96,10 @@ export {
 } from './private-install.js';
 export { projectDirectory, resolveCanonicalPath, resolveContainedLocalPath } from './local.js';
 
+export {
+  cleanupInterruptedArchiveInstalls,
+  withInstallDownloadDirectory,
+} from './interrupted-install.js';
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
 export {
   cleanupAbandonedStagedCleanupTarget,

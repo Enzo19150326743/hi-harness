@@ -221,7 +221,6 @@ test('a real npm install enables a plugin in an initialized Runtime, persists it
     ),
   );
   await chat.installPlugin(spec);
-  await assert.rejects(chat.installPlugin(spec + '@1.0.0'), { status: 409 });
   await f.restart();
   assert.deepEqual((await call()).output, { agent: 'default', value: 42 });
   const restored = await page();

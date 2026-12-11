@@ -509,7 +509,7 @@ export function ItemsPage({
                       )}
                     </summary>
                     {expanded[state] && (
-                      <>
+                      <div className="task-state-content">
                         {tasks.loading && (
                           <p className="items-empty" role="status">
                             <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
@@ -533,7 +533,7 @@ export function ItemsPage({
                             !tasks.failed && (
                               <p className="items-empty">{t('desktop.task.empty')}</p>
                             )}
-                      </>
+                      </div>
                     )}
                   </details>
                 );

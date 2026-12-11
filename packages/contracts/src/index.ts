@@ -14,6 +14,8 @@ export {
   pluginPermissionsSchema,
   pluginPermissionSchema,
   pluginUpdateCommand,
+  pluginUninstallOptions,
+  pluginUninstallCommand,
   pluginUpdateOptions,
   pluginPackageSpec,
 } from './plugin.js';

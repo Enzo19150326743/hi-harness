@@ -185,6 +185,8 @@ ASR 设置选择文件模型（OpenAI 为 `gpt-transcribe`），并可配置独�
 
 ASR 插件 HTTP 接口为 `/capabilities`、`/capture/start`、`/capture/push`、`/capture/finish`、`/capture/cancel`；TTS 为 `/capabilities`、`/speech/start`、`/speech/read`、`/speech/cancel`。均沿用已认证账号及 Agent 的传输。PCM 与输出音频分块传输，会话校验调用者、序号和大小，并支持取消与过期清理。即使连接远程 Runtime，录音和播放仍发生在用户设备。禁用插件会取消其会话。
 
+回答朗读音频在 Runtime 进程内缓存最多 12 小时，按调用者、语音连接配置（含凭据）和文本隔离。重复朗读命中未过期缓存时，不再请求语音合成。缓存最多保留 32 条或 64 MiB，满时淘汰最久未使用的音频；插件停止或 Runtime 重启时清空。设置内的音色试听仍使用独立的页面内缓存。
+
 ### 在二次开发发行中扩展模型供应商
 
 供应商预设和协议适配器都是插件级扩展入口。内部地址和认证逻辑放在下游插件中，不需要修改桌面 UI，也不将私有集成内容放入本仓库。

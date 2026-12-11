@@ -27,6 +27,7 @@ import {
   PluginPermissionError,
   pluginPermissionsSchema,
   type PluginInstallation,
+  type PluginUninstallResult,
   type PluginUpdateResult,
   type ConversationRunDetail,
   type DiagnosticRange,
@@ -179,6 +180,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       state: entry.state,
       desiredEnabled: entry.settings.enabled,
       configurationSource: entry.registration.staticConfiguration ? 'file' : 'runtime',
+      removable: Boolean(entry.settings.source),
+      ...(entry.settings.source ? { packageName: entry.settings.source.name } : {}),
       // Static parameters may contain deployment secrets. Only setup receives them.
       config: entry.registration.staticConfiguration ? {} : entry.settings.config,
       grants: entry.registration.grants,
@@ -222,6 +225,21 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
       });
     });
     entry.settings = structuredClone(settings);
+  }
+  async function removeSettings(context: RequestContext, id: string) {
+    await deps.storage.transaction(context, async (tx) => {
+      const previous = await tx.get(registry, 'settings');
+      if (!previous?.value || typeof previous.value !== 'object' || Array.isArray(previous.value))
+        return;
+      const values = { ...(previous.value as Record<string, JsonValue>) };
+      if (!Object.hasOwn(values, id)) return;
+      delete values[id];
+      await tx.put(registry, {
+        id: 'settings',
+        expectedRevision: previous.revision,
+        value: values,
+      });
+    });
   }
   function permit(entry: Instance, capability: PluginCapability, registration = false) {
     available();
@@ -826,6 +844,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
               manifest: structuredClone(entry.registration.definition.manifest),
               configurationSource: 'host',
               enabledByConfiguration: true,
+              removable: true,
+              packageName: entry.settings.source.name,
               installation: {
                 state:
                   entry.state === 'enabled'
@@ -855,11 +875,27 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         for (const entry of entries.values()) {
           const source = entry.settings.source;
           if (source?.name !== request.name) continue;
-          if (request.version && request.version !== source.version)
-            throw new ApplicationError(
-              'conflict',
-              'A different version of this package is installed',
+          if (request.version && request.version !== source.version) {
+            const installed = await deployPackage(
+              context,
+              packages,
+              request.name,
+              request.version,
+              entry,
+              allow,
             );
+            const current = entries.get(installed.manifest.id)!;
+            if (current.state !== 'enabled')
+              await activate(current, true).catch(() => {
+                throw new ApplicationError('unavailable', 'Extension activation failed');
+              });
+            return {
+              name: installed.name,
+              version: installed.version,
+              pluginId: installed.manifest.id,
+              state: 'enabled',
+            };
+          }
           if (entry.state !== 'enabled')
             await activate(entry, true).catch(() => {
               throw new ApplicationError('unavailable', 'Extension activation failed');
@@ -950,6 +986,67 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             'This npm package is not installed for this Agent',
           );
         return results;
+      });
+    },
+    async uninstall(context, target) {
+      const trimmed = target.trim();
+      if (
+        !trimmed ||
+        trimmed.length > 214 ||
+        /\s/.test(trimmed) ||
+        (pluginPackageSpec(trimmed)?.name !== trimmed && !/^[a-z][a-z0-9-]{0,63}$/.test(trimmed))
+      )
+        throw new ApplicationError(
+          'invalid_request',
+          'Expected an installed npm package or plugin ID',
+        );
+      const packages = deps.packages;
+      if (!packages)
+        throw new ApplicationError('not_implemented', 'Package management is unavailable');
+      return mutate<PluginUninstallResult>(context, async () => {
+        const entries = scopes.get(key(context))!;
+        const entry = [...entries.values()].find(
+          (item) =>
+            item.settings.source?.name === trimmed ||
+            item.registration.definition.manifest.id === trimmed,
+        );
+        if (!entry) {
+          if (
+            registrations.has(trimmed) ||
+            catalog.list().some((item) => item.manifest.id === trimmed)
+          )
+            throw new ApplicationError(
+              'forbidden',
+              'Built-in system plugins cannot be uninstalled',
+            );
+          throw new ApplicationError('not_found', 'This plugin is not installed for this Agent');
+        }
+        const source = entry.settings.source;
+        if (!source)
+          throw new ApplicationError('forbidden', 'Built-in system plugins cannot be uninstalled');
+        const id = entry.registration.definition.manifest.id;
+        if (entry.state === 'enabled') {
+          entry.state = 'disabling';
+          try {
+            await dispose(entry);
+          } catch (error) {
+            entry.state = 'error';
+            entry.error = 'Plugin cleanup failed. Check the resource before uninstalling again.';
+            deps.onError?.(error, id);
+            throw new ApplicationError('unknown_outcome', 'Could not safely stop the plugin');
+          }
+        }
+        await removeSettings(context, id);
+        entries.delete(id);
+        await removeDirectory(resolve(packages.root, source.directory)).catch((error) =>
+          deps.onError?.(error, id),
+        );
+        return {
+          name: source.name,
+          pluginId: id,
+          version: source.version,
+          status: 'uninstalled',
+        };
       });
     },
     register(registration) {

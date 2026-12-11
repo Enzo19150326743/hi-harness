@@ -321,6 +321,10 @@ export interface PluginHost {
     context: RequestContext,
     options: import('@hh/contracts').PluginUpdateOptions,
   ): Promise<import('@hh/contracts').PluginUpdateResult[]>;
+  uninstall(
+    context: RequestContext,
+    target: string,
+  ): Promise<import('@hh/contracts').PluginUninstallResult>;
   register(registration: PluginRegistration): void;
   initialize(context: RequestContext): Promise<void>;
   list(context: RequestContext): Promise<readonly PluginView[]>;

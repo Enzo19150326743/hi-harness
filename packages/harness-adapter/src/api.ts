@@ -553,6 +553,9 @@ export interface RunHandle {
 }
 /** Native adapters report facts here; no product ledger, queue or Policy lives here. */
 export interface DriverExecution {
+  /** Optional host-provided activity category for local diagnostics. */
+  readonly diagnosticActivity?: string | undefined;
+  readonly diagnosticConversation?: DiagnosticConversation | undefined;
   /** Queue admission only; not proof that native execution has begun. */
   admitted(nativeRunId: string): void;
   started(nativeRunId: string): void;
@@ -565,7 +568,17 @@ export interface DriverExecution {
   requestUserInput(request: UserInputRequest): Promise<UserInputAnswers>;
   expireUserInput(id: string): void;
 }
+/** Host-provided local attribution. Drivers do not forward it over native RPC. */
+export interface DiagnosticConversation {
+  scope: string;
+  id: string;
+  title: string;
+  goalId?: string;
+  goalTitle?: string;
+}
 export interface RunOptions {
+  diagnosticActivity?: string;
+  diagnosticConversation?: DiagnosticConversation;
   /** Reject native user-input requests before exposing or waiting on them. */
   userInputDeniedReason?: string;
   signal?: AbortSignal;

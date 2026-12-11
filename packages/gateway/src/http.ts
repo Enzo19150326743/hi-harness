@@ -885,7 +885,15 @@ export class PluginController {
   async update(@Req() request: GatewayRequest) {
     return this.packageCommand(request, 'update');
   }
-  private async packageCommand(request: GatewayRequest, action: 'install' | 'update') {
+  @Post('uninstall')
+  @HttpCode(200)
+  async uninstall(@Req() request: GatewayRequest) {
+    return this.packageCommand(request, 'uninstall');
+  }
+  private async packageCommand(
+    request: GatewayRequest,
+    action: 'install' | 'update' | 'uninstall',
+  ) {
     const host = await this.manage(request);
     const deps = this.gateway.dependencies!;
     const credential =
@@ -929,6 +937,12 @@ export class PluginController {
       typeof spec === 'string'
     )
       return host.install(request.context, spec, allow);
+    if (
+      action === 'uninstall' &&
+      Object.keys(input).every((k) => k === 'target') &&
+      typeof input.target === 'string'
+    )
+      return host.uninstall(request.context, input.target);
     if (
       Object.keys(input).length === 3 &&
       typeof text === 'string' &&

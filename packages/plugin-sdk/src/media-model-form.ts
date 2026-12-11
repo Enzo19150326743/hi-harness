@@ -263,11 +263,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         select.replaceChildren(...options.map((id) => new Option(id, id)));
         select.value = selected || ids[0] || '';
       }
-      fillSpeechChoice(
-        realtimeChoice,
-        ['gpt-live-transcribe'],
-        current?.realtimeModel || 'gpt-live-transcribe',
-      );
+      if (realtimeChoice) realtimeChoice.replaceChildren(new Option(t.select, ''));
       fillSpeechChoice(
         voiceChoice,
         ['marin', 'cedar', 'alloy', 'ash', 'ballad', 'coral', 'echo', 'sage', 'shimmer', 'verse'],
@@ -340,8 +336,6 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       key.placeholder = current?.hasApiKey ? t.savedKey : 'API Key';
       enabled.checked = current?.hasApiKey ? current.enabled : true;
       speechDefaults();
-      if (realtimeModel && !realtimeModel.value && url.value.includes('api.openai.com'))
-        realtimeModel.value = 'gpt-live-transcribe';
       modal.querySelector('h2')!.textContent = title;
       if (image) {
         const help = document.createElement('p');
@@ -350,14 +344,38 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       }
       const reusableKey = () =>
         Boolean(current?.hasApiKey && url.value.trim() === current.baseUrl && !key.value.trim());
-      function fillModels(ids: readonly string[], selected: string) {
+      function fillModels(ids: readonly string[], selected: string, restoreSavedRealtime = false) {
+        const splitTranscription = definition.kind === 'asr' && officialOpenAi();
+        const mainIds = splitTranscription
+          ? ids.filter((id) => !/^gpt-live-transcribe(?:-|$)/.test(id))
+          : ids;
         model.replaceChildren(new Option(t.select, ''));
-        for (const id of ids) model.add(new Option(id, id));
-        model.value = ids.includes(selected) ? selected : '';
+        for (const id of mainIds) model.add(new Option(id, id));
+        model.value = mainIds.includes(selected) ? selected : mainIds[0] || '';
+        if (realtimeChoice && splitTranscription) {
+          const realtimeIds = ids.filter((id) => /^gpt-live-transcribe(?:-|$)/.test(id));
+          const selectedRealtime = realtimeModel?.value || current?.realtimeModel || '';
+          // Cached discovery may predate realtime model support. Only fresh discovery
+          // should replace an existing selection that is absent from that cache.
+          if (restoreSavedRealtime && selectedRealtime && !realtimeIds.includes(selectedRealtime))
+            realtimeIds.unshift(selectedRealtime);
+          realtimeChoice.replaceChildren(
+            new Option(t.select, ''),
+            ...realtimeIds.map((id) => new Option(id, id)),
+          );
+          realtimeChoice.value = realtimeIds.includes(selectedRealtime)
+            ? selectedRealtime
+            : realtimeIds[0] || '';
+          if (realtimeModel) realtimeModel.value = realtimeChoice.value;
+        }
       }
       function restoreModels() {
         if (!current || !reusableKey()) return;
-        fillModels(current.models ?? (current.verified ? [current.model] : []), current.model);
+        fillModels(
+          current.models ?? (current.verified ? [current.model] : []),
+          current.model,
+          true,
+        );
         verified = Boolean(current.verified || current.models?.length);
       }
       reload.onclick = async () => {
@@ -395,6 +413,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         release?: () => void;
       };
       let preview: Preview | undefined;
+      let previewPhase: 'request' | 'playback' = 'request';
       function stopPreview() {
         const op = preview;
         preview = undefined;
@@ -418,6 +437,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             stopPreview();
             return;
           }
+          previewPhase = 'request';
           const op: Preview = { id: crypto.randomUUID(), cancelled: false };
           preview = op;
           previewButton.textContent = locale === 'en' ? 'Stop preview' : '停止试听';
@@ -469,6 +489,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             } else cachePreview(cacheKey, audio);
             previewButton.removeAttribute('aria-busy');
             op.url = URL.createObjectURL(audio);
+            previewPhase = 'playback';
             op.audio = new Audio(op.url);
             previewStatus!.textContent = locale === 'en' ? 'Playing preview' : '正在试听';
             await new Promise<void>((resolve, reject) => {
@@ -485,8 +506,12 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               notify(
                 previewStatus!,
                 locale === 'en'
-                  ? 'Preview failed. Check the model, voice and API key.'
-                  : '试听失败，请检查模型、音色和 API Key。',
+                  ? previewPhase === 'playback'
+                    ? 'Audio was generated, but playback failed.'
+                    : 'Could not generate preview audio.'
+                  : previewPhase === 'playback'
+                    ? '音频已生成，但播放失败。'
+                    : '试听音频生成失败。',
                 'danger',
                 true,
               );
@@ -520,8 +545,11 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           language.parentElement!.style.display = officialOpenAi() ? '' : 'none';
           language.disabled = busy;
         }
-        if (previewButton)
-          previewButton.disabled = busy || !model.value || (!key.value.trim() && !reusableKey());
+        const voiceRow = form.querySelector<HTMLElement>('.media-model-voice-row');
+        const voiceReady =
+          verified && Boolean(model.value) && Boolean(key.value.trim() || reusableKey());
+        if (voiceRow) voiceRow.style.display = voiceReady ? '' : 'none';
+        if (previewButton) previewButton.disabled = busy || !voiceReady;
         if (realtimeModel) {
           realtimeModel.parentElement!.style.display =
             !officialOpenAi() &&
@@ -534,12 +562,8 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           realtimeModel.disabled = busy;
         }
         if (realtimeChoice) {
-          realtimeChoice.parentElement!.style.display = officialOpenAi() ? '' : 'none';
-          realtimeChoice.disabled = busy;
-          if (officialOpenAi() && realtimeModel) {
-            fillSpeechChoice(realtimeChoice, ['gpt-live-transcribe'], realtimeModel.value);
-            realtimeModel.value = realtimeChoice.value;
-          }
+          realtimeChoice.parentElement!.style.display = officialOpenAi() && verified ? '' : 'none';
+          realtimeChoice.disabled = busy || !verified;
         }
         if (voice) {
           voice.disabled = busy;
@@ -598,6 +622,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       function invalidate() {
         verified = false;
         model.replaceChildren();
+        if (realtimeChoice) realtimeChoice.replaceChildren(new Option(t.select, ''));
         restoreModels();
         status.textContent = '';
         refresh();
@@ -717,8 +742,10 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               notify(status, t.empty, 'danger', true);
               return;
             }
-            model.replaceChildren(new Option(t.select, ''));
-            for (const id of ids) if (typeof id === 'string') model.add(new Option(id, id));
+            fillModels(
+              ids.filter((id): id is string => typeof id === 'string'),
+              current?.model || '',
+            );
             if (
               current?.verified &&
               current.baseUrl === url.value &&

@@ -44,7 +44,7 @@ export interface GatewayDependencies {
   runPluginCommandFromChat?(
     context: RequestContext,
     input: { conversationId: string; clientMessageId: string; text: string },
-    action: 'install' | 'update',
+    action: 'install' | 'update' | 'uninstall',
   ): Promise<void>;
   pets?: import('@hh/plugin-sdk').PetCatalogPort;
   resolvePetArchive?(

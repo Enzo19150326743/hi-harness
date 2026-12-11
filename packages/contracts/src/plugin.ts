@@ -97,6 +97,8 @@ export interface PluginCatalogEntry {
   manifest: PluginManifest;
   enabledByConfiguration: boolean;
   configurationSource: 'file' | 'host';
+  removable?: boolean;
+  packageName?: string;
   installation?: {
     state: 'unloaded' | 'loaded' | 'error';
     error?: string;
@@ -119,6 +121,8 @@ export interface PluginView {
   state: 'registered' | 'enabling' | 'enabled' | 'disabling' | 'error';
   desiredEnabled: boolean;
   configurationSource: 'runtime' | 'file';
+  removable?: boolean;
+  packageName?: string;
   config: Readonly<Record<string, JsonValue>>;
   grants: readonly PluginCapability[];
   storageCollections: readonly string[];
@@ -275,6 +279,13 @@ export interface PluginUpdateResult {
   requiredPermissions?: string[];
 }
 
+export interface PluginUninstallResult {
+  name: string;
+  pluginId: string;
+  version: string;
+  status: 'uninstalled';
+}
+
 export function pluginUpdateOptions(args: readonly string[]): PluginUpdateOptions | undefined {
   const options: PluginUpdateOptions = {};
   for (const arg of args) {
@@ -293,4 +304,17 @@ export function pluginUpdateOptions(args: readonly string[]): PluginUpdateOption
 export function pluginUpdateCommand(text: string) {
   const [cli, command, ...args] = text.trim().split(/[ \t]+/);
   if (cli === 'hh' && command === 'update') return pluginUpdateOptions(args);
+}
+
+export function pluginUninstallOptions(args: readonly string[]) {
+  if (args.length !== 1) return;
+  const target = args[0]!.trim();
+  if (!target || target.length > 214 || /\s/.test(target)) return;
+  if (pluginPackageSpec(target)?.name === target || /^[a-z][a-z0-9-]{0,63}$/.test(target))
+    return { target };
+}
+
+export function pluginUninstallCommand(text: string) {
+  const [cli, command, ...args] = text.trim().split(/[ \t]+/);
+  if (cli === 'hh' && command === 'uninstall') return pluginUninstallOptions(args);
 }

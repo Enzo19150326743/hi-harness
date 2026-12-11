@@ -94,6 +94,8 @@ export interface RuntimeSessionConfiguration {
 }
 
 export interface ContextPack {
+  /** Name for local diagnostics, never sent to the model. */
+  conversationTitle?: string;
   /** Host-selected skill source frozen with the managed Run; never model input. */
   additionalSkillWorkspace?: string;
   /** Host-selected local materials directory, never sent as a native cwd override. */

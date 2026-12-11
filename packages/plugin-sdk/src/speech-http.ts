@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ApplicationError } from '@hh/contracts';
 import type { PluginHostContext } from './api.js';
@@ -56,7 +56,6 @@ export function registerSpeechInput(
     Boolean(
       adapters.openTranscription ||
         speechProvider(config.baseUrl) !== 'openai' ||
-        new URL(config.baseUrl).hostname === 'api.openai.com' ||
         config.realtimeModel,
     );
   type Capture = {
@@ -261,6 +260,34 @@ export function registerSpeechOutput(
     string,
     { owner: string; audio?: Buffer; abort: AbortController; timer: ReturnType<typeof setTimeout> }
   >();
+  const cacheTtl = 12 * 60 * 60 * 1000;
+  const cacheLimit = 64 * 1024 * 1024;
+  const cache = new Map<
+    string,
+    {
+      audio: Buffer;
+      expiresAt: number;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  let cacheBytes = 0;
+  const forget = (key: string) => {
+    const entry = cache.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    cacheBytes -= entry.audio.length;
+    cache.delete(key);
+  };
+  const remember = (key: string, audio: Buffer) => {
+    if (audio.length > cacheLimit) return;
+    forget(key);
+    while (cacheBytes + audio.length > cacheLimit || cache.size >= 32)
+      forget(cache.keys().next().value!);
+    const timer = setTimeout(() => forget(key), cacheTtl);
+    timer.unref();
+    cache.set(key, { audio, expiresAt: Date.now() + cacheTtl, timer });
+    cacheBytes += audio.length;
+  };
   const close = (id: string) => {
     const item = files.get(id);
     if (item) {
@@ -273,6 +300,7 @@ export function registerSpeechOutput(
     'abort',
     () => {
       for (const id of files.keys()) close(id);
+      for (const key of cache.keys()) forget(key);
     },
     { once: true },
   );
@@ -318,13 +346,36 @@ export function registerSpeechOutput(
       item.timer.unref();
       files.set(input.id, item);
       try {
-        item.audio = await (adapters.synthesizeSpeech ?? synthesizeSpeech)(
-          input.preview
-            ? await settings.previewConnection(input.preview)
-            : await settings.connection(),
-          input.text,
-          AbortSignal.any([api.signal, signal, abort.signal, AbortSignal.timeout(180000)]),
-        );
+        const config = input.preview
+          ? await settings.previewConnection(input.preview)
+          : await settings.connection();
+        const synthesisSignal = AbortSignal.any([
+          api.signal,
+          signal,
+          abort.signal,
+          AbortSignal.timeout(180000),
+        ]);
+        synthesisSignal.throwIfAborted();
+        const cacheKey = input.preview
+          ? undefined
+          : createHash('sha256')
+              .update(JSON.stringify([context.principalId, config, input.text]))
+              .digest('hex');
+        const cached = cacheKey ? cache.get(cacheKey) : undefined;
+        if (cached && cached.expiresAt > Date.now()) {
+          cache.delete(cacheKey!);
+          cache.set(cacheKey!, cached);
+          item.audio = cached.audio;
+        } else {
+          if (cacheKey) forget(cacheKey);
+          item.audio = await (adapters.synthesizeSpeech ?? synthesizeSpeech)(
+            config,
+            input.text,
+            synthesisSignal,
+          );
+          synthesisSignal.throwIfAborted();
+          if (cacheKey) remember(cacheKey, item.audio);
+        }
         return { body: { id: input.id, mimeType: 'audio/wav', bytes: item.audio.length } };
       } catch (error) {
         close(input.id);

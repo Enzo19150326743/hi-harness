@@ -494,3 +494,44 @@ test('the main chat reports missing permissions and accepts an explicit grant fo
   assert.equal(result[0].status, 'updated');
   assert.ok(trace.log.includes('create 2.0.0'));
 });
+
+test('uninstalls user-installed npm plugins, allows reinstall, and protects built-in plugins', async (t) => {
+  const { install, latestVersion, trace } = release(t, extension, config);
+  const f = await runtime(t, install, latestVersion),
+    chat = f.chat(),
+    name = 'data-plugin';
+  await chat.installPlugin(name);
+  const installedView = (await chat.plugins()).items.find((i) => i.manifest.id === name);
+  assert.equal(installedView?.removable, true);
+  for (const item of (await chat.plugins()).items) {
+    if (item.manifest.id !== name) assert.equal(item.removable, false);
+  }
+  const builtIn = (await chat.plugins()).items.find((i) => !i.removable);
+  if (builtIn) {
+    await assert.rejects(() => chat.uninstallPlugin(builtIn.manifest.id), { status: 403 });
+  }
+  const removed = await chat.uninstallPlugin(name);
+  assert.equal(removed.status, 'uninstalled');
+  assert.equal(removed.pluginId, name);
+  assert.equal(
+    (await chat.plugins()).items.some((i) => i.manifest.id === name),
+    false,
+  );
+  assert.ok(trace.log.includes('stop 1.0.0'));
+  await f.restart();
+  assert.equal(
+    (await chat.plugins()).items.some((i) => i.manifest.id === name),
+    false,
+  );
+  const { conversationId } = await chat.mainConversation();
+  await chat.installPluginFromChat(conversationId, 'hh install ' + name, 'reinstall');
+  assert.equal(
+    (await chat.plugins()).items.some((i) => i.manifest.id === name),
+    true,
+  );
+  await chat.uninstallPluginFromChat(conversationId, 'hh uninstall ' + name, 'chat-uninstall');
+  assert.equal(
+    (await chat.plugins()).items.some((i) => i.manifest.id === name),
+    false,
+  );
+});

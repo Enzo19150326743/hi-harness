@@ -53,7 +53,11 @@ export function createGatewayClient(configuration: GatewayClientOptions) {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(
-        path === '/v1/plugins/install' || path === '/v1/plugins/update' ? 1_900_000 : 15_000,
+        path === '/v1/plugins/install' ||
+          path === '/v1/plugins/update' ||
+          path === '/v1/plugins/uninstall'
+          ? 1_900_000
+          : 15_000,
       ),
     });
     const result = (await response.json()) as {

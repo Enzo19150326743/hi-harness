@@ -141,7 +141,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
         var request = CollectorApp.request(config, path)
-        let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update")
+        let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         var selected = anonymous ? nil : try (credential ?? identity.current())
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),

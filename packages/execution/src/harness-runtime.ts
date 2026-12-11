@@ -425,8 +425,31 @@ export async function createHarnessRuntime(
       try {
         // Tools may execute before startRun returns or before its acceptance is observed.
         bindingInput.beginRun?.(input.runId, binding.namespace);
+        const trigger = input.context.runTrigger?.kind;
+        const diagnosticActivity =
+          trigger && trigger !== 'human' && binding.namespace === 'goal'
+            ? 'goal'
+            : trigger === 'event'
+              ? 'event'
+              : binding.namespace === 'direct' && (trigger === 'platform' || trigger === 'session')
+                ? 'proactive'
+                : 'other';
+        const goal = input.context.goalContextSnapshot;
         handle = sdk.startRun(input.runtimeSessionId, input.context.instruction, {
           ...(denial ? { userInputDeniedReason: denial } : {}),
+          diagnosticActivity,
+          ...(origin
+            ? {
+                diagnosticConversation: {
+                  scope: dataScopeKey(trusted.scope),
+                  id: origin.conversationId,
+                  title: input.context.conversationTitle?.slice(0, 120) ?? '',
+                  ...(goal
+                    ? { goalId: goal.goalId, goalTitle: goal.definition.title.slice(0, 120) }
+                    : {}),
+                },
+              }
+            : {}),
           ...(preparedInput.kind === 'blocks' ? { inputBlocks: preparedInput.blocks } : {}),
         });
       } catch (error) {

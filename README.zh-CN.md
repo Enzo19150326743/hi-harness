@@ -13,6 +13,7 @@
 </p>
 
 <p align="center">
+  <a href="https://hi-harness.com/zh/#wechat"><img src="docs/assets/readme/links/wechat-zh.svg" alt="微信交流群" width="118" height="28"></a>&nbsp;
   <a href="https://x.com/hi_harness_x"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
   <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw"><img src="docs/assets/readme/links/youtube.png" alt="hi harness 的 YouTube 频道" width="106" height="28"></a>&nbsp;
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
@@ -90,6 +91,10 @@ hi harness 将原始对话、目标状态和长期记忆分开管理。在后台
 | <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [从源码构建](docs/zh/developers/source-dev.md#构建独立桌面端) |
 
 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+
+<p align="center"><strong>加入 hi harness 微信交流群</strong><br>和开发团队交流使用体验、反馈问题、讨论新功能。</p>
+
+<p align="center"><a href="https://hi-harness.com/zh/#wechat"><img src="docs/assets/readme/links/wechat-group.png" alt="hi harness 微信交流群二维码" width="180"></a></p>
 
 ### 从源码运行
 
@@ -180,11 +185,6 @@ Windows：
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
-
-<details>
-  <summary>加入 hi harness 微信交流群</summary>
-  <img src="docs/assets/readme/links/wechat-group.png" alt="微信交流群二维码" width="220">
-</details>
 
 ## 致谢
 

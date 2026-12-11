@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { channel } from 'node:diagnostics_channel';
 import { test } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -50,8 +51,8 @@ createInterface({ input: process.stdin }).on('line', line => {
     await rm(root, { recursive: true, force: true });
   });
   const session = await h.createConversation();
-  return async () => {
-    const handle = h.startRun(session.id, 'Synthetic usage probe');
+  return async (options) => {
+    const handle = h.startRun(session.id, 'Synthetic usage probe', options);
     const events = [];
     for await (const event of handle.events()) events.push(event);
     return {
@@ -80,4 +81,45 @@ test('Codex usage excludes thread history, accumulates model calls, and deduplic
   ]);
   assert.deepEqual((await run()).samples, [usage(1), usage(3)]);
   assert.deepEqual((await run()).samples, [usage(1)]);
+});
+
+test('Local run diagnostics identify the active Codex process and clear attribution when it finishes', async (t) => {
+  const run = await fixture(t, [{ records: [sample(usage(1))] }]);
+  const conversation = {
+    scope: 'fixture-scope',
+    id: 'fixture-conversation',
+    title: 'Fixture chat',
+    goalId: 'fixture-goal',
+  };
+  const processChannel = channel('hh.codex.processes');
+  const activityChannel = channel('hh.codex.activity');
+  const snapshots = [];
+  const collect = () => {
+    const processes = [];
+    processChannel.publish(processes);
+    snapshots.push(processes);
+  };
+  activityChannel.subscribe(collect);
+  try {
+    assert.deepEqual(
+      (
+        await run({
+          diagnosticActivity: 'goal',
+          diagnosticConversation: conversation,
+        })
+      ).samples,
+      [usage(1)],
+    );
+  } finally {
+    activityChannel.unsubscribe(collect);
+  }
+  const [[started], [ended]] = snapshots;
+  assert.ok(started.pid > 0);
+  assert.equal(started.active, true);
+  assert.equal(started.activity, 'goal');
+  assert.deepEqual(started.conversation, conversation);
+  assert.equal(ended.pid, started.pid);
+  assert.equal(ended.revision, started.revision + 1);
+  assert.equal(ended.active, false);
+  assert.equal(ended.conversation, undefined);
 });

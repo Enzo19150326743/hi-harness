@@ -16,7 +16,11 @@ import { ScrollLoader } from '../../ui/scroll-loader.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { BackgroundBudgetNotice } from '../models/background-budget.js';
 import { PluginSurface, composePluginUi } from '../plugins/plugin-ui.js';
-import { pluginInstallOptions, pluginUpdateCommand } from '@hh/contracts/plugin';
+import {
+  pluginInstallOptions,
+  pluginUninstallCommand,
+  pluginUpdateCommand,
+} from '@hh/contracts/plugin';
 import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hh/contracts';
 import type { ComponentProps } from 'react';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -1950,6 +1954,7 @@ export function ChatView({
     cardInputLocked;
   // Only a direct main composer submission can ask the Runtime to install code.
   const updateDraft = pluginUpdateCommand(draft);
+  const uninstallDraft = pluginUninstallCommand(draft);
   const packageDraft =
     purpose === 'main' &&
     !composer.contextText &&
@@ -1957,7 +1962,7 @@ export function ChatView({
     !attachments.length &&
     !sessionRefs.references.length &&
     !quote &&
-    Boolean(updateDraft || pluginInstallOptions(draft));
+    Boolean(updateDraft || uninstallDraft || pluginInstallOptions(draft));
   function submitShortcut(text: string, guide: string) {
     if (actionDisabled) return;
     if (canUseModel) {
@@ -2086,7 +2091,9 @@ export function ChatView({
       const result = packageCommand
         ? updateDraft
           ? await client.updatePluginsFromChat(conversationId, submission.text, submittedId)
-          : await client.installPluginFromChat(conversationId, submission.text, submittedId)
+          : uninstallDraft
+            ? await client.uninstallPluginFromChat(conversationId, submission.text, submittedId)
+            : await client.installPluginFromChat(conversationId, submission.text, submittedId)
         : await client.send(
             conversationId,
             submission.text,

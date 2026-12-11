@@ -3,6 +3,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import {
   pluginInstallOptions,
+  pluginUninstallCommand,
+  pluginUninstallOptions,
   pluginUpdateCommand,
   pluginUpdateOptions,
   type RecallMode,
@@ -14,6 +16,7 @@ import { createMemoryClient } from './memory.js';
 const usage = `Usage
   hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
   hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
+  hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -138,10 +141,13 @@ async function send(args: string[]) {
         ? (await chat.mainConversation()).conversationId
         : (await chat.main(required(values.profile, '--profile'))).conversationId;
   const update = pluginUpdateCommand(text);
-  if (update || pluginInstallOptions(text)) {
+  const uninstall = pluginUninstallCommand(text);
+  if (update || uninstall || pluginInstallOptions(text)) {
     const result = update
       ? await chat.updatePluginsFromChat(conversationId, text, requestId)
-      : await chat.installPluginFromChat(conversationId, text, requestId);
+      : uninstall
+        ? await chat.uninstallPluginFromChat(conversationId, text, requestId)
+        : await chat.installPluginFromChat(conversationId, text, requestId);
     const message = result.messages.find((item) => item.clientMessageId === requestId);
     return { status: 'accepted', conversationId, requestId, messageId: message?.id };
   }
@@ -208,6 +214,12 @@ async function main([group, command, ...args]: string[]) {
     if (results.some((item) => item.status === 'failed')) process.exitCode = 1;
     return;
   }
+  if (group === 'uninstall') {
+    const input = command && args.length === 0 ? pluginUninstallOptions([command]) : undefined;
+    if (!input) throw new Error('Usage: hh uninstall <package|pluginId>');
+    console.log(JSON.stringify(await clients().chat.uninstallPlugin(input.target)));
+    return;
+  }
   if (group === 'install') {
     const input =
       command &&
@@ -236,7 +248,7 @@ async function main([group, command, ...args]: string[]) {
 void main(process.argv.slice(2)).catch((error: unknown) => {
   const message =
     error instanceof GatewayClientError
-      ? `${['install', 'update'].includes(process.argv[2] ?? '') ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
+      ? `${['install', 'update', 'uninstall'].includes(process.argv[2] ?? '') ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
       : error instanceof Error
         ? error.message
         : 'Command failed';

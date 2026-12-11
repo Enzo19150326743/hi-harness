@@ -183,6 +183,8 @@ Read aloud is independently visible when the speech output plugin and its keyed 
 
 The plugin HTTP interfaces are `/capabilities`, `/capture/start`, `/capture/push`, `/capture/finish`, `/capture/cancel` for ASR, and `/capabilities`, `/speech/start`, `/speech/read`, `/speech/cancel` for TTS. Each operation uses the existing authenticated account/Agent transport. PCM and output audio are transferred in bounded chunks. Sessions enforce caller ownership, sequencing, size limits, cancellation and expiry. Microphone capture and playback stay on the user's device, including with a remote Runtime. Disabling a plugin cancels its sessions.
 
+Answer read-aloud audio is cached in the Runtime process for up to 12 hours. Cache entries are isolated by caller, speech connection (including credentials), and text. Replaying an unexpired entry avoids another synthesis request. The cache holds at most 32 entries or 64 MiB, evicts the least recently used audio when full, and is cleared when the plugin stops or the Runtime restarts. Settings voice previews keep their separate page-scoped cache.
+
 ### Extend media providers in a downstream distribution
 
 Provider presets and protocol adapters are plugin-scoped extension points. Internal endpoints and authentication code belong in the downstream plugin, without changing desktop UI or publishing private integration details here.
