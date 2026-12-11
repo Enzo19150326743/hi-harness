@@ -28,12 +28,16 @@ type ReadBudgetPolicy = (
 >;
 
 /**
- * Attach the current-time tag after the memory prefix so promptMemoryPrefix
- * keeps describing the leading recalled-memory text.
+ * Keep recalled memory and the prompt body at the front so new sessions share
+ * a stable prompt cache prefix, and place the volatile <current_time> tag
+ * after the prompt body, immediately before any trailing feedback block.
  */
-function withCurrentTime(parts: readonly (string | undefined)[], currentTime?: string) {
-  const [prefix, ...rest] = parts;
-  return [prefix, currentTime, ...rest].filter(Boolean).join('\n\n');
+function withCurrentTime(
+  stable: readonly (string | undefined)[],
+  feedback: string | undefined,
+  currentTime?: string,
+) {
+  return [...stable, currentTime, feedback].filter(Boolean).join('\n\n');
 }
 
 /** Apply outer-conversation recall after event material has been resolved. */
@@ -114,7 +118,8 @@ export async function transformConversationPrompt(
       memoryContext: injection.hashes,
       promptMemoryPrefix: { initial: injection.text.length, continuation: injection.text.length },
       nativeInstruction: withCurrentTime(
-        [injection.text, pack.userProfileUpdate, native.text, feedback.text],
+        [injection.text, pack.userProfileUpdate, native.text],
+        feedback.text,
         currentTime,
       ),
       promptTransforms: native.applied,
@@ -145,11 +150,12 @@ export async function transformConversationPrompt(
       initial: injection.initialText.length,
       continuation: injection.text.length,
     },
-    instruction: withCurrentTime([injection.initialText, prompt.text, feedback.text], currentTime),
+    instruction: withCurrentTime([injection.initialText, prompt.text], feedback.text, currentTime),
     ...(continuation
       ? {
           continuation: withCurrentTime(
-            [injection.text, continuation.text, feedback.text],
+            [injection.text, continuation.text],
+            feedback.text,
             currentTime,
           ),
         }

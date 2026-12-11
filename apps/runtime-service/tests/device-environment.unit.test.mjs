@@ -19,7 +19,7 @@ test('reports app and system languages separately and uses the first available f
   assert.deepEqual(main.fields.split(' · '), [
     main.languageField,
     'System language: ja-JP',
-    'Time zone: Asia/Shanghai',
+    'Time zone: Asia/Shanghai (UTC+08:00)',
     'Operating system: macOS',
   ]);
 
@@ -36,10 +36,12 @@ test('reports app and system languages separately and uses the first available f
 
   await writeFile(file, JSON.stringify({ systemLanguage: 'und', timeZone: 'Asia/Shanghai' }));
   assert.deepEqual(await renderDeviceEnvironment(file), {
-    fields: 'Time zone: Asia/Shanghai',
+    fields: 'Time zone: Asia/Shanghai (UTC+08:00)',
     languageField: undefined,
   });
-  assert.deepEqual(await renderDeviceEnvironment(), { fields: '', languageField: undefined });
+  const headless = await renderDeviceEnvironment();
+  assert.equal(headless.languageField, undefined);
+  assert.match(headless.fields, /Time zone: \S+ \(UTC[+-]\d{2}:\d{2}\)/);
   await writeFile(file, JSON.stringify({ interfaceLanguage: 'fr', systemLanguage: 'zh-CN' }));
   assert.equal(await readAppDisplayLanguage(file), 'en');
 });
@@ -63,65 +65,61 @@ test('Windows reports the displayed language across a WebView reload', async () 
   }
 });
 
-
 test('renders a compact current-time tag for the device language and timezone', async () => {
   const directory = await testDirectory('current-time-');
   const file = join(directory, 'desktop-environment.json');
   const now = Date.parse('2026-12-10T08:19:00.000Z');
 
-  await writeFile(
-    file,
-    JSON.stringify({ interfaceLanguage: 'en', timeZone: 'Asia/Shanghai' }),
-  );
+  await writeFile(file, JSON.stringify({ interfaceLanguage: 'en', timeZone: 'Asia/Shanghai' }));
   assert.equal(
     await renderCurrentTime(file, now),
-    '<current_time>2026-12-10 16:19 Thu UTC+08:00</current_time>',
+    '<current_time>2026-12-10 16:19 Thu</current_time>',
   );
 
-  await writeFile(
-    file,
-    JSON.stringify({ interfaceLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }),
-  );
+  await writeFile(file, JSON.stringify({ interfaceLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }));
   assert.equal(
     await renderCurrentTime(file, now),
-    '<current_time>2026-12-10 16:19 周四 农历十一月初二 UTC+08:00</current_time>',
+    '<current_time>2026-12-10 16:19 周四 农历十一月初二</current_time>',
   );
 
-  await writeFile(
-    file,
-    JSON.stringify({ systemLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }),
-  );
+  await writeFile(file, JSON.stringify({ systemLanguage: 'zh-CN', timeZone: 'Asia/Shanghai' }));
   assert.match(
     await renderCurrentTime(file, now),
-    /^<current_time>\d{4}-\d{2}-\d{2} \d{2}:\d{2} 周四 农历.+ UTC\+08:00<\/current_time>$/,
+    /^<current_time>\d{4}-\d{2}-\d{2} \d{2}:\d{2} 周四 农历.+<\/current_time>$/,
   );
 });
 
-test('current-time tag always states the offset when the device snapshot is missing or invalid', async () => {
+test('device environment states the UTC offset, including headless and invalid snapshots', async () => {
   const now = Date.parse('2026-12-10T16:19:00.000Z');
-  const offsetPattern = /^<current_time>.+ UTC[+-]\d{2}:\d{2}<\/current_time>$/;
+  const offsetPattern = /Time zone: \S+ \(UTC[+-]\d{2}:\d{2}\)/;
 
-  // No path at all: the headless runtime renders in the host zone.
-  assert.match(await renderCurrentTime(undefined, now), offsetPattern);
+  // No path at all: the headless runtime falls back to the host zone.
+  assert.match((await renderDeviceEnvironment(undefined, undefined, now)).fields, offsetPattern);
 
-  const directory = await testDirectory('current-time-fallback-');
+  const directory = await testDirectory('device-timezone-fallback-');
   const file = join(directory, 'desktop-environment.json');
 
   // Snapshot file absent.
-  assert.match(await renderCurrentTime(file, now), offsetPattern);
+  assert.match((await renderDeviceEnvironment(file, undefined, now)).fields, offsetPattern);
 
   // Snapshot present but no time zone field.
   await writeFile(file, JSON.stringify({ interfaceLanguage: 'en' }));
-  assert.match(await renderCurrentTime(file, now), offsetPattern);
+  assert.match((await renderDeviceEnvironment(file, undefined, now)).fields, offsetPattern);
 
-  // Snapshot present with an invalid time zone.
+  // Snapshot present with an invalid time zone: fall back, never invent a zone.
   await writeFile(file, JSON.stringify({ interfaceLanguage: 'en', timeZone: 'Not/AZone' }));
-  assert.match(await renderCurrentTime(file, now), offsetPattern);
+  assert.match((await renderDeviceEnvironment(file, undefined, now)).fields, offsetPattern);
 
   // Explicit UTC renders as a zero offset.
   await writeFile(file, JSON.stringify({ interfaceLanguage: 'en', timeZone: 'UTC' }));
+  assert.match(
+    (await renderDeviceEnvironment(file, undefined, now)).fields,
+    /Time zone: UTC \(UTC\+00:00\)/,
+  );
+
+  // The per-turn tag stays compact: the offset is not repeated on every turn.
   assert.equal(
     await renderCurrentTime(file, now),
-    '<current_time>2026-12-10 16:19 Thu UTC+00:00</current_time>',
+    '<current_time>2026-12-10 16:19 Thu</current_time>',
   );
 });
