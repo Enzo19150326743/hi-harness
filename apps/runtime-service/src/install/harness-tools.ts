@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { readLocalCodexLogin } from '@hh/credentials';
+import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
   installableHarnessKinds,
   pluginPackageSpec,
   isInstallableHarnessKind,
   type CodexInstallationStatus,
   type InstallableHarnessKind,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
@@ -23,8 +23,8 @@ import {
   isLocalRegularFile,
   isPrivateTempDirectoryError,
   listDirectories,
-} from '@hh/fs';
-import { createHarness, selectedHarnesses } from '@hh/harness-adapter';
+} from '@hi-harness/fs';
+import { createHarness, selectedHarnesses } from '@hi-harness/harness-adapter';
 import {
   managedCodexEntries,
   releaseForStatus,

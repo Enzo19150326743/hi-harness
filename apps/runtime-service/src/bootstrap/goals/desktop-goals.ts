@@ -5,7 +5,7 @@ import {
   type RequestContext,
   type TaskOwner,
   type Task,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import {
   creationEffects,
   changeWarnings,
@@ -14,10 +14,10 @@ import {
   createGoalTaskService,
   notifyGoalEdit,
   type GoalWorkspace,
-} from '@hh/goals';
-import type { SqliteStorageHandle } from '@hh/storage';
-import type { ConversationService } from '@hh/conversations';
-import { goalToolInputs } from '@hh/tools';
+} from '@hi-harness/goals';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
+import type { ConversationService } from '@hi-harness/conversations';
+import { goalToolInputs } from '@hi-harness/tools';
 
 const desktopCreateInput = goalToolInputs.goals_create.omit({ homeConversationId: true });
 

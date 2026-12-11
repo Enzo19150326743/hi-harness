@@ -1,13 +1,13 @@
-# @hh/model-usage
+# @hi-harness/model-usage
 
-统一模型 Token 消耗观测切面、持久化与查询聚合。由应用显式创建并注入，不在 import 时打开数据库或注册全局导出器。SDK 不依赖本包；公开产品 DTO 归 `@hh/contracts`。
+统一模型 Token 消耗观测切面、持久化与查询聚合。由应用显式创建并注入，不在 import 时打开数据库或注册全局导出器。SDK 不依赖本包；公开产品 DTO 归 `@hi-harness/contracts`。
 
 ## 入口与边界
 
 - `createModelUsageService({ store, onError })`：`record` 接收稳定观测身份和单调累计快照，`observe` 包裹一次模型操作并保持原返回值、异常及执行次数。
 - `captureModelResponse` / `captureTokenUsage`：只向活动的异步局部切面提供真实回执。并行账号、会话、模型互不串用；不解析 Prompt 或用文本长度推算 Token。
-- `@hh/model-usage/sqlite`：专用 SQL 与幂等覆盖，显式接到 Storage 的同一连接、操作队列、迁移和关闭生命周期；不自行打开另一份数据库。
-- `@hh/model-usage/totals`：浏览器可用的纯聚合函数，不引入 Node、数据库或采集设施。
+- `@hi-harness/model-usage/sqlite`：专用 SQL 与幂等覆盖，显式接到 Storage 的同一连接、操作队列、迁移和关闭生命周期；不自行打开另一份数据库。
+- `@hi-harness/model-usage/totals`：浏览器可用的纯聚合函数，不引入 Node、数据库或采集设施。
 
 应用为事件判断的每次 provider 调用和记忆生成/图谱请求注入切面，HTTP 适配器在业务响应校验前捕获用量；业务解析失败也保留已报告消耗。Codex 聊天按 Run 记录快照，按持久化 Conversation purpose 归属主聊、旁聊和目标会话，按冻结 Session 模型归属。观测不增加模型调用、不重试未知执行、不把错误当成功。
 

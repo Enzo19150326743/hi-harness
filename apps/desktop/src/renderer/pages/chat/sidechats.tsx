@@ -1,14 +1,14 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
-import type { createChatClient } from '@hh/client-sdk';
+import type { createChatClient } from '@hi-harness/client-sdk';
 import type {
   ChatSnapshot,
   SidechatCommand,
   SidechatFolder,
   SidechatSummary,
   SidechatWorkspace,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { Icon } from '../../ui/components.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { UiSelect } from '../../ui/ui-select.js';

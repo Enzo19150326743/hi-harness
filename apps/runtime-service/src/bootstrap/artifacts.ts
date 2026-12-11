@@ -3,9 +3,9 @@ import {
   ApplicationError,
   type ArtifactPreview,
   type ConversationArtifactInput,
-} from '@hh/contracts';
-import { canonicalWorkspaceRoot, readWorkspaceBytes, WorkspaceReadError } from '@hh/fs';
-import type { PresentArtifactsInput } from '@hh/tools';
+} from '@hi-harness/contracts';
+import { canonicalWorkspaceRoot, readWorkspaceBytes, WorkspaceReadError } from '@hi-harness/fs';
+import type { PresentArtifactsInput } from '@hi-harness/tools';
 
 const extensions: Record<string, ConversationArtifactInput['type']> = {
   md: 'doc',

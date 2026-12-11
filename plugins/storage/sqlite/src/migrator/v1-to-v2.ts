@@ -5,8 +5,8 @@ import {
   assertAccountScope,
   assertDataScope,
   type DataScope,
-} from '@hh/contracts';
-import { getLocalFileSizeBytes, isLocalRegularFile, removePrivateFile } from '@hh/fs';
+} from '@hi-harness/contracts';
+import { getLocalFileSizeBytes, isLocalRegularFile, removePrivateFile } from '@hi-harness/fs';
 import {
   applySqliteV1Migrations,
   assertSqlIdentifier,
@@ -20,7 +20,7 @@ import {
   SHARED_TABLES_SQL,
   SQLITE_V1_LATEST_SCHEMA_VERSION,
   SQLITE_V2_SCHEMA_VERSION,
-} from '@hh/sqlite-store-shared';
+} from '@hi-harness/sqlite-store-shared';
 import { computeAgentDirName } from '../layout.js';
 import {
   advanceSqliteSequence,

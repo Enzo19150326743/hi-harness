@@ -37,7 +37,7 @@ import type {
   TaskConfirmationReceipt,
   TaskGroupCount,
   TaskOwner,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   ConversationRowQuery,
   DiagnosticCollection,
@@ -279,7 +279,7 @@ export interface PlanningBackendReader {
   ): Promise<GoalProgress | null>;
 }
 
-// Structural storage-level memory types (cycle-free; structurally identical to @hh/memory).
+// Structural storage-level memory types (cycle-free; structurally identical to @hi-harness/memory).
 
 export type BackendMemoryIndexKind = 'vector' | 'graph';
 export type BackendMemoryIndexState = 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
@@ -645,7 +645,7 @@ export interface MemoryBackendReader {
   ): Promise<BackendRecentJsonlImportRow | null>;
 }
 
-// Structural storage-level stats types (cycle-free; structurally identical to @hh/model-usage).
+// Structural storage-level stats types (cycle-free; structurally identical to @hi-harness/model-usage).
 
 export interface BackendUsageAggregate {
   stage: ModelUsageStage;

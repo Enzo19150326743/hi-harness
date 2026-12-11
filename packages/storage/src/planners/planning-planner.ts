@@ -9,7 +9,7 @@ import {
   type PageQuery,
   type Task,
   type TaskConfirmationReceipt,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   AppendGoalProgressInput,
   AppendGoalProgressResult,

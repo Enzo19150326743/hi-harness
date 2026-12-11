@@ -1,4 +1,4 @@
-import type { PluginDefinition } from '@hh/plugin-sdk';
+import type { PluginDefinition } from '@hi-harness/plugin-sdk';
 import { browserToolDefinition } from './definition.js';
 export { browserToolDefinition };
 export const hiHarnessChromePlugin = {

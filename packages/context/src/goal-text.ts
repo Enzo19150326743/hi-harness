@@ -3,7 +3,7 @@ import {
   hostTimezone,
   type GoalContext,
   type GoalContextSnapshot,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import {
   prepareTaskDisplay,
   renderTaskLine,

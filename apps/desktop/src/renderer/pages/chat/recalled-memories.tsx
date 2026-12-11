@@ -1,7 +1,7 @@
 import { Button } from '@heroui/react/button';
 import { useId, useRef, useState } from 'react';
-import type { MemoryEntry } from '@hh/client-sdk';
-import type { RecalledMemorySummary } from '@hh/contracts';
+import type { MemoryEntry } from '@hi-harness/client-sdk';
+import type { RecalledMemorySummary } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { Icon, IconButton } from '../../ui/components.js';

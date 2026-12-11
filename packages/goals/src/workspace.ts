@@ -1,12 +1,12 @@
 import { join } from 'node:path';
-import { prepareAgentWorkspace, readOptionalTextFile, writePrivateTextFile } from '@hh/fs';
+import { prepareAgentWorkspace, readOptionalTextFile, writePrivateTextFile } from '@hi-harness/fs';
 import {
   formatTaskTime,
   hostTimezone,
   type Goal,
   type GoalProgress,
   type Task,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { GoalQueryStorage } from './ports.js';
 
 const readOnlyNote = '<!-- 由系统根据目标数据生成，只读；改动会在下次刷新时被覆盖。 -->';

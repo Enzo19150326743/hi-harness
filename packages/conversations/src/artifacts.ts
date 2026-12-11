@@ -5,9 +5,9 @@ import type {
   SavedConversationArtifact,
   ConversationArtifact,
   ToolOrigin,
-} from '@hh/contracts';
-import { ApplicationError } from '@hh/contracts';
-import type { StorageTransaction } from '@hh/storage';
+} from '@hi-harness/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
+import type { StorageTransaction } from '@hi-harness/storage';
 
 /** Separate rows keep artifact batches out of the conversation history aggregate. */
 export async function saveConversationArtifacts(

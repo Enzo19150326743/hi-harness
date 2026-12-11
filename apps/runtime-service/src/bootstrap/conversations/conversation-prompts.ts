@@ -1,4 +1,4 @@
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import {
   modelUsageSourceForTrigger,
   type BackgroundBudgetReminderStage,
@@ -6,11 +6,11 @@ import {
   type ContextPack,
   type PromptMemoryRecall,
   type RequestContext,
-} from '@hh/contracts';
-import type { ConversationContextPort } from '@hh/conversations';
-import type { PluginHost } from '@hh/plugin-sdk';
+} from '@hi-harness/contracts';
+import type { ConversationContextPort } from '@hi-harness/conversations';
+import type { PluginHost } from '@hi-harness/plugin-sdk';
 import { compileMemoryInjection, type MemoryContextAssessor } from '../memory/memory-context.js';
-import { createPromptService } from '@hh/prompts';
+import { createPromptService } from '@hi-harness/prompts';
 
 type ReadBudgetPolicy = (
   context: RequestContext,

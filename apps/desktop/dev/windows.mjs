@@ -161,7 +161,7 @@ try {
     );
     const packages = await dependencyDirectories(
       distribution.package,
-      ...drivers.map((id) => '@hh/harness-driver-' + id),
+      ...drivers.map((id) => '@hi-harness/harness-driver-' + id),
     );
     loop = createRestartLoop({
       build: () => buildRuntime(distribution.directory),

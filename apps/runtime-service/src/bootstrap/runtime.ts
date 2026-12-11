@@ -1,22 +1,22 @@
-import { withModelUsageSource } from '@hh/model-usage';
-import { dataScopeKey, modelUsageSourceForTrigger } from '@hh/contracts';
-import { createGoalTaskService, type GoalTaskService } from '@hh/goals';
+import { withModelUsageSource } from '@hi-harness/model-usage';
+import { dataScopeKey, modelUsageSourceForTrigger } from '@hi-harness/contracts';
+import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
-import { selectedHarnesses } from '@hh/harness-adapter';
-import { createHarnessRuntime, runHarnessInference } from '@hh/execution';
+import { selectedHarnesses } from '@hi-harness/harness-adapter';
+import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
-import { observePreparation } from '@hh/observability';
+import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { previewArtifactFile } from './artifacts.js';
-import { createComputerUseAccess } from '@hh/policy';
-import { prepareLocalCodexLogin } from '@hh/credentials';
+import { createComputerUseAccess } from '@hi-harness/policy';
+import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hh/fs';
-import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hh/skills';
-import { createLogger } from '@hh/observability';
+import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
+import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
 import {
   createOutputToolService,
@@ -25,25 +25,25 @@ import {
   combineToolServices,
   type GoalToolServiceOptions,
   type ToolService,
-} from '@hh/tools';
-import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hh/goals';
-import { notifyGoal, createGoalUpdateService } from '@hh/notifications';
-import { createRuntimeConversationService } from '@hh/conversations';
-import { createPromptService } from '@hh/prompts';
-import type { SqliteStorageHandle } from '@hh/storage';
+} from '@hi-harness/tools';
+import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
+import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import { createRuntimeConversationService } from '@hi-harness/conversations';
+import { createPromptService } from '@hi-harness/prompts';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type {
   RequestContext,
   RuntimeSessionConfiguration,
   ToolInvocation,
   ToolOrigin,
-} from '@hh/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hh/contracts';
+} from '@hi-harness/contracts';
+import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
-import { compileConversationContext, readCommunicationLanguage } from '@hh/context';
+import { compileConversationContext, readCommunicationLanguage } from '@hi-harness/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
 
 /** Where each native Runtime looks for project skills, relative to the session cwd. */
@@ -169,22 +169,22 @@ export async function assembleRuntime(
   context: RequestContext,
   configurationPath: string,
   integration?: {
-    storage: import('@hh/storage').StorageService;
+    storage: import('@hi-harness/storage').StorageService;
     goalTasks?: GoalTaskService;
     deviceEnvironmentFile?: string;
-    modelUsage?: import('@hh/model-usage').ModelUsageService;
-    canStartBackground?: import('@hh/contracts').BackgroundAdmissionCheck;
-    context?: import('@hh/conversations').ConversationContextPort;
-    transformPrompt?: import('@hh/plugin-sdk').PluginHost['transformPrompt'];
+    modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
+    canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
+    context?: import('@hi-harness/conversations').ConversationContextPort;
+    transformPrompt?: import('@hi-harness/plugin-sdk').PluginHost['transformPrompt'];
     authorizeDispatch?(context: RequestContext): Promise<void>;
     onGoalCreated?: NonNullable<GoalToolServiceOptions['onGoalCreated']>;
     onGoalChanged?(context: RequestContext, goalId: string): Promise<void>;
     sidechatBrowserTool?: string;
     taskReceiptKey?: (
       context: RequestContext,
-      task: import('@hh/contracts').Task,
+      task: import('@hi-harness/contracts').Task,
     ) => Promise<string | undefined>;
-    onTaskChanged?: NonNullable<import('@hh/goals').GoalMutationHooks['onTaskChanged']>;
+    onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
@@ -192,30 +192,30 @@ export async function assembleRuntime(
     shellEnvironment?: import('../api.js').RuntimeServiceDependencies['shellEnvironment'];
     localCodexTools?: import('../api.js').RuntimeServiceDependencies['localCodexTools'];
     createConversationIntegration?: import('../api.js').RuntimeServiceDependencies['createConversationIntegration'];
-    onRunEvent?: import('@hh/conversations').RuntimeConversationOptions['onRunEvent'];
-    onRuntimeSelection?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeSelection'];
-    onQuery?: import('@hh/conversations').RuntimeConversationOptions['onQuery'];
-    onRuntimeError?: import('@hh/conversations').RuntimeConversationOptions['onRuntimeError'];
+    onRunEvent?: import('@hi-harness/conversations').RuntimeConversationOptions['onRunEvent'];
+    onRuntimeSelection?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeSelection'];
+    onQuery?: import('@hi-harness/conversations').RuntimeConversationOptions['onQuery'];
+    onRuntimeError?: import('@hi-harness/conversations').RuntimeConversationOptions['onRuntimeError'];
     models?: import('../api.js').RuntimeServiceConfig['models'];
-    defaultInference?: import('@hh/runtime').RuntimeHostOptions['defaultInference'];
+    defaultInference?: import('@hi-harness/runtime').RuntimeHostOptions['defaultInference'];
     reviewModelPriority?: readonly string[];
-    onOutputGate?: import('@hh/contracts').OutputGateObserver;
+    onOutputGate?: import('@hi-harness/contracts').OutputGateObserver;
     prepareProfileMigration?: import('../api.js').RuntimeServiceDependencies['prepareProfileMigration'];
     conversationModelUpgrade?: import('../api.js').RuntimeServiceDependencies['conversationModelUpgrade'];
     defaultAccountModel?: import('../api.js').RuntimeServiceDependencies['defaultAccountModel'];
-    modelSettings?: ReturnType<typeof import('@hh/runtime').createRuntimeModelSettings>;
+    modelSettings?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
     tools?(): readonly ToolService[];
-    messageExtension?: import('@hh/conversations').RuntimeConversationOptions['messageExtension'];
+    messageExtension?: import('@hi-harness/conversations').RuntimeConversationOptions['messageExtension'];
     createFollowups?: (
       ports: Omit<
         Parameters<typeof import('./conversations/followups.js').createRuntimeFollowups>[0],
         'scheduler' | 'extensionEnabled' | 'legacy'
       >,
     ) => ReturnType<typeof import('./conversations/followups.js').createRuntimeFollowups>;
-    readOutputReplies?: import('@hh/channel-host').ChannelHost['readOutputReplies'];
-    outputChannels?: import('@hh/plugin-sdk').PluginHost['outputs'];
-    scheduler?(): import('@hh/scheduler').SchedulerService | undefined;
-    registry?: import('@hh/plugin-sdk').PluginRegistry;
+    readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
+    outputChannels?: import('@hi-harness/plugin-sdk').PluginHost['outputs'];
+    scheduler?(): import('@hi-harness/scheduler').SchedulerService | undefined;
+    registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
   let config: z.infer<typeof schema>;

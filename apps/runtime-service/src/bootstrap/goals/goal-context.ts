@@ -1,8 +1,8 @@
-import { observePreparation } from '@hh/observability';
-import { ApplicationError, type Goal, type Task } from '@hh/contracts';
-import { mainGoalDueLimit } from '@hh/context';
-import type { ConversationContextPort } from '@hh/conversations';
-import type { SqliteStorageHandle } from '@hh/storage';
+import { observePreparation } from '@hi-harness/observability';
+import { ApplicationError, type Goal, type Task } from '@hi-harness/contracts';
+import { mainGoalDueLimit } from '@hi-harness/context';
+import type { ConversationContextPort } from '@hi-harness/conversations';
+import type { SqliteStorageHandle } from '@hi-harness/storage';
 
 /** Read Goal state at compilation; the conversation queue freezes the resulting request. */
 export function withGoalContext(

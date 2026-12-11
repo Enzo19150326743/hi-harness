@@ -1,4 +1,4 @@
-import type { EventTarget } from '@hh/contracts';
+import type { EventTarget } from '@hi-harness/contracts';
 import type {
   ConversationRun,
   DiagnosticRange,
@@ -17,7 +17,7 @@ import type {
   TaskOwner,
   TaskPatch,
   GoalProgress,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export interface SqliteStorageOptions {
   /** 可信启动配置提供的绝对目录，库文件固定为 db/pa.sqlite。 */
@@ -48,7 +48,7 @@ export interface SqliteStorageHandle extends StorageService {
   goalProgress: GoalProgressStore;
   readHistory(
     context: RequestContext,
-    query: import('@hh/contracts').ConversationHistoryQuery,
+    query: import('@hi-harness/contracts').ConversationHistoryQuery,
     startedAt?: number,
   ): Promise<JsonValue>;
   databasePath: string;
@@ -291,7 +291,7 @@ export interface StorageTransactionOptions {
 export interface StorageService {
   readHistory?(
     context: RequestContext,
-    query: import('@hh/contracts').ConversationHistoryQuery,
+    query: import('@hi-harness/contracts').ConversationHistoryQuery,
     startedAt?: number,
   ): Promise<JsonValue>;
   accountTransaction<T>(
@@ -324,7 +324,7 @@ export interface CreateStoredGoalInput {
   rules?: readonly string[];
 }
 
-export type { StringListEdit } from '@hh/contracts';
+export type { StringListEdit } from '@hi-harness/contracts';
 
 export interface UpdateStoredGoalInput {
   goalId: string;
@@ -459,7 +459,7 @@ export interface TaskStore {
     scope: GoalStorageScope,
     principalId: string,
     goalId?: string,
-  ): Promise<import('@hh/contracts').TaskGroupCount[]>;
+  ): Promise<import('@hi-harness/contracts').TaskGroupCount[]>;
   countOpen(
     scope: GoalStorageScope,
     principalId: string,
@@ -468,15 +468,18 @@ export interface TaskStore {
   ): Promise<{ current: number; total: number | null }>;
   respondConfirmation(
     scope: GoalStorageScope,
-    input: import('@hh/contracts').TaskConfirmationReply & { taskId: string; principalId: string },
+    input: import('@hi-harness/contracts').TaskConfirmationReply & {
+      taskId: string;
+      principalId: string;
+    },
   ): Promise<
-    | { status: 'saved'; receipt: import('@hh/contracts').TaskConfirmationReceipt }
+    | { status: 'saved'; receipt: import('@hi-harness/contracts').TaskConfirmationReceipt }
     | { status: 'not_found' | 'conflict' | 'invalid_transition' | 'invalid_input' }
   >;
   pendingConfirmations(
     scope: GoalStorageScope,
     principalId: string,
-  ): Promise<import('@hh/contracts').TaskConfirmationReceipt[]>;
+  ): Promise<import('@hi-harness/contracts').TaskConfirmationReceipt[]>;
   markConfirmationDelivered(scope: GoalStorageScope, confirmationId: string): Promise<void>;
 
   create(

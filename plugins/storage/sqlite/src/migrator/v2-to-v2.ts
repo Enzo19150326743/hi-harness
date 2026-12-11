@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { backup, DatabaseSync } from 'node:sqlite';
-import { ApplicationError, assertDataScope, type DataScope } from '@hh/contracts';
+import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
 import {
   createPrivateDirectory,
   getLocalPathSizeBytes,
@@ -9,7 +9,7 @@ import {
   preparePrivateFile,
   readOptionalTextFile,
   recoverInterruptedDirectorySwap,
-} from '@hh/fs';
+} from '@hi-harness/fs';
 import {
   configureSqliteConnection,
   PA_EVENTS_SCHEMA_SQL,
@@ -17,8 +17,8 @@ import {
   PA_MEMORY_SCHEMA_SQL,
   SHARED_SCHEMA_SQL,
   SQLITE_V2_SCHEMA_VERSION,
-} from '@hh/sqlite-store-shared';
-import type { PhysicalAgentDomain } from '@hh/storage';
+} from '@hi-harness/sqlite-store-shared';
+import type { PhysicalAgentDomain } from '@hi-harness/storage';
 import { computeAgentDirName } from '../layout.js';
 import {
   advanceSqliteSequence,

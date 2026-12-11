@@ -3,7 +3,7 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useId, useRef, useState } from 'react';
-import { dataScopeKey, type DataScope, type GoalUpdate } from '@hh/contracts';
+import { dataScopeKey, type DataScope, type GoalUpdate } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { Button } from '@heroui/react/button';
 import { Icon, Drawer } from '../../ui/components.js';

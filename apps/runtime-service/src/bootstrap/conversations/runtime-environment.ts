@@ -2,10 +2,10 @@ import { execFile } from 'node:child_process';
 import { release as osRelease } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import type { JsonValue, RequestContext, ToolOrigin } from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import { readOptionalTextFile } from '@hh/fs';
-import { createRuntimeEnvironmentToolService } from '@hh/tools';
+import type { JsonValue, RequestContext, ToolOrigin } from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import { readOptionalTextFile } from '@hi-harness/fs';
+import { createRuntimeEnvironmentToolService } from '@hi-harness/tools';
 import { readDeviceOperatingSystem } from '../device-environment.js';
 import { projectRoot } from '../environment.js';
 

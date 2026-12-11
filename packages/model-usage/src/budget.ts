@@ -9,8 +9,8 @@ import {
   type BackgroundBudgetService,
   type BackgroundBudgetSnapshot,
   type RequestContext,
-} from '@hh/contracts';
-import type { StorageService } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { StorageService } from '@hi-harness/storage';
 import type { ModelUsageStore } from './api.js';
 import { budgetCycleAt, budgetTimeProgress } from './budget-time.js';
 

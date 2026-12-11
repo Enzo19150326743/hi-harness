@@ -3,7 +3,7 @@ import {
   changeWarnings,
   createGoalTaskService,
   type GoalTaskService,
-} from '@hh/goals';
+} from '@hi-harness/goals';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import {
@@ -13,7 +13,7 @@ import {
   type RequestContext,
   type Task,
   type TaskOwner,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type { ToolInvocation, ToolResult, ToolService, GoalToolServiceOptions } from './api.js';
 import type { GoalToolStorage } from './ports.js';
 import {

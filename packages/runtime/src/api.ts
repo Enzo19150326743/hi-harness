@@ -3,7 +3,7 @@ import type {
   RuntimeAdapter,
   RuntimeCapabilities,
   RuntimeKind,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 export interface RuntimeProfile {
   profileId: string;
   kind: RuntimeKind;
@@ -11,21 +11,21 @@ export interface RuntimeProfile {
   /** Set to false when the native protocol has no hi harness tool bridge. */
   hostTools?: boolean;
 
-  modelProtocols?: readonly import('@hh/contracts').RuntimeModelProtocol[];
+  modelProtocols?: readonly import('@hi-harness/contracts').RuntimeModelProtocol[];
   /** Derived product default; omitted preserves an explicit native profile policy. */
-  defaultPermission?: import('@hh/contracts').RuntimePermission;
+  defaultPermission?: import('@hi-harness/contracts').RuntimePermission;
 }
 export interface RuntimeHost {
   models?(
     context: RequestContext,
     profileId: string,
-  ): Promise<readonly import('@hh/contracts').RuntimeModel[]>;
+  ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   capabilities(context: RequestContext, profileId: string): Promise<RuntimeCapabilities>;
   acquire(
     context: RequestContext,
     profile: RuntimeProfile,
     selection?: {
-      model?: import('@hh/contracts').RuntimeModelSelection;
+      model?: import('@hi-harness/contracts').RuntimeModelSelection;
       conversationId: string;
       nativeSession?: boolean;
       /** Native history thread whose prepared connection must be retained for its first turn. */
@@ -42,7 +42,9 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   boundToolOrigin?: boolean;
   /** Trusted, stateless inference supplied by the distribution for this Profile. */
   inference?: {
-    models?(context: RequestContext): Promise<readonly import('@hh/contracts').RuntimeModel[]>;
+    models?(
+      context: RequestContext,
+    ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
     check(context: RequestContext, signal: AbortSignal): Promise<void>;
     complete(
       context: RequestContext,
@@ -64,14 +66,16 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   historyRoute?(nativeId: string | undefined): 'managed' | 'native';
   /** Optional restrictions on a shared profile template. Connections always belong to one Agent. */
   principalId?: string;
-  scope?: import('@hh/contracts').AccountScope & { agentId?: string };
+  scope?: import('@hi-harness/contracts').AccountScope & { agentId?: string };
   /** Scope of native sidechat connections, as declared by the registered profile. */
   nativeSessionScope?: 'thread' | 'conversation-model';
-  referenceSource?: import('@hh/contracts').SessionReferenceSource & {
-    open(): import('@hh/harness-adapter').Harness | Promise<import('@hh/harness-adapter').Harness>;
+  referenceSource?: import('@hi-harness/contracts').SessionReferenceSource & {
+    open():
+      | import('@hi-harness/harness-adapter').Harness
+      | Promise<import('@hi-harness/harness-adapter').Harness>;
     provider?(
-      resource: () => Promise<import('@hh/harness-adapter').Harness>,
-    ): import('@hh/contracts').SessionReferenceProvider;
+      resource: () => Promise<import('@hi-harness/harness-adapter').Harness>,
+    ): import('@hi-harness/contracts').SessionReferenceProvider;
   };
   resourceEndpoint?: string;
   managedEntry?: boolean;
@@ -80,7 +84,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   sidechatTitleInference?(
     context: RequestContext,
     input: Parameters<ConfiguredRuntimeHost['completeSidechatTitle']>[2],
-    customModel?: import('@hh/harness-adapter').CustomModel,
+    customModel?: import('@hi-harness/harness-adapter').CustomModel,
   ): Promise<string>;
   nativeInference?: {
     check(): Promise<void>;
@@ -94,12 +98,12 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
       context: RequestContext;
       nativeSession: boolean;
       ephemeral?: boolean;
-      model?: import('@hh/harness-adapter').CustomModel;
+      model?: import('@hi-harness/harness-adapter').CustomModel;
       onConnectionLost?(): void;
       onConnectionRestored?(): void;
-      bridge(): Promise<import('@hh/harness-adapter').ExtensionBridge>;
+      bridge(): Promise<import('@hi-harness/harness-adapter').ExtensionBridge>;
     } & (
-      | { extension: import('@hh/harness-adapter').Extension; startup?: never }
+      | { extension: import('@hi-harness/harness-adapter').Extension; startup?: never }
       | {
           /** The trusted default Codex factory opens the child while Host prepares its extension. */
           extension?: never;
@@ -107,7 +111,7 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
         }
     ),
   ): Promise<{
-    harness: import('@hh/harness-adapter').Harness;
+    harness: import('@hi-harness/harness-adapter').Harness;
     entryPath?: string;
     entryIdentity?: string;
     close(): Promise<void>;
@@ -124,7 +128,7 @@ export interface RuntimeSubagentActivity {
   parentThreadId: string;
   childThreadId: string;
   activityId: string;
-  kind: import('@hh/harness-adapter').SubagentActivity['kind'];
+  kind: import('@hi-harness/harness-adapter').SubagentActivity['kind'];
 }
 export interface RuntimeHostOptions {
   /** Trusted distribution opt-in for tools in local native sidechats. */
@@ -132,7 +136,7 @@ export interface RuntimeHostOptions {
   /** Distribution-selected local fallback for background inference. */
   defaultInference?: NonNullable<RuntimeProfileConfiguration['inference']>['complete'];
   bindRuntime(input: RuntimeBindingInput): Promise<RuntimeBinding>;
-  storage?: import('@hh/storage').StorageService;
+  storage?: import('@hi-harness/storage').StorageService;
   onSubagentActivity?: (
     context: RequestContext,
     activity: RuntimeSubagentActivity,
@@ -145,20 +149,20 @@ export interface RuntimeHostOptions {
       | { requestId: string; connectionMs: number; nativeMs: number; registryMs: number }
       | { readyMs: number; rpcMs: number; pages: number },
   ) => void;
-  registry?: import('@hh/plugin-sdk').PluginRegistry;
-  tools: import('@hh/contracts').ToolService;
+  registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
+  tools: import('@hi-harness/contracts').ToolService;
   invokeBoundTool?(
     context: RequestContext,
-    invocation: import('@hh/contracts').ToolInvocation,
-    origin: import('@hh/contracts').ToolOrigin | null,
-  ): Promise<import('@hh/contracts').ToolResult>;
+    invocation: import('@hi-harness/contracts').ToolInvocation,
+    origin: import('@hi-harness/contracts').ToolOrigin | null,
+  ): Promise<import('@hi-harness/contracts').ToolResult>;
   systemPrompt: string;
   /** Managed conversations may supply the product instructions per session. */
   managedSystemPrompt?: string;
-  computerUseAccess?: import('@hh/policy').ComputerUseAccess;
+  computerUseAccess?: import('@hi-harness/policy').ComputerUseAccess;
   onHook?: (
     context: RequestContext,
-    event: Readonly<import('@hh/harness-adapter').HookEvent>,
+    event: Readonly<import('@hi-harness/harness-adapter').HookEvent>,
   ) => Promise<void>;
 }
 export interface ConfiguredRuntimeHost extends RuntimeHost {
@@ -167,12 +171,12 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     input: {
       profileId: string;
       conversationId: string;
-      model?: import('@hh/contracts').RuntimeModelSelection;
+      model?: import('@hi-harness/contracts').RuntimeModelSelection;
       attemptId: string;
-      readMaterial: import('@hh/contracts').EventMaterialReader;
+      readMaterial: import('@hi-harness/contracts').EventMaterialReader;
       instruction: string;
       signal: AbortSignal;
-      submit(value: import('@hh/contracts').EventDispatch): Promise<void>;
+      submit(value: import('@hi-harness/contracts').EventDispatch): Promise<void>;
     },
   ): Promise<void>;
   completeSidechatTitle(
@@ -180,7 +184,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     profileId: string,
     input: {
       conversationId: string;
-      model?: import('@hh/contracts').RuntimeModelSelection;
+      model?: import('@hi-harness/contracts').RuntimeModelSelection;
       prompt: string;
       signal: AbortSignal;
     },
@@ -188,7 +192,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   nativeInferenceModels(
     context: RequestContext,
     profileId: string,
-  ): Promise<readonly import('@hh/contracts').RuntimeModel[]>;
+  ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   /** Readiness check for isolated Profile inference. Does not open a conversation. */
   checkInference(context: RequestContext, profileId: string): Promise<void>;
   /** Isolated one-shot inference through the Profile or the distribution default. */
@@ -205,11 +209,13 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       namespace?: string;
     },
   ): Promise<string>;
-  referenceProviders(context: RequestContext): import('@hh/contracts').SessionReferenceProvider[];
+  referenceProviders(
+    context: RequestContext,
+  ): import('@hi-harness/contracts').SessionReferenceProvider[];
   workspace(
     context: RequestContext,
     profileId: string,
-  ): ReturnType<import('@hh/harness-adapter').Harness['workspace']>;
+  ): ReturnType<import('@hi-harness/harness-adapter').Harness['workspace']>;
   historySources(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
   historyRoute?(
     context: RequestContext,
@@ -224,14 +230,14 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
       limit?: number;
       cursor?: string;
     },
-  ): Promise<import('@hh/contracts').RuntimeHistorySessionPage>;
+  ): Promise<import('@hi-harness/contracts').RuntimeHistorySessionPage>;
   readHistorySession(
     context: RequestContext,
     profileId: string,
     nativeId: string,
     cursor?: string,
     limit?: number,
-  ): Promise<import('@hh/contracts').RuntimeHistoryPage>;
+  ): Promise<import('@hi-harness/contracts').RuntimeHistoryPage>;
   isHistoryWriteLocked?(
     context: RequestContext,
     profileId: string,
@@ -243,7 +249,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     profileId: string,
     childThreadId: string,
     options?: { nativeSession?: boolean; parentThreadId?: string },
-  ): Promise<import('@hh/harness-adapter').RunResult | null>;
+  ): Promise<import('@hi-harness/harness-adapter').RunResult | null>;
   /** Register a trusted host-owned profile without restarting conversations. */
   invalidateManagedEntry(
     kind: RuntimeProfile['kind'],
@@ -256,27 +262,29 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   desktopDefaultStatus?(
     context: RequestContext,
     profileId: string,
-  ): import('@hh/contracts').ChatProfile | undefined;
+  ): import('@hi-harness/contracts').ChatProfile | undefined;
   startDesktopDefault?(
     context: RequestContext,
     profileId: string,
     retry: boolean,
-  ): Promise<import('@hh/contracts').ChatProfile>;
+  ): Promise<import('@hi-harness/contracts').ChatProfile>;
   boundSessionAdapter?(
     context: RequestContext,
     profileId: string,
     runtimeSessionId: string,
   ): RuntimeAdapter | undefined;
-  computerUseApps(context: RequestContext): Promise<import('@hh/contracts').ComputerUseAppGrant[]>;
+  computerUseApps(
+    context: RequestContext,
+  ): Promise<import('@hi-harness/contracts').ComputerUseAppGrant[]>;
   revokeComputerUseApp(context: RequestContext, id: string): Promise<void>;
   /** Resolve a managed SDK/native session only while its current product Run is executing. */
   resolveToolOrigin(
     context: RequestContext,
     sessionId: string,
-  ): Promise<import('@hh/contracts').ToolOrigin | null>;
+  ): Promise<import('@hi-harness/contracts').ToolOrigin | null>;
   recordNativeHook(
     context: RequestContext,
-    event: import('@hh/harness-adapter').HookEvent,
+    event: import('@hi-harness/harness-adapter').HookEvent,
   ): Promise<void>;
   definition(
     context: RequestContext,
@@ -287,35 +295,35 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
   nativeBridge(
     context: RequestContext,
     prepare?: boolean,
-  ): Promise<import('@hh/harness-adapter').BridgeConnection | null>;
+  ): Promise<import('@hi-harness/harness-adapter').BridgeConnection | null>;
   close(): Promise<void>;
 }
 
 export interface RuntimeExtensionDefinition {
   systemPrompt: string;
   version: string;
-  tools: readonly import('@hh/contracts').ToolDefinition[];
+  tools: readonly import('@hi-harness/contracts').ToolDefinition[];
 }
 
 export interface RuntimeModelTarget {
   kind: RuntimeKind;
-  protocols: readonly import('@hh/contracts').RuntimeModelProtocol[];
+  protocols: readonly import('@hi-harness/contracts').RuntimeModelProtocol[];
 }
 
 export interface RuntimeModelRegistry {
   list(
     context: RequestContext,
     target: RuntimeModelTarget,
-  ): Promise<readonly import('@hh/contracts').RuntimeModel[]>;
+  ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
   resolve(
     context: RequestContext,
     target: RuntimeModelTarget,
-    selection: import('@hh/contracts').RuntimeModelSelection,
+    selection: import('@hi-harness/contracts').RuntimeModelSelection,
     conversationId: string,
     lifetime?: 'one-shot',
   ): Promise<{
     release?(): void;
-    model: import('@hh/harness-adapter').CustomModel;
+    model: import('@hi-harness/harness-adapter').CustomModel;
     beginRun?(runId: string, namespace?: 'direct' | 'side' | 'goal'): void;
   }>;
 }
@@ -323,13 +331,16 @@ export interface RuntimeModelRegistry {
 /** One product Runtime binding per Host-owned Harness connection. */
 export interface RuntimeBindingInput {
   artifactRoot?: string;
-  harness: import('@hh/harness-adapter').Harness;
+  harness: import('@hi-harness/harness-adapter').Harness;
   context: RequestContext;
   profile: RuntimeProfile;
   nativeSession: boolean;
-  extension: import('@hh/harness-adapter').Extension;
+  extension: import('@hi-harness/harness-adapter').Extension;
   activeToolNames(
-    session?: Pick<import('@hh/contracts').CreateRuntimeSessionInput, 'purpose' | 'sidechatOrigin'>,
+    session?: Pick<
+      import('@hi-harness/contracts').CreateRuntimeSessionInput,
+      'purpose' | 'sidechatOrigin'
+    >,
   ): Promise<readonly string[]>;
   beginRun?(runId: string, namespace?: 'direct' | 'side' | 'goal'): void;
   bindSession(id: string, bound: boolean): void;
@@ -342,6 +353,6 @@ export interface RuntimeBindingInput {
 export interface RuntimeBinding {
   adapter: RuntimeAdapter;
   idle(): boolean;
-  resolveToolOrigin(sessionId: string): import('@hh/contracts').ToolOrigin | null;
+  resolveToolOrigin(sessionId: string): import('@hi-harness/contracts').ToolOrigin | null;
   close(): Promise<void>;
 }

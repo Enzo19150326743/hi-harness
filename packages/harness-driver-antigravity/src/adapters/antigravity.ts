@@ -1,5 +1,5 @@
-import type { AntigravityOptions } from '@hh/harness-driver-antigravity/contract';
-export type { AntigravityOptions } from '@hh/harness-driver-antigravity/contract';
+import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
+export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type {
@@ -16,8 +16,8 @@ import type {
   RunResult,
   Snapshot,
   TokenUsage,
-} from '@hh/harness-adapter/driver';
-import { optional, traceText } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
+import { optional, traceText } from '@hi-harness/harness-adapter/driver';
 import {
   AcpClient,
   AcpRpcError,

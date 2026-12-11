@@ -42,7 +42,7 @@ async function watchedPackages() {
   const { drivers } = JSON.parse(await readFile(selection, 'utf8'));
   return dependencyDirectories(
     distribution.package,
-    ...drivers.map((kind) => '@hh/harness-driver-' + kind),
+    ...drivers.map((kind) => '@hi-harness/harness-driver-' + kind),
   );
 }
 const loop = createRestartLoop({

@@ -1,4 +1,4 @@
-# @hh/channel-host
+# @hi-harness/channel-host
 
 渠道请求通过权限检查后，命中注册项的 `managementHttp.path` 的 POST 会交给渠道管理处理器，适配器尚未启动也可调用。普通查询和设置更新仍通过已连接的适配器处理。
 

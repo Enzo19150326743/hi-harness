@@ -1,4 +1,4 @@
-# @hh/gateway
+# @hi-harness/gateway
 
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。
 
@@ -12,7 +12,7 @@
 
 唯一 NestJS HTTP/WS 入口，只绑定 loopback。核心 API 用 Controller/Guard/Filter，原生 WebSocket 由 WebSocketGateway + WsAdapter 提供；release Runtime/Goal/Event/Channel 路由作为同一 Nest 应用的中间件接入，共用认证、Origin、日志、RT 与 drain。
 
-POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hh/diagnostics。
+POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hi-harness/diagnostics。
 
 GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；POST 同路径接受 from/to，以 202 返回后台任务。沿用账号认证、Agent 隔离和标准错误，不接受原生扩展凭据。任务不随 HTTP 请求或页面关闭取消；进度由 GET 获取，界面只在任务运行期间继续查询。
 
@@ -34,7 +34,7 @@ GET /v1/goals/:id/conversation 校验目标归属后读取或创建会话元数�
 
 功能路由的 HTTP 401 区分连接认证失败 `unauthenticated` 与来源授权失败 `unauthorized`；客户端按错误码提示检查连接配置或重新授权来源。
 
-通过 @hh/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
+通过 @hi-harness/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
 
 WS 默认保留完整事件模式。桌面原生桥和开发代理在 auth 中指定 `mode: "invalidate"`，服务只发送持久游标及受影响的 conversationIds，避免传送 Agent 全部历史和 Run 明细；首次无游标时要求重读当前投影。两种模式共用认证复核、游标过期和补齐规则。
 

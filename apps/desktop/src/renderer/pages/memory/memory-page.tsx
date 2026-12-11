@@ -11,7 +11,7 @@ import { Tabs } from '@heroui/react/tabs';
 import { TextArea } from '@heroui/react/textarea';
 import { ToggleButton } from '@heroui/react/toggle-button';
 import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
-import type { MemoryEntry, MemoryEntryCard, MemoryEntryInput } from '@hh/client-sdk';
+import type { MemoryEntry, MemoryEntryCard, MemoryEntryInput } from '@hi-harness/client-sdk';
 import { client } from '../../host/chat-client.js';
 import { HeroUIControlIcon, Icon, IconButton } from '../../ui/components.js';
 import { MemoryPanel } from './memory-panel.js';
