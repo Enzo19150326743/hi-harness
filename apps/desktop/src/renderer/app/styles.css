@@ -4712,6 +4712,7 @@ button.processing-bubble > svg:last-child {
 .channel-account-expiry {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 2px;
   color: var(--muted);

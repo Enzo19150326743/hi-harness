@@ -882,7 +882,15 @@ export function ConnectionsPanel({
       );
     if (!signedIn(item) && management) {
       return (
-        <ConnectionState app={app} title={app.name} description={app.description}>
+        <ConnectionState
+          app={app}
+          title={app.name}
+          description={
+            item.state === 'reauthorization_required'
+              ? t('connection.managedAuthorizationRejected')
+              : app.description
+          }
+        >
           <PluginSurface
             item={management}
             session={session}
