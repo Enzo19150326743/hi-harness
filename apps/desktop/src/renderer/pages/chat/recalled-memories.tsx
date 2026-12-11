@@ -1,3 +1,4 @@
+import { Button } from '@heroui/react/button';
 import { useId, useRef, useState } from 'react';
 import type { MemoryEntry } from '@hh/client-sdk';
 import type { RecalledMemorySummary } from '@hh/contracts';
@@ -5,7 +6,6 @@ import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { Icon, IconButton } from '../../ui/components.js';
 import { LoadingLabel } from '../../ui/loading.js';
-import { FeedbackToast } from '../../ui/result-toast.js';
 import { MemoryDetail, MemoryDialog } from '../memory/memory-page.js';
 import {
   recalledMemoryAge,
@@ -23,12 +23,13 @@ export function RecalledMemories({
 }) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<{
-    item: RecalledMemorySummary;
+    item: RecalledMemorySummary & { memoryId: string };
     trigger: HTMLButtonElement;
   }>();
   const [detail, setDetail] = useState<MemoryEntry>();
   const [detailError, setDetailError] = useState('');
   const opening = useRef(0);
+  const detailHeading = useRef<HTMLHeadingElement>(null);
   const listId = useId();
 
   if (!memories.length) return null;
@@ -40,18 +41,26 @@ export function RecalledMemories({
     setDetailError('');
   }
 
-  async function openMemory(item: RecalledMemorySummary, trigger: HTMLButtonElement) {
+  function openMemory(item: RecalledMemorySummary, trigger: HTMLButtonElement) {
     if (!item.memoryId) return;
+    setSelection({ item: { ...item, memoryId: item.memoryId }, trigger });
+    void loadDetail(item.memoryId);
+  }
+
+  async function loadDetail(memoryId: string) {
     const request = ++opening.current;
-    setSelection({ item, trigger });
     setDetail(undefined);
     setDetailError('');
     try {
-      const full = await client.memoryEntry(item.memoryId);
+      const full = await client.memoryEntry(memoryId);
       if (request === opening.current) setDetail(full);
     } catch (reason) {
       if (request === opening.current)
-        setDetailError(reason instanceof Error ? reason.message : t('desktop.memory.readFailed'));
+        setDetailError(
+          reason instanceof Error && reason.message
+            ? reason.message
+            : t('desktop.memory.readFailed'),
+        );
     }
   }
 
@@ -82,19 +91,21 @@ export function RecalledMemories({
             const heading = item.title || item.excerpt;
             const body = (
               <>
-                <span className="recalled-memory-meta">
-                  <span>{source}</span>
-                  {age && (
-                    <>
-                      <span aria-hidden="true">·</span>
-                      <time dateTime={item.occurredAt} data-ui-tooltip={item.occurredAt}>
-                        {age}
-                      </time>
-                    </>
-                  )}
+                <span className="recalled-memory-heading">
+                  {item.title && <span className="recalled-memory-title">{item.title}</span>}
+                  <span className="recalled-memory-meta">
+                    <span className="recalled-memory-source">{source}</span>
+                    {age && (
+                      <>
+                        <span aria-hidden="true">·</span>
+                        <time dateTime={item.occurredAt} data-ui-tooltip={item.occurredAt}>
+                          {age}
+                        </time>
+                      </>
+                    )}
+                  </span>
                 </span>
-                {item.title && <span className="recalled-memory-title">{item.title}</span>}
-                <p className="recalled-memory-excerpt">{item.excerpt}</p>
+                <span className="recalled-memory-excerpt">{item.excerpt}</span>
               </>
             );
             return (
@@ -110,6 +121,9 @@ export function RecalledMemories({
                     onClick={(event) => void openMemory(item, event.currentTarget)}
                   >
                     {body}
+                    <span className="recalled-memory-detail-chevron" aria-hidden="true">
+                      <Icon name="chevron" />
+                    </span>
                   </button>
                 ) : (
                   <div className="recalled-memory-card">{body}</div>
@@ -138,12 +152,26 @@ export function RecalledMemories({
           ) : (
             <section>
               <header className="memory-detail-head">
-                <h2 tabIndex={-1}>{selection.item.title ?? selection.item.excerpt}</h2>
+                <h2 ref={detailHeading} tabIndex={-1}>
+                  {selection.item.title ?? selection.item.excerpt}
+                </h2>
                 <IconButton icon="close" label={t('desktop.memory.close')} onClick={closeDetail} />
               </header>
               <div className="memory-dialog-body">
                 {detailError ? (
-                  <FeedbackToast tone="danger">{detailError}</FeedbackToast>
+                  <>
+                    <p role="alert">{detailError}</p>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => {
+                        detailHeading.current?.focus({ preventScroll: true });
+                        void loadDetail(selection.item.memoryId);
+                      }}
+                    >
+                      {t('desktop.chat.recalledMemories.retry')}
+                    </Button>
+                  </>
                 ) : (
                   <LoadingLabel>{t('desktop.memory.loading')}</LoadingLabel>
                 )}

@@ -26,6 +26,12 @@ With Memory enabled, you can ask the assistant in main chat or a side chat to sa
 
 Open **Memory → Memory library** to see the result. Forgetting a saved entry removes it from the library and recall.
 
+## See which memories were recalled
+
+When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend.
+
+An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
+
 ## Review what is stored
 
 Open an entry to inspect details and available sources. Use the conversation history when you need the original exchange. A model reply does not by itself establish that a new memory entry was saved. For sensitive material, also check which model provider is selected: locally stored records and content sent to a provider are separate concerns.

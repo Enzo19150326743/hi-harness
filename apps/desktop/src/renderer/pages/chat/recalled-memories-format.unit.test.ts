@@ -36,8 +36,8 @@ function withLanguage(locale: 'zh-CN' | 'en', run: () => void) {
 test('recalled memory trigger, source, and age labels localize in Chinese and English', () => {
   const now = '2026-12-11T10:00:00Z';
   withLanguage('zh-CN', () => {
-    assert.equal(recalledMemoryTriggerLabel(1), '参考了 1 条记忆');
-    assert.equal(recalledMemoryTriggerLabel(3), '参考了 3 条记忆');
+    assert.equal(recalledMemoryTriggerLabel(1), '本轮记忆 · 1 条');
+    assert.equal(recalledMemoryTriggerLabel(3), '本轮记忆 · 3 条');
     assert.equal(recalledMemorySourceLabel('local'), '本地记忆');
     assert.equal(recalledMemorySourceLabel('pa'), '本地记忆');
     assert.equal(recalledMemorySourceLabel('remote'), '远端记忆');
@@ -55,8 +55,8 @@ test('recalled memory trigger, source, and age labels localize in Chinese and En
   });
 
   withLanguage('en', () => {
-    assert.equal(recalledMemoryTriggerLabel(1), 'Used 1 memory');
-    assert.equal(recalledMemoryTriggerLabel(2), 'Used 2 memories');
+    assert.equal(recalledMemoryTriggerLabel(1), '1 memory in context');
+    assert.equal(recalledMemoryTriggerLabel(2), '2 memories in context');
     assert.equal(recalledMemorySourceLabel('local'), 'Local memory');
     assert.equal(recalledMemorySourceLabel('remote'), 'Remote memory');
     assert.equal(recalledMemorySourceLabel('custom-plugin'), 'custom-plugin');
