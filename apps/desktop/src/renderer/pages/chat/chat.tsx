@@ -996,6 +996,7 @@ export function ChatView({
   const [optimisticModel, setOptimisticModel] = useState<{
     key: string;
     conversationId: string;
+    profileId: string | undefined;
   } | null>(null);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
@@ -2291,7 +2292,9 @@ export function ChatView({
     const selected = models.find((model) => modelKey(model) === key);
     if (!selected || selected.available === false || selectionPending.current || !chat)
       return false;
-    setOptimisticModel({ key, conversationId: chat.conversationId });
+    const currentChat = chatRef.current ?? chat;
+    const pending = { key, conversationId: currentChat.conversationId, profileId };
+    setOptimisticModel(pending);
     try {
       const updated = await open(profileId, reportError, {
         id: selected.id,
@@ -2302,9 +2305,13 @@ export function ChatView({
       });
       return Boolean(updated);
     } finally {
-      setOptimisticModel(null);
+      setOptimisticModel((cur) => (cur === pending ? null : cur));
     }
   };
+  const hasOptimistic =
+    optimisticModel &&
+    optimisticModel.conversationId === chat?.conversationId &&
+    optimisticModel.profileId === profileId;
   const selectionLocked = switching;
   const modelAccessibleLabel = goal
     ? t('desktop.chat.selectGoalModel', { title: goal.title })
@@ -2317,12 +2324,14 @@ export function ChatView({
         kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={
-          optimisticModel && optimisticModel.conversationId === chat?.conversationId
-            ? optimisticModel.key
-            : selectedModelKey
+        selected={hasOptimistic ? optimisticModel.key : selectedModelKey}
+        unlisted={
+          hasOptimistic
+            ? undefined
+            : selectedModelKey && !listedSelection
+              ? chat?.model?.id
+              : undefined
         }
-        unlisted={selectedModelKey && !listedSelection ? chat?.model?.id : undefined}
         disabled={!chat || modelsLoading}
         busy={selectionLocked}
         onSelect={(key) => selectModel(key, setError)}

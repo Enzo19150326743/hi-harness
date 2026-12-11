@@ -62,6 +62,7 @@ function moveFocus(event: KeyboardEvent<HTMLElement>) {
 
 type RowProps = {
   selected: string;
+  committed: string;
   kind: RuntimeKind | undefined;
   choose(model: RuntimeModel, close?: boolean): void;
   inspect(group: PickerGroup, focusLevels?: boolean): void;
@@ -72,6 +73,7 @@ type RowProps = {
 function ModelRow({
   group,
   selected,
+  committed,
   kind,
   choose,
   inspect,
@@ -79,8 +81,10 @@ function ModelRow({
   busy = false,
 }: RowProps & { group: PickerGroup }) {
   const current = group.models.find((model) => modelKey(model) === selected);
+  const committedModel = group.models.find((model) => modelKey(model) === committed);
   const model =
     (current?.available !== false ? current : undefined) ??
+    (committedModel?.available !== false ? committedModel : undefined) ??
     group.models.find(
       (m) =>
         m.available !== false &&
@@ -163,12 +167,16 @@ export function ModelPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [sourceId, setSourceId] = useState('');
-  const [draftKey, setDraftKey] = useState(selected);
+  const [draftKey, setDraftKey] = useState<string>();
   const cancelClose = useRef(false);
   const [activeGroupId, setActiveGroupId] = useState<string>();
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (disabled) setOpen(false);
+    if (disabled) {
+      setOpen(false);
+      setDraftKey(undefined);
+      cancelClose.current = false;
+    }
   }, [disabled]);
 
   const sources = useMemo(
@@ -184,13 +192,13 @@ export function ModelPicker({
   const selectedSourceId = selectedModel && pickerSourceId(selectedModel);
   const source = sources.find((s) => s.id === (sourceId || selectedSourceId)) ?? sources[0];
   const groups = [...(source?.groups.values() ?? [])];
-  const visualKey = open ? draftKey : selected;
+  const visualKey = open && draftKey !== undefined ? draftKey : selected;
   const selectedGroup = groups.find((group) => group.models.some((m) => modelKey(m) === visualKey));
   const activeGroup =
     groups.find((group) => group.id === activeGroupId) ?? selectedGroup ?? groups[0];
 
   function openPicker() {
-    setDraftKey(selected);
+    setDraftKey(undefined);
     cancelClose.current = false;
     setSourceId(selectedSourceId ?? '');
     setActiveGroupId(undefined);
@@ -200,6 +208,7 @@ export function ModelPicker({
   const rows = {
     kind,
     selected: visualKey,
+    committed: selected,
     active: activeGroup?.id,
     busy,
     inspect(group: PickerGroup, focusLevels = false) {
@@ -217,7 +226,7 @@ export function ModelPicker({
     choose(model: RuntimeModel, close = true) {
       if (busy) return;
       const key = modelKey(model);
-      setDraftKey(key);
+      setDraftKey(close ? undefined : key);
       if (close) {
         setOpen(false);
         if (key !== selected) onSelect(key);
@@ -234,12 +243,13 @@ export function ModelPicker({
           if (
             !cancelClose.current &&
             !busy &&
+            draftKey !== undefined &&
             draftKey !== selected &&
             models.some((m) => modelKey(m) === draftKey && m.available !== false)
           )
             onSelect(draftKey);
           cancelClose.current = false;
-          setDraftKey(selected);
+          setDraftKey(undefined);
         }
       }}
     >
