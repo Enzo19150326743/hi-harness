@@ -1,61 +1,130 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { parse } from 'yaml';
+import { requestReview } from './external-review.mjs';
 
-const workflow = parse(
-  readFileSync(new URL('../../.github/workflows/external-review.yml', import.meta.url), 'utf8'),
-);
+const repo = 'org/repo';
+const path = 'repos/org/repo/pulls/42';
+const pool = ['CharlesCheung96', 'Xinyang-S', 'fan-pengcheng', 'doer20', 'a9ia', 'GenerousMan'];
+const issue = (login, nameWithOwner = repo) => ({
+  number: 12,
+  repository: { nameWithOwner },
+  author: login && { login },
+});
 
-// Run the workflow's query and routing against local GitHub responses.
-function request(overrides) {
-  const pr = {
-    state: 'open',
-    draft: false,
-    author_association: 'CONTRIBUTOR',
-    user: { id: 1 },
-    requested_reviewers: [],
-    requested_teams: [],
-    ...overrides,
-  };
-  const github = `
-    gh() {
-      case "$*" in
-        *'/pulls/42/requested_reviewers'*) echo "$*" ;;
-        *'/pulls/42 '*) jq -r "\${!#}" <<< "$PR" ;;
-        *'affiliation=all'*) printf '11\\n22\\n' ;;
-        *'affiliation=outside'*) echo 22 ;;
-        *) exit 1 ;;
-      esac
+function fixture({ pr = {}, issues = [], busy = [], events = [] } = {}) {
+  const requests = [];
+  const members = [...pool, 'reporter'].map((login) => ({ login, node_id: 'id-' + login }));
+  const outsider = { login: 'contributor', node_id: 'outside' };
+  async function api(url, body) {
+    if (url === path)
+      return {
+        state: 'open',
+        draft: false,
+        user: { login: 'contributor' },
+        author_association: 'FIRST_TIME_CONTRIBUTOR',
+        requested_reviewers: [],
+        requested_teams: [],
+        ...pr,
+      };
+    if (url.includes('/collaborators?affiliation=all&')) return [...members, outsider];
+    if (url.includes('/collaborators?affiliation=outside&')) return [outsider];
+    if (url === 'graphql') {
+      const nodes = body.variables.ids.map((id) => members.find((user) => user.node_id === id));
+      assert.deepEqual(
+        nodes.map((user) => user.login),
+        pool,
+      );
+      return {
+        data: {
+          repository: { pullRequest: { closingIssuesReferences: { nodes: issues } } },
+          nodes: nodes.map(({ login }) => ({
+            login,
+            status: { indicatesLimitedAvailability: busy.includes(login) },
+          })),
+        },
+      };
     }
-  `;
-  return execFileSync(
-    'bash',
-    ['-eo', 'pipefail', '-c', github + workflow.jobs.review.steps[0].run],
-    {
-      env: {
-        PATH: process.env.PATH,
-        GITHUB_REPOSITORY: 'org/repo',
-        PR_NUMBER: '42',
-        PR: JSON.stringify(pr),
-      },
-      encoding: 'utf8',
-    },
-  ).trim();
+    if (url.includes('/issues/events?')) {
+      const page = Number(new URL(url, 'https://api.github.com').searchParams.get('page'));
+      return events.slice(100 * (page - 1), 100 * page);
+    }
+    if (url === path + '/requested_reviewers') {
+      requests.push(body);
+      return { requested_reviewers: body.reviewers.map((login) => ({ login })) };
+    }
+    assert.fail('Unexpected API call: ' + url);
+  }
+  return { requests, run: (preview) => requestReview(repo, 42, api, preview) };
 }
 
-test('only unassigned external PRs receive a team review request', () => {
-  const expected =
-    /POST repos\/org\/repo\/pulls\/42\/requested_reviewers .*team_reviewers\[\]=code-review$/;
-  assert.match(request({}), expected);
-  assert.match(request({ author_association: 'FIRST_TIMER' }), expected);
-  assert.match(request({ author_association: 'COLLABORATOR', user: { id: 22 } }), expected);
-  assert.equal(request({ author_association: 'MEMBER' }), '');
-  assert.equal(request({ author_association: 'OWNER' }), '');
-  assert.equal(request({ user: { id: 11 } }), '');
-  assert.equal(request({ draft: true }), '');
-  assert.equal(request({ state: 'closed' }), '');
-  assert.equal(request({ requested_reviewers: [{ login: 'reviewer' }] }), '');
-  assert.equal(request({ requested_teams: [{ slug: 'maintainers' }] }), '');
+test('a same-repository Member reporting a closing issue takes precedence over the pool', async () => {
+  const { run, requests } = fixture({
+    issues: [
+      issue('a9ia', 'other/repo'),
+      issue(null),
+      issue('contributor'),
+      issue('reporter'),
+      issue('a9ia'),
+    ],
+  });
+  assert.deepEqual(await run(), { reviewer: 'reporter', issue: 12 });
+  assert.deepEqual(requests, [{ reviewers: ['reporter'] }]);
+});
+
+test('manual previews select the same reviewer without posting a request', async () => {
+  const { run, requests } = fixture({ issues: [issue('reporter')] });
+  assert.deepEqual(await run(true), { reviewer: 'reporter', issue: 12 });
+  assert.deepEqual(requests, []);
+});
+
+test('round robin skips Busy users and accounts for earlier requests across pages', async () => {
+  const events = Array(100).fill({ event: 'labeled' });
+  for (const login of ['GenerousMan', 'a9ia', 'doer20', 'fan-pengcheng']) {
+    events.push({ event: 'review_requested', requested_reviewer: { login } });
+  }
+  const { run, requests } = fixture({
+    issues: [issue('contributor')],
+    busy: ['CharlesCheung96'],
+    events,
+  });
+  await run();
+  assert.deepEqual(requests, [{ reviewers: ['Xinyang-S'] }]);
+});
+
+test('an unlinked outside collaborator gets one individual invitation', async () => {
+  const { run, requests } = fixture({ pr: { author_association: 'COLLABORATOR' } });
+  await run();
+  assert.deepEqual(requests, [{ reviewers: [pool[0]] }]);
+});
+
+test('members, drafts, closed PRs and existing invitations stay untouched', async () => {
+  for (const pr of [
+    { author_association: 'MEMBER' },
+    { author_association: 'OWNER' },
+    { user: { login: 'reporter' }, author_association: 'CONTRIBUTOR' },
+    { draft: true },
+    { state: 'closed' },
+    { requested_reviewers: [{ login: 'reviewer' }] },
+    { requested_teams: [{ slug: 'maintainers' }] },
+  ]) {
+    const { run, requests } = fixture({ pr });
+    await run();
+    assert.deepEqual(requests, []);
+  }
+});
+
+test('a single available reviewer remains eligible even after a recent request', async () => {
+  const { run, requests } = fixture({
+    busy: pool.slice(1),
+    events: [{ event: 'review_requested', requested_reviewer: { login: pool[0] } }],
+  });
+  await run();
+  assert.deepEqual(requests, [{ reviewers: [pool[0]] }]);
+});
+
+test('fail visibly instead of silently requesting an unavailable team', async () => {
+  const { run, requests } = fixture({ busy: pool });
+  await assert.rejects(run, /No available reviewers/);
+  assert.deepEqual(requests, []);
+  await assert.rejects(requestReview(repo, NaN), /Invalid pull request number/);
 });
