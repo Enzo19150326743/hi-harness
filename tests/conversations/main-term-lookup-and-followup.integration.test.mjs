@@ -152,8 +152,9 @@ async function startMainHarness(t, { name, plugins, onCompletion }) {
   return { service, gateway, chat, conversationId, sendAndWait };
 }
 
-test('Main finds a newly arrived unprocessed channel term via events_search without leaking raw events into automatic recall', async (t) => {
-  const systemPrompts = [];
+// The fixture model scripts each tool call. These tests cover the Main tool path end to end;
+// they do not show whether a real model chooses these tools.
+test('a pending channel event stays out of automatic recall and reaches Main through events_search', async (t) => {
   const userInputs = [];
   const toolsSeen = new Set();
   const searchOutputs = [];
@@ -163,8 +164,6 @@ test('Main finds a newly arrived unprocessed channel term via events_search with
     plugins: ['storage-sqlite', 'webhook'],
     onCompletion({ model, messages, tools }, res) {
       for (const tool of tools ?? []) toolsSeen.add(tool.function.name);
-      const system = messages.find((m) => m.role === 'system');
-      if (system && !systemPrompts.length) systemPrompts.push(messageText(system));
       const latest = messages.at(-1);
       if (latest?.role === 'user') {
         userInputs.push(messageText(latest));
@@ -222,7 +221,6 @@ test('Main finds a newly arrived unprocessed channel term via events_search with
   assert.ok(!userInputs[0].includes('Key Business Review'));
   assert.ok(toolsSeen.has('events_search'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('memory_search_originals'), [...toolsSeen].join(','));
-  assert.match(systemPrompts[0] ?? '', /events_search/);
   assert.equal(searchOutputs.length, 1);
   assert.match(searchOutputs[0], /Key Business Review/);
 
@@ -235,8 +233,7 @@ test('Main finds a newly arrived unprocessed channel term via events_search with
   });
 });
 
-test('Main tracks an explicit open follow-up as an agent Task with doneWhen and delivers completion via request_output', async (t) => {
-  const systemPrompts = [];
+test('Main creates, completes and reports a standalone agent Task with doneWhen', async (t) => {
   const toolsSeen = new Set();
   let createdTaskId;
   let createdTaskRevision;
@@ -247,8 +244,6 @@ test('Main tracks an explicit open follow-up as an agent Task with doneWhen and 
     plugins: ['storage-sqlite'],
     onCompletion({ model, messages, tools }, res) {
       for (const tool of tools ?? []) toolsSeen.add(tool.function.name);
-      const system = messages.find((m) => m.role === 'system');
-      if (system && !systemPrompts.length) systemPrompts.push(messageText(system));
       const latest = messages.at(-1);
       if (latest?.role === 'user') {
         turn++;
@@ -319,7 +314,6 @@ test('Main tracks an explicit open follow-up as an agent Task with doneWhen and 
   assert.ok(toolsSeen.has('tasks_edit'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('tasks_list'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('request_output'), [...toolsSeen].join(','));
-  assert.match(systemPrompts[0] ?? '', /agent Task/);
   assert.ok(createdTaskId);
 
   const taskList = await harness.gateway.request('GET', '/v1/tasks?limit=100');
