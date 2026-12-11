@@ -1,0 +1,39 @@
+name: Request external PR review
+
+on:
+  pull_request_target:
+    types: [opened, ready_for_review, reopened]
+
+permissions:
+  pull-requests: write
+
+jobs:
+  review:
+    if: github.repository == 'hi-harness/hi-harness' && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    steps:
+      # Only process GitHub metadata. Never check out or execute code from the PR.
+      - name: Request one team reviewer for a non-member
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        shell: bash
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          pr="$repo/pulls/$PR_NUMBER"
+          author=$(gh api "$pr" --jq '
+            select(.state == "open" and .draft == false
+              and .author_association != "MEMBER" and .author_association != "OWNER"
+              and .requested_reviewers == [] and .requested_teams == [])
+            | .user.id')
+          if [[ -z "$author" ]]; then exit 0; fi
+
+          # Private membership can be hidden in author_association. All org members
+          # have base access here, while outside collaborators are still external.
+          collaborators=$(gh api --paginate "$repo/collaborators?affiliation=all&per_page=100" --jq '.[].id')
+          if grep -Fxq "$author" <<< "$collaborators"; then
+            outside=$(gh api --paginate "$repo/collaborators?affiliation=outside&per_page=100" --jq '.[].id')
+            if ! grep -Fxq "$author" <<< "$outside"; then exit 0; fi
+          fi
+
+          gh api --silent --method POST "$pr/requested_reviewers" -f 'team_reviewers[]=code-review'
