@@ -66,12 +66,18 @@ check(
   !document.querySelector('[data-group-id="carbon"] .model-picker-choice small'),
   'no redundant effort badge on multi-variant rows',
 );
-await act(async () => {
-  const carbonChoice = document.querySelector('[data-group-id="carbon"] .model-picker-choice');
-  carbonChoice.focus();
-  carbonChoice.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
-  await new Promise((resolve) => requestAnimationFrame(resolve));
-});
+const nativeRaf = window.requestAnimationFrame;
+window.requestAnimationFrame = (callback) => setTimeout(() => callback(performance.now()), 0);
+try {
+  await act(async () => {
+    const carbonChoice = document.querySelector('[data-group-id="carbon"] .model-picker-choice');
+    carbonChoice.focus();
+    carbonChoice.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+} finally {
+  window.requestAnimationFrame = nativeRaf;
+}
 check(
   document.activeElement?.classList.contains('model-picker-level'),
   'ArrowRight focuses reasoning levels',
