@@ -20,9 +20,11 @@ function sourceLabel(id: string) {
   return synced?.id === id ? synced.label : id;
 }
 function skillDescription(skill: SkillSummary) {
-  return skill.source === 'builtin' && skill.name === 'hh-goal'
-    ? t('settings.skills.goalSkillDescription')
-    : skill.description;
+  if (skill.source === 'builtin' && skill.name === 'hh-goal')
+    return t('settings.skills.goalSkillDescription');
+  if (skill.source === 'builtin' && skill.name === 'hh-troubleshoot')
+    return t('settings.skills.troubleshootSkillDescription');
+  return skill.description;
 }
 const maxSkillBytes = 1024 * 1024;
 

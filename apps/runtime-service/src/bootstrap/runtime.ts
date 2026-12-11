@@ -678,6 +678,7 @@ export async function assembleRuntime(
     get sidechatToolNames() {
       return [
         'manage_config_variable',
+        'runtime_environment_info',
         'memory_get',
         'memory_search_local',
         'memory_modify',

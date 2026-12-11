@@ -101,3 +101,5 @@ tasks_edit.patch.confirmation 提交可决策材料并自动进入 awaiting_conf
 `request_output` 的工具描述要求填写调用原因 `reason`，并接受可选的来源复核方法 `recheck`。默认方法与作用域见[统一输出](../../packages/notifications/output-source-recheck.md)。
 
 混合主动提醒的 actions 参数、每项截止与原文要求见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。
+
+`createRuntimeEnvironmentToolService({read})` 提供只读工具 `runtime_environment_info({})`，用于产品排障（如内置 `hh-troubleshoot` 技能）读取当前 hi harness 版本、运行环境、接入的 Harness Adapter、非敏感模型选择与代理存在标志；不读取也不返回凭据、密钥、私密消息或敏感本地路径。

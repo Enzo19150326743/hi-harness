@@ -11,6 +11,7 @@ import { createDshSetupManager } from '../install/dsh-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
+import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hh/model-usage';
 import { createGoalTaskService } from '@hh/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
@@ -1018,6 +1019,19 @@ async function startWithProvider(
       ),
   });
   const configTool = configVariableTool(agents, () => conversations);
+  const environmentTool = runtimeEnvironmentTool({
+    ...(dependencies.diagnostics?.build !== undefined
+      ? { build: dependencies.diagnostics.build }
+      : {}),
+    deviceEnvironmentFile,
+    ...(config.gateway.publicUrl ? { publicUrl: config.gateway.publicUrl } : {}),
+    ...(config.models.defaultProvider
+      ? { defaultModelProvider: config.models.defaultProvider }
+      : {}),
+    decisionEnabled: config.decision?.enabled === true,
+    ...(config.decision?.enabled ? { decisionProvider: config.decision.provider } : {}),
+    conversations: () => conversations,
+  });
   const workspaceTools = createWorkspaceReadToolService({
     read: createWorkspaceReader({
       workspace: async (context) => (await agents.getDefinition(context)).workspace,
@@ -1158,6 +1172,7 @@ async function startWithProvider(
             skillTools,
             workspaceTools,
             configTool,
+            environmentTool,
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           ...(browserConnection && { taskReceiptKey: browserConnection.taskReceiptKey }),

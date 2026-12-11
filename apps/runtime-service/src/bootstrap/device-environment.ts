@@ -72,6 +72,15 @@ export async function readAppDisplayLanguage(path: string) {
   return displayLanguage(await deviceEnvironment(path)) ?? 'en';
 }
 
+export async function readDeviceOperatingSystem(
+  path?: string,
+): Promise<'macOS' | 'Windows' | undefined> {
+  const env = await deviceEnvironment(path);
+  return env?.operatingSystem === 'macOS' || env?.operatingSystem === 'Windows'
+    ? env.operatingSystem
+    : undefined;
+}
+
 function chineseDay(day: number) {
   const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
   if (day <= 10) return '初' + (day === 10 ? '十' : digits[day]!);
