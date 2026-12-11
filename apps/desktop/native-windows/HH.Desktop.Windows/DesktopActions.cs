@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows;
@@ -50,6 +51,26 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
             return JsonSerializer.Serialize(runtime!.Log.CleanArchives(storage!, preview.Archives));
         }
         finally { storageBusy = false; }
+    }
+
+    private async Task<string> StorageInstances(string value, Func<bool> current)
+    {
+        using var input = JsonDocument.Parse(value);
+        var root = input.RootElement;
+        if (root.ValueKind != JsonValueKind.Object ||
+            ReadString(root, "method") != "storageInstances" ||
+            !root.TryGetProperty("command", out var command) ||
+            command.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException();
+        var identity = ReadString(root, "identity");
+        if (string.IsNullOrEmpty(identity)) throw new OperationCanceledException("identity_changed");
+        var commandJson = command.GetRawText();
+        if (Encoding.UTF8.GetByteCount(commandJson) > 64 * 1024)
+            throw new InstalledRuntime.StorageBridgeException("too_large");
+        await CheckIdentity(identity, current);
+        var response = await runtime!.StorageInstances(identity, commandJson, default);
+        if (!current()) throw new OperationCanceledException("identity_changed");
+        return response;
     }
 
     private async Task CheckIdentity(string? identity, Func<bool> current)
@@ -176,6 +197,23 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                 catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.RequestEntityTooLarge) { error = "too_large"; }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException or
                     JsonException or FormatException or Win32Exception) { error = "diagnostic_action_failed"; }
+                break;
+            case "storageInstances":
+                if (runtime == null || !runtime.OwnsLocalRuntime)
+                {
+                    error = "storage_not_managed";
+                    break;
+                }
+                if (value == null)
+                {
+                    error = "invalid_request";
+                    break;
+                }
+                try { result = await StorageInstances(value, Current); }
+                catch (OperationCanceledException) { error = "identity_changed"; }
+                catch (InstalledRuntime.StorageBridgeException ex) { error = ex.Code; }
+                catch (Exception ex) when (ex is JsonException or InvalidDataException) { error = "invalid_request"; }
+                catch (Exception ex) when (ex is IOException or HttpRequestException or TimeoutException) { error = "runtime_unavailable"; }
                 break;
             case "applyEmbeddingSettings" when runtime != null && value != null:
                 try {

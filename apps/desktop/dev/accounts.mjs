@@ -65,6 +65,7 @@ export function desktopAccounts(
     allowLocal = !requiresLogin,
     persistentGateway = requiresLogin,
     ownsManagementTarget = false,
+    storageControl = undefined,
   } = {},
 ) {
   // A native managed Gateway binds an ephemeral port on every boot. Scope its saved session
@@ -75,6 +76,7 @@ export function desktopAccounts(
   ]);
   let active = true;
   let generation = 0;
+  let storageMutationInFlight = false;
   const retired = new Set();
   const initial = {
     token: connection.token,
@@ -205,11 +207,13 @@ export function desktopAccounts(
         installedHost &&
         request.method === 'POST' &&
         /^\/windows-host\/outputs\/(presence|[a-f0-9]{64}\/(?:claim|receipt))$/.exec(request.url);
+      const storageInstances = installedHost && path === '/windows-host/storage-instances';
       if (
         !attachment &&
         !output &&
         !nativeIngest &&
         !nativeAttention &&
+        !storageInstances &&
         !path.startsWith('/hh-account/') &&
         !path.startsWith('/hh-api/') &&
         !path.startsWith('/hh-plugins/') &&
@@ -231,6 +235,160 @@ export function desktopAccounts(
           request.headers.host !== new URL(origin).host
         )
           throw error('forbidden', 403);
+        if (storageInstances) {
+          if (request.headers.origin !== undefined) throw error('forbidden', 403);
+          if (request.method !== 'POST' || request.url !== '/windows-host/storage-instances')
+            throw error('invalid_request', 400);
+          if (
+            !ownsManagementTarget ||
+            !storageControl ||
+            typeof storageControl.token !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(storageControl.token)
+          )
+            throw error('storage_not_managed', 404);
+          let storageUrl;
+          try {
+            const base = new URL(connection.url);
+            if (
+              base.protocol !== 'http:' ||
+              base.hostname !== '127.0.0.1' ||
+              base.username ||
+              base.password ||
+              !base.port ||
+              base.pathname !== '/' ||
+              base.search ||
+              base.hash
+            )
+              throw new Error('not_loopback');
+            storageUrl = new URL('/_hh/runtime/storage-instances', base);
+          } catch {
+            throw error('storage_not_managed', 404);
+          }
+          const mediaType = request.headers['content-type']?.split(';', 1)[0]?.trim().toLowerCase();
+          if (mediaType !== 'application/json') throw error('invalid_request', 400);
+          const maxStorageBodyBytes = 64 * 1024;
+          const declaredLength = Number(request.headers['content-length']);
+          if (Number.isFinite(declaredLength) && declaredLength > maxStorageBodyBytes) {
+            response.setHeader('connection', 'close');
+            throw error('too_large', 413);
+          }
+          const chunks = [];
+          let size = 0;
+          for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+            size += chunk.length;
+            if (size > maxStorageBodyBytes) {
+              response.setHeader('connection', 'close');
+              throw error('too_large', 413);
+            }
+            chunks.push(chunk);
+          }
+          let command;
+          try {
+            command = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
+          } catch {
+            throw error('invalid_request', 400);
+          }
+          if (!command || typeof command !== 'object' || Array.isArray(command))
+            throw error('invalid_request', 400);
+          const requestedGeneration = generation;
+          const identity = selected(request);
+          const previous = identity && revision(identity);
+          if (!identity) throw error('unauthenticated', 401);
+          if (request.headers['x-hh-identity'] !== previous || retired.has(previous))
+            throw error('identity_changed', 409);
+          if (!identity.local) {
+            await upstream(identity, '/v1/auth/session');
+            if (
+              !active ||
+              retired.has(previous) ||
+              generation !== requestedGeneration ||
+              request.headers['x-hh-identity'] !== previous
+            )
+              throw error('identity_changed', 409);
+          }
+          const mutation = command.action !== 'list';
+          if (mutation && (storageMutationInFlight || storageControl.restartPending?.()))
+            throw error('conflict', 409);
+          if (mutation) storageMutationInFlight = true;
+          try {
+            let upstreamResponse;
+            try {
+              upstreamResponse = await fetch(storageUrl, {
+                method: 'POST',
+                headers: {
+                  authorization: 'Bearer ' + storageControl.token,
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify(command),
+                redirect: 'error',
+                signal: AbortSignal.timeout(60_000),
+              });
+            } catch {
+              throw error('runtime_unavailable', 503);
+            }
+            const maxResponseBytes = 4 * 1024 * 1024;
+            const responseChunks = [];
+            let responseSize = 0;
+            try {
+              if (upstreamResponse.body) {
+                for await (const chunk of upstreamResponse.body) {
+                  const bytes = Buffer.from(chunk);
+                  responseSize += bytes.length;
+                  if (responseSize > maxResponseBytes) {
+                    await upstreamResponse.body.cancel().catch(() => {});
+                    throw error('invalid_response', 502);
+                  }
+                  responseChunks.push(bytes);
+                }
+              }
+            } catch (readFailure) {
+              if (readFailure?.status) throw readFailure;
+              throw error('runtime_unavailable', 503);
+            }
+            if (upstreamResponse.status === 200) {
+              let result;
+              try {
+                result = JSON.parse(Buffer.concat(responseChunks, responseSize).toString('utf8'));
+              } catch {
+                throw error('invalid_response', 502);
+              }
+              if (!result || typeof result !== 'object' || Array.isArray(result))
+                throw error('invalid_response', 502);
+              if (result.restartRequired === true) {
+                if (typeof storageControl.scheduleRestart !== 'function')
+                  throw error('runtime_unavailable', 503);
+                await storageControl.scheduleRestart({
+                  action: typeof command.action === 'string' ? command.action : undefined,
+                  operationId: result.storageStartupOperationId,
+                });
+              }
+              // The controller may already have persisted a restart-dependent mutation.
+              // Complete its restart even if the caller's identity changed meanwhile.
+              if (!active || retired.has(previous) || generation !== requestedGeneration)
+                throw error('identity_changed', 409);
+              send(200, result);
+              return;
+            }
+            if (!active || retired.has(previous) || generation !== requestedGeneration)
+              throw error('identity_changed', 409);
+            switch (upstreamResponse.status) {
+              case 400:
+                throw error('invalid_request', 400);
+              case 403:
+                throw error('forbidden', 403);
+              case 404:
+                throw error('storage_not_managed', 404);
+              case 409:
+                throw error('conflict', 409);
+              case 413:
+                throw error('too_large', 413);
+              default:
+                throw error('runtime_unavailable', 503);
+            }
+          } finally {
+            if (mutation) storageMutationInFlight = false;
+          }
+        }
         if (!['GET', 'POST'].includes(request.method)) throw error('invalid_request');
         if (attachment) {
           const identity = selected(request);
