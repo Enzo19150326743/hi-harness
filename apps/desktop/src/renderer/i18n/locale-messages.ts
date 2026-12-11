@@ -1559,6 +1559,9 @@ export const zhCN = {
   'settings.storageInstances.switchingPrimary': '切换中…',
   'settings.storageInstances.switchedPrimary': '已切换为主存储。',
   'settings.storageInstances.restartingForPrimary': '已发起切换，本地服务正在重启…',
+  'settings.storageInstances.restartCompleted': '本地服务已重启，存储实例状态已更新。',
+  'settings.storageInstances.restartRecoveredError':
+    '存储切换超时，本地服务已恢复到之前的存储配置。',
   'settings.storageInstances.adjustSchedule': '调整双写与清理时间',
   'settings.storageInstances.adjustCleanupSchedule': '调整清理时间',
   'settings.storageInstances.scheduleDialogTitle': '调整双写与清理时间',
@@ -4738,6 +4741,10 @@ export const en = {
   'settings.storageInstances.switchedPrimary': 'Switched primary storage.',
   'settings.storageInstances.restartingForPrimary':
     'Switch requested. The local service is restarting…',
+  'settings.storageInstances.restartCompleted':
+    'Local service restarted. Storage instances refreshed.',
+  'settings.storageInstances.restartRecoveredError':
+    'Storage switch timed out. The local service recovered the previous storage layout.',
   'settings.storageInstances.adjustSchedule': 'Adjust schedule',
   'settings.storageInstances.adjustCleanupSchedule': 'Adjust cleanup schedule',
   'settings.storageInstances.scheduleDialogTitle': 'Adjust dual-write & cleanup schedule',
