@@ -106,7 +106,10 @@ export function useCardCover(
   });
 
   useEffect(() => {
-    if (!hasCover) return;
+    if (!hasCover) {
+      setState((current) => (current.src ? { key, failed: false } : current));
+      return;
+    }
     let listeners = coverCacheListeners.get(key);
     if (!listeners) {
       listeners = new Set();
@@ -808,7 +811,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
     error: refreshError,
     moreError,
     more,
-    isLegacyMode: () => legacyModeRef.current,
+    isLegacyMode: legacyModeRef.current,
     getLegacyDetail,
     hasUnread: !isOpen && hasUnread,
   };
@@ -830,7 +833,20 @@ export function ProgressUpdateCard({
   onOpenGoal?: ((goalId: string) => void) | undefined;
   onOpenAttachment(item: GoalUpdateV2FeedItem, ref: string): void;
 }) {
-  const coverState = useCardCover(item.updateId, Boolean(item.cover));
+  // Native and web previews fetch bytes through the authenticated client before an img exists.
+  const card = useRef<HTMLElement>(null);
+  const [nearby, setNearby] = useState(false);
+  const hasCover = Boolean(item.cover);
+  useEffect(() => {
+    if (!hasCover || !card.current) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setNearby(Boolean(entry?.isIntersecting)),
+      { rootMargin: '320px' },
+    );
+    observer.observe(card.current);
+    return () => observer.disconnect();
+  }, [hasCover]);
+  const coverState = useCardCover(item.updateId, hasCover && nearby);
   const hasVisibleCover = Boolean(item.cover && !coverState.failed);
   const hasBody = item.preview.trim().length > 0;
   const inlineKind = item.kind === 'risk' || item.kind === 'insight' ? item.kind : undefined;
@@ -901,7 +917,7 @@ export function ProgressUpdateCard({
   ) : null;
 
   return (
-    <article className={cardClasses} data-update-id={item.updateId}>
+    <article ref={card} className={cardClasses} data-update-id={item.updateId}>
       <button
         type="button"
         className="tab-card-hit update-card-open"
@@ -969,7 +985,7 @@ export function useProgressOverlays({
   getLegacyDetail,
 }: {
   onGoal?: ((id: string) => boolean) | undefined;
-  isLegacyMode?: (() => boolean) | undefined;
+  isLegacyMode?: boolean | undefined;
   getLegacyDetail?: ((updateId: string) => GoalUpdateV2Detail | undefined) | undefined;
 }) {
   useDesktopLanguage();
@@ -1003,7 +1019,7 @@ export function useProgressOverlays({
       setDetailError('');
       return;
     }
-    if (isLegacyMode?.()) {
+    if (isLegacyMode) {
       const fallback = getLegacyDetail?.(selectedItem.updateId);
       setDetail(fallback);
       setDetailLoading(false);

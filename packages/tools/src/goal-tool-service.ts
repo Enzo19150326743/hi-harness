@@ -521,14 +521,7 @@ async function run(
         }
       }
 
-      // Avoid unnecessary registration. The transaction enforces the final limit.
-      if (!force) {
-        const usedBefore = await storage.goalProgress.countSince(scope, subject, window.start);
-        if (usedBefore >= publishLimit) {
-          return fail('publish_quota_exceeded', quotaHint(window, now, usedBefore));
-        }
-      }
-
+      // The planner checks retries before quota under the same lock. Media is only staged here.
       let resolvedMedia:
         | {
             attachments?: readonly import('@hi-harness/contracts').ProgressAttachmentMeta[];

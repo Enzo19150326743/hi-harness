@@ -1,3 +1,5 @@
+import { setImmediate as yieldToIO } from 'node:timers/promises';
+import { readDataVersion } from '../pragma.js';
 import { prepareCached } from '../stmt-cache.js';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite';
@@ -507,6 +509,111 @@ function progressPage(
     : { items };
 }
 
+const VALID_TASK_META = `r.collection = 'progress-meta'
+  AND json_valid(r.value)
+  AND json_extract(r.value, '$.version') = 1
+  AND json_type(r.value, '$.taskId') = 'text'
+  AND json_extract(r.value, '$.taskId') <> ''
+  AND trim(json_extract(r.value, '$.taskId')) = json_extract(r.value, '$.taskId')`;
+const MATCH_TASK = `(CASE WHEN json_valid(r.value) THEN json_extract(r.value, '$.taskId') END) IS NOT NULL
+  AND (CASE WHEN json_valid(r.value) THEN json_extract(r.value, '$.taskId') END) = ?`;
+
+// Cache only keys for expensive pages. A write by this connection or another one invalidates them.
+const sparsePages = new WeakMap<DatabaseSync, Map<string, number[]>>();
+function changeStamp(db: DatabaseSync) {
+  return [readDataVersion(db), prepareCached(db, 'SELECT total_changes() AS n').get()!['n']].join(
+    ':',
+  );
+}
+
+// Walk the time index in bounded ranges. Scope and owner checks precede the page limit.
+// No statement or transaction is held across a yield.
+async function timelineKeys(
+  db: DatabaseSync,
+  scope: GoalStorageScope,
+  goalId: string,
+  owner: string | undefined,
+  task: string | undefined,
+  after: ReturnType<typeof parseProgressV2Cursor> | undefined,
+  count: number,
+) {
+  const version = db.isTransaction ? undefined : changeStamp(db);
+  const key = JSON.stringify([version, ...scopeValues(scope), goalId, owner, task, after, count]);
+  const cached = version && sparsePages.get(db)?.get(key);
+  if (cached) return cached;
+  const ids: number[] = [];
+  let beforeTime: string | undefined;
+  let start = performance.now();
+  let scanned = false;
+  while (ids.length < count) {
+    // Keep all ties at the boundary together. progress_window can seek by time without
+    // sorting the candidate range by sequence just to find its lower bound.
+    const before = beforeTime
+      ? ' AND m.recorded_at < ?'
+      : after
+        ? ' AND m.recorded_at <= ? AND (m.recorded_at,m.seq) < (?,?)'
+        : '';
+    const params = beforeTime ? [beforeTime] : after ? [after[0], after[0], after[1]] : [];
+    const range = `m.subject_type='goal' AND m.subject_id=?${before}`;
+    const end = prepareCached(
+      db,
+      `SELECT m.recorded_at FROM progress m WHERE ${range} ORDER BY m.recorded_at DESC LIMIT 1 OFFSET 1023`,
+    ).get(goalId, ...params);
+    const rows = prepareCached(
+      db,
+      `SELECT m.seq
+      FROM progress m CROSS JOIN progress p ON p.seq=m.seq
+      WHERE ${range} ${end ? 'AND m.recorded_at >= ?' : ''}
+        AND ${task ? '' : 'NOT'} EXISTS (
+          SELECT 1 FROM records r WHERE r.tenant=? AND r.account=? AND r.agent=?
+          AND r.id=m.progress_id AND ${VALID_TASK_META} ${task ? 'AND ' + MATCH_TASK : ''}
+        )
+        AND ${PROGRESS_SCOPE_WHERE} ${owner ? 'AND p.owner_id=?' : ''}
+      ORDER BY m.recorded_at DESC,m.seq DESC LIMIT ?`,
+    ).all(
+      goalId,
+      ...params,
+      ...(end ? [String(end['recorded_at'])] : []),
+      ...scopeValues(scope),
+      ...(task ? [task] : []),
+      ...scopeValues(scope),
+      ...(owner ? [owner] : []),
+      count - ids.length,
+    );
+    for (const row of rows) ids.push(Number(row['seq']));
+    if (!end || ids.length === count) break;
+    scanned = true;
+    beforeTime = String(end['recorded_at']);
+    if (version && performance.now() - start >= 4) {
+      await yieldToIO();
+      start = performance.now();
+    }
+  }
+  if (scanned && version && version === changeStamp(db)) {
+    const pages = sparsePages.get(db) ?? new Map<string, number[]>();
+    if (pages.size >= 32) pages.delete(pages.keys().next().value!);
+    pages.set(key, ids);
+    sparsePages.set(db, pages);
+  }
+  return ids;
+}
+
+function readTimelineRows(
+  db: DatabaseSync,
+  scope: GoalStorageScope,
+  owner: string | undefined,
+  ids: number[],
+) {
+  if (!ids.length) return [];
+  return prepareCached(
+    db,
+    `SELECT p.*,g.title AS subject_title,r.value AS meta_json
+    FROM json_each(?) ids CROSS JOIN progress p ON p.seq=ids.value ${PROGRESS_GOAL_JOIN} ${PROGRESS_META_JOIN}
+    WHERE ${PROGRESS_SCOPE_WHERE} ${owner ? 'AND p.owner_id=?' : ''}
+    ORDER BY p.recorded_at DESC,p.seq DESC`,
+  ).all(JSON.stringify(ids), ...scopeValues(scope), ...(owner ? [owner] : []));
+}
+
 export type PlanningDbResolver = (scope: DataScope) => DatabaseSync | null;
 
 /**
@@ -875,49 +982,16 @@ export function createSqlitePlanningReader(
         const after = query.cursor ? parseProgressV2Cursor(query.cursor) : undefined;
         const db = resolveDb(scope);
         if (!db) return { items: [], scopeApplied: 'goal_only', hasLegacy: false };
-        const ownerCond = query.ownerId ? ' AND p.owner_id = ?' : '';
-        // Use explicit recorded_at <= ? bound so progress_window B-tree seeks directly to cursor page.
-        const cursorCond = after
-          ? ' AND m.recorded_at <= ? AND (m.recorded_at < ? OR m.seq < ?)'
-          : '';
-        // Filter task-bound rows strictly BEFORE LIMIT inside the covering `progress_window` index
-        // so rejected task rows never touch `progress` table pages (or 4KB content overflow pages),
-        // then fetch full rows via INTEGER PRIMARY KEY only for surviving goal-level matches.
-        // Unified validity predicate matches parseProgressMetaSafe (version=1, non-empty trimmed text taskId)
-        // so malformed/unknown-version metadata never orphans rows while deleted-task rows stay excluded.
-        const rows = prepareCached(
+        const ids = await timelineKeys(
           db,
-          `SELECT p.*, r.value AS meta_json
-           FROM (
-             SELECT m.seq, m.recorded_at
-             FROM progress m
-             WHERE m.subject_type = ? AND m.subject_id = ?${cursorCond}
-               AND NOT EXISTS (
-                 SELECT 1 FROM records r
-                 WHERE r.tenant = ? AND r.account = ? AND r.agent = ?
-                   AND r.collection = 'progress-meta' AND r.id = m.progress_id
-                   AND json_valid(r.value)
-                   AND json_extract(r.value, '$.version') = 1
-                   AND json_type(r.value, '$.taskId') = 'text'
-                   AND json_extract(r.value, '$.taskId') <> ''
-                   AND trim(json_extract(r.value, '$.taskId')) = json_extract(r.value, '$.taskId')
-               )
-             ORDER BY m.recorded_at DESC, m.seq DESC
-           ) AS idx
-           CROSS JOIN progress p ON p.seq = idx.seq
-           ${PROGRESS_META_JOIN}
-           WHERE ${PROGRESS_SCOPE_WHERE}${ownerCond}
-           ORDER BY idx.recorded_at DESC, idx.seq DESC
-           LIMIT ?`,
-        ).all(
-          subject.type,
+          scope,
           subject.id,
-          ...(after ? [after[0], after[0], after[1]] : []),
-          ...scopeValues(scope),
-          ...scopeValues(scope),
-          ...(query.ownerId ? [query.ownerId] : []),
+          query.ownerId,
+          undefined,
+          after,
           query.limit + 1,
         );
+        const rows = readTimelineRows(db, scope, query.ownerId, ids);
         const hasLegacy = after
           ? undefined
           : Boolean(
@@ -1242,25 +1316,33 @@ export function createSqlitePlanningReader(
       if (!db) return { items: [] };
       const goalCond = query?.goalId ? ' AND p.subject_id = ?' : '';
       const cursorCond = after ? ' AND (p.recorded_at, p.seq) < (?, ?)' : '';
-      // Drive from `records` via `records_progress_meta_task` (or PK on old RO DBs) so 0-hit tasks
-      // never scan 50k+ rows in `progress`; sort only `(recorded_at, seq)` before `LIMIT` so full
-      // 4KB bodies, goal titles, and metadata JSON are only materialized for the final <=limit+1 rows.
-      const rows = prepareCached(
-        db,
-        `WITH top_ids AS (
+      // Use the selective task index for small matches. For large tasks seek in time order
+      // instead of fetching every matching body to sort a single page.
+      const dense =
+        query?.goalId &&
+        prepareCached(
+          db,
+          `SELECT 1 FROM records r
+        WHERE r.tenant=? AND r.account=? AND r.agent=? AND r.collection='progress-meta' AND json_valid(r.value) AND ${MATCH_TASK}
+        LIMIT 1 OFFSET 1023`,
+        ).get(...scopeValues(scope), taskId);
+      const rows =
+        dense && query?.goalId
+          ? readTimelineRows(
+              db,
+              scope,
+              ownerId,
+              await timelineKeys(db, scope, query.goalId, ownerId, taskId, after, limit + 1),
+            )
+          : prepareCached(
+              db,
+              `WITH top_ids AS (
            SELECT p.seq, p.recorded_at
            FROM records r
            CROSS JOIN progress p ON p.progress_id = r.id
              AND p.tenant_id = r.tenant AND p.account_id = r.account AND p.agent_id = r.agent
            WHERE r.tenant = ? AND r.account = ? AND r.agent = ?
-             AND r.collection = 'progress-meta'
-             AND json_valid(r.value)
-             AND json_extract(r.value, '$.version') = 1
-             AND json_type(r.value, '$.taskId') = 'text'
-             AND json_extract(r.value, '$.taskId') <> ''
-             AND trim(json_extract(r.value, '$.taskId')) = json_extract(r.value, '$.taskId')
-             AND (CASE WHEN json_valid(r.value) THEN json_extract(r.value, '$.taskId') END) IS NOT NULL
-             AND (CASE WHEN json_valid(r.value) THEN json_extract(r.value, '$.taskId') END) = ?
+             AND ${VALID_TASK_META} AND ${MATCH_TASK}
              AND p.owner_id = ?
              AND p.subject_type = 'goal'${goalCond}${cursorCond}
            ORDER BY p.recorded_at DESC, p.seq DESC LIMIT ?
@@ -1271,14 +1353,14 @@ export function createSqlitePlanningReader(
          ${PROGRESS_GOAL_JOIN}
          ${PROGRESS_META_JOIN}
          ORDER BY t.recorded_at DESC, t.seq DESC`,
-      ).all(
-        ...scopeValues(scope),
-        taskId,
-        ownerId,
-        ...(query?.goalId ? [query.goalId] : []),
-        ...(after ? [after[0], after[1]] : []),
-        limit + 1,
-      );
+            ).all(
+              ...scopeValues(scope),
+              taskId,
+              ownerId,
+              ...(query?.goalId ? [query.goalId] : []),
+              ...(after ? [after[0], after[1]] : []),
+              limit + 1,
+            );
       const mapped: ProgressRecordWithMeta[] = rows.slice(0, limit).map((row) => {
         const meta = parseProgressMetaSafe(row['meta_json'], String(row['progress_id']));
         return { progress: progressFromRow(row, false, meta), seq: Number(row['seq']), meta };
