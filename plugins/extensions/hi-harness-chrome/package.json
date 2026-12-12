@@ -1,5 +1,5 @@
 {
-  "name": "@hh/plugin-hi-harness-chrome",
+  "name": "@hi-harness/plugin-hi-harness-chrome",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -25,14 +25,14 @@
     "typecheck": "tsc --build --pretty false"
   },
   "dependencies": {
-    "@hh/client-sdk": "workspace:*",
-    "@hh/contracts": "workspace:*",
-    "@hh/events": "workspace:*",
-    "@hh/fs": "workspace:*",
-    "@hh/plugin-sdk": "workspace:*",
-    "@hh/prompts": "workspace:*",
-    "@hh/storage": "workspace:*",
-    "@hh/credentials": "workspace:*",
+    "@hi-harness/client-sdk": "workspace:*",
+    "@hi-harness/contracts": "workspace:*",
+    "@hi-harness/events": "workspace:*",
+    "@hi-harness/fs": "workspace:*",
+    "@hi-harness/plugin-sdk": "workspace:*",
+    "@hi-harness/prompts": "workspace:*",
+    "@hi-harness/storage": "workspace:*",
+    "@hi-harness/credentials": "workspace:*",
     "mdast-util-from-markdown": "2.0.2",
     "zod": "4.1.12"
   },

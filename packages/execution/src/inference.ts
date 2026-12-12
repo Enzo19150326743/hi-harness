@@ -3,17 +3,29 @@ import {
   type Harness,
   type RunResult,
   type TokenUsage,
-} from '@hh/harness-adapter';
+} from '@hi-harness/harness-adapter';
 
 /** One product inference request; connection lifetime remains with Host. */
 export async function runHarnessInference(
   sdk: Harness,
-  input: { prompt: string; signal: AbortSignal; model?: string; provider?: string },
+  input: {
+    prompt: string;
+    signal: AbortSignal;
+    model?: string;
+    provider?: string;
+    reasoningEffort?: string;
+  },
   onUsage: (usage: TokenUsage) => void,
 ): Promise<RunResult> {
   const session = await sdk.createConversation({
     ...(input.model
-      ? { model: { id: input.model, ...(input.provider ? { provider: input.provider } : {}) } }
+      ? {
+          model: {
+            id: input.model,
+            ...(input.provider ? { provider: input.provider } : {}),
+            ...(input.reasoningEffort && { reasoningEffort: input.reasoningEffort }),
+          },
+        }
       : {}),
     toolNames: [],
   });

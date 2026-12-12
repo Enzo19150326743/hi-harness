@@ -2,13 +2,14 @@ import type {
   CodexOptions,
   ChatgptLogin,
   CodexStartupEvent,
-} from '@hh/harness-driver-codex/contract';
-export type { CodexOptions } from '@hh/harness-driver-codex/contract';
-import { WorkspaceError, type WorkspacePort } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-driver-codex/contract';
+export type { CodexOptions } from '@hi-harness/harness-driver-codex/contract';
+import { WorkspaceError, type WorkspacePort } from '@hi-harness/harness-adapter/driver';
+import { channel } from 'node:diagnostics_channel';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { readCodexDesktopProjects } from './codex-desktop-projects.js';
-import { isOrdinaryCommandExit } from '@hh/harness-adapter/driver';
+import { isOrdinaryCommandExit } from '@hi-harness/harness-adapter/driver';
 import type {
   ApprovalDecision,
   DriverExecution,
@@ -24,11 +25,11 @@ import type {
   HarnessModel,
   TokenUsage,
   SubagentActivity,
-} from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
 import { z } from 'zod';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
-import { customModels, customCatalog } from '@hh/harness-adapter/driver';
+import { customModels, customCatalog } from '@hi-harness/harness-adapter/driver';
 import { createHash } from 'node:crypto';
 import { NativeRpcDeadlineError, NativeRpcError, Rpc } from './rpc.js';
 import {
@@ -37,7 +38,7 @@ import {
   type CodexNativeThread,
 } from './codex-workspace.js';
 import { codexHistoryProtocol } from './codex-history.js';
-import { optional, traceText, toolFailureText } from '@hh/harness-adapter/driver';
+import { optional, traceText, toolFailureText } from '@hi-harness/harness-adapter/driver';
 
 type NativeThreadSettings = {
   model?: string;
@@ -234,6 +235,28 @@ function nativeOutput(item: Record<string, unknown>): unknown {
   if (item['type'] === 'webSearch') return item['error'] ?? item['results'];
   return item['error'] ?? item['result'];
 }
+const processDiagnostics = channel('hh.codex.processes');
+const activityDiagnostics = channel('hh.codex.activity');
+function logTiming(
+  level: 'INFO' | 'WARN',
+  event: string,
+  fields: Record<string, number | boolean | string>,
+): void {
+  try {
+    process.stderr.write(
+      '[' +
+        new Date().toISOString() +
+        '][' +
+        level +
+        '][codex-driver][' +
+        JSON.stringify({ ...fields, event }) +
+        ']\n',
+    );
+  } catch {
+    // Observability must never alter driver behavior.
+  }
+}
+
 export class CodexDriver implements DriverPort {
   static readonly customModelProtocols = ['responses'] as const;
   readonly name = 'codex';
@@ -269,6 +292,7 @@ export class CodexDriver implements DriverPort {
   private version: string | null = null;
   private disposed = false;
   private disposing?: Promise<void>;
+  private activityRevision = 0;
   private readonly activeRuns = new Map<
     string,
     {
@@ -487,7 +511,21 @@ export class CodexDriver implements DriverPort {
           }
         : undefined,
     );
+    const processSnapshot = (message: unknown) => {
+      if (!Array.isArray(message) || rpc.pid === undefined) return;
+      const runs = [...this.activeRuns.values()].filter((run) => run.rpc === rpc);
+      const execution = runs.length === 1 ? runs[0]?.execution : undefined;
+      message.push({
+        pid: rpc.pid,
+        revision: this.activityRevision,
+        active: runs.length > 0,
+        activity: execution?.diagnosticActivity ?? 'other',
+        conversation: execution?.diagnosticConversation,
+      });
+    };
+    processDiagnostics.subscribe(processSnapshot);
     rpc.onExit(() => {
+      processDiagnostics.unsubscribe(processSnapshot);
       if (this.disposed) return;
       options.onConnectionLost?.();
     });
@@ -655,45 +693,79 @@ export class CodexDriver implements DriverPort {
     };
   }
   private async shellConfiguration(cwd: string, nativeId?: string, sessionEnv?: Snapshot['env']) {
-    // Child CLIs must see the current local login even when the parent uses a custom provider.
-    await this.options.readChatgptLogin?.();
-    if (!this.options.shellEnvironment && !sessionEnv) return {};
-    if (nativeId) {
-      const result = await this.rpc.request<{ thread: { cwd: string } }>('thread/read', {
-        threadId: nativeId,
-        includeTurns: false,
-      });
-      cwd = z.string().min(1).parse(result.thread.cwd);
-    }
-    const values = {
-      ...(await this.options.shellEnvironment?.prepare(undefined, sessionEnv, cwd)),
-      ...sessionEnv,
-    };
-    const policy = shellPolicyResponse.parse(
-      await this.rpc.request('config/read', {
-        cwd,
-        includeLayers: false,
-      }),
-    ).config.shell_environment_policy;
-    const config: Record<string, Json> = {
-      'shell_environment_policy.set': { ...policy?.set, ...values },
-    };
-    // Keep existing inheritance/exclusions. Only extend an existing allowlist with host values.
-    if (policy?.filters && Object.values(policy.filters).includes('include')) {
-      const filters = { ...policy.filters };
-      for (const name of Object.keys(values)) {
-        for (const key of Object.keys(filters))
-          if (key.toLowerCase() === name.toLowerCase()) delete filters[key];
-        filters[name] = 'include';
+    const startedAt = performance.now();
+    let loginMs = 0;
+    let threadReadMs = 0;
+    let shellEnvMs = 0;
+    let configReadMs = 0;
+    let outcome: 'ok' | 'error' = 'ok';
+    let errorType: string | undefined;
+    try {
+      const loginStart = performance.now();
+      // Child CLIs must see the current local login even when the parent uses a custom provider.
+      await this.options.readChatgptLogin?.();
+      loginMs = Math.round(performance.now() - loginStart);
+      if (!this.options.shellEnvironment && !sessionEnv) return {};
+      if (nativeId) {
+        const threadReadStart = performance.now();
+        const result = await this.rpc.request<{ thread: { cwd: string } }>('thread/read', {
+          threadId: nativeId,
+          includeTurns: false,
+        });
+        threadReadMs = Math.round(performance.now() - threadReadStart);
+        cwd = z.string().min(1).parse(result.thread.cwd);
       }
-      config['shell_environment_policy.filters'] = filters;
-    } else if (policy?.include_only?.length) {
-      config['shell_environment_policy.include_only'] = [
-        ...policy.include_only,
-        ...Object.keys(values),
-      ];
+      const shellEnvStart = performance.now();
+      const values = {
+        ...(await this.options.shellEnvironment?.prepare(undefined, sessionEnv, cwd)),
+        ...sessionEnv,
+      };
+      shellEnvMs = Math.round(performance.now() - shellEnvStart);
+      const configReadStart = performance.now();
+      const policy = shellPolicyResponse.parse(
+        await this.rpc.request('config/read', {
+          cwd,
+          includeLayers: false,
+        }),
+      ).config.shell_environment_policy;
+      configReadMs = Math.round(performance.now() - configReadStart);
+      const config: Record<string, Json> = {
+        'shell_environment_policy.set': { ...policy?.set, ...values },
+      };
+      // Keep existing inheritance/exclusions. Only extend an existing allowlist with host values.
+      if (policy?.filters && Object.values(policy.filters).includes('include')) {
+        const filters = { ...policy.filters };
+        for (const name of Object.keys(values)) {
+          for (const key of Object.keys(filters))
+            if (key.toLowerCase() === name.toLowerCase()) delete filters[key];
+          filters[name] = 'include';
+        }
+        config['shell_environment_policy.filters'] = filters;
+      } else if (policy?.include_only?.length) {
+        config['shell_environment_policy.include_only'] = [
+          ...policy.include_only,
+          ...Object.keys(values),
+        ];
+      }
+      return { config };
+    } catch (error) {
+      outcome = 'error';
+      errorType = error instanceof Error ? error.name : 'Unknown';
+      throw error;
+    } finally {
+      logTiming(outcome === 'error' ? 'WARN' : 'INFO', 'codex.shell_configuration', {
+        hasShellEnv: Boolean(this.options.shellEnvironment),
+        hasSessionEnv: Boolean(sessionEnv),
+        hasNativeId: Boolean(nativeId),
+        loginMs,
+        threadReadMs,
+        shellEnvMs,
+        configReadMs,
+        totalMs: Math.round(performance.now() - startedAt),
+        outcome,
+        ...(errorType ? { errorType } : {}),
+      });
     }
-    return { config };
   }
   private settings(snapshot: Snapshot): Record<string, unknown> {
     return {
@@ -909,7 +981,7 @@ export class CodexDriver implements DriverPort {
     nativeSessionId: string,
     nativeRunId: string,
     input: string,
-  ): Promise<import('@hh/harness-adapter/driver').ControlReceipt> {
+  ): Promise<import('@hi-harness/harness-adapter/driver').ControlReceipt> {
     const run = this.activeRuns.get(nativeSessionId);
     if (!run || run.id !== nativeRunId)
       return {
@@ -936,7 +1008,10 @@ export class CodexDriver implements DriverPort {
       turnPermissions?: ReturnType<CodexDriver['nativeTurnPermissions']>;
     }
   >();
-  setModel(nativeId: string, model?: import('@hh/harness-adapter/driver').ModelSelection): void {
+  setModel(
+    nativeId: string,
+    model?: import('@hi-harness/harness-adapter/driver').ModelSelection,
+  ): void {
     const current = this.sessionSettings.get(nativeId);
     if (!current) throw new Error('Native session not owned');
     if (this.activeRuns.has(nativeId)) throw new Error('Native session busy');
@@ -1064,54 +1139,124 @@ export class CodexDriver implements DriverPort {
   }): Promise<CodexNativeThread> {
     if (!this.options.preserveNativeSession)
       throw new Error('Native thread preparation requires native session mode');
-    await this.ready;
-    const shell = await this.shellConfiguration(input.cwd ?? this.options.cwd);
+    const startedAt = performance.now();
+    let connectedMs = 0;
+    let shellConfigMs = 0;
+    let threadStartMs = 0;
+    let outcome: 'ok' | 'error' = 'ok';
+    let errorType: string | undefined;
     try {
-      const result = await this.rpc.request<{ thread: unknown } & NativeThreadSettings>(
-        'thread/start',
-        {
-          ...input,
-          ...shell,
-          ephemeral: false,
-          historyMode: 'legacy',
-        },
-      );
-      const thread = codexWorkspaceThreadSchema.parse(result.thread);
-      this.preparedNativeThreads.set(thread.id, { ...result, thread });
-      this.nativeSessionTools.set(thread.id, structuredClone(input.dynamicTools ?? []));
-      return thread;
+      const readyStart = performance.now();
+      await this.ready;
+      connectedMs = Math.round(performance.now() - readyStart);
+      const shellStart = performance.now();
+      const shell = await this.shellConfiguration(input.cwd ?? this.options.cwd);
+      shellConfigMs = Math.round(performance.now() - shellStart);
+      const threadStartAt = performance.now();
+      try {
+        const result = await this.rpc.request<{ thread: unknown } & NativeThreadSettings>(
+          'thread/start',
+          {
+            ...input,
+            ...shell,
+            ephemeral: false,
+            historyMode: 'legacy',
+          },
+        );
+        threadStartMs = Math.round(performance.now() - threadStartAt);
+        const thread = codexWorkspaceThreadSchema.parse(result.thread);
+        this.preparedNativeThreads.set(thread.id, { ...result, thread });
+        this.nativeSessionTools.set(thread.id, structuredClone(input.dynamicTools ?? []));
+        return thread;
+      } catch (error) {
+        threadStartMs = Math.round(performance.now() - threadStartAt);
+        if (error instanceof NativeRpcError)
+          throw new WorkspaceError(error.code === -32601 ? 'unsupported' : 'rejected');
+        throw new WorkspaceError('unknown');
+      }
     } catch (error) {
-      if (error instanceof NativeRpcError)
-        throw new WorkspaceError(error.code === -32601 ? 'unsupported' : 'rejected');
-      throw new WorkspaceError('unknown');
+      outcome = 'error';
+      errorType = error instanceof Error ? error.name : 'Unknown';
+      throw error;
+    } finally {
+      logTiming(outcome === 'error' ? 'WARN' : 'INFO', 'codex.prepare_native_thread', {
+        toolCount: input.dynamicTools?.length ?? 0,
+        connectedMs,
+        shellConfigMs,
+        threadStartMs,
+        totalMs: Math.round(performance.now() - startedAt),
+        outcome,
+        ...(errorType ? { errorType } : {}),
+      });
     }
   }
   async create(snapshot: Snapshot): Promise<string> {
-    const rpc = await this.connected();
-    const result = await rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
-      'thread/start',
-      {
-        ...this.settings(snapshot),
-        ...(await this.shellConfiguration(
-          snapshot.cwd ?? this.options.cwd,
-          undefined,
-          snapshot.env,
-        )),
-        ...(this.options.ephemeral ? { ephemeral: true } : {}),
-        ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
-      },
-    );
-    this.nativeSessionTools.set(result.thread.id, structuredClone(snapshot.tools));
-    this.sessionSettings.set(result.thread.id, {
-      env: snapshot.env,
-      effort: snapshot.model?.reasoningEffort,
-      turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
-      model: snapshot.model?.id ?? this.options.model,
-      defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
-      provider: snapshot.model?.provider ?? this.options.modelProvider,
-    });
-    this.rememberThread(result.thread.id, snapshot, rpc);
-    return result.thread.id;
+    const startedAt = performance.now();
+    let connectedMs = 0;
+    let shellConfigMs = 0;
+    let threadStartMs = 0;
+    let outcome: 'ok' | 'error' = 'ok';
+    let errorType: string | undefined;
+    try {
+      const connectedStart = performance.now();
+      const rpc = await this.connected();
+      connectedMs = Math.round(performance.now() - connectedStart);
+      const shellStart = performance.now();
+      const cwd = snapshot.cwd ?? this.options.cwd;
+      const { config } = await this.shellConfiguration(cwd, undefined, snapshot.env);
+      let threadConfig = config;
+      if (this.options.disableMcpServers) {
+        // Codex merges empty tables with the native profile. Disable each effective server by name.
+        const response = z
+          .object({
+            config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).optional() }),
+          })
+          .parse(await rpc.request('config/read', { cwd, includeLayers: false }));
+        const servers = Object.keys(response.config.mcp_servers ?? {});
+        threadConfig = {
+          ...config,
+          mcp_servers: Object.fromEntries(servers.map((name) => [name, { enabled: false }])),
+        };
+      }
+      shellConfigMs = Math.round(performance.now() - shellStart);
+      const threadStartAt = performance.now();
+      const result = await rpc.request<{ thread: { id: string } } & NativeThreadSettings>(
+        'thread/start',
+        {
+          ...this.settings(snapshot),
+          ...(threadConfig && { config: threadConfig }),
+          ...(this.options.ephemeral ? { ephemeral: true } : {}),
+          ...(this.options.threadSource ? { threadSource: this.options.threadSource } : {}),
+        },
+      );
+      threadStartMs = Math.round(performance.now() - threadStartAt);
+      this.nativeSessionTools.set(result.thread.id, structuredClone(snapshot.tools));
+      this.sessionSettings.set(result.thread.id, {
+        env: snapshot.env,
+        effort: snapshot.model?.reasoningEffort,
+        turnPermissions: this.nativeTurnPermissions(snapshot.permission, result),
+        model: snapshot.model?.id ?? this.options.model,
+        defaultModel: this.options.model ?? (snapshot.model ? undefined : result.model),
+        provider: snapshot.model?.provider ?? this.options.modelProvider,
+      });
+      this.rememberThread(result.thread.id, snapshot, rpc);
+      return result.thread.id;
+    } catch (error) {
+      outcome = 'error';
+      errorType = error instanceof Error ? error.name : 'Unknown';
+      throw error;
+    } finally {
+      logTiming(outcome === 'error' ? 'WARN' : 'INFO', 'codex.thread_create', {
+        ephemeral: Boolean(this.options.ephemeral),
+        toolCount: snapshot.tools.length,
+        connectedMs,
+        shellConfigMs,
+        threadStartMs,
+        totalMs: Math.round(performance.now() - startedAt),
+        outcome,
+        ...(errorType ? { errorType } : {}),
+      });
+    }
   }
   async fork(nativeId: string, snapshot: Snapshot): Promise<string> {
     const rpc = await this.connected();
@@ -1402,6 +1547,8 @@ export class CodexDriver implements DriverPort {
       },
     };
     this.activeRuns.set(nativeId, active);
+    this.activityRevision++;
+    if (activityDiagnostics.hasSubscribers) activityDiagnostics.publish(undefined);
     let turnId = '';
     const streamedItems = new Set<string>();
     let pendingError: TurnError | undefined;
@@ -1681,6 +1828,8 @@ export class CodexDriver implements DriverPort {
       signal?.removeEventListener('abort', abort);
       this.tools.delete(nativeId);
       this.activeRuns.delete(nativeId);
+      this.activityRevision++;
+      if (activityDiagnostics.hasSubscribers) activityDiagnostics.publish(undefined);
     }
   }
   subscribeSubagents(listener: (activity: SubagentActivity) => void): () => void {
@@ -1712,7 +1861,13 @@ export class CodexDriver implements DriverPort {
   async readSubagentResult(nativeThreadId: string): Promise<RunResult | null> {
     const rpc = await this.connected();
     // Read persisted history without resuming the child or generating a model turn.
-    await rpc.request('thread/read', { threadId: nativeThreadId, includeTurns: false });
+    try {
+      await rpc.request('thread/read', { threadId: nativeThreadId, includeTurns: false });
+    } catch (error) {
+      if (error instanceof NativeRpcError && error.reason === 'thread_not_found')
+        throw new WorkspaceError('unavailable', 'Subagent thread is unavailable');
+      throw error;
+    }
     const page = await rpc.request<{
       data: { id: string; status: string; items: { type: string; text?: string }[] }[];
     }>('thread/turns/list', {

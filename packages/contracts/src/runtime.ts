@@ -15,6 +15,7 @@ export const installableHarnessKinds = [
   'pi',
   'openclaw',
   'opencode',
+  'claude-code',
   'antigravity',
   'dsh',
 ] as const;

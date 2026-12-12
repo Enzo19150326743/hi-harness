@@ -55,3 +55,126 @@ func readNotifications(path: String, afterTime: Double, afterSequence: Int64, su
         rows.append(item)
     }
 }
+
+private final class NotificationReadGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var finishedResult: Result<NotificationPage, Error>?
+    private var continuation: CheckedContinuation<NotificationPage, Error>?
+
+    var isFinished: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return finishedResult != nil
+    }
+
+    func attach(_ continuation: CheckedContinuation<NotificationPage, Error>) {
+        lock.lock()
+        if let result = finishedResult {
+            self.continuation = nil
+            lock.unlock()
+            continuation.resume(with: result)
+            return
+        }
+        self.continuation = continuation
+        lock.unlock()
+    }
+
+    func finish(_ result: Result<NotificationPage, Error>) {
+        lock.lock()
+        guard finishedResult == nil else { lock.unlock(); return }
+        finishedResult = result
+        let continuation = self.continuation
+        self.continuation = nil
+        lock.unlock()
+        continuation?.resume(with: result)
+    }
+}
+
+private enum NotificationDatabaseWorkerError: Error {
+    case busy
+}
+
+private final class NotificationDatabaseWorker: @unchecked Sendable {
+    static let shared = NotificationDatabaseWorker()
+    private let queue = DispatchQueue(label: "dev.hh.desktop.notification-database", qos: .utility)
+    private let lock = NSLock()
+    private var queuedCount = 0
+
+    private func tryAcquireSlot() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard queuedCount < 3 else { return false }
+        queuedCount += 1
+        return true
+    }
+
+    private func releaseSlot() {
+        lock.lock()
+        queuedCount -= 1
+        lock.unlock()
+    }
+
+    func read(
+        path: String,
+        afterTime: Double,
+        afterSequence: Int64,
+        subscriptions: [String: Double],
+        timeoutSeconds: Double? = nil
+    ) async throws -> NotificationPage {
+        try Task.checkCancellation()
+        guard tryAcquireSlot() else {
+            throw NotificationDatabaseWorkerError.busy
+        }
+
+        let gate = NotificationReadGate()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                gate.attach(continuation)
+                if Task.isCancelled {
+                    releaseSlot()
+                    gate.finish(.failure(CancellationError()))
+                    return
+                }
+                if let timeoutSeconds {
+                    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeoutSeconds) {
+                        gate.finish(.failure(CollectorError.permissionOrDatabaseUnavailable))
+                    }
+                }
+                queue.async { [self] in
+                    defer { releaseSlot() }
+                    if gate.isFinished { return }
+                    do {
+                        let page = try readNotifications(
+                            path: path,
+                            afterTime: afterTime,
+                            afterSequence: afterSequence,
+                            subscriptions: subscriptions
+                        )
+                        gate.finish(.success(page))
+                    } catch {
+                        gate.finish(.failure(error))
+                    }
+                }
+            }
+        } onCancel: {
+            gate.finish(.failure(CancellationError()))
+        }
+    }
+}
+
+// Keep protected Notification Center SQLite reads off the main actor so TCC prompts or slow I/O never freeze the UI.
+func readNotificationsAsync(
+    path: String,
+    afterTime: Double,
+    afterSequence: Int64,
+    subscriptions: [String: Double],
+    timeoutSeconds: Double? = nil
+) async throws -> NotificationPage {
+    try await NotificationDatabaseWorker.shared.read(
+        path: path,
+        afterTime: afterTime,
+        afterSequence: afterSequence,
+        subscriptions: subscriptions,
+        timeoutSeconds: timeoutSeconds
+    )
+}

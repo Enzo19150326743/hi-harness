@@ -36,8 +36,19 @@ internal sealed partial class InstalledRuntime : IDisposable
     internal string Language { get; private set; }
     internal HttpClient Http { get; }
     internal Task Exit => service!.WaitForExitAsync();
+    internal sealed record StorageMigrationProgress(string Phase, int? Completed, int? Total, int ElapsedSeconds);
+
+    internal sealed class StorageBridgeException(string code) : Exception(code)
+    {
+        internal string Code { get; } = code;
+    }
+
     internal event Action? CodexReady;
     internal event Action? EmbeddingReady;
+    internal event Action? StorageReady;
+    internal event Action? StorageRecovered;
+    internal event Action? StorageDesktopRestart;
+    internal event Action<StorageMigrationProgress?>? StorageStartupProgress;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetNamedPipeServerProcessId(SafePipeHandle pipe, out uint processId);
@@ -99,6 +110,11 @@ internal sealed partial class InstalledRuntime : IDisposable
             "tray.outputNotifications" => english ? "Notify when pet is hidden" : "隐藏桌宠时发送系统提醒",
             "pet.title" => english ? "Desktop pet" : "桌宠",
             "startup.loading" => english ? "Starting…" : "启动中…",
+            "startup.storageSchema" => english ? "Upgrading storage schema…" : "正在升级存储结构…",
+            "startup.storageCopy" => english ? "Copying storage…" : "正在复制存储…",
+            "startup.storageCheck" => english ? "Checking storage…" : "正在检查存储…",
+            "startup.storageVerify" => english ? "Verifying storage data…" : "正在核对存储数据…",
+            "startup.seconds" => english ? "{0}s" : "{0} 秒",
             "diagnostics.export" => english ? "Export diagnostics" : "导出问题记录",
             "pet.panelSettings" => english ? "Pet settings" : "伙伴设置",
             "pet.closePanel" => english ? "Close panel" : "收起面板",
@@ -120,6 +136,50 @@ internal sealed partial class InstalledRuntime : IDisposable
             "tray.showPet" => english ? "Show desktop pet" : "显示桌宠",
             _ => throw new ArgumentOutOfRangeException(nameof(key))
         };
+    }
+
+    internal string FormatStorageProgress(StorageMigrationProgress progress)
+    {
+        var label = progress.Phase switch {
+            "schema" => Text("startup.storageSchema"),
+            "copy" => Text("startup.storageCopy"),
+            "check" => Text("startup.storageCheck"),
+            "verify" => Text("startup.storageVerify"),
+            _ => Text("startup.loading")
+        };
+        if (progress.Completed is int completed && progress.Total is int total && total > 0)
+            return $"{label} {Math.Min(completed, total)}/{total}";
+        var count = progress.Completed is int done ? $" {done}" : "";
+        var time = string.Format(System.Globalization.CultureInfo.InvariantCulture, Text("startup.seconds"), Math.Max(0, progress.ElapsedSeconds));
+        return $"{label}{count} · {time}";
+    }
+
+    private static bool TryParseStorageProgress(string line, out StorageMigrationProgress? progress)
+    {
+        progress = null;
+        const string prefix = "storage-progress ";
+        if (!line.StartsWith(prefix, StringComparison.Ordinal)) return false;
+        var payload = line[prefix.Length..];
+        if (payload == "null") return true;
+        try
+        {
+            using var doc = JsonDocument.Parse(payload);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return false;
+            if (!root.TryGetProperty("phase", out var phaseProp) || phaseProp.ValueKind != JsonValueKind.String)
+                return false;
+            var phase = phaseProp.GetString();
+            if (phase is not ("schema" or "copy" or "check" or "verify")) return false;
+            int? completed = root.TryGetProperty("completed", out var compProp) &&
+                compProp.ValueKind == JsonValueKind.Number && compProp.TryGetInt32(out var c) ? c : null;
+            int? total = root.TryGetProperty("total", out var totalProp) &&
+                totalProp.ValueKind == JsonValueKind.Number && totalProp.TryGetInt32(out var t) ? t : null;
+            int elapsed = root.TryGetProperty("elapsed", out var elapsedProp) &&
+                elapsedProp.ValueKind == JsonValueKind.Number && elapsedProp.TryGetInt32(out var e) ? e : 0;
+            progress = new StorageMigrationProgress(phase, completed, total, elapsed);
+            return true;
+        }
+        catch (JsonException) { return false; }
     }
 
     internal static (string Title, string? Summary) AttentionCopy(JsonElement item, string language)
@@ -197,7 +257,33 @@ internal sealed partial class InstalledRuntime : IDisposable
         await service.StandardInput.BaseStream.WriteAsync(new byte[] { 1 });
         await service.StandardInput.BaseStream.FlushAsync();
         Log.Event("runtime.waiting_for_ready");
-        var ready = await service.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(110));
+        var startedAt = DateTime.UtcNow;
+        var extended = false;
+        string? ready = null;
+        try
+        {
+            while (true)
+            {
+                var timeout = TimeSpan.FromSeconds(extended ? 620 : 110);
+                var remaining = startedAt + timeout - DateTime.UtcNow;
+                if (remaining <= TimeSpan.Zero)
+                    throw new TimeoutException("runtime_ready_timeout");
+                var line = await service.StandardOutput.ReadLineAsync().WaitAsync(remaining);
+                if (line == null) break;
+                if (TryParseStorageProgress(line, out var progress))
+                {
+                    if (progress != null) extended = true;
+                    StorageStartupProgress?.Invoke(progress);
+                    continue;
+                }
+                ready = line;
+                break;
+            }
+        }
+        finally
+        {
+            if (extended) StorageStartupProgress?.Invoke(null);
+        }
         if (ready == null || !Regex.IsMatch(ready, @"\Aready [a-f0-9]{64}\z"))
         {
             Log.Event("runtime.invalid_ready_response");
@@ -243,6 +329,29 @@ internal sealed partial class InstalledRuntime : IDisposable
         {
             while (await service!.StandardOutput.ReadLineAsync() is { } line)
             {
+                if (TryParseStorageProgress(line, out var progress)) { StorageStartupProgress?.Invoke(progress); continue; }
+                if (line == "storage-ready " + serviceId)
+                {
+                    Log.Event("runtime.storage_ready");
+                    StorageStartupProgress?.Invoke(null);
+                    StorageReady?.Invoke();
+                    continue;
+                }
+                if (line == "storage-recovered " + serviceId)
+                {
+                    Log.Event("runtime.storage_recovered");
+                    StorageStartupProgress?.Invoke(null);
+                    StorageRecovered?.Invoke();
+                    continue;
+                }
+                if (line == "storage-desktop-restart " + serviceId)
+                {
+                    Log.Event("runtime.storage_desktop_restart");
+                    StorageStartupProgress?.Invoke(null);
+                    EndInterval(disconnected: false);
+                    StorageDesktopRestart?.Invoke();
+                    continue;
+                }
                 if (line == "embedding-ready " + serviceId) { EmbeddingReady?.Invoke(); continue; }
                 if (line != "codex-ready " + serviceId) continue;
                 Log.Event("runtime.codex_ready");
@@ -253,6 +362,84 @@ internal sealed partial class InstalledRuntime : IDisposable
         {
             Log.Event($"runtime.codex_status_stream_closed {error.GetType().Name}");
         }
+    }
+
+    internal async Task<string> StorageInstances(string identity, string commandJson, CancellationToken token)
+    {
+        if (!OwnsLocalRuntime) throw new StorageBridgeException("storage_not_managed");
+        if (Encoding.UTF8.GetByteCount(commandJson) > 64 * 1024)
+            throw new StorageBridgeException("too_large");
+        var generation = Generation;
+        var address = new Uri(Backend, "/windows-host/storage-instances");
+        using var request = new HttpRequestMessage(HttpMethod.Post, address);
+        request.Headers.TryAddWithoutValidation("Cookie", Cookies.GetCookieHeader(address));
+        request.Headers.Add("x-hh-identity", identity);
+        request.Content = new StringContent(commandJson, Encoding.UTF8, "application/json");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(65));
+        try
+        {
+            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+            if (generation != Generation) throw new StorageBridgeException("identity_changed");
+            var bytes = await ReadBoundedBytesAsync(response.Content, 4 * 1024 * 1024, timeout.Token);
+            if (generation != Generation) throw new StorageBridgeException("identity_changed");
+            var text = Encoding.UTF8.GetString(bytes);
+            if (response.StatusCode == HttpStatusCode.OK)
+            {
+                using var parsed = JsonDocument.Parse(text);
+                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new StorageBridgeException("invalid_response");
+                return text;
+            }
+            var errorCode = TryReadErrorCode(text);
+            throw new StorageBridgeException(response.StatusCode switch {
+                HttpStatusCode.BadRequest => "invalid_request",
+                HttpStatusCode.Unauthorized => "identity_changed",
+                HttpStatusCode.Forbidden => "forbidden",
+                HttpStatusCode.NotFound => "storage_not_managed",
+                HttpStatusCode.Conflict => errorCode == "identity_changed" ? "identity_changed" : "conflict",
+                HttpStatusCode.RequestEntityTooLarge => "too_large",
+                HttpStatusCode.BadGateway when errorCode == "invalid_response" => "invalid_response",
+                _ => "runtime_unavailable"
+            });
+        }
+        catch (StorageBridgeException) { throw; }
+        catch (JsonException) { throw new StorageBridgeException("invalid_response"); }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            throw new StorageBridgeException("runtime_unavailable");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or ObjectDisposedException or TimeoutException)
+        {
+            throw new StorageBridgeException("runtime_unavailable");
+        }
+    }
+
+    private static async Task<byte[]> ReadBoundedBytesAsync(HttpContent content, int maxBytes, CancellationToken token)
+    {
+        await using var stream = await content.ReadAsStreamAsync(token);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[8192];
+        int read;
+        while ((read = await stream.ReadAsync(chunk, token)) > 0)
+        {
+            if (buffer.Length + read > maxBytes) throw new StorageBridgeException("invalid_response");
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
+
+    private static string? TryReadErrorCode(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.ValueKind == JsonValueKind.Object &&
+                doc.RootElement.TryGetProperty("error", out var field) &&
+                field.ValueKind == JsonValueKind.String
+                ? field.GetString() : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     internal event Action<bool>? ScopeChanged;

@@ -1,0 +1,169 @@
+.speech-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.composer-settings:has(.speech-recording) {
+  flex-wrap: wrap;
+}
+.speech-input:has(.speech-recording) {
+  order: -1;
+  width: 100%;
+}
+.speech-recording {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+}
+.speech-wave {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  height: 34px;
+  flex: 1;
+  min-width: 40px;
+  overflow: hidden;
+  gap: 3px;
+}
+.speech-wave i {
+  display: block;
+  flex: 0 0 3px;
+  border-radius: 3px;
+}
+.speech-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+.speech-send {
+  background: var(--hh-primary-background);
+  color: var(--hh-primary-foreground);
+  border-radius: 50%;
+}
+.speech-recording ~ * {
+  flex-shrink: 0;
+}
+@media (max-width: 600px) {
+  .speech-wave {
+    min-width: 24px;
+  }
+  .speech-status {
+    max-width: 80px;
+  }
+}
+
+.composer:has(.speech-recording) .composer-settings > :not(.composer-primary-actions),
+.composer-primary-actions:has(.speech-recording) > :not(.speech-input) {
+  display: none;
+}
+.composer-primary-actions:has(.speech-recording) {
+  flex: 1;
+  width: 100%;
+  margin-inline-start: 0;
+}
+
+.speech-recording {
+  gap: 7px;
+  min-height: 34px;
+}
+.speech-recording .icon-button {
+  width: 30px;
+  height: 30px;
+  min-width: 30px;
+}
+.speech-recording .icon-button svg {
+  width: 17px;
+  height: 17px;
+}
+.speech-recording .speech-send {
+  width: 34px;
+  height: 34px;
+}
+.speech-wave {
+  justify-content: flex-start;
+  height: 28px;
+  gap: 2px;
+}
+.speech-wave i {
+  flex: 1 1 0;
+  min-width: 1px;
+  transition: height 160ms ease-out;
+}
+.speech-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.speech-recording-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--danger, #dc3545);
+  animation: speech-recording-pulse 1s ease-in-out infinite;
+}
+@keyframes speech-recording-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .speech-recording-dot,
+  .speech-recording[data-state] .speech-wave i {
+    animation: none;
+    transition: none;
+  }
+}
+
+.composer .speech-input .speech-mode {
+  flex: none;
+  width: 20px;
+  min-width: 20px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0;
+  gap: 0;
+}
+.speech-mode .ui-select-value {
+  display: none;
+}
+.speech-mode > svg {
+  width: 12px;
+  height: 12px;
+}
+
+.speech-wave i::before {
+  content: '';
+  display: block;
+  width: 1.5px;
+  max-width: 100%;
+  height: 100%;
+  margin-inline: auto;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.45;
+}
+
+.speech-loading-indicator {
+  width: 8px;
+  height: 8px;
+  flex-shrink: 0;
+  border: 1px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  opacity: 0.55;
+  animation: speech-loading-turn 1.1s linear infinite;
+}
+@keyframes speech-loading-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .speech-loading-indicator {
+    animation: none;
+  }
+}

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ApplicationError } from './errors.js';
 import type { JsonValue, RequestContext } from './common.js';
 import type { ToolOrigin } from './tool.js';
 import type { AttentionSnapshot } from './attention.js';
@@ -201,12 +202,12 @@ export interface OutputChannel {
   }>;
 }
 const modelId = z.string().trim().min(1).max(512);
-const reviewModelSchema = z.union([
+export const OutputReviewModelSchema = z.union([
   z.strictObject({ model: modelId, configurationId: z.uuid() }),
   z.strictObject({ model: modelId, accountProviderId: modelId }),
   z.strictObject({ model: modelId, profileId: modelId, provider: modelId.optional() }),
 ]);
-export type OutputReviewModel = z.infer<typeof reviewModelSchema>;
+export type OutputReviewModel = z.infer<typeof OutputReviewModelSchema>;
 export function outputReviewModelKey(model: OutputSettings['reviewModel']) {
   if (!model) return 'auto';
   if ('configurationId' in model)
@@ -222,6 +223,15 @@ export interface OutputReviewModelOption {
 export interface OutputReviewModelCatalog {
   options: OutputReviewModelOption[];
   incomplete: boolean;
+}
+export function requireInferenceModel(
+  catalog: OutputReviewModelCatalog,
+  model: OutputReviewModel,
+  message: string,
+) {
+  const key = outputReviewModelKey(model);
+  if (!catalog.options.some(({ selection }) => outputReviewModelKey(selection) === key))
+    throw new ApplicationError(catalog.incomplete ? 'unavailable' : 'invalid_request', message);
 }
 export interface OutputSettings {
   reviewModel: OutputReviewModel | null;
@@ -274,7 +284,7 @@ export interface OutputService {
 }
 
 export const OutputSettingsUpdateSchema = z.strictObject({
-  reviewModel: reviewModelSchema.nullable().optional(),
+  reviewModel: OutputReviewModelSchema.nullable().optional(),
   dailyLimit: z.number().int().min(0).max(100).optional(),
   cooldownMinutes: z.number().int().min(0).max(1440).optional(),
   quietEnabled: z.boolean().optional(),

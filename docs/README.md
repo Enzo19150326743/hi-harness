@@ -1,6 +1,6 @@
 # hi harness documentation
 
-[Read the documentation website](https://hi-harness.github.io/docs/). The English articles are listed below. The [Simplified Chinese edition](https://hi-harness.github.io/docs/zh/) uses the same page order and illustrations. Its Markdown source lives in [zh/](zh/).
+[Read the documentation website](https://hi-harness.com/docs/). The English articles are listed below. The [Simplified Chinese edition](https://hi-harness.com/docs/zh/) uses the same page order and illustrations. Its Markdown source lives in [zh/](zh/).
 
 ## Get started
 

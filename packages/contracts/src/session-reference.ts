@@ -6,6 +6,8 @@ export interface SessionReferenceSource {
   label: string;
   urlOrigins?: string[];
   iconUrl?: string;
+  /** When set, offer this source in chats using this Runtime profile. */
+  profileId?: string;
   hasProjects?: boolean;
   searchable?: boolean;
 }
@@ -33,7 +35,11 @@ export interface PreparedSessionReference extends SessionReferenceItem {
   contextText: string;
 }
 export interface SessionReferenceProvider extends SessionReferenceSource {
-  list(query: string, cursor?: string): Promise<Page<SessionReferenceItem>>;
+  list(
+    query: string,
+    cursor?: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<Page<SessionReferenceItem>>;
   projects?(input: SessionReferenceProjectsQuery): Promise<SessionReferenceProjectPage[]>;
   read(input: { id?: string; url?: string }): Promise<SessionReferenceItem & { content: string }>;
 }
@@ -43,6 +49,7 @@ export interface SessionReferenceService {
   list(
     context: RequestContext,
     input: { sourceId: string; query?: string; cursor?: string },
+    options?: { signal?: AbortSignal },
   ): Promise<Page<SessionReferenceItem>>;
   projects(
     context: RequestContext,

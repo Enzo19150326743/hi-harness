@@ -6,7 +6,7 @@ import { desktopLanguage, t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import type { GoalSummary, Task } from '@hh/contracts';
+import type { GoalSummary, Task } from '@hi-harness/contracts';
 import { Checkbox } from '@heroui/react/checkbox';
 import { ToggleButton } from '@heroui/react/toggle-button';
 import { ToggleButtonGroup } from '@heroui/react/toggle-button-group';
@@ -337,7 +337,9 @@ export function ItemsPage({
                       <span className="item-card-description">
                         <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
                           <Icon name="person" />
-                          {assigneeLabel(item.worker, agentName)}
+                          <span className="item-assignee-label">
+                            {assigneeLabel(item.worker, agentName)}
+                          </span>
                         </span>
                         {item.description.trim() && (
                           <>
@@ -509,7 +511,7 @@ export function ItemsPage({
                       )}
                     </summary>
                     {expanded[state] && (
-                      <>
+                      <div className="task-state-content">
                         {tasks.loading && (
                           <p className="items-empty" role="status">
                             <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
@@ -533,7 +535,7 @@ export function ItemsPage({
                             !tasks.failed && (
                               <p className="items-empty">{t('desktop.task.empty')}</p>
                             )}
-                      </>
+                      </div>
                     )}
                   </details>
                 );

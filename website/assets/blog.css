@@ -1,0 +1,132 @@
+.blog-page .masthead {
+  min-height: auto;
+  overflow: visible;
+  border-bottom: 0.5px solid var(--line);
+}
+.blog-page .primary-nav [aria-current] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.4em;
+}
+.blog-index,
+.blog-article {
+  width: min(calc(100% - 40px), 62rem);
+  margin: 0 auto;
+  padding: clamp(40px, 7vw, 88px) 0 6rem;
+}
+.blog-page main h1 {
+  font-size: clamp(2.25rem, 5vw, 3.6rem);
+  line-height: 1.12;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.blog-posts {
+  list-style: none;
+  padding: 0;
+  margin: 2.8rem 0 0;
+  border-block-start: 0.5px solid var(--line);
+}
+.blog-posts > li {
+  border-block-end: 0.5px solid var(--line);
+}
+.blog-posts a {
+  display: grid;
+  grid-template-columns: 1fr minmax(12rem, 36%);
+  gap: clamp(1.5rem, 5vw, 4rem);
+  align-items: center;
+  padding: 2.1rem 0;
+}
+.blog-posts h2,
+.blog-prose h2 {
+  font-size: clamp(1.45rem, 2.7vw, 2rem);
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+}
+.blog-posts p {
+  margin-top: 0.7rem;
+  color: var(--soft);
+  line-height: 1.65;
+}
+.blog-posts img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.blog-posts a:hover h2,
+.blog-back:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.blog-article {
+  max-width: 46rem;
+}
+.blog-back {
+  display: inline-block;
+  margin-bottom: 1.6rem;
+  font-size: var(--small);
+  color: var(--soft);
+}
+.blog-prose {
+  margin-top: 2.2rem;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+.blog-prose :where(p, ul, ol, blockquote, table, details) {
+  margin-block: 1.05em;
+}
+.blog-prose :where(h2, h3, h4) {
+  margin-block: 1.85em 0.55em;
+}
+.blog-prose h3 {
+  font-size: 1.2rem;
+}
+.blog-prose img,
+.blog-prose video {
+  display: block;
+  max-width: 100%;
+  max-height: 40rem;
+  margin: 1.6rem auto;
+  object-fit: contain;
+}
+.blog-prose a,
+.blog-prose summary {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+.blog-prose summary {
+  cursor: pointer;
+}
+.blog-prose blockquote,
+.blog-prose details {
+  padding: 0.2rem 1.2rem;
+  background: var(--surface);
+}
+.blog-prose details {
+  padding-block: 0.8rem;
+}
+.blog-prose table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.blog-prose th,
+.blog-prose td {
+  padding: 0.6rem 0.8rem;
+  text-align: start;
+  border-bottom: 0.5px solid var(--line);
+}
+.blog-prose hr {
+  margin-block: 2.2rem;
+  border: 0;
+  border-top: 0.5px solid var(--line);
+}
+@media (max-width: 590px) {
+  .blog-posts a {
+    grid-template-columns: 1fr;
+    gap: 1.1rem;
+    padding-block: 1.5rem;
+  }
+  .blog-posts img {
+    grid-row: 1;
+  }
+}

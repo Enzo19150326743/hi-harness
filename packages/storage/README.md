@@ -1,4 +1,4 @@
-# @hh/storage
+# @hi-harness/storage
 
 统一 SQLite 存储与迁移。`openSqliteStorage({dataRoot, databasePath?, legacyScope?, legacyWorkspaceId?, exclusive?})` 默认打开 `<dataRoot>/db/pa.sqlite`；字符串文件路径入口兼容 Gateway，并启用独占调度连接。返回 handle 包含 StorageService、goals、tasks、goalProgress 和生命周期元数据。
 
@@ -16,7 +16,7 @@ GoalStore.createWithCount 在同一事务中创建 Goal 并统计该用户当前
 
 Goal/GoalSession、Task、GoalProgress 沿用 release 专用表与接口：Goal 创建同时建立唯一会话；Task 依赖校验和删除清理由同一事务完成；Progress 写入统一的 progress 表，按 scope 内的 operationId 幂等追加；subject 为空表示不挂任何对象，feed 按 owner 分页并随查询返回对象标题。所有存储入口共用串行操作队列，不在事务内嵌套同一 handle 的领域调用，也不等待网络、模型或用户。
 
-当前 schemaVersion=37。0037 按手动来源和原始证据建立记忆列表索引。0036 为记忆库添加包含手工观察条目的浏览索引。0035 持久化设备当前的未登录空间。一次性转入复用原业务作用域，邮箱凭据与新的未登录空间在同一事务中切换。0034 为现有跟进草稿增加会话活动状态索引和来源状态覆盖索引，保留原始行和修订号；来源状态以主键批量投影。0033 增加隔离的本地 Prompt 留存和开关表。0029 增加独立的输出索引，与请求写入同事务更新。升级时按首次使用的账号和 Agent 补入该作用域的旧输出。0009 将 goal_progress 迁入 progress 表（subject 记为 goal，notify_main 记为 0）后删除旧表。0010 将旧动态迁入 progress 表。0011 增加 Task 归属和负责人。0012 以 published 取代 notify_main，已有记录全部记为未发布。0013 只保留发布给用户的汇报：未发布记录移入 progress_legacy，去掉 published 与 conversation_id，subject 改为必填，并删除已迁入的 goal-updates KV。0015 给 tasks 原表增加 check_at / due_at 两列，可空；旧事项的 ID、归属、负责人、正文、状态、依赖、版本与时间戳均不改动，新字段为 NULL，不从正文推断期限。升级由启动迁移事务自动执行，失败整体回滚，不删除或重建事项。旧描述的期限由 Agent 在后续推进时确认后写回。保留 release 迁移，0004 将 workspace 身份转换为 tenant/account/Agent，并迁移 Gateway 的 hh_records_v2；0005 增加服务级 accounts/account_sessions 表，由 Identity 使用专用 AccountStore，不经 Agent KV 或插件拦截。0006 增加 account_profiles，保存本地连接账号与注册账号的显示昵称。修改密码以旧哈希 CAS、撤销旧会话和插入新会话组成单个事务；登录签发也检查密码哈希仍有效。身份读写复用同一连接与操作队列，哈希计算在事务外完成。release 非空旧库必须显式给 legacyScope 和 legacyWorkspaceId；多个旧 scope 或合并键冲突回滚，不猜测归属。更早的无账号 hh_records 仅保留并告警。详见 [迁移协议](../../docs/api/storage-lifecycle.md)。
+当前 schemaVersion=38。0038 为同一会话的历史原文按时间建立索引。0037 按手动来源和原始证据建立记忆列表索引。0036 为记忆库添加包含手工观察条目的浏览索引。0035 持久化设备当前的未登录空间。一次性转入复用原业务作用域，邮箱凭据与新的未登录空间在同一事务中切换。0034 为现有跟进草稿增加会话活动状态索引和来源状态覆盖索引，保留原始行和修订号；来源状态以主键批量投影。0033 增加隔离的本地 Prompt 留存和开关表。0029 增加独立的输出索引，与请求写入同事务更新。升级时按首次使用的账号和 Agent 补入该作用域的旧输出。0009 将 goal_progress 迁入 progress 表（subject 记为 goal，notify_main 记为 0）后删除旧表。0010 将旧动态迁入 progress 表。0011 增加 Task 归属和负责人。0012 以 published 取代 notify_main，已有记录全部记为未发布。0013 只保留发布给用户的汇报：未发布记录移入 progress_legacy，去掉 published 与 conversation_id，subject 改为必填，并删除已迁入的 goal-updates KV。0015 给 tasks 原表增加 check_at / due_at 两列，可空；旧事项的 ID、归属、负责人、正文、状态、依赖、版本与时间戳均不改动，新字段为 NULL，不从正文推断期限。升级由启动迁移事务自动执行，失败整体回滚，不删除或重建事项。旧描述的期限由 Agent 在后续推进时确认后写回。保留 release 迁移，0004 将 workspace 身份转换为 tenant/account/Agent，并迁移 Gateway 的 hh_records_v2；0005 增加服务级 accounts/account_sessions 表，由 Identity 使用专用 AccountStore，不经 Agent KV 或插件拦截。0006 增加 account_profiles，保存本地连接账号与注册账号的显示昵称。修改密码以旧哈希 CAS、撤销旧会话和插入新会话组成单个事务；登录签发也检查密码哈希仍有效。身份读写复用同一连接与操作队列，哈希计算在事务外完成。release 非空旧库必须显式给 legacyScope 和 legacyWorkspaceId；多个旧 scope 或合并键冲突回滚，不猜测归属。更早的无账号 hh_records 仅保留并告警。详见 [迁移协议](../../docs/api/storage-lifecycle.md)。
 
 打开数据库时统一建立会话和事件队列所需索引。会话消息按序号分页，轮次、投递回执与执行详情按作用域和 ID 查询。
 
@@ -46,7 +46,7 @@ Task 列表入口校验外部游标的结构与排序字段，非法值抛出 Ap
 
 ## Memory 装配边界
 
-0016–0020 随全局迁移顺序执行，为已有 Memory、短期消息和 JSONL 保留原表及版本。0021 增加账号和 Agent 作用域的图谱开关表。领域查询与持久任务读写由 [@hh/memory](../memory/README.md) 的 SQLite 适配器负责。适配器通过 `runSqlite` 接入同一连接和串行队列，通用 StorageService 不交付数据库连接。
+0016–0020 随全局迁移顺序执行，为已有 Memory、短期消息和 JSONL 保留原表及版本。0021 增加账号和 Agent 作用域的图谱开关表。领域查询与持久任务读写由 [@hi-harness/memory](../memory/README.md) 的 SQLite 适配器负责。适配器通过 `runSqlite` 接入同一连接和串行队列，通用 StorageService 不交付数据库连接。
 
 ## Task 确认与生命周期
 
@@ -56,7 +56,7 @@ Task 列表入口校验外部游标的结构与排序字段，非法值抛出 Ap
 
 确认材料含 inputPrompt 时，空白答复在原事务中拒绝，任务保持待确认且不产生接续意图；填写答复后沿原幂等回执接续，不新增任务。
 
-0022 增加模型用量专用账本与按主体/时间查询的索引；仅保存模型身份、场景、会话标识和计数。领域读写由 `@hh/model-usage/sqlite` 接入同一串行队列。升级不估算或回填旧用量。
+0022 增加模型用量专用账本与按主体/时间查询的索引；仅保存模型身份、场景、会话标识和计数。领域读写由 `@hi-harness/model-usage/sqlite` 接入同一串行队列。升级不估算或回填旧用量。
 
 早期 Task 协同预览使用 0022/0023，正式发布线的 0022 已用于模型用量。升级时按迁移名称识别预览，在同一事务将 Task 登记移至 0023/0024 并补建 0022 模型用量账本；不重建已完成的 Task 迁移，不改任务、负责人、确认材料及回执。失败时连同登记调整一起回滚。
 

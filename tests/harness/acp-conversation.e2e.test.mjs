@@ -1,10 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHarness } from '../../packages/harness-adapter/dist/index.js';
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  truncate,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
@@ -472,6 +481,82 @@ for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
   });
 }
 
+test('DSH references freeze visible text from a different project without resuming the source', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-dsh-references-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  });
+  const profile = {
+    kind: 'dsh',
+    cwd: root,
+    command: process.execPath,
+    commandArgs: [peer, 'deepseek-harness-acp'],
+  };
+  const client = await startClient(t, root, [
+    { ...profile, profileId: 'my-dsh' },
+    {
+      ...profile,
+      profileId: 'private-dsh',
+      scope: { tenantId: 'test', accountId: 'other', agentId: 'agent' },
+    },
+  ]);
+  const chat = await client.main('my-dsh');
+  const [source] = await client.referenceSources();
+  assert.deepEqual(
+    (await client.referenceSources()).map((item) => item.id),
+    ['dsh:my-dsh'],
+  );
+  assert.equal(source.profileId, 'my-dsh');
+  const first = await client.referenceSessions({ sourceId: source.id });
+  assert.deepEqual(first.items[0].project, { id: '/projects/current', name: 'current' });
+  assert.equal(first.nextCursor, 'page-2');
+  const second = await client.referenceSessions({ sourceId: source.id, cursor: first.nextCursor });
+  assert.equal(second.items[0].project.name, 'archive');
+  const filtered = await client.referenceSessions({ sourceId: source.id, query: 'archive' });
+  assert.deepEqual(filtered, second);
+  const id = second.items[0].id;
+  const directory = join(root, 'sessions', '--projects-archive--', id);
+  await mkdir(directory, { recursive: true });
+  const path = join(directory, 'session.v4.jsonl');
+  const reply = 'Historical answer. ' + 'x'.repeat(3200) + ' End of transcript.';
+  const rows = [
+    { type: 'session', version: 4, id, cwd: '/projects/archive' },
+    {
+      type: 'user/message',
+      seq: 1,
+      surfaceOp: 'append',
+      data: {
+        role: 'user',
+        source: { kind: 'user' },
+        content: [{ type: 'text', text: 'The original question.' }],
+      },
+    },
+    {
+      type: 'assistant/message',
+      seq: 2,
+      surfaceOp: 'append',
+      data: { message: { role: 'assistant', content: [{ type: 'text', text: reply }] } },
+    },
+  ];
+  await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const ref = await client.prepareReference({ sourceId: source.id, id });
+  const frozen = '用户：\nThe original question.\n\n助手：\n' + reply;
+  await rm(path);
+  assert.equal((await client.previewReference(ref.id)).content, frozen);
+  assert.ok(ref.contextText.includes('The original question.'));
+  assert.ok(ref.contextText.includes('Historical answer.'));
+  assert.ok(!ref.contextText.includes('End of transcript.'));
+  await assert.rejects(client.prepareReference({ sourceId: source.id, id }), { status: 404 });
+  assert.equal((await client.get(chat.conversationId)).nativeSessionId, chat.nativeSessionId);
+  await assert.rejects(client.prepareReference({ sourceId: source.id, id: 'missing' }), {
+    status: 404,
+  });
+  await assert.rejects(client.referenceSessions({ sourceId: 'dsh:private-dsh' }), { status: 404 });
+});
+
 test('DSH switches model and reasoning effort in-session, discovers paginated history, and gates attachments', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-acp-features-'));
   const profileId = 'host-dsh';
@@ -560,18 +645,23 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
     { timeout: 12000, interval: 60 },
   );
 
-  // Item 8: Resource links are forwarded; images are rejected cleanly when image capability is false.
+  // Without inline image support DSH can use read_image on the saved attachment.
   const workspace = await client.workspace();
   const attachmentDir = join(workspace, '.hh-attachments', 'a1');
   await mkdir(attachmentDir, { recursive: true });
   const docFile = join(attachmentDir, 'notes.md');
-  const pngFile = join(attachmentDir, 'shot.png');
+  const pngName = '截图 #1.png';
+  const pngFile = join(attachmentDir, pngName);
   await writeFile(docFile, '# notes\n');
   await writeFile(pngFile, Buffer.from('89504e470d0a1a0a', 'hex'));
 
   await client.send(
     conversationId,
-    'Check attachment\n\n' + attachmentMarkdown({ path: docFile, name: 'notes.md', kind: 'file' }),
+    [
+      'Check both attachments',
+      attachmentMarkdown({ path: docFile, name: 'notes.md', kind: 'file' }),
+      attachmentMarkdown({ path: pngFile, name: pngName, kind: 'image' }),
+    ].join('\n\n'),
     'turn-resource-link',
   );
   await t.waitFor(
@@ -580,16 +670,72 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
       const replies = snap.messages.filter((m) => m.role === 'assistant');
       assert.equal(replies.length, 3);
       const blocks = JSON.parse(replies[2].text);
-      assert.equal(blocks[0].type, 'resource_link');
-      assert.equal(blocks[0].name, 'notes.md');
+      assert.deepEqual(blocks, [
+        {
+          type: 'resource_link',
+          name: 'notes.md',
+          uri: pathToFileURL(await realpath(docFile)).href,
+          mimeType: 'text/markdown',
+        },
+        {
+          type: 'resource_link',
+          name: pngName,
+          uri: pathToFileURL(await realpath(pngFile)).href,
+          mimeType: 'image/png',
+        },
+      ]);
     },
     { timeout: 12000, interval: 60 },
   );
 
+  await truncate(pngFile, 20 * 1024 * 1024 + 1);
+  for (const [reason, file] of [
+    ['oversized', pngName],
+    ['missing', 'missing.png'],
+  ]) {
+    const sent = await client.send(
+      conversationId,
+      'Check image\n\n' +
+        attachmentMarkdown({ path: join(attachmentDir, file), name: file, kind: 'image' }),
+      'turn-rejected-' + reason,
+    );
+    await t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.equal(snap.turnMessageId, sent.turnMessageId);
+        assert.equal(snap.status, 'failed');
+        assert.equal(snap.failureReason, 'image_input_unsupported');
+      },
+      { timeout: 12000, interval: 60 },
+    );
+  }
+});
+
+test('DSH rejects image attachments when read_image is disabled and inline imageInput is unavailable', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-dsh-no-read-image-'));
+  const profileId = 'host-dsh-restricted';
+  const client = await startClient(t, root, [
+    {
+      profileId,
+      kind: 'dsh',
+      cwd: root,
+      command: process.execPath,
+      commandArgs: [peer, 'deepseek-harness-acp', '--disallowedTools', 'read_image'],
+    },
+  ]);
+
+  const { conversationId } = await client.main(profileId);
+  const workspace = await client.workspace();
+  const attachmentDir = join(workspace, '.hh-attachments', 'img-restricted');
+  await mkdir(attachmentDir, { recursive: true });
+  const pngFile = join(attachmentDir, 'shot.png');
+  await writeFile(pngFile, Buffer.from('89504e470d0a1a0a', 'hex'));
+
   await client.send(
     conversationId,
-    'Check image\n\n' + attachmentMarkdown({ path: pngFile, name: 'shot.png', kind: 'image' }),
-    'turn-image-blocked',
+    'Inspect restricted screenshot\n\n' +
+      attachmentMarkdown({ path: pngFile, name: 'shot.png', kind: 'image' }),
+    'turn-restricted-image',
   );
   await t.waitFor(
     async () => {

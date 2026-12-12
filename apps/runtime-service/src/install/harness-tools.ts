@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { readLocalCodexLogin } from '@hh/credentials';
+import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
   installableHarnessKinds,
+  pluginPackageSpec,
   isInstallableHarnessKind,
   type CodexInstallationStatus,
   type InstallableHarnessKind,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
@@ -22,8 +23,8 @@ import {
   isLocalRegularFile,
   isPrivateTempDirectoryError,
   listDirectories,
-} from '@hh/fs';
-import { createHarness, selectedHarnesses } from '@hh/harness-adapter';
+} from '@hi-harness/fs';
+import { createHarness, selectedHarnesses } from '@hi-harness/harness-adapter';
 import {
   managedCodexEntries,
   releaseForStatus,
@@ -59,13 +60,15 @@ export async function acpEntryIdentity(
 export type InstallKind = InstallableHarnessKind;
 // Keep the original four installable statuses while including optional drivers selected by the distribution.
 export const harnessKinds = installableHarnessKinds.filter(
-  (kind) => (kind !== 'dsh' && kind !== 'antigravity') || selectedHarnesses().includes(kind),
+  (kind) =>
+    (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code') ||
+    selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity';
 type Entry = { command: string; args: string[] };
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
-  kind === 'antigravity' ? ['agy', 'antigravity'] : [kind];
+  kind === 'antigravity' ? ['agy', 'antigravity'] : kind === 'claude-code' ? ['claude'] : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -129,6 +132,86 @@ async function fetchArchive(
     throw new Error('harness_install_integrity');
 }
 
+async function downloadNpm(scratch: string) {
+  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
+  const archive = join(scratch, 'npm.tgz');
+  await fetchArchive(
+    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
+    archive,
+    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
+    'sha512',
+  );
+  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
+    env: installEnvironment(scratch),
+    windowsHide: true,
+  });
+  return join(scratch, 'package/bin/npm-cli.js');
+}
+
+async function npmInstaller(scratch: string, local?: string) {
+  const npm = local ?? (await downloadNpm(scratch));
+  async function installWith(node: string, prefix: string, packages: string[]) {
+    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
+      cwd: scratch,
+      env: {
+        ...installEnvironment(scratch),
+        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
+        npm_config_userconfig: devNull,
+        npm_config_globalconfig: join(scratch, 'npm-global-config'),
+        npm_config_cache: join(scratch, 'npm-cache'),
+      },
+      timeout: 900000,
+      windowsHide: true,
+      maxBuffer: 4000000,
+    });
+  }
+  return installWith;
+}
+
+export async function latestPluginVersion(name: string, registry = 'https://registry.npmjs.org/') {
+  if (pluginPackageSpec(name)?.name !== name) throw new Error('Invalid registry package name');
+  const response = await fetch(new URL(name + '/latest', registry), {
+    headers: { accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!response.ok) throw new Error('Could not read npm latest version');
+  const metadata = z
+    .object({ name: z.literal(name), version: z.string() })
+    .parse(await response.json());
+  return metadata.version;
+}
+
+export async function installPluginPackage(
+  spec: string,
+  target: string,
+  registry = 'https://registry.npmjs.org/',
+) {
+  const parsed = pluginPackageSpec(spec);
+  if (!parsed) throw new Error('Invalid registry package name');
+  await installPrivateDirectory(target, async (stage, scratch) => {
+    const local = join(
+      dirname(process.execPath),
+      windows ? '' : '../lib',
+      'node_modules/npm/bin/npm-cli.js',
+    );
+    const install = await npmInstaller(
+      scratch,
+      (await isLocalRegularFile(local)) ? local : undefined,
+    );
+    await install(process.execPath, stage, [
+      '--registry',
+      registry,
+      '--ignore-scripts',
+      '--no-bin-links',
+      '--omit=dev',
+      '--save-exact',
+      '--',
+      parsed.name + '@' + (parsed.version ?? 'latest'),
+    ]);
+  });
+}
+
 async function installPackage(kind: ManagedInstallKind, stage: string, scratch: string) {
   if (kind === 'antigravity') {
     const release = await antigravityRelease(platform);
@@ -166,34 +249,7 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     });
     return;
   }
-  // A packaged Runtime can supply Node without npm. Bootstrap the official installer in scratch.
-  const archive = join(scratch, 'npm.tgz');
-  await fetchArchive(
-    'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz',
-    archive,
-    'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-    'sha512',
-  );
-  await exec(systemTool('tar'), ['-xf', archive, '-C', scratch], {
-    env: installEnvironment(scratch),
-    windowsHide: true,
-  });
-  const npm = join(scratch, 'package/bin/npm-cli.js');
-  async function installWith(node: string, prefix: string, packages: string[]) {
-    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
-      cwd: scratch,
-      env: {
-        ...installEnvironment(scratch),
-        PATH: dirname(node) + delimiter + (process.env.PATH ?? ''),
-        npm_config_userconfig: devNull,
-        npm_config_globalconfig: join(scratch, 'npm-global-config'),
-        npm_config_cache: join(scratch, 'npm-cache'),
-      },
-      timeout: 900000,
-      windowsHide: true,
-      maxBuffer: 4000000,
-    });
-  }
+  const installWith = await npmInstaller(scratch);
   if (kind === 'opencode')
     await installWith(process.execPath, stage, ['opencode-ai@' + versions.opencode]);
   else {
@@ -234,8 +290,26 @@ export async function probeHarnessVersion(entry: Entry) {
   }
 }
 
-export async function probeHarness(kind: InstallKind, entry: Entry) {
+export async function probeHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
   try {
+    if (signal?.aborted) return;
+    if (kind === 'claude-code') {
+      return await withPrivateTempDirectory(async (cwd) => {
+        const env = installEnvironment(cwd);
+        const harness = createHarness('claude-code', {
+          cwd,
+          command: entry.command,
+          commandArgs: entry.args,
+          env,
+        });
+        try {
+          const info = await harness.describe();
+          return info.availability === 'ready' ? (info.version ?? undefined) : undefined;
+        } finally {
+          await harness.dispose();
+        }
+      });
+    }
     if (kind === 'pi' || kind === 'dsh' || kind === 'antigravity') {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
@@ -261,16 +335,19 @@ export async function probeHarness(kind: InstallKind, entry: Entry) {
     }
     if (kind === 'codex') return await usableCodexVersion(entry.command);
     return await withPrivateTempDirectory(async (home) => {
+      if (signal?.aborted) return;
       const options = {
         env: installEnvironment(home),
         cwd: home,
         timeout: 15000,
         windowsHide: true,
+        ...(signal ? { signal } : {}),
       };
       const result = await exec(entry.command, [...entry.args, '--version'], {
         ...options,
         maxBuffer: 65536,
       });
+      if (signal?.aborted) return;
       const version = /\b\d+\.\d+\.\d+(?:[-+][\w.-]+)?\b/.exec(result.stdout)?.[0];
       if (!version) return;
       {
@@ -336,7 +413,7 @@ export function createHarnessInstallations(
   }
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
-  async function* candidates(kind: InstallKind): AsyncGenerator<Entry> {
+  async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
     if (kind === 'codex') {
       const saved = await selection();
       if (saved.selected && isAbsolute(saved.selected)) yield direct(saved.selected);
@@ -344,7 +421,7 @@ export function createHarnessInstallations(
         yield direct(entry.command);
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
-    } else {
+    } else if (kind !== 'claude-code') {
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
@@ -388,6 +465,12 @@ export function createHarnessInstallations(
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
       }
+      if (windows && kind === 'claude-code') {
+        const script = join(dir, 'node_modules/@anthropic-ai/claude-code/cli.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
       if (windows && kind === 'pi')
         yield {
           command: process.execPath,
@@ -400,10 +483,12 @@ export function createHarnessInstallations(
     }
     if (process.platform === 'darwin') {
       for (const binaryName of binaryNames) {
+        if (signal?.aborted) return;
         const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + binaryName], {
           env: installEnvironment(home),
           timeout: 5000,
           maxBuffer: 16384,
+          ...(signal ? { signal } : {}),
         }).catch(() => undefined);
         const path = shell?.stdout.trim().split('\n').at(-1);
         if (path && isAbsolute(path) && basename(path) === binaryName) yield direct(path);
@@ -421,7 +506,8 @@ export function createHarnessInstallations(
   }
   // Discovery and the Codex detail request can overlap. Share each live CLI probe.
   const probes = new Map<string, Promise<string | null | undefined>>();
-  function probe(kind: InstallKind, entry: Entry) {
+  function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+    if (signal) return probeHarness(kind, entry, signal);
     const key = JSON.stringify([kind, entry.command, entry.args]);
     const existing = probes.get(key);
     if (existing) return existing;
@@ -432,8 +518,9 @@ export function createHarnessInstallations(
   type Found = Entry & { version: string };
   let findingCodex: Promise<Found | undefined> | undefined;
   let inspectingCodex: Promise<Found | undefined> | undefined;
-  function discover(kind: InstallKind, versionOnly = false) {
-    if (kind !== 'codex') return find(kind, versionOnly);
+  function discover(kind: InstallKind, versionOnly = false, signal?: AbortSignal) {
+    if (kind !== 'codex') return find(kind, versionOnly, signal);
+    if (signal) return find(kind, versionOnly, signal);
     if (versionOnly)
       return (inspectingCodex ??= find(kind, true).finally(() => {
         inspectingCodex = undefined;
@@ -442,10 +529,11 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
-  async function find(kind: InstallKind, versionOnly = false) {
-    if (!selectedHarnesses().includes(kind)) return;
+  async function find(kind: InstallKind, versionOnly = false, signal?: AbortSignal) {
+    if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
-    for await (const entry of candidates(kind)) {
+    for await (const entry of candidates(kind, signal)) {
+      if (signal?.aborted) return;
       const key = JSON.stringify(entry);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -454,12 +542,14 @@ export function createHarnessInstallations(
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;
+      if (signal?.aborted) return;
       const version =
-        versionOnly && kind !== 'antigravity' && kind !== 'dsh'
+        versionOnly && kind !== 'antigravity' && kind !== 'dsh' && kind !== 'claude-code'
           ? kind === 'codex'
             ? await versionForStatus(entry.command)
             : await probeHarnessVersion(entry)
-          : await probe(kind, entry);
+          : await probe(kind, entry, signal);
+      if (signal?.aborted) return;
       if (version) {
         if (kind === 'codex' && (await selection()).lastVerified !== entry.command) {
           await updatePrivateTextFile(selectionFile, (current) =>
@@ -485,6 +575,8 @@ export function createHarnessInstallations(
         if (!supported) throw new Error('harness_install_unsupported');
         await selectCodexRelease(directory, null);
       }
+    } else if (kind === 'claude-code') {
+      throw new Error('harness_install_unsupported');
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
         await installPackage(kind, stage, scratch);
@@ -509,23 +601,42 @@ export function createHarnessInstallations(
         entries.push(entry);
       }
     }
-    const verified = await Promise.all(
+    const results = await Promise.allSettled(
       entries.map(async (entry) => {
         const version = await probe('codex', entry);
         return version ? { command: entry.command, version } : undefined;
       }),
     );
-    return verified.filter((item) => item !== undefined);
+    const failure = results.find((result) => result.status === 'rejected');
+    if (failure?.status === 'rejected') throw failure.reason;
+    return results.flatMap((result) =>
+      result.status === 'fulfilled' && result.value ? [result.value] : [],
+    );
   }
   return {
     async codexStatus(selectedOnly = false): Promise<CodexInstallationStatus> {
-      const [all, release, policy] = await Promise.all([
-        selectedOnly
-          ? discover('codex', true).then((entry) => (entry ? [entry] : []))
-          : codexCandidates(),
-        selectedOnly ? undefined : releaseForStatus(directory),
-        distributionPolicy(resources),
+      const abort = new AbortController();
+      const allTask = selectedOnly
+        ? discover('codex', true).then((entry) => (entry ? [entry] : []))
+        : codexCandidates();
+      const releaseTask = selectedOnly
+        ? Promise.resolve(undefined)
+        : releaseForStatus(directory, abort.signal);
+      const policyTask = distributionPolicy(resources);
+      void allTask.catch(() => abort.abort());
+      void releaseTask.catch(() => abort.abort());
+      void policyTask.catch(() => abort.abort());
+      const [allResult, releaseResult, policyResult] = await Promise.allSettled([
+        allTask,
+        releaseTask,
+        policyTask,
       ]);
+      if (allResult.status === 'rejected') throw allResult.reason;
+      if (releaseResult.status === 'rejected') throw releaseResult.reason;
+      if (policyResult.status === 'rejected') throw policyResult.reason;
+      const all = allResult.value;
+      const release = releaseResult.value;
+      const policy = policyResult.value;
       const selected = selectedHarnesses().includes('codex') ? all[0] : undefined;
       const local = login.isolatedCodexHome ? await readLocalCodexLogin() : undefined;
       const loginStatus =

@@ -3,7 +3,7 @@ import {
   captureModelResponse,
   modelPromptFields,
   type ModelUsageService,
-} from '@hh/model-usage';
+} from '@hi-harness/model-usage';
 import { createHash, randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { Readable } from 'node:stream';
@@ -12,19 +12,23 @@ import { z } from 'zod';
 import {
   ApplicationError,
   dataScopeKey,
+  requireInferenceModel,
+  type OutputService,
   type RequestContext,
+  type SidechatTitleSettings,
   type RuntimeModel,
   type RuntimeModelConfiguration,
   type RuntimeModelSelection,
   type RuntimeModelSettings,
-} from '@hh/contracts';
-import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
-import { createScopedSecretStore, type SecretStore } from '@hh/credentials';
-import type { AccountModelProvider } from '@hh/plugin-sdk';
+} from '@hi-harness/contracts';
+import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
+import { createScopedSecretStore, type SecretStore } from '@hi-harness/credentials';
+import type { AccountModelProvider } from '@hi-harness/plugin-sdk';
 import { observeModelCall } from './model-call-receipt.js';
 import type { RuntimeModelRegistry } from './api.js';
 
 const collection = 'runtime-model-configurations';
+const titleCollection = 'sidechat-title-settings';
 export const managedModelProviderPrefix = 'hh-user-';
 const text = z
   .string()
@@ -89,6 +93,44 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 
 function protocolsFor(provider: AccountModelProvider, kind: string) {
   return Object.hasOwn(provider.runtimes, kind) ? provider.runtimes[kind] : undefined;
+}
+
+export function createSidechatTitleSettings(
+  storage: StorageService,
+  catalog: OutputService['reviewModels'],
+) {
+  return async (
+    context: RequestContext,
+    update?: SidechatTitleSettings,
+  ): Promise<SidechatTitleSettings> => {
+    if (update?.model)
+      requireInferenceModel(
+        await catalog(context),
+        update.model,
+        'Side chat title model unavailable',
+      );
+    return storage.transaction(context, async (tx) => {
+      const row = await tx.get<SidechatTitleSettings>(titleCollection, context.principalId);
+      if (!update) return row?.value ?? { model: null };
+      // A saved configuration can change between catalog discovery and this write.
+      if (update.model && 'configurationId' in update.model) {
+        const config = await tx.get<Saved>(collection, update.model.configurationId);
+        if (
+          config?.value.principalId !== context.principalId ||
+          config.value.model !== update.model.model
+        )
+          throw new ApplicationError('invalid_request', 'Side chat title model unavailable');
+      }
+      if (update.model)
+        await tx.put(titleCollection, {
+          id: context.principalId,
+          expectedRevision: row?.revision ?? null,
+          value: update,
+        });
+      else if (row) await tx.delete(titleCollection, context.principalId);
+      return update;
+    });
+  };
 }
 
 /** Product settings and private model transport. Never imports a vendor implementation. */
@@ -315,6 +357,13 @@ export function createRuntimeModelSettings(options: {
       await get(context, id);
       await options.assertUnused(context, id);
       const removed = await options.storage.transaction(context, async (tx) => {
+        const title = (await tx.get<SidechatTitleSettings>(titleCollection, context.principalId))
+          ?.value.model;
+        if (title && 'configurationId' in title && title.configurationId === id)
+          throw new ApplicationError(
+            'conflict',
+            'Change the side chat title model before deleting this configuration',
+          );
         const current = await tx.get<Saved>(collection, id);
         if (!current || current.revision !== expectedRevision)
           throw new ApplicationError(
@@ -543,7 +592,7 @@ export function createRuntimeModelSettings(options: {
       }
       return [...custom, ...accounts];
     },
-    async resolve(context, target, selection, conversationId) {
+    async resolve(context, target, selection, conversationId, lifetime) {
       let value: Saved;
       let ref: RuntimeModelSelection;
       let routeId: string;
@@ -588,6 +637,7 @@ export function createRuntimeModelSettings(options: {
       const model = await available(context, value, value.protocol);
       if (model) value = { ...value, name: model.name };
       if (value.accountProviderId) {
+        const baseUrl = await listen();
         const key =
           '/models/' +
           digest([
@@ -597,6 +647,7 @@ export function createRuntimeModelSettings(options: {
             revision,
             value.protocol,
             conversationId,
+            ...(lifetime === 'one-shot' ? [randomUUID()] : []),
           ]);
         let route = routes.get(key);
         if (!route) {
@@ -615,9 +666,14 @@ export function createRuntimeModelSettings(options: {
             provider: ref.provider!,
             protocol: value.protocol,
             name: value.name,
-            baseUrl: (await listen()) + key,
+            baseUrl: baseUrl + key,
             apiKey: route.token,
           },
+          ...(lifetime === 'one-shot' && {
+            release: () => {
+              routes.delete(key);
+            },
+          }),
           beginRun: (runId: string, namespace = 'direct') => {
             route.runId = runId;
             route.namespace = namespace;

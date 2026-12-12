@@ -1,45 +1,29 @@
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
 import { useEffect, useRef, useState } from 'react';
-import type { ChatSnapshot, NativeCliSetupStatus, RuntimeHistorySession } from '@hh/contracts';
+import type { NativeCliSetupStatus } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import { CliCode } from '../../ui/cli-code.js';
-import { LoadingLabel } from '../../ui/loading.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 
 export function DshSetupCard({
   kind,
-  profileId,
-  ready,
   revision,
   disabled,
   onRefreshed,
-  onOpenResumedSession,
 }: {
   kind: 'dsh';
-  profileId: string | undefined;
-  ready: boolean;
   revision: number;
   disabled: boolean;
   onRefreshed(): void;
-  onOpenResumedSession?(chat: ChatSnapshot): void;
 }) {
   const [setup, setSetup] = useState<NativeCliSetupStatus | null | undefined>(undefined);
   const [busy, setBusy] = useState<'cancel' | 'configure' | null>(null);
   const [error, setError] = useState<string | undefined>(undefined);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [watchFocus, setWatchFocus] = useState(false);
-  const [history, setHistory] = useState<{
-    items: RuntimeHistorySession[];
-    nextCursor?: string;
-    supportsTranscript: boolean;
-  }>();
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState(false);
-  const [resumingId, setResumingId] = useState<string | null>(null);
   const mounted = useRef(true);
-  const historyRequest = useRef(0);
 
   useEffect(() => {
     mounted.current = true;
@@ -79,39 +63,6 @@ export function DshSetupCard({
     };
   }, [watchFocus, onRefreshed]);
 
-  async function loadHistory(cursor?: string) {
-    if (!profileId || typeof client.historySessions !== 'function') return;
-    const request = ++historyRequest.current;
-    const current = () => mounted.current && request === historyRequest.current;
-    setHistoryLoading(true);
-    setHistoryError(false);
-    try {
-      const page = await client.historySessions(profileId, cursor ? { cursor } : undefined);
-      if (!current()) return;
-      setHistory((current) => ({
-        items: cursor && current ? [...current.items, ...page.items] : [...page.items],
-        ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
-        supportsTranscript: page.supportsTranscript,
-      }));
-    } catch {
-      if (current()) setHistoryError(true);
-    } finally {
-      if (current()) setHistoryLoading(false);
-    }
-  }
-
-  useEffect(() => {
-    if (!ready || !profileId || typeof client.historySessions !== 'function') {
-      setHistory(undefined);
-      setHistoryLoading(false);
-      return;
-    }
-    void loadHistory();
-    return () => {
-      historyRequest.current++;
-    };
-  }, [kind, ready, profileId, revision]);
-
   async function startDshConfigure() {
     if (busy || typeof client.startDshConfigure !== 'function') return;
     setBusy('configure');
@@ -150,25 +101,6 @@ export function DshSetupCard({
       onRefreshed();
     } finally {
       if (mounted.current) setBusy(null);
-    }
-  }
-
-  async function resumeSession(item: RuntimeHistorySession) {
-    if (!profileId || resumingId || typeof client.resumeHistorySession !== 'function') return;
-    setResumingId(item.nativeSessionId);
-    setError(undefined);
-    try {
-      const snapshot = await client.resumeHistorySession(profileId, {
-        nativeSessionId: item.nativeSessionId,
-        nativeSessionVersion: item.nativeSessionVersion,
-        title: item.title,
-        ...(item.cwd ? { cwd: item.cwd } : {}),
-      });
-      if (mounted.current) onOpenResumedSession?.(snapshot);
-    } catch {
-      if (mounted.current) setHistoryError(true);
-    } finally {
-      if (mounted.current) setResumingId(null);
     }
   }
 
@@ -252,55 +184,6 @@ export function DshSetupCard({
           </FeedbackToast>
         )}
       </Card>
-      {ready && profileId && (history !== undefined || historyLoading) && (
-        <Card className="settings-group cr-section">
-          <div className="cr-copy">
-            <h3>{t('settings.harnessSettings.historySessionsHeading')}</h3>
-            {history && !history.supportsTranscript && (
-              <p>{t('settings.harnessSettings.historySessionsSummaryOnly')}</p>
-            )}
-          </div>
-          {historyError && (
-            <FeedbackToast tone="danger" onDismiss={() => setHistoryError(false)}>
-              {t('settings.harnessSettings.historySessionsLoadFailed')}
-            </FeedbackToast>
-          )}
-          {history && history.items.length === 0 && !historyLoading && (
-            <p>{t('settings.harnessSettings.historySessionsEmpty')}</p>
-          )}
-          {history && history.items.length > 0 && (
-            <ul>
-              {history.items.map((item) => (
-                <li key={item.nativeSessionId}>
-                  <span>{item.title}</span>{' '}
-                  <button
-                    type="button"
-                    className="runtime-profile-action"
-                    disabled={disabled || resumingId !== null}
-                    onClick={() => void resumeSession(item)}
-                  >
-                    {t('settings.harnessSettings.historySessionsResume')}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {history?.nextCursor && (
-            <Button
-              size="sm"
-              variant="secondary"
-              isDisabled={historyLoading}
-              onPress={() => void loadHistory(history.nextCursor)}
-            >
-              {historyLoading ? (
-                <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
-              ) : (
-                t('settings.harnessSettings.historySessionsLoadMore')
-              )}
-            </Button>
-          )}
-        </Card>
-      )}
     </div>
   );
 }

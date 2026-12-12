@@ -7,7 +7,7 @@ import {
   type ToolDefinition,
 } from '@earendil-works/pi-coding-agent';
 import { realpath, stat } from 'node:fs/promises';
-import type { CustomModel, Snapshot } from '@hh/harness-adapter/driver';
+import type { CustomModel, Snapshot } from '@hi-harness/harness-adapter/driver';
 import { PiToolOutput } from './adapters/pi-tool-output.js';
 
 import { transcript } from './pi-history.js';
@@ -138,6 +138,13 @@ export default async function extension(pi: ExtensionAPI) {
   for (const model of boot.models) {
     const key = model.apiKey ?? 'no-key-required';
     // Pi uses $$ for a literal dollar and $! for a leading literal exclamation.
+    const compat = {
+      ...(model.protocol === 'responses' &&
+      new URL(model.baseUrl).origin === 'https://api.openai.com'
+        ? { supportsStrictMode: true }
+        : {}),
+      ...(model.compat ?? {}),
+    };
     pi.registerProvider(model.provider, {
       baseUrl: model.baseUrl,
       api: model.protocol === 'responses' ? 'openai-responses' : 'openai-completions',
@@ -146,12 +153,9 @@ export default async function extension(pi: ExtensionAPI) {
         {
           id: model.id,
           name: model.name ?? model.id,
-          reasoning: false,
+          reasoning: model.reasoning ?? false,
           input: ['text'],
-          ...(model.protocol === 'responses' &&
-          new URL(model.baseUrl).origin === 'https://api.openai.com'
-            ? { compat: { supportsStrictMode: true } }
-            : {}),
+          ...(Object.keys(compat).length > 0 ? { compat } : {}),
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: model.contextWindow ?? 131072,
           maxTokens: model.maxOutputTokens ?? 8192,

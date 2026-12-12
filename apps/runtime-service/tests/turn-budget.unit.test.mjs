@@ -177,3 +177,52 @@ test('disabled reminders never inject or overwrite the last accepted stage; re-e
   );
   assert.match(enabled.result.instruction, /back to normal/);
 });
+
+test('injects the current-time tag after the prompt body without moving the memory prefix', async () => {
+  const currentTime = '<current_time>2026-12-10 16:19 Thu</current_time>';
+  const memory = {
+    local: {
+      source: 'local',
+      items: [{ content: 'remembered detail', confidence: 0.9 }],
+      partial: false,
+    },
+  };
+  const result = await transformConversationPrompt(
+    plugins,
+    context,
+    input('human'),
+    pack,
+    memory,
+    undefined,
+    currentTime,
+  );
+  const initial = result.instruction.slice(0, result.promptMemoryPrefix.initial);
+  const continuation = result.continuation.slice(0, result.promptMemoryPrefix.continuation);
+  assert.ok(result.promptMemoryPrefix.initial > 0);
+  assert.ok(initial.startsWith('<system-reminder>'));
+  assert.ok(continuation.startsWith('<system-reminder>'));
+  assert.ok(!initial.includes(currentTime));
+  assert.equal(result.instruction.split(currentTime).length - 1, 1);
+  assert.equal(result.continuation.split(currentTime).length - 1, 1);
+  assert.ok(result.instruction.indexOf(currentTime) > result.instruction.indexOf('full input'));
+  assert.ok(result.continuation.indexOf(currentTime) > result.continuation.indexOf('next input'));
+
+  const history = await transformConversationPrompt(
+    plugins,
+    context,
+    input('human', { conversation: { conversationId: 'c', purpose: 'history' } }),
+    pack,
+    memory,
+    undefined,
+    currentTime,
+  );
+  assert.equal(history.nativeInstruction.split(currentTime).length - 1, 1);
+  assert.ok(
+    history.nativeInstruction.indexOf(currentTime) > history.nativeInstruction.indexOf('material'),
+  );
+  assert.ok(
+    history.nativeInstruction
+      .slice(0, history.promptMemoryPrefix.initial)
+      .startsWith('<system-reminder>'),
+  );
+});

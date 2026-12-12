@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ChatEvidenceSource } from '@hh/contracts';
+import type { ChatEvidenceSource } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { MessageMarkdown } from './messages/message-markdown.js';

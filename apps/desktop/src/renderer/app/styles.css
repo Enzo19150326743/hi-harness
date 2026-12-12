@@ -415,7 +415,7 @@ button:disabled {
 .ui-select:focus-visible {
   box-shadow: var(--hh-focus-ring);
 }
-.detail-head .icon-button:focus-visible,
+.detail-head .icon-button:focus-visible:not(:where([data-pointer-navigation] .goal-more)),
 .drawer-head .icon-button:focus-visible,
 .memory-modal-head .icon-button:focus-visible,
 .run-modal-actions .icon-button:focus-visible,
@@ -4712,6 +4712,7 @@ button.processing-bubble > svg:last-child {
 .channel-account-expiry {
   grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   column-gap: 2px;
   color: var(--muted);

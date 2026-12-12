@@ -126,7 +126,11 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     ]),
     ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/runtime-profiles?view=main&profileId=pi'],
+    ['GET', '/v1/runtime-profiles?view=selection'],
+    ['GET', '/v1/runtime-profiles?view=selection&profileId=pi'],
     ['POST', '/v1/runtime-profiles/codex/default-connection'],
+    ['GET', '/v1/sidechat-title/settings'],
+    ['POST', '/v1/sidechat-title/settings'],
     ['GET', '/v1/tasks/counts'],
     ['GET', '/v1/tasks?limit=20&worker=agent&section=unfinished'],
     ['GET', '/v1/tasks?limit=20&worker=agent&section=done'],
@@ -135,6 +139,8 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     ['GET', '/v1/tasks/task-id'],
     ['GET', '/v1/goals/goal-id/edit-draft'],
     ['POST', '/v1/goals/goal-id/attention'],
+    ['POST', '/v1/chat/message-sources'],
+    ['GET', '/v1/chat/conversations/chat-id?limit=200&beforeSeq=42&paged=1&source=conversation'],
   ]) {
     const response = await fetch(origin + '/hh-api' + route, {
       method,
@@ -149,6 +155,7 @@ test('Windows client bridge forwards Runtime, grouped task and Goal draft reques
     '/v1/tasks?limit=20&section=unknown',
     '/v1/tasks?limit=20&view=needs_me&worker=agent',
     '/v1/goals/goal-id/attention',
+    '/v1/chat/message-sources',
     '/v1/chat/conversations/chat-id/edit-draft',
     '/v1/chat/conversations/chat-id/attention',
   ]) {

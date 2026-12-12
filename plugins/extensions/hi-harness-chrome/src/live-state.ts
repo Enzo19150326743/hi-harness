@@ -6,7 +6,7 @@ import {
   type RequestContext,
   type ToolService,
   type ToolOrigin,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { activeTab, operationRoute, stateReply, type BrowserIdentity } from './browser-state.js';
 import { retainPage } from './snapshots.js';
 

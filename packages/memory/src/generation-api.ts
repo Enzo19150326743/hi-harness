@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import type { RequestContext, Page, PageQuery } from '@hh/contracts';
-import { SourceConversationSchema } from '@hh/contracts';
+import type { RequestContext, Page, PageQuery } from '@hi-harness/contracts';
+import { SourceConversationSchema } from '@hi-harness/contracts';
 
 const time = z.iso.datetime({ offset: true });
 export const sourceSchema = z.strictObject({
@@ -237,6 +237,11 @@ export interface MemoryModel {
 }
 export interface MemoryService {
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
+  /** Direct Main inputs and recent confirmed observations with only external event evidence. */
+  recentFollowupSources(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<readonly { sourceId: string; text: string; createdAt: string; memoryId?: string }[]>;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,

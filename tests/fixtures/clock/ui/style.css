@@ -1,0 +1,151 @@
+:host {
+  display: block;
+  container-type: inline-size;
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  --line: color-mix(in srgb, currentColor 13%, transparent);
+}
+header,
+footer,
+dl div,
+.clock {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+strong {
+  font-weight: 500;
+}
+button {
+  appearance: none;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 6px 14px;
+  font-size: 13px;
+  border-radius: 9px;
+}
+button:disabled {
+  opacity: 0.65;
+  cursor: progress;
+}
+button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+header div {
+  padding: 3px;
+  background: var(--surface-secondary);
+  border-radius: 12px;
+}
+[aria-pressed='true'] {
+  color: var(--ink-selected);
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0002;
+}
+[aria-pressed='false'] {
+  color: var(--muted);
+}
+[aria-pressed='false']:hover {
+  color: var(--ink);
+}
+.clock {
+  margin-top: 18px;
+  padding: 30px 12px;
+  justify-content: center;
+  gap: clamp(18px, 7cqw, 42px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+svg {
+  width: clamp(100px, 32cqw, 164px);
+  fill: none;
+  stroke: var(--ink-selected);
+}
+circle:first-child {
+  stroke: var(--line);
+}
+path {
+  stroke-linecap: round;
+  opacity: 0.4;
+}
+path:nth-child(5n + 2) {
+  opacity: 1;
+  stroke-width: 2;
+}
+path[id] {
+  opacity: 1;
+}
+#hour {
+  stroke-width: 5;
+}
+#minute {
+  stroke-width: 3;
+}
+#second {
+  stroke: #ed612e;
+  stroke-width: 1.6;
+}
+circle:last-child {
+  fill: #ed612e;
+  stroke: none;
+}
+time {
+  font-size: clamp(30px, 9cqw, 52px);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  color: var(--ink-selected);
+}
+.date {
+  margin-top: 10px;
+}
+.zone,
+footer span,
+dt {
+  color: var(--muted);
+  font-size: 13px;
+}
+.zone {
+  margin-top: 4px;
+}
+footer {
+  padding: 14px 0 22px;
+  border-bottom: 1px solid var(--line);
+}
+.sync {
+  color: var(--app);
+  background: var(--ink-selected);
+  white-space: nowrap;
+  padding: 8px 16px;
+  border-radius: 20px;
+}
+.sync:hover {
+  opacity: 0.82;
+}
+dl {
+  margin: 8px 0;
+}
+dl div {
+  padding: 10px 0;
+}
+dd {
+  margin: 0;
+  text-align: end;
+  overflow-wrap: anywhere;
+}
+@container (width < 350px) {
+  .clock {
+    flex-direction: column;
+    text-align: center;
+    padding: 20px 8px;
+  }
+  header button {
+    padding-inline: 9px;
+  }
+}

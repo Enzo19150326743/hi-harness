@@ -1,5 +1,5 @@
-import type { PiOptions } from '@hh/harness-driver-pi/contract';
-export type { PiOptions } from '@hh/harness-driver-pi/contract';
+import type { PiOptions } from '@hi-harness/harness-driver-pi/contract';
+export type { PiOptions } from '@hi-harness/harness-driver-pi/contract';
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
@@ -20,9 +20,9 @@ import type {
   RunResult,
   Snapshot,
   TokenUsage,
-} from '@hh/harness-adapter/driver';
-import { customCatalog, customModels } from '@hh/harness-adapter/driver';
-import { optional, traceText } from '@hh/harness-adapter/driver';
+} from '@hi-harness/harness-adapter/driver';
+import { customCatalog, customModels } from '@hi-harness/harness-adapter/driver';
+import { optional, traceText } from '@hi-harness/harness-adapter/driver';
 import { PiRpc, PiTransportError, type HostCall } from './pi-rpc.js';
 
 const nativeTools = ['read', 'bash', 'edit', 'write'];
@@ -372,7 +372,9 @@ export class PiDriver implements DriverPort {
         throw new Error('Pi session working directory changed');
       args.push('--session', history.file);
     }
-    args.push('--tools', [...nativeTools, ...snapshot.tools.map((tool) => tool.name)].join(','));
+    if (this.options.disableTools) args.push('--no-tools');
+    else
+      args.push('--tools', [...nativeTools, ...snapshot.tools.map((tool) => tool.name)].join(','));
     const allowed = new Set<'command' | 'file-change'>();
     let state: PiSession;
     const host: HostCall = async (method, data) => {

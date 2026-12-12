@@ -1,14 +1,15 @@
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { referenceDisplayTitle } from '../messages/message-references.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Checkbox } from '@heroui/react/checkbox';
-import type { SessionReferenceSource } from '@hh/contracts';
+import type { SessionReferenceSource } from '@hi-harness/contracts';
 import { Drawer, Icon } from '../../../ui/components.js';
 import { UiSearchField } from '../../../ui/ui-search-field.js';
 import {
   expandReferenceProject,
   isSearchableReferenceSource,
+  libraryProjectGroups,
   loadReferenceLibrary,
   loadReferencePages,
   referenceGroups,
@@ -193,49 +194,53 @@ export function SessionReferenceLibrary({
           const request = sectionRequests[section.key];
           return (
             <section key={section.key} aria-label={project} aria-busy={request === 'loading'}>
-              {project && (
-                <h3 className="reference-library-project">
-                  <Icon name="folder" />
-                  {project}
-                </h3>
-              )}
-              {section.items.map((item) => {
-                const title = referenceDisplayTitle(item.title);
-                const checked = selected.some(
-                  (value) => value.sourceId === item.source.id && value.id === item.id,
-                );
-                return (
-                  <Checkbox
-                    key={JSON.stringify([item.source.id, item.id])}
-                    aria-label={t('desktop.referenceLibrary.quoteTitle', {
-                      title,
-                    })}
-                    isSelected={checked}
-                    isDisabled={busy || (!checked && selected.length >= limit)}
-                    onChange={() => toggle(item.source.id, item.id)}
-                  >
-                    <Checkbox.Content className="reference-library-row">
-                      <Checkbox.Control>
-                        <Checkbox.Indicator />
-                      </Checkbox.Control>
-                      {item.source.iconUrl && (
-                        <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
-                      )}
-                      <span className="reference-library-row-title" data-ui-tooltip={title}>
-                        {title}
-                      </span>
-                      {item.updatedAt && (
-                        <time dateTime={item.updatedAt}>
-                          {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {
-                            month: 'numeric',
-                            day: 'numeric',
-                          })}
-                        </time>
-                      )}
-                    </Checkbox.Content>
-                  </Checkbox>
-                );
-              })}
+              {libraryProjectGroups(section).map((group) => (
+                <Fragment key={group.key}>
+                  {group.project !== undefined && (
+                    <h3 className="reference-library-project">
+                      <Icon name="folder" />
+                      {group.project?.name ?? t('desktop.referenceLibrary.ungrouped')}
+                    </h3>
+                  )}
+                  {group.items.map((item) => {
+                    const title = referenceDisplayTitle(item.title);
+                    const checked = selected.some(
+                      (value) => value.sourceId === item.source.id && value.id === item.id,
+                    );
+                    return (
+                      <Checkbox
+                        key={JSON.stringify([item.source.id, item.id])}
+                        aria-label={t('desktop.referenceLibrary.quoteTitle', {
+                          title,
+                        })}
+                        isSelected={checked}
+                        isDisabled={busy || (!checked && selected.length >= limit)}
+                        onChange={() => toggle(item.source.id, item.id)}
+                      >
+                        <Checkbox.Content className="reference-library-row">
+                          <Checkbox.Control>
+                            <Checkbox.Indicator />
+                          </Checkbox.Control>
+                          {item.source.iconUrl && (
+                            <img className="chat-reference-icon" src={item.source.iconUrl} alt="" />
+                          )}
+                          <span className="reference-library-row-title" data-ui-tooltip={title}>
+                            {title}
+                          </span>
+                          {item.updatedAt && (
+                            <time dateTime={item.updatedAt}>
+                              {new Date(item.updatedAt).toLocaleDateString(desktopLanguage(), {
+                                month: 'numeric',
+                                day: 'numeric',
+                              })}
+                            </time>
+                          )}
+                        </Checkbox.Content>
+                      </Checkbox>
+                    );
+                  })}
+                </Fragment>
+              ))}
               {request === 'failed' && (
                 <FeedbackToast tone="danger">
                   {t('desktop.referenceLibrary.moreUnavailable')}

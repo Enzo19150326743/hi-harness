@@ -10,7 +10,7 @@ import {
   openSqliteStorage,
 } from '../../../plugins/storage/sqlite/dist/index.js';
 import { openLegacyV1Fixture } from '../../../tests/support/legacy-v1-fixture.mjs';
-import { createModelUsageService } from '@hh/model-usage';
+import { createModelUsageService } from '@hi-harness/model-usage';
 
 const context = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'agent' },
@@ -160,7 +160,7 @@ test('v29 migration preserves historical counts and marks their unsupported sour
     store: storage.stats.usage,
     onError: assert.fail,
   });
-  assert.equal(storage.schemaVersion, 37);
+  assert.equal(storage.schemaVersion, 38);
   assert.equal(
     (await upgraded.report(context, { ...query, source: 'unknown' })).totals.totalTokens,
     12,

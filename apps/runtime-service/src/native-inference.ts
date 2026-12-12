@@ -1,22 +1,22 @@
 import { isAbsolute } from 'node:path';
-import { isLocalExecutableFile, withPrivateTempDirectory } from '@hh/fs';
-import { ApplicationError, assertDataScope, type RequestContext } from '@hh/contracts';
-import type { CodexOptions } from '@hh/harness-adapter/harness/codex';
-import type { RunResult } from '@hh/harness-adapter';
-import type { ConfiguredRuntimeHost } from '@hh/runtime';
-import { startCodexNativeTiming, createLogger } from '@hh/observability';
-import { captureHarnessPrompt, captureTokenUsage } from '@hh/model-usage';
+import { isLocalExecutableFile, withPrivateTempDirectory } from '@hi-harness/fs';
+import { ApplicationError, assertDataScope, type RequestContext } from '@hi-harness/contracts';
+import type { CodexOptions } from '@hi-harness/harness-adapter/harness/codex';
+import type { Harness, RunResult } from '@hi-harness/harness-adapter';
+import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
+import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
+import { captureHarnessPrompt, captureTokenUsage } from '@hi-harness/model-usage';
 import { createCodexInferenceConnection } from './codex-inference.js';
 import type { RuntimeHarnessOptions } from './harnesses-api.js';
 type InferenceInput = Parameters<ConfiguredRuntimeHost['complete']>[2];
 type Complete = RuntimeHarnessOptions['completeInference'];
 
-async function completeNativeInference(
-  native: CodexOptions,
-  input: InferenceInput,
+export async function completeHarnessInference(
+  harness: Harness,
+  input: Parameters<Complete>[1],
   complete: Complete,
+  failure = 'graph_native_inference_failed',
 ): Promise<string> {
-  const harness = createCodexInferenceConnection(native);
   let result: RunResult;
   try {
     captureHarnessPrompt(input.prompt);
@@ -29,7 +29,7 @@ async function completeNativeInference(
   if (result.failureReason === 'model_authorization_failed')
     throw new ApplicationError('unavailable', 'graph_model_access_denied');
   if (result.status !== 'completed' || !result.text)
-    throw new ApplicationError('unavailable', 'graph_native_inference_failed');
+    throw new ApplicationError('unavailable', failure);
   return result.text;
 }
 export function createNativeInference(
@@ -62,10 +62,12 @@ export function createNativeInference(
         return undefined;
       });
       try {
-        return await completeNativeInference(
-          timing
-            ? { ...native, commandArgs: [...(native.commandArgs ?? []), ...timing.commandArgs] }
-            : native,
+        return await completeHarnessInference(
+          createCodexInferenceConnection(
+            timing
+              ? { ...native, commandArgs: [...(native.commandArgs ?? []), ...timing.commandArgs] }
+              : native,
+          ),
           input,
           complete,
         );
@@ -89,13 +91,13 @@ export function createLocalCodexInference(
       const command = native.command ?? (await resolveCommand?.());
       await prepareHome(home);
       input.signal.throwIfAborted();
-      return completeNativeInference(
-        {
+      return completeHarnessInference(
+        createCodexInferenceConnection({
           ...native,
           ...(command ? { command } : {}),
           cwd: home,
           env: { ...(native.env ?? process.env), CODEX_HOME: home },
-        },
+        }),
         input,
         complete,
       );

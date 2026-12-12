@@ -1,5 +1,5 @@
-import { resolveDecisionPreset } from '@hh/plugin-sdk';
-import { selectedHarnesses } from '@hh/harness-adapter';
+import { resolveDecisionPreset } from '@hi-harness/plugin-sdk';
+import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
@@ -9,10 +9,10 @@ import {
   readLocalConfigText,
   removePrivateFile,
   writePrivateTextFile,
-} from '@hh/fs';
-import { readLocalCodexLogin, type SecretStore } from '@hh/credentials';
-import type { HhConfigFile } from '@hh/runtime-service';
-import { installedPlugins } from '@hh/runtime-service/launch-control';
+} from '@hi-harness/fs';
+import { readLocalCodexLogin, type SecretStore } from '@hi-harness/credentials';
+import type { HhConfigFile } from '@hi-harness/runtime-service';
+import { installedPlugins } from '@hi-harness/runtime-service/launch-control';
 import { desktopDecisionSchema, decisionProviderSettings, readDesktopDefaults } from './bundle.js';
 
 const text = z
@@ -69,7 +69,7 @@ export async function prepareDesktop(
     await prepareAgentWorkspace(join(directory, child));
   const configFile = join(directory, 'hh.json');
   const config = (await readJson(configFile)) as HhConfigFile | undefined;
-  const installed = await installedPlugins();
+  const installed = await installedPlugins(undefined, { loadPets: false });
   const providers = installed.desktopDecisions();
   if (config === undefined) {
     const initialConfig: HhConfigFile = {
@@ -199,7 +199,7 @@ export async function saveDesktopSettings(
   if (!parsed.success) throw new Error('desktop_settings_invalid');
   const { settings, token } = parsed.data;
   const { enabled, tokenEnv } = settings.decision;
-  const installed = await installedPlugins();
+  const installed = await installedPlugins(undefined, { loadPets: false });
   const contribution = installed
     .desktopDecisions()
     .find((item) => item.providerId === settings.decision.provider);
@@ -367,6 +367,20 @@ export async function writeLaunchConfiguration(
             {
               profileId: 'antigravity',
               kind: 'antigravity',
+              cwd: join(directory, 'runtime-workspace'),
+            },
+          ]
+        : []),
+      ...(selected.includes('claude-code') &&
+      !additional.some(
+        (profile) =>
+          profile.profileId === 'claude-code' ||
+          ('kind' in profile && profile.kind === 'claude-code'),
+      )
+        ? [
+            {
+              profileId: 'claude-code',
+              kind: 'claude-code',
               cwd: join(directory, 'runtime-workspace'),
             },
           ]

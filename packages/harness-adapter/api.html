@@ -492,7 +492,7 @@
       </aside>
       <main id="main">
         <div class="intro">
-          <div class="eyebrow">@hh/harness-adapter</div>
+          <div class="eyebrow">@hi-harness/harness-adapter</div>
           <h1>
             <span data-lang="zh">Adapter 使用 API</span
             ><span data-lang="en">Adapter consumer API</span>
@@ -523,7 +523,8 @@
             <a data-peer href="driver-api.html">Driver 协议页</a>。Adapter 不依赖 hi harness
             Runtime，可以在其他服务中独立使用。hi harness 的业务调用方从已授权 Profile 获取实例，
             其他服务可通过已构建的 Adapter 创建自己的 Harness 实例。构建从所选 Driver
-            生成配置类型，供业务方从 <code>@hh/harness-adapter/harness/&lt;kind&gt;</code> 导入。
+            生成配置类型，供业务方从
+            <code>@hi-harness/harness-adapter/harness/&lt;kind&gt;</code> 导入。
           </p>
           <p data-lang="en">
             Business services import <code>Harness</code> from the package root. Implementers of a
@@ -531,9 +532,9 @@
             Adapter is independent of the hi harness Runtime. hi harness consumers obtain the
             instance through an authorized Profile. Other services create their own Harness through
             the configured Adapter. The build exposes each selected Driver’s configuration types at
-            <code>@hh/harness-adapter/harness/&lt;kind&gt;</code>.
+            <code>@hi-harness/harness-adapter/harness/&lt;kind&gt;</code>.
           </p>
-          <pre><code>import { createHarness } from '@hh/harness-adapter';
+          <pre><code>import { createHarness } from '@hi-harness/harness-adapter';
 
 const harness = createHarness('codex', { cwd: process.cwd() });
 try {
@@ -777,14 +778,16 @@ if (!fork.available) {
   → { items: HistoryReference[], nextCursor? }
 await adapter.readReference(nativeId) → HistoryReferenceContent</code></pre>
             <p data-lang="zh">
-              引用历史复用 history.search / history.read。搜索默认每页 10
-              项，保留不透明游标；读取收集全部用户 / 助手消息，并返回原有“用户：/ 助手：”文本
-              content。结果包含 id、title、可选 cwd / projectId / updatedAt（ISO）与 metadata
-              原生来源事实。Runtime 在输出列表或详情前按 metadata 执行产品来源和权限过滤；Adapter
-              不内置 hi harness 来源规则。没有创建、恢复或运行原生会话的副作用。
+              引用历史复用 history.search。读取可使用驱动的只读引用接口，或通过 history.read
+              获取对话。搜索默认每页 10 项，保留不透明游标；读取收集全部用户 /
+              助手消息，并返回原有“用户：/ 助手：”文本 content。结果包含 id、title、可选 cwd /
+              projectId / updatedAt（ISO）与 metadata 原生来源事实。Runtime 在输出列表或详情前按
+              metadata 执行产品来源和权限过滤；Adapter 不内置 hi harness
+              来源规则。没有创建、恢复或运行原生会话的副作用。
             </p>
             <p data-lang="en">
-              References reuse history.search / history.read. Search defaults to 10 items and
+              References use history.search for discovery. A driver can provide a dedicated
+              read-only reference reader or use history.read. Search defaults to 10 items and
               preserves opaque cursors. Reads collect every user/assistant page and return the
               existing Chinese role-labelled content string. Results contain id, title, optional cwd
               / projectId / updatedAt (ISO), and native provenance metadata. Runtime filters product

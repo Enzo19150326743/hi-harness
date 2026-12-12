@@ -37,7 +37,7 @@ import type {
   TaskConfirmationReceipt,
   TaskGroupCount,
   TaskOwner,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   ConversationRowQuery,
   DiagnosticCollection,
@@ -261,13 +261,37 @@ export interface PlanningBackendReader {
   timelineProgress(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
-    query: PageQuery,
-  ): Promise<Page<GoalProgress>>;
+    query: PageQuery & { scope?: import('../api.js').GoalTimelineScope; ownerId?: string },
+  ): Promise<import('../api.js').GoalTimelinePage>;
+  getProgressMetaByIds?(
+    scope: GoalStorageScope,
+    progressIds: readonly string[],
+  ): Promise<ReadonlyMap<string, import('@hi-harness/contracts').ProgressMetaV1>>;
   feedProgress(
     scope: GoalStorageScope,
     ownerId: string,
     query: PageQuery,
   ): Promise<Page<GoalProgress>>;
+  feedProgressV2?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    query?: import('../api.js').FeedProgressV2Query,
+  ): Promise<import('../api.js').FeedProgressV2Result>;
+  getProgressById?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    progressId: string,
+  ): Promise<import('../api.js').ProgressRecordWithMeta | null>;
+  getProgressWithMetaByOperation?(
+    scope: GoalStorageScope,
+    operationId: string,
+  ): Promise<import('../api.js').ProgressRecordWithMeta | null>;
+  listTaskProgress?(
+    scope: GoalStorageScope,
+    ownerId: string,
+    taskId: string,
+    query: PageQuery & { goalId?: string },
+  ): Promise<Page<import('../api.js').ProgressRecordWithMeta>>;
   countProgressSince(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
@@ -279,7 +303,7 @@ export interface PlanningBackendReader {
   ): Promise<GoalProgress | null>;
 }
 
-// Structural storage-level memory types (cycle-free; structurally identical to @hh/memory).
+// Structural storage-level memory types (cycle-free; structurally identical to @hi-harness/memory).
 
 export type BackendMemoryIndexKind = 'vector' | 'graph';
 export type BackendMemoryIndexState = 'pending' | 'processing' | 'ready' | 'failed' | 'disabled';
@@ -448,6 +472,12 @@ export interface BackendRecentJsonlImportRow {
 
 /** Memory + RecentMemory + RecentJsonl reads & narrow pre-write checks for `memory-planner`. */
 export interface MemoryBackendReader {
+  /** Adjacent active, unscoped original messages in the same source conversation. */
+  originalNeighbors?(
+    scope: DataScope,
+    memoryId: string,
+    revision: number,
+  ): Promise<readonly { side: 'before' | 'after'; content: string; occurredAt: string }[]>;
   getDocument(scope: DataScope, memoryId: string): Promise<BackendMemoryDocument | null>;
   getDocumentContext?(scope: DataScope, memoryId: string): Promise<RequestContext | null>;
   listDocuments(
@@ -639,7 +669,7 @@ export interface MemoryBackendReader {
   ): Promise<BackendRecentJsonlImportRow | null>;
 }
 
-// Structural storage-level stats types (cycle-free; structurally identical to @hh/model-usage).
+// Structural storage-level stats types (cycle-free; structurally identical to @hi-harness/model-usage).
 
 export interface BackendUsageAggregate {
   stage: ModelUsageStage;

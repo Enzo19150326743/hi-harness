@@ -1,0 +1,44 @@
+{
+  "name": "@example/clock",
+  "version": "1.2.3",
+  "private": true,
+  "type": "module",
+  "files": [
+    "index.js",
+    "ui"
+  ],
+  "hhPlugin": {
+    "kind": "extension",
+    "entry": "index.js",
+    "ui": {
+      "contractVersion": 1,
+      "defaultLocale": "zh-CN",
+      "entries": {
+        "desktop": "index.js"
+      },
+      "contributions": [
+        {
+          "id": "clock",
+          "kind": "page",
+          "target": "app.navigation",
+          "mode": "append",
+          "label": "测试时钟",
+          "labels": {
+            "en": "Test clock"
+          },
+          "icon": "puzzle"
+        }
+      ],
+      "files": [
+        {
+          "path": "index.js",
+          "sha256": "ccb1c5dd5585735c2246fec10627a096341e6a5856a9caeda0e6f8edccce5baf"
+        },
+        {
+          "path": "style.css",
+          "sha256": "787bbc06e57ef9c9779c59a4a828e9d6ea39038858997a6269bd9a4d6459d9e5"
+        }
+      ]
+    }
+  }
+}

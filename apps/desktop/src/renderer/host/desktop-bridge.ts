@@ -1,4 +1,4 @@
-import type { AuthorizationFlow } from '@hh/contracts';
+import type { AuthorizationFlow } from '@hi-harness/contracts';
 type NativeBridge = { postMessage(input: unknown): Promise<unknown> };
 type WindowsAction =
   | 'applyEmbeddingSettings'
@@ -155,6 +155,12 @@ if (typeof window !== 'undefined') {
         new CustomEvent('hh-windows-codex-progress', { detail: message.codexProgress }),
       );
     if (message?.codexReady === true) window.dispatchEvent(new Event('hh-codex-cli-applied'));
+    if (message?.storageReady === true)
+      window.dispatchEvent(new CustomEvent('hh-storage-restart', { detail: { status: 'ready' } }));
+    if (message?.storageRecovered === true)
+      window.dispatchEvent(
+        new CustomEvent('hh-storage-restart', { detail: { status: 'recovered' } }),
+      );
     if (message?.petOpen === true) window.dispatchEvent(new Event('hh-open-pets'));
     if (message?.petOpenMain === true) window.dispatchEvent(new Event('hh-pet-open-main'));
     if (message?.petAttention)

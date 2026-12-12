@@ -1,4 +1,4 @@
-import { createLogger } from '@hh/observability';
+import { createLogger } from '@hi-harness/observability';
 import { createHash } from 'node:crypto';
 import {
   ApplicationError,
@@ -17,12 +17,12 @@ import {
   type OutputChannel,
   type OutputChannelDeclaration,
   defaultOutputQuietHours,
-  outputReviewModelKey,
+  requireInferenceModel,
   type OutputSettings,
   type ToolOrigin,
   type JsonValue,
-} from '@hh/contracts';
-import type { StorageService, StorageTransaction, OutputIndexQuery } from '@hh/storage';
+} from '@hi-harness/contracts';
+import type { StorageService, StorageTransaction, OutputIndexQuery } from '@hi-harness/storage';
 
 interface Record extends OutputResult {
   callId: string;
@@ -1537,13 +1537,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     },
     async settings(context, update) {
       if (update?.reviewModel) {
-        const { options, incomplete } = await service.reviewModels(context);
-        const key = outputReviewModelKey(update.reviewModel);
-        if (!options.some(({ selection }) => outputReviewModelKey(selection) === key))
-          throw new ApplicationError(
-            incomplete ? 'unavailable' : 'invalid_request',
-            'Output reviewer model unavailable',
-          );
+        requireInferenceModel(
+          await service.reviewModels(context),
+          update.reviewModel,
+          'Output reviewer model unavailable',
+        );
       }
       const pending: string[] = [];
       const value = await tx(context, async (t) => {

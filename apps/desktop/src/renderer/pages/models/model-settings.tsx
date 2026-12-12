@@ -1,4 +1,5 @@
 import { Button } from '@heroui/react/button';
+import { SidechatTitleModelSetting } from './sidechat-title-model.js';
 import { SettingsChoice } from '../settings/settings-choice.js';
 import { SettingsFormRow } from '../settings/settings-form-row.js';
 import { Input } from '@heroui/react/input';
@@ -11,7 +12,7 @@ import { SettingsFieldGroup } from '../settings/settings-field-group.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/components.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
-import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hh/contracts';
+import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { GptModelImport } from './gpt-model-import.js';
 import { UiSelect } from '../../ui/ui-select.js';
@@ -56,6 +57,7 @@ export function RuntimeConversationModels({
   onSave(key: string): Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
+  const [catalogRevision, setCatalogRevision] = useState(0);
   const { showToast, toast } = useResultToast();
   const selected = options.find((option) => option.value === value);
   const customTitle = t('settings.modelSettings.customModels');
@@ -81,6 +83,7 @@ export function RuntimeConversationModels({
           />
         }
       />
+      <SidechatTitleModelSetting catalogRevision={catalogRevision} />
       {(kind === 'codex' || kind === 'pi') && (
         <Button
           variant="ghost"
@@ -98,7 +101,10 @@ export function RuntimeConversationModels({
           <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
             <ModelSettingsPanel
               protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-              onChanged={onModelsChanged}
+              onChanged={() => {
+                setCatalogRevision((revision) => revision + 1);
+                onModelsChanged();
+              }}
             />
           </SettingsFormDialog>
         )}

@@ -20,8 +20,8 @@ import {
   acquireDirectoryMigrationLock,
   directorySwapJournalPath,
   recoverInterruptedDirectorySwap,
-} from '@hh/fs';
-import { EVENT_COLLECTIONS, StorageManager, TopologyCoordinator } from '@hh/storage';
+} from '@hi-harness/fs';
+import { EVENT_COLLECTIONS, StorageManager, TopologyCoordinator } from '@hi-harness/storage';
 import { applySqliteV1Migrations as migrateLegacyV1 } from '../dist/index.js';
 import {
   cleanupAbandonedStagingDirectories,
@@ -115,7 +115,7 @@ function seedRichLegacyV1Database(filePath) {
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     const migrationInfo = migrateLegacyV1(db);
-    assert.equal(migrationInfo.schemaVersion, 37);
+    assert.equal(migrationInfo.schemaVersion, 38);
 
     db.exec('BEGIN IMMEDIATE');
 

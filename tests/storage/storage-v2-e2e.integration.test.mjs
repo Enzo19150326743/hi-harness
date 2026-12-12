@@ -5,9 +5,9 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
-import { ApplicationError } from '@hh/contracts';
-import { identifyPrivatePath } from '@hh/fs';
-import { loadInstalledPlugins } from '@hh/plugin-sdk';
+import { ApplicationError } from '@hi-harness/contracts';
+import { identifyPrivatePath } from '@hi-harness/fs';
+import { loadInstalledPlugins } from '@hi-harness/plugin-sdk';
 import { closeRuntimeStorage, openRuntimeStorage } from '../../apps/runtime-service/dist/index.js';
 import {
   createStorageInstancesController,
@@ -124,7 +124,7 @@ function seedRichLegacyV1Database(filePath) {
   try {
     db.exec('PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL;');
     const info = migrateLegacyV1(db);
-    assert.equal(info.schemaVersion, 37);
+    assert.equal(info.schemaVersion, 38);
 
     db.exec('BEGIN IMMEDIATE');
 

@@ -1,9 +1,9 @@
 import { once } from 'node:events';
-import { readLocalConfigText, writePrivateTextFile } from '@hh/fs';
+import { readLocalConfigText, writePrivateTextFile } from '@hi-harness/fs';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { configureLogging, createLogger } from '@hh/observability';
-import { provisionBundledCodex } from './install/codex.js';
+import { configureLogging, createLogger } from '@hi-harness/observability';
+import { cleanupCodexDownloads, provisionBundledCodex } from './install/codex.js';
 import { createHarnessInstallations } from './install/harness-tools.js';
 import { startRuntimeService } from './bootstrap/application.js';
 import { readConfigurationFile, resolveConfiguration } from './bootstrap/config.js';
@@ -146,6 +146,9 @@ async function main(
         }
       }
       monitoring?.close();
+      // Abort background harness discovery/startup (killing only still-starting children) while
+      // leaving already-running daemons alive until service.stop() drains active turns.
+      harnesses?.beginClose();
       try {
         await service!.stop();
       } finally {
@@ -223,6 +226,15 @@ async function main(
   const env = launch?.env ?? process.env;
   const { file, directory } = launch ?? (await readConfigurationFile(env));
   const resources = launch?.resources ?? resolve(dirname(process.argv[1]!), '../..');
+  const startupPhase = (phase: string) => {
+    if (launch?.diagnostics?.logPath ?? dependencies.diagnostics?.logPath) {
+      log.info('desktop.startup_phase', {
+        phase,
+        workerElapsedMs: Math.round(process.uptime() * 1000),
+      });
+    }
+  };
+  startupPhase('worker_boot');
   async function restartWhenIdle(code: number, storageStartupOperationId?: string) {
     if (!service || restartPending) return;
     restartPending = true;
@@ -262,6 +274,7 @@ async function main(
       env,
       { memoryEnvironment },
     );
+    startupPhase('embedding_config');
     const storageControlToken =
       !config.gateway.publicUrl && config.gateway.host === '127.0.0.1'
         ? launch?.storageControlToken
@@ -291,6 +304,9 @@ async function main(
         await writePrivateTextFile(path, JSON.stringify({ profiles: [] }) + '\n');
       config.runtimeConfigPath = path;
     }
+    void cleanupCodexDownloads(directory).catch(() =>
+      log.warn('runtime.codex_download_cleanup_failed'),
+    );
     await provisionBundledCodex(directory, resources).catch(() =>
       log.warn('runtime.codex_bundle_unavailable'),
     );
@@ -300,17 +316,23 @@ async function main(
       launch?.resources ?? env['HH_DEV_HARNESS_RESOURCES'] ?? resources,
       installations,
     );
+    startupPhase('codex_provision');
     monitoring = supervised ? startRuntimeMonitoring() : undefined;
     const migrationReporter =
       supervised && typeof process.send === 'function' && !dependencies.reportStartupMigration
         ? createStartupMigrationReporter()
         : undefined;
     try {
+      // Scope trade-off: keep fast local SQLite resume synchronous (~30ms) to avoid a complex
+      // multi-stage startupHold state machine, while deferring only the two slow external I/O paths
+      // (managed harness daemon boot and external channel restore) off the startup critical path.
+      const deferBackgroundStartup = dependencies.deferBackgroundStartup ?? supervised;
       service = await startRuntimeService(config, {
         ...(file.startup?.backgroundSubagentRecovery && { backgroundSubagentRecovery: true }),
         ...(file.startup?.ignoreUnknownIngestionChannels && {
           ignoreUnknownIngestionChannels: true,
         }),
+        deferBackgroundStartup,
         harnessInstallations: installations,
         connectManagedHarness: harnesses.connect,
         ...dependencies,
@@ -335,8 +357,15 @@ async function main(
               registerEmbeddingActivation: embedding.setActivationHandler,
             }
           : {}),
-        ...(config.runtimeConfigPath && !dependencies.startLocalRuntimes
-          ? { startLocalRuntimes: harnesses.restore }
+        ...(config.runtimeConfigPath &&
+        !dependencies.registerLocalRuntimes &&
+        !dependencies.startLocalRuntimes
+          ? deferBackgroundStartup
+            ? {
+                registerLocalRuntimes: harnesses.registerSaved,
+                startLocalRuntimes: (_control, signal) => harnesses!.startSaved(signal),
+              }
+            : { startLocalRuntimes: harnesses.restore }
           : {}),
       });
     } finally {

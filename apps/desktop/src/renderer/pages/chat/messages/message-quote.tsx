@@ -1,9 +1,10 @@
+import { SpeechOutput } from '../speech-output.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from '../../../host/desktop-bridge.js';
 import { desktopLanguage, t } from '../../../i18n/locale.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hh/contracts';
+import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
@@ -314,6 +315,12 @@ export function QuotableMessage({
       {footer}
       {enabled && (
         <div className="message-actions" aria-label={t('desktop.quotes.messageActions')}>
+          {message.role === 'assistant' && (
+            <SpeechOutput
+              text={message.text}
+              getText={() => body.current?.innerText || message.text}
+            />
+          )}
           <time
             className="message-action-time"
             dateTime={message.createdAt}

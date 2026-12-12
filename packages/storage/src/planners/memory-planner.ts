@@ -21,8 +21,9 @@ import {
   type RecentMessageReceipt,
   type RecentWindowClaim,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
+  MemoryBackendReader,
   BackendMemoryChunk,
   BackendMemoryDocument,
   BackendMemoryFact,
@@ -114,8 +115,9 @@ export interface PlannedMemoryJobResult {
   graph?: readonly BackendMemoryFact[];
 }
 
-/** Structurally identical to `@hh/memory` `MemoryStore` (cycle-free). */
+/** Structurally identical to `@hi-harness/memory` `MemoryStore` (cycle-free). */
 export interface PlannedMemoryStore {
+  originalNeighbors: NonNullable<MemoryBackendReader['originalNeighbors']>;
   upsert(context: RequestContext, input: PlannedStoreMemoryInput): Promise<BackendMemoryReceipt>;
   remove(
     context: RequestContext,
@@ -212,7 +214,7 @@ export type PlannedIndexedRecentMessageChange =
   | (Extract<RecentMessageChange, { op: 'upsert' }> & { searchText: string })
   | Extract<RecentMessageChange, { op: 'retract' }>;
 
-/** Structurally identical to `@hh/memory` `RecentMemoryStore` (cycle-free). */
+/** Structurally identical to `@hi-harness/memory` `RecentMemoryStore` (cycle-free). */
 export interface PlannedRecentMemoryStore {
   ingest(
     scope: DataScope,
@@ -241,7 +243,7 @@ export interface PlannedRecentMemoryStore {
   prune(now: number, limit: number): Promise<number>;
 }
 
-/** Structurally identical to `@hh/memory` `RecentJsonlStore` (cycle-free). */
+/** Structurally identical to `@hi-harness/memory` `RecentJsonlStore` (cycle-free). */
 export interface PlannedRecentJsonlStore {
   importBatch(
     scope: DataScope,
@@ -562,6 +564,11 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
     browseGraph(scope, profile, filter, query, limit) {
       assertDataScope(scope);
       return readGateway.reader.memory.browseGraph(scope, profile, filter, query, limit);
+    },
+
+    async originalNeighbors(scope, memoryId, revision) {
+      assertDataScope(scope);
+      return readGateway.reader.memory.originalNeighbors?.(scope, memoryId, revision) ?? [];
     },
 
     get(scope, memoryId) {

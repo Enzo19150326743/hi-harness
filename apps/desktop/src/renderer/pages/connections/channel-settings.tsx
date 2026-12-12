@@ -9,8 +9,8 @@ import type {
   ChannelApplicationPage,
   ChannelPresentation,
   ChannelSettings,
-} from '@hh/contracts';
-import { localizeChannelPresentation } from '@hh/plugin-sdk/browser';
+} from '@hi-harness/contracts';
+import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { client } from '../../host/chat-client.js';
 import { windowsHost } from '../../host/desktop-bridge.js';
 import { nativeDesktop } from '../../host/native-channels.js';
@@ -73,6 +73,15 @@ export function ApplicationPicker({
   const [categoryBoundary, setCategoryBoundary] = useState<HTMLElement | null>(null);
   const [categoryQuery, setCategoryQuery] = useState('');
   const generation = useRef(0);
+  useEffect(() => {
+    const refresh = () => setRevision((value) => value + 1);
+    window.addEventListener('hh-plugins-changed', refresh);
+    window.addEventListener('focus', refresh);
+    return () => {
+      window.removeEventListener('hh-plugins-changed', refresh);
+      window.removeEventListener('focus', refresh);
+    };
+  }, []);
   useEffect(() => {
     const version = ++generation.current;
 

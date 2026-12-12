@@ -349,7 +349,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     guard enabled else { status(config, "paused"); try await Task.sleep(nanoseconds: 2_000_000_000); continue }
                     let cursor = try queue.cursor()
                     let source = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Group Containers/group.com.apple.usernoted/db2/db").path
-                    let page = try readNotifications(path: source, afterTime: cursor.0, afterSequence: cursor.1, subscriptions: subscriptions.enabledSince)
+                    let page = try await readNotificationsAsync(path: source, afterTime: cursor.0, afterSequence: cursor.1, subscriptions: subscriptions.enabledSince)
                     try queue.capture(page)
                     let items = try queue.pending()
                     try Task.checkCancellation()

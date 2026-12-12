@@ -6,9 +6,9 @@ import {
   type RequestContext,
   type SessionReferenceProvider,
   type SessionReferenceService,
-} from '@hh/contracts';
-import { readTextFile, writePrivateTextFile } from '@hh/fs';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/contracts';
+import { readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import { createPromptService } from '@hi-harness/prompts';
 
 /** Snapshot selected material once; neither listings nor references resume native sessions. */
 export function createSessionReferenceService(options: {
@@ -42,18 +42,23 @@ export function createSessionReferenceService(options: {
     },
     async sources(context) {
       return (await options.providers(context)).map(
-        ({ id, label, urlOrigins, iconUrl, projects, searchable }) => ({
+        ({ id, label, urlOrigins, iconUrl, projects, searchable, profileId }) => ({
           id,
           label,
           ...(urlOrigins ? { urlOrigins } : {}),
           ...(iconUrl ? { iconUrl } : {}),
           ...(searchable ? { searchable } : {}),
+          ...(profileId ? { profileId } : {}),
           ...(projects ? { hasProjects: true } : {}),
         }),
       );
     },
-    async list(context, input) {
-      return (await provider(context, input.sourceId)).list(input.query ?? '', input.cursor);
+    async list(context, input, listOptions) {
+      return (await provider(context, input.sourceId)).list(
+        input.query ?? '',
+        input.cursor,
+        listOptions,
+      );
     },
     async projects(context, { sourceId, ...query }) {
       const source = await provider(context, sourceId);
