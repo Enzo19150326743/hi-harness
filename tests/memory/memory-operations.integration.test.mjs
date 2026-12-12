@@ -129,7 +129,7 @@ test('global edits and removals update visible links without rerunning the organ
   const path = m.memoryId.replaceAll(':', '-') + '.md';
   const target = { memory_path: path, type: 'merge', global: true };
   assert.equal(m.confidence, 0.7);
-  assert.match(await user(), /人工维护内容[\s\S]*回复风格.*wiki.*0.70/);
+  assert.match(await user(), /人工维护内容[\s\S]*\*\*回复风格\*\*：以后先给结论。.*wiki/);
   await send('b', '任何回答都先给结论。', [
     {
       type: 'edit',
@@ -145,7 +145,7 @@ test('global edits and removals update visible links without rerunning the organ
   const updated = await svc.get(ctx, m.memoryId);
   assert.equal(updated.confidence, 0.94);
   assert.equal(updated.sources.length, 2);
-  assert.match(await user(), /结论优先.*0.94/);
+  assert.match(await user(), /\*\*结论优先\*\*：.*wiki/);
   await send('c', '任何回答都先给结论。', [{ global: true, target: [target] }]);
   assert.equal((await svc.get(ctx, m.memoryId)).confidence, 0.94);
   await send('d', '我希望开头直接给出结果。', [{ global: true, target: [target] }]);
@@ -230,7 +230,6 @@ test('invalid action, source, target or unauthorized global write fails before c
   const { send, list, user } = await setup(t);
   for (const p of [
     { edit_target: '../other.md', type: 'edit' },
-    { memory_type: 'observation' },
     { memory_type: 'experience' },
     { confidence: 1 },
     { title: 'X'.repeat(21) },
@@ -516,7 +515,10 @@ test('the resident budget keeps whole links, preserves manual text and never rej
   assert.ok(file.startsWith(manual));
   const managed = file.slice(manual.length).trimEnd();
   assert.ok(Array.from(managed).length > 4700 && Array.from(managed).length <= 5000);
-  assert.match(managed, /^<!-- hh-memory:start -->\n- \[要求31\].*\.md>\)/);
+  assert.match(
+    managed,
+    /^<!-- hh-memory:start -->\n## 沟通与工作偏好\n\n- \*\*要求31\*\*：.*<.*\.md>\)/,
+  );
   assert.ok(managed.endsWith('<!-- hh-memory:end -->'));
   const docs = await list();
   assert.equal(docs.length, 32);
@@ -524,7 +526,7 @@ test('the resident budget keeps whole links, preserves manual text and never rej
   const visible = docs.filter((m) => m.review.promoted);
   assert.ok(visible.length > 0 && visible.length < docs.length);
   for (const m of docs) {
-    assert.equal(managed.includes('[' + m.title + ']'), m.review.promoted);
+    assert.equal(managed.includes('**' + m.title + '**'), m.review.promoted);
     assert.equal((await svc.get(ctx, m.memoryId)).global, true);
   }
 });
@@ -582,4 +584,48 @@ test('an oversized old managed block is repaired on a sweep without new messages
   });
   await reopen().flushProfileProjections(ctx);
   assert.equal(await user(), original);
+});
+
+test('global observation persists user responsibilities and multi-account disambiguation to USER.md while blocking untrusted events', async (t) => {
+  const { send, list, user } = await setup(t);
+  await assert.rejects(
+    send(
+      'monitor-alert',
+      '用户 yangfan19@xiaohongshu.net 的 pi runtime 出现 runtime_preparation_failed',
+      [
+        {
+          memory_type: 'observation',
+          global: true,
+          title: '第三方邮箱',
+          description: '监控告警中的邮箱',
+          content: 'yangfan19@xiaohongshu.net 出现异常',
+        },
+      ],
+      { role: 'event', origin: 'event', preferenceEligible: false },
+    ),
+    /untrusted_global/,
+  );
+  await send(
+    'identity-1',
+    '我关注 hi-harness 仓库的 PR，负责 memory 和 harness-adapter；工作用 jiangshuo@xiaohongshu.com，GitHub 开源用 tangmeng.dev@gmail.com。',
+    [
+      {
+        memory_type: 'observation',
+        global: true,
+        title: '职责与邮箱映射',
+        description:
+          'hi-harness 职责：memory 与 harness-adapter PR/Issue；工作邮箱 jiangshuo@xiaohongshu.com，GitHub 邮箱 tangmeng.dev@gmail.com',
+        content:
+          '用户在 hi-harness 仓库负责 memory 和 harness-adapter 模块；工作场景使用 jiangshuo@xiaohongshu.com，GitHub 开源场景使用 tangmeng.dev@gmail.com。',
+        confidence: 0.92,
+      },
+    ],
+  );
+  const docs = await list();
+  assert.equal(docs.length, 1);
+  assert.equal(docs[0].type, 'observation');
+  assert.equal(docs[0].global, true);
+  assert.match(await user(), /职责与邮箱映射/);
+  assert.match(await user(), /harness-adapter/);
+  assert.match(await user(), /tangmeng\.dev@gmail\.com/);
 });

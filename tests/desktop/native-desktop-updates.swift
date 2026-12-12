@@ -151,6 +151,8 @@ private final class ReleaseProtocol: URLProtocol {
         expect(try latest()["notes"] as? String == "更新说明")
         expect(try updates.status()["canInstall"] as? Bool == canInstall)
         updates.stop()
+        // A check already in flight may finish cancelling after stop returns.
+        try await waitFor { try updates.status()["checking"] as? Bool == false }
         if !canInstall {
             await updates.perform(install: true)
             let status = try updates.status()
@@ -159,8 +161,6 @@ private final class ReleaseProtocol: URLProtocol {
             precondition(status["busy"] as? Bool == false)
             print("native update error: " + message!)
         }
-        // A check already in flight may finish cancelling after stop returns.
-        try await waitFor { try updates.status()["checking"] as? Bool == false }
         let stopped = completedChecks
         try await Task.sleep(for: .milliseconds(100))
         precondition(completedChecks == stopped)

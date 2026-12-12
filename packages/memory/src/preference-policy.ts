@@ -215,12 +215,6 @@ export function evaluatePreference(
     const source = available[0]!;
     const direct = directRule(source.text, assessment);
     if (!direct) return;
-    if (
-      source.goalId &&
-      policy.scope !== 'project' &&
-      (policy.scope !== 'general' || !explicitGlobal.test(direct.content))
-    )
-      return;
     return {
       policy: { ...policy, ...(direct.task ? { task: direct.task } : {}) },
       content: direct.content,

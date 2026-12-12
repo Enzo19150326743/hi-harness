@@ -104,7 +104,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     servers.set(sessionId, params.mcpServers?.[0]);
     send({ id, result: { sessionId, configOptions: configuration(sessionId) } });
   } else if (method === 'session/list') {
-    const cwd = params?.cwd ?? process.cwd();
+    const cwd =
+      params?.cwd ?? (params?.cursor === 'page-2' ? '/projects/archive' : '/projects/current');
     if (params?.cursor === 'page-2') {
       send({
         id,
@@ -113,7 +114,7 @@ for await (const line of createInterface({ input: process.stdin })) {
             {
               sessionId: 'history-page-2-session',
               cwd,
-              title: 'Second page DSH session',
+              ...(process.env.ACP_FIXTURE_UNTITLED ? {} : { title: 'Second page DSH session' }),
               updatedAt: '2026-12-09T02:00:00.000Z',
             },
           ],

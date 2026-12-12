@@ -8,6 +8,7 @@ import zipfile
 from pathlib import Path
 
 from fixture import read_archive, verify_evidence
+from case14 import CASE, case_files
 
 
 def write_example(path, anchor=True, corrupt=False):
@@ -47,6 +48,29 @@ def write_example(path, anchor=True, corrupt=False):
 
 
 class ReplayTest(unittest.TestCase):
+    def test_case_14_keeps_originals_separate_from_the_answer(self):
+        case = json.loads(CASE.read_text())
+        rows, files = case_files(case)
+        self.assertEqual(len(rows), 6)
+        self.assertEqual(len({r["id"] for r in rows}), 6)
+        self.assertTrue(all(r["available_at"] < case["history_before"] for r in rows))
+        self.assertFalse(any("agentloop" in r["text"].lower() and "阿里" in r["text"]
+                             for r in rows))
+        question = json.loads(files["question.json"])["question"]["text"]
+        self.assertIn("agentloop", question.lower())
+        self.assertNotRegex(question, "阿里|评测|订单号|换货")
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp) / "case.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                for name, body in files.items():
+                    z.writestr("redacted-v6-flat/cases/C21/" + name, body)
+            source = [dict(r, file="stream.jsonl.gz") for r in rows]
+            queries = [dict(id="C21", before=case["history_before"])]
+            self.assertEqual(len(verify_evidence(source, queries, archive)), 5)
+            source[0]["text"] = "wrong source"
+            with self.assertRaisesRegex(ValueError, "C21:K01"):
+                verify_evidence(source, queries, archive)
+
     def test_source_bytes_and_strict_cutoff(self):
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "demo.zip"

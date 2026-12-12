@@ -94,6 +94,8 @@ export interface RuntimeSessionConfiguration {
 }
 
 export interface ContextPack {
+  /** Name for local diagnostics, never sent to the model. */
+  conversationTitle?: string;
   /** Host-selected skill source frozen with the managed Run; never model input. */
   additionalSkillWorkspace?: string;
   /** Host-selected local materials directory, never sent as a native cwd override. */
@@ -141,6 +143,10 @@ export interface ContextPack {
   memoryContext?: readonly string[];
   /** Hashes accompanying instruction when acquire replaces the native session after compilation. */
   initialMemoryContext?: readonly string[];
+  /** Display summaries for memories injected into continuation input. */
+  recalledMemories?: readonly import('./chat.js').RecalledMemorySummary[];
+  /** Display summaries for memories injected into initial input when starting a fresh session. */
+  initialRecalledMemories?: readonly import('./chat.js').RecalledMemorySummary[];
   /** Budget feedback state for this frozen input; only a confirmed handoff advances the active Run baseline. */
   backgroundBudgetStage?: BackgroundBudgetReminderStage;
   /** UTF-16 lengths of the memory prefix in the two hi harness instruction variants, for local inspection. */

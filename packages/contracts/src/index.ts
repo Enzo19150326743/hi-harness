@@ -5,7 +5,20 @@ export type * from './runtime.js';
 export type * from './channel.js';
 export type * from './decision.js';
 export type * from './plugin.js';
-export { pluginDisplayLocalizationSchema, pluginLocaleTagSchema } from './plugin.js';
+export {
+  pluginDisplayLocalizationSchema,
+  pluginLocaleTagSchema,
+  pluginInstallCommand,
+  pluginInstallOptions,
+  PluginPermissionError,
+  pluginPermissionsSchema,
+  pluginPermissionSchema,
+  pluginUpdateCommand,
+  pluginUninstallOptions,
+  pluginUninstallCommand,
+  pluginUpdateOptions,
+  pluginPackageSpec,
+} from './plugin.js';
 export * from './pet.js';
 export type * from './conversation.js';
 export * from './conversation-artifact.js';
@@ -37,7 +50,7 @@ export {
 export type * from './attention.js';
 
 export * from './session-reference.js';
-export type { GoalUpdate } from './goal-update.js';
+export * from './goal-update.js';
 
 export * from './cards.js';
 export * from './message-quote.js';

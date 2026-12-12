@@ -1,7 +1,7 @@
-import { ApplicationError, type JsonValue, type RequestContext } from '@hh/contracts';
-import type { ConversationService } from '@hh/conversations';
-import { manualSchema, type MemoryService } from '@hh/memory/generation';
-import type { ToolService } from '@hh/tools';
+import { ApplicationError, type JsonValue, type RequestContext } from '@hi-harness/contracts';
+import type { ConversationService } from '@hi-harness/conversations';
+import { manualSchema, type MemoryService } from '@hi-harness/memory/generation';
+import type { ToolService } from '@hi-harness/tools';
 import { z } from 'zod';
 
 const name = 'memory_modify';
@@ -33,7 +33,7 @@ export function createMemoryModifyTools(options: {
         {
           name,
           description:
-            'Create, update, or delete an entry in the current assistant’s local memory library. Use only when the user explicitly asks to remember, correct, or forget something in this chat. For updates and deletions, first use memory_search_local to identify the exact entry and get its memoryId and revision. Pass that revision as expectedRevision. Create requires title and content and accepts an optional type (default user). Update replaces the full title or content provided. If the revision changed, read the entry again before deciding whether to retry.',
+            'Create, update, or delete an entry in the current user’s account-shared local memory library from a direct main chat, sidechat, or Goal chat. Use only when the user explicitly asks to remember, correct, or forget something. For updates and deletions, first use memory_search_local to identify the exact entry and get its memoryId and revision (in a Goal chat, pass recordId and recordRevision when present). Pass that revision as expectedRevision. Create requires title and content and accepts an optional type (default user). Update replaces the full title or content provided. If the revision changed, read the entry again before deciding whether to retry.',
           inputSchema: z.toJSONSchema(input, { target: 'draft-7', io: 'input' }) as Record<
             string,
             JsonValue
@@ -55,8 +55,7 @@ export function createMemoryModifyTools(options: {
       const service = options.service();
       if (!service) return error('local_memory_unavailable');
       try {
-        const conversation = await options.getConversation(context, origin.conversationId);
-        if (conversation.purpose === 'goal') return error('direct_chat_required');
+        await options.getConversation(context, origin.conversationId);
         const memory = await service(context);
         const { operation, memoryId, expectedRevision, type, title, content } = args.data;
         const success = (output: JsonValue) => ({ callId: call.callId, isError: false, output });

@@ -8,11 +8,12 @@
 
 <p align="center">
   <a href="#快速开始"><img src="docs/assets/readme/links/start-zh.png" alt="快速开始" width="69" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/docs/zh/"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
-  <a href="https://hi-harness.github.io/zh/"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
+  <a href="https://hi-harness.com/docs/zh/"><img src="docs/assets/readme/links/docs-zh.png" alt="中文文档" width="46" height="28"></a>&nbsp;
+  <a href="https://hi-harness.com/zh/"><img src="docs/assets/readme/links/site-zh.png" alt="官网" width="46" height="28"></a>
 </p>
 
 <p align="center">
+  <a href="https://hi-harness.com/zh/#wechat"><img src="docs/assets/readme/links/wechat-zh.svg" alt="微信交流群" width="118" height="28"></a>&nbsp;
   <a href="https://x.com/hi_harness_x"><img src="docs/assets/readme/links/x.png" alt="在 X 上关注 hi harness" width="52" height="28"></a>&nbsp;
   <a href="https://www.youtube.com/channel/UCrzC-pmmJ6nQc5JlHmxUvPw"><img src="docs/assets/readme/links/youtube.png" alt="hi harness 的 YouTube 频道" width="106" height="28"></a>&nbsp;
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
@@ -21,7 +22,7 @@
 
 <p align="center"><img src="docs/assets/readme/hero-zh.webp" width="900" alt="让你熟悉的 Harness 成为主动工作的个人助手。"></p>
 
-<p align="center"><a href="https://hi-harness.github.io/zh/demo/">体验互动演示 →</a></p>
+<p align="center"><a href="https://hi-harness.com/zh/demo/">体验互动演示 →</a></p>
 
 ## 为什么做 hi harness？
 
@@ -37,7 +38,7 @@ hi harness 为现有 Harness 提供了这些能力。你无需更换熟悉的工
 
 https://github.com/user-attachments/assets/8b33a90d-f2cd-44fe-af43-394365571d1f
 
-[体验官网互动演示 →](https://hi-harness.github.io/zh/demo/)
+[体验官网互动演示 →](https://hi-harness.com/zh/demo/)
 
 ## 核心能力
 
@@ -90,6 +91,10 @@ hi harness 将原始对话、目标状态和长期记忆分开管理。在后台
 | <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [从源码构建](docs/zh/developers/source-dev.md#构建独立桌面端) |
 
 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+
+<p align="center"><strong>加入 hi harness 微信交流群</strong><br>和开发团队交流使用体验、反馈问题、讨论新功能。</p>
+
+<p align="center"><a href="https://hi-harness.com/zh/#wechat"><img src="docs/assets/readme/links/wechat-group.png" alt="hi harness 微信交流群二维码" width="180"></a></p>
 
 ### 从源码运行
 
@@ -151,15 +156,15 @@ Windows：
 
 ## 文档
 
-| 文档                                              | 简介                                      |
-| ------------------------------------------------- | ----------------------------------------- |
-| [使用指南](https://hi-harness.github.io/docs/zh/) | 目标管理、定时任务、记忆与通知            |
-| [应用连接](docs/zh/guides/sources.md)             | 应用授权、消息渠道与事件订阅              |
-| [Harness Adapter](docs/zh/developers/adapter.md)  | Harness 接入、会话管理与执行契约          |
-| [插件开发](docs/zh/developers/plugin.md)          | 工具、消息渠道与插件开发                  |
-| [架构导读](docs/zh/developers/request.md)         | 核心领域模型与请求链路                    |
-| [SDK 与协议](docs/zh/reference/sdk.md)            | 客户端接口与集成协议                      |
-| [构建与部署](docs/zh/developers/source-dev.md)    | 桌面客户端与 Runtime Service 的构建及部署 |
+| 文档                                             | 简介                                      |
+| ------------------------------------------------ | ----------------------------------------- |
+| [使用指南](https://hi-harness.com/docs/zh/)      | 目标管理、定时任务、记忆与通知            |
+| [应用连接](docs/zh/guides/sources.md)            | 应用授权、消息渠道与事件订阅              |
+| [Harness Adapter](docs/zh/developers/adapter.md) | Harness 接入、会话管理与执行契约          |
+| [插件开发](docs/zh/developers/plugin.md)         | 工具、消息渠道与插件开发                  |
+| [架构导读](docs/zh/developers/request.md)        | 核心领域模型与请求链路                    |
+| [SDK 与协议](docs/zh/reference/sdk.md)           | 客户端接口与集成协议                      |
+| [构建与部署](docs/zh/developers/source-dev.md)   | 桌面客户端与 Runtime Service 的构建及部署 |
 
 ## 社区与贡献
 
@@ -180,11 +185,6 @@ Windows：
   <a href="https://www.reddit.com/user/hi_harness/"><img src="docs/assets/readme/links/reddit.png" alt="hi harness 的 Reddit 主页" width="94" height="28"></a>&nbsp;
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="给 hi harness 发邮件" width="85" height="28"></a>
 </p>
-
-<details>
-  <summary>加入 hi harness 微信交流群</summary>
-  <img src="docs/assets/readme/links/wechat-group.png" alt="微信交流群二维码" width="220">
-</details>
 
 ## 致谢
 

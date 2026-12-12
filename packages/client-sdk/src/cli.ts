@@ -1,12 +1,22 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import type { RecallMode } from '@hh/contracts';
+import {
+  pluginInstallOptions,
+  pluginUninstallCommand,
+  pluginUninstallOptions,
+  pluginUpdateCommand,
+  pluginUpdateOptions,
+  type RecallMode,
+} from '@hi-harness/contracts';
 import { createChatClient } from './chat.js';
 import { createGatewayClient, GatewayClientError } from './client.js';
 import { createMemoryClient } from './memory.js';
 
 const usage = `Usage
+  hh install <package>[@version] [--allow=permission,...]    Install and enable a trusted npm plugin
+  hh update [package] [--check] [--allow=permission,...]     Grant new permissions only for a named update
+  hh uninstall <package|pluginId>                            Uninstall a user-installed npm plugin
   hh memory generate --profile ID --text TEXT [--request-id ID] [--wait-seconds SECONDS]
   hh memory recall --query TEXT [--mode hybrid|keyword|vector|graph] [--top-k COUNT]
   hh chat send --text TEXT [--profile ID | --conversation ID] [--request-id ID] [--wait-seconds SECONDS]
@@ -130,6 +140,17 @@ async function send(args: string[]) {
       : values.profile === undefined
         ? (await chat.mainConversation()).conversationId
         : (await chat.main(required(values.profile, '--profile'))).conversationId;
+  const update = pluginUpdateCommand(text);
+  const uninstall = pluginUninstallCommand(text);
+  if (update || uninstall || pluginInstallOptions(text)) {
+    const result = update
+      ? await chat.updatePluginsFromChat(conversationId, text, requestId)
+      : uninstall
+        ? await chat.uninstallPluginFromChat(conversationId, text, requestId)
+        : await chat.installPluginFromChat(conversationId, text, requestId);
+    const message = result.messages.find((item) => item.clientMessageId === requestId);
+    return { status: 'accepted', conversationId, requestId, messageId: message?.id };
+  }
   const accepted = await chat.send(conversationId, text, requestId);
   const message = accepted.messages.find(
     (item) => item.role === 'user' && item.clientMessageId === requestId,
@@ -185,6 +206,32 @@ async function main([group, command, ...args]: string[]) {
     console.log(usage);
     return;
   }
+  if (group === 'update') {
+    const options = pluginUpdateOptions(command === undefined ? [] : [command, ...args]);
+    if (!options) throw new Error('Usage: hh update [package] [--check] [--allow=permission,...]');
+    const results = await clients().chat.updatePlugins(options);
+    console.log(JSON.stringify(results));
+    if (results.some((item) => item.status === 'failed')) process.exitCode = 1;
+    return;
+  }
+  if (group === 'uninstall') {
+    const input = command && args.length === 0 ? pluginUninstallOptions([command]) : undefined;
+    if (!input) throw new Error('Usage: hh uninstall <package|pluginId>');
+    console.log(JSON.stringify(await clients().chat.uninstallPlugin(input.target)));
+    return;
+  }
+  if (group === 'install') {
+    const input =
+      command &&
+      !/\s/.test(command) &&
+      args.length <= 1 &&
+      args.every((a) => a.startsWith('--allow=') && !/\s/.test(a))
+        ? pluginInstallOptions(['hh', 'install', command, ...args].join(' '))
+        : undefined;
+    if (!input) throw new Error('Usage: hh install <package>[@version] [--allow=permission,...]');
+    console.log(JSON.stringify(await clients().chat.installPlugin(input.spec, input.allow)));
+    return;
+  }
   if (group === 'memory' && command === 'recall') {
     console.log(JSON.stringify(await recall(args)));
     return;
@@ -201,7 +248,7 @@ async function main([group, command, ...args]: string[]) {
 void main(process.argv.slice(2)).catch((error: unknown) => {
   const message =
     error instanceof GatewayClientError
-      ? `Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
+      ? `${['install', 'update', 'uninstall'].includes(process.argv[2] ?? '') ? error.message + ' ' : ''}Gateway request failed (${error.status} ${error.code})${error.requestId ? ' request ' + error.requestId : ''}`
       : error instanceof Error
         ? error.message
         : 'Command failed';

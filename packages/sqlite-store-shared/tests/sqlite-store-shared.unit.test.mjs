@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, it } from 'node:test';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 import {
   StorageManager,
   TopologyCoordinator,
@@ -9,7 +9,7 @@ import {
   parseStreamKey,
   sharedStreamKey,
   toPhysicalAgentDomain,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 import {
   PA_EVENTS_INDEXES_SQL,
   PA_EVENTS_SCHEMA_SQL,
@@ -51,7 +51,7 @@ function paKey(scope) {
 }
 
 /**
- * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hh/sqlite-store-shared`:
+ * Creates a real in-memory SQLite v2 (`1+3N`) `StorageBackend` using `@hi-harness/sqlite-store-shared`:
  * - 1 `shared` DB (`SHARED_SCHEMA_SQL`)
  * - 3 DBs per PA (`pa-main`, `pa-events`, `pa-memory`) created lazily on first write
  */
@@ -203,7 +203,7 @@ function createSqliteV2MemoryBackend(id, options = {}) {
 
 /**
  * Creates a real in-memory SQLite v1 (single unified DB) `StorageBackend`
- * using the exact same `@hh/sqlite-store-shared` readers and writer!
+ * using the exact same `@hi-harness/sqlite-store-shared` readers and writer!
  */
 function createSqliteV1MemoryBackend(id, options = {}) {
   const db = new DatabaseSync(':memory:');
@@ -282,7 +282,7 @@ function createManagerWithBackends(primary, peers = [], extraOptions = {}) {
   return new StorageManager({ topology, ...extraOptions });
 }
 
-describe('@hh/sqlite-store-shared', () => {
+describe('@hi-harness/sqlite-store-shared', () => {
   it('configures PRAGMAs strictly and passes quick_check on all 1+3N and unified schemas', () => {
     for (const [label, ddl] of [
       ['shared', SHARED_SCHEMA_SQL],
@@ -777,6 +777,72 @@ describe('@hh/sqlite-store-shared', () => {
         ).items.length,
         2,
       );
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('only returns the closest original messages in the same account, agent and thread', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, []);
+    const store = manager.memory.documents;
+    const put = (memoryId, minute, changes = {}, context = ctxA, goalId = undefined) =>
+      store.upsert(context, {
+        memoryId,
+        operationId: memoryId,
+        expectedRevision: null,
+        requestHash: memoryId,
+        contentHash: memoryId,
+        document: {
+          content: memoryId,
+          ...(goalId ? { goalId } : {}),
+          source: {
+            kind: 'original',
+            id: 'event:' + memoryId,
+            conversationId: 'thread',
+            occurredAt: new Date(Date.UTC(2026, 11, 1, 0, minute)).toISOString(),
+            ...changes,
+          },
+        },
+        chunks: [
+          {
+            chunkId: 'c',
+            content: memoryId,
+            headingPath: [],
+            sourceSpan: { start: 0, end: memoryId.length },
+            searchText: 'test',
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: null,
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+    try {
+      for (let i = 0; i < 7; i++) await put('m' + i, i * 2);
+      await put('other', 5, { conversationId: 'other' });
+      await put('session', 5, { id: 'session:1' });
+      await put('wrong-kind', 5, { kind: 'document' });
+      await put('same-source', 5, { id: 'event:m3' });
+      await put('goal', 7, {}, ctxA, 'other-goal');
+      await put('other-account', 5, {}, { ...ctxA, scope: { ...scopeA, accountId: 'account-b' } });
+      await put('other-agent', 5, {}, { ...ctxA, scope: { ...scopeA, agentId: 'agent-b' } });
+      const rows = await store.originalNeighbors(scopeA, 'm3', 1);
+      assert.deepEqual(
+        rows.map((r) => [r.side, r.content]),
+        [
+          ['before', 'm0'],
+          ['before', 'm1'],
+          ['before', 'm2'],
+          ['after', 'm4'],
+          ['after', 'm5'],
+          ['after', 'm6'],
+        ],
+      );
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'm3', 2), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'goal', 1), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'wrong-kind', 1), []);
+      assert.deepEqual(await store.originalNeighbors(scopeA, 'absent', 1), []);
     } finally {
       await manager.close();
     }

@@ -1,8 +1,8 @@
-import { redactDiagnostics } from '@hh/diagnostics';
-import { ApplicationError, RuntimeRecoveringError } from '@hh/contracts';
+import { redactDiagnostics } from '@hi-harness/diagnostics';
+import { ApplicationError, RuntimeRecoveringError } from '@hi-harness/contracts';
 import { rememberCodexModelFork } from './model-fork.js';
 import { preparePromptInput } from './prompt-input.js';
-import { RunNotActiveError, type RunHandle, type RunResult } from '@hh/harness-adapter';
+import { RunNotActiveError, type RunHandle, type RunResult } from '@hi-harness/harness-adapter';
 import {
   dataScopeKey,
   runtimeSessionConfigurationKey,
@@ -16,8 +16,12 @@ import {
   type RuntimeSession,
   type RuntimeApproval,
   type ToolOrigin,
-} from '@hh/contracts';
-import { runtimeCapabilities, type RuntimeBindingInput, type RuntimeBinding } from '@hh/runtime';
+} from '@hi-harness/contracts';
+import {
+  runtimeCapabilities,
+  type RuntimeBindingInput,
+  type RuntimeBinding,
+} from '@hi-harness/runtime';
 
 const state = (status: string) =>
   status === 'completed'
@@ -70,7 +74,7 @@ export async function createHarnessRuntime(
     {
       receipt: RuntimeRunHandle;
       state: 'cancelled' | 'failed';
-      failureReason: import('@hh/contracts').RuntimeFailureReason;
+      failureReason: import('@hi-harness/contracts').RuntimeFailureReason;
     }
   >();
   const stopSubagents = sdk.subscribeSubagents((activity) => {
@@ -369,7 +373,7 @@ export async function createHarnessRuntime(
       const preparedInput = await preparePromptInput(
         input.context.instruction,
         input.context.agentDefinition?.workspace,
-        info.capabilities,
+        info,
       );
       if (preparedInput.kind === 'rejected') {
         const receipt: RuntimeRunHandle = {
@@ -425,8 +429,31 @@ export async function createHarnessRuntime(
       try {
         // Tools may execute before startRun returns or before its acceptance is observed.
         bindingInput.beginRun?.(input.runId, binding.namespace);
+        const trigger = input.context.runTrigger?.kind;
+        const diagnosticActivity =
+          trigger && trigger !== 'human' && binding.namespace === 'goal'
+            ? 'goal'
+            : trigger === 'event'
+              ? 'event'
+              : binding.namespace === 'direct' && (trigger === 'platform' || trigger === 'session')
+                ? 'proactive'
+                : 'other';
+        const goal = input.context.goalContextSnapshot;
         handle = sdk.startRun(input.runtimeSessionId, input.context.instruction, {
           ...(denial ? { userInputDeniedReason: denial } : {}),
+          diagnosticActivity,
+          ...(origin
+            ? {
+                diagnosticConversation: {
+                  scope: dataScopeKey(trusted.scope),
+                  id: origin.conversationId,
+                  title: input.context.conversationTitle?.slice(0, 120) ?? '',
+                  ...(goal
+                    ? { goalId: goal.goalId, goalTitle: goal.definition.title.slice(0, 120) }
+                    : {}),
+                },
+              }
+            : {}),
           ...(preparedInput.kind === 'blocks' ? { inputBlocks: preparedInput.blocks } : {}),
         });
       } catch (error) {
@@ -716,7 +743,7 @@ export async function createHarnessRuntime(
         }
     },
   };
-  function validateContext(pack: import('@hh/contracts').ContextPack) {
+  function validateContext(pack: import('@hi-harness/contracts').ContextPack) {
     if (dataScopeKey(pack.scope) !== dataScopeKey(trusted.scope))
       throw new Error('runtime_scope_mismatch');
     if (

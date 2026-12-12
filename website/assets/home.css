@@ -1444,6 +1444,18 @@ details[open] summary::after {
   color: var(--soft);
   font-size: var(--small);
 }
+.footer:has(.footer-icp) {
+  flex-wrap: wrap;
+}
+.footer-icp {
+  flex-basis: 100%;
+  text-align: center;
+}
+.footer-icp a:hover,
+.footer-icp a:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .footer-links > div {
   align-items: baseline;
   display: flex;
@@ -1849,7 +1861,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
 .masthead .bar {
   gap: 24px;
 }
-@media (max-width: 590px) {
+@media (max-width: 810px) {
   .masthead .bar {
     display: grid;
     grid-template-columns: 1fr auto;
@@ -1861,11 +1873,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE. */
     grid-row: 2;
     grid-column: 1 / -1;
     margin: 0;
+    gap: 4px;
     justify-content: space-between;
   }
   .masthead .site-controls {
     grid-row: 1;
     grid-column: 2;
+  }
+}
+
+@media (max-width: 395px) {
+  .masthead .primary-nav a {
+    font-size: clamp(10px, 3.14vw, 12px);
   }
 }
 

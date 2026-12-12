@@ -1,4 +1,4 @@
-# @hh/gateway
+# @hi-harness/gateway
 
 `GET /v1/background-budget` 返回当前账号跨 Agent 的本机预算快照；`POST` 接受 `{limit?, timezone?}`（limit 为 1/2/5/10 亿或 null），不接受客户端指定主体。复用账号鉴权；原生工具专用凭据不可访问。配置校验和周期策略由后台预算服务负责，不受历史统计日期过滤影响。
 
@@ -12,7 +12,7 @@
 
 唯一 NestJS HTTP/WS 入口，只绑定 loopback。核心 API 用 Controller/Guard/Filter，原生 WebSocket 由 WebSocketGateway + WsAdapter 提供；release Runtime/Goal/Event/Channel 路由作为同一 Nest 应用的中间件接入，共用认证、Origin、日志、RT 与 drain。
 
-POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hh/diagnostics。
+POST /v1/diagnostics/export 接受 from/to 时间范围，以当前账号和 Agent 导出诊断 ZIP（JSON 返回文件名、Base64、字节数和缺失项提示）。与渠道配置解耦，仅接受账号认证；不接受原生扩展凭据、客户端指定路径或作用域。超限返回 413，重复导出返回 409。筛选与容量约束见 @hi-harness/diagnostics。
 
 GET /v1/diagnostics/upload 返回当前身份的上传能力和最近任务；POST 同路径接受 from/to，以 202 返回后台任务。沿用账号认证、Agent 隔离和标准错误，不接受原生扩展凭据。任务不随 HTTP 请求或页面关闭取消；进度由 GET 获取，界面只在任务运行期间继续查询。
 
@@ -34,7 +34,7 @@ GET /v1/goals/:id/conversation 校验目标归属后读取或创建会话元数�
 
 功能路由的 HTTP 401 区分连接认证失败 `unauthenticated` 与来源授权失败 `unauthorized`；客户端按错误码提示检查连接配置或重新授权来源。
 
-通过 @hh/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
+通过 @hi-harness/observability 记录 HTTP 结束/中断与 rtMs、WS 连接/认证/关闭/错误。记录身份和路由模板，不写 token、请求正文或查询串。HTTP/WS 有大小、Origin、心跳、慢消费者与关闭控制。WS 同步落库后的消息、Turn 和 run.updated 过程事件，不是独立业务执行通道。
 
 WS 默认保留完整事件模式。桌面原生桥和开发代理在 auth 中指定 `mode: "invalidate"`，服务只发送持久游标及受影响的 conversationIds，避免传送 Agent 全部历史和 Run 明细；首次无游标时要求重读当前投影。两种模式共用认证复核、游标过期和补齐规则。
 
@@ -130,3 +130,9 @@ GET /v1/tasks/:taskId 按认证范围读取单条 Task，未找到或无权查�
 技能路由按当前发行注册的来源 ID 校验读取、删除和同步请求。同步入口沿用 `POST /v1/skills/<来源 ID>-sync` 和桌面 `/v1/chat/skills/` 别名。无注册来源时仅接受内置和个人来源，内置技能只读。
 
 本机桌面宿主持配置凭据读取登录方式时也能取得当前未登录空间的标识。邮箱认证提交 transferGuest 表示主动转入，网关重新核实设备凭据；匿名注册、其他账号会话及公网部署均不能凭空间标识认领本机数据。
+
+`POST /v1/plugins/install` 要求账号认证、插件管理及 Runtime 安装权限。接收 `{spec, allow?}` 或主聊的 `{conversationId, clientMessageId, text}`。本机桌面可用独立设备凭据授权安装，目标账号和助手始终由会话认证确定。原生工具凭据不能安装代码。
+
+`POST /v1/plugins/update` 使用相同权限，接收 `{name?, checkOnly?, allow?}` 或相同格式的主聊请求。空对象更新当前助手的全部 npm 插件，`checkOnly: true` 只检查。主聊文本必须匹配更新命令。
+
+`allow` 是具体权限字符串数组，只允许在安装或指定包的更新中使用。`--check` 和批量更新都不能授权。主聊的权限必须写入用户直接提交的命令，由 Runtime 再次解析。

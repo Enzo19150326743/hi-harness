@@ -5,6 +5,7 @@ import type {
   ApprovalDecision,
   ApprovalRequest,
   DriverExecution,
+  DiagnosticConversation,
   RunEvent,
   RunHandle,
   RunReceipt,
@@ -55,6 +56,8 @@ export class Execution implements DriverExecution, RunHandle {
     readonly sessionId: string,
     readonly nativeSessionId: string,
     private readonly userInputDeniedReason?: string,
+    readonly diagnosticActivity?: string,
+    readonly diagnosticConversation?: DiagnosticConversation,
   ) {
     this.accepted = new Promise((resolve, reject) => {
       this.acknowledge = resolve;

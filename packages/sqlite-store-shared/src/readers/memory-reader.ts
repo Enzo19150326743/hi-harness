@@ -1,4 +1,4 @@
-import { eventVectorExpired } from '@hh/storage';
+import { eventVectorExpired } from '@hi-harness/storage';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -16,7 +16,7 @@ import {
   type RecentMemoryPage,
   type RecentMessageHit,
   type RequestContext,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import type {
   BackendMemoryChunk,
   BackendMemoryDocument,
@@ -34,7 +34,7 @@ import type {
   BackendRecentMessageRow,
   BackendRecentWindowRow,
   MemoryBackendReader,
-} from '@hh/storage';
+} from '@hi-harness/storage';
 
 type Row = Record<string, unknown>;
 
@@ -45,7 +45,7 @@ function scopeValues(scope: DataScope): [string, string, string] {
   return [scope.tenantId, scope.accountId, scope.agentId];
 }
 
-// Pure entity-alias helpers (structurally identical to `@hh/memory` links.ts, zero package cycle).
+// Pure entity-alias helpers (structurally identical to `@hi-harness/memory` links.ts, zero package cycle).
 const FULL_PERSON_NAME_RE =
   /(?:^|[^\p{L}\p{N}_.@/-])(\p{Script=Han}{2,6})\s*\(\s*(\p{Script=Han}{2,4})\s*\)/gu;
 const ROLE_NAMES = new Set(['用户', '同事', '助手', '员工', '实习', '实习生', '负责人', '管理员']);
@@ -374,6 +374,59 @@ export function createSqliteMemoryReader(
         'SELECT * FROM memory_documents WHERE tenant=? AND account=? AND agent=? AND id=?',
       ).get(...scopeValues(scope), memoryId);
       return row ? documentFromRow(row) : null;
+    },
+
+    async originalNeighbors(scope, memoryId, revision) {
+      const db = source.getDb(scope);
+      if (!db) return [];
+      const keys = scopeValues(scope);
+      // Resolve the boundary from the current revision, never from tool arguments.
+      const eligible = `tenant=? AND account=? AND agent=? AND status='active'
+        AND json_extract(document,'$.source.kind')='original'
+        AND json_extract(document,'$.goalId') IS NULL`;
+      const time = "julianday(json_extract(document,'$.source.occurredAt'))";
+      const event = "(substr(json_extract(document,'$.source.id'),1,6)='event:')";
+      const thread = "json_extract(document,'$.source.conversationId')";
+      const anchor = prepareCached(
+        db,
+        `SELECT ${thread} AS thread, ${time} AS at_time,
+        ${event} AS is_event, json_extract(document,'$.source.id') AS source_id
+        FROM memory_documents WHERE ${eligible} AND id=? AND revision=?`,
+      ).get(...keys, memoryId, revision);
+      if (
+        !anchor ||
+        typeof anchor['thread'] !== 'string' ||
+        !anchor['thread'].trim() ||
+        typeof anchor['at_time'] !== 'number' ||
+        typeof anchor['is_event'] !== 'number' ||
+        typeof anchor['source_id'] !== 'string'
+      )
+        return [];
+      const side = (before: boolean) => {
+        const order = before ? 'DESC' : 'ASC';
+        const rows = prepareCached(
+          db,
+          `SELECT json_extract(document,'$.content') AS content,
+          json_extract(document,'$.source.occurredAt') AS occurred_at
+          FROM memory_documents WHERE ${eligible} AND ${thread}=? AND ${event}=?
+          AND (${time},id) ${before ? '<' : '>'} (?,?)
+          AND json_extract(document,'$.source.id')<>?
+          ORDER BY ${time} ${order},id ${order} LIMIT 6`,
+        ).all(
+          ...keys,
+          anchor['thread']!,
+          anchor['is_event']!,
+          anchor['at_time']!,
+          memoryId,
+          anchor['source_id']!,
+        );
+        return (before ? rows.reverse() : rows).map((row) => ({
+          side: before ? ('before' as const) : ('after' as const),
+          content: String(row['content']),
+          occurredAt: String(row['occurred_at']),
+        }));
+      };
+      return [...side(true), ...side(false)];
     },
 
     async getDocumentContext(scope: DataScope, memoryId: string): Promise<RequestContext | null> {

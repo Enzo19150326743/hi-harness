@@ -188,13 +188,11 @@
   display: none;
 }
 .connection-list > .settings-list-entry,
-.settings-form-group > .settings-list-entry,
-.connection-list > .runtime-local-configuration {
+.settings-form-group > .settings-list-entry {
   position: relative;
   padding-inline: 14px;
 }
-.connection-list:not(.settings-form-group) > .settings-list-entry ~ .settings-list-entry::before,
-.runtime-local-configuration::before {
+.connection-list:not(.settings-form-group) > .settings-list-entry ~ .settings-list-entry::before {
   content: '';
   position: absolute;
   inset: 0 14px auto;
@@ -231,31 +229,6 @@
 .connection-list .settings-list-entry > .channel-connect:disabled,
 .settings-row-action:disabled {
   opacity: 0.55;
-}
-.runtime-local-configuration {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  width: 100%;
-  min-height: 43px;
-  border-radius: 0 0 12px 12px;
-  text-align: start;
-  font-size: 13px;
-}
-.runtime-local-configuration:is(:hover, :focus-visible) {
-  background: var(--list-row-hover);
-}
-.runtime-local-configuration svg {
-  width: 16px;
-  height: 16px;
-  margin-inline: 10px;
-  color: var(--muted);
-}
-.runtime-local-configuration .configuration-link {
-  margin-inline-start: auto;
-  padding-inline: 9px;
-  color: var(--blue);
-  font-size: 12px;
 }
 .harness-settings .runtime-help {
   margin: 6px 14px 0;
@@ -711,11 +684,22 @@
   justify-self: start;
   min-width: 110px;
 }
-.plugin-group h2 {
+.plugin-group h2,
+.plugin-group > summary {
   margin: 0;
   padding-block: 12px 8px;
   font-size: 14px;
   font-weight: 600;
+}
+.plugin-group-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.plugin-group-title small {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
 }
 .plugin-group .plugin-item {
   padding: 7px 0;

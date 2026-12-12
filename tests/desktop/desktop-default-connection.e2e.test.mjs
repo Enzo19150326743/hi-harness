@@ -27,9 +27,11 @@ const owner = {
 };
 
 const codexAppServer = String.raw`
-import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, realpathSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 const [root, log, sessionFile, callToolFile] = process.argv.slice(2, 6);
+// Background title requests use a different working directory from the desktop and side chat writer.
+const isolated = realpathSync(process.cwd()) !== realpathSync(root);
 const send = (frame) => console.log(JSON.stringify(frame));
 const record = (frame) => appendFileSync(log, JSON.stringify({ pid: process.pid, ...frame }) + '\n');
 let thread, turn, turnCount = 0;
@@ -38,8 +40,8 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   const reply = (data) => send({ id, result: data });
   if (method === 'initialize') {
     const sidechat = params.clientInfo.name === 'hh-sidechat';
-    record({ method, sidechat });
-    if (sidechat) reply({ userAgent: 'codex/0.171.0' });
+    record({ method, sidechat, isolated });
+    if (sidechat || isolated) reply({ userAgent: 'codex/0.171.0' });
     else {
       process.stderr.write('fixture-native-stderr-must-not-escape');
       process.on('SIGTERM', () => {});
@@ -51,6 +53,17 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     thread = params.threadId ?? readFileSync(sessionFile, 'utf8');
     reply({ thread: { id: thread, cwd: root, path: null, status: { type: 'idle' }, turns: [] } });
   } else if (method === 'turn/start') {
+    if (isolated) {
+      const titleTurn = 'title-turn';
+      reply({ turn: { id: titleTurn } });
+      send({ method: 'turn/started', params: { threadId: thread, turn: { id: titleTurn } } });
+      send({ method: 'item/completed', params: {
+        threadId: thread, turnId: titleTurn,
+        item: { id: 'title', type: 'agentMessage', text: 'Side chat probe' },
+      } });
+      send({ method: 'turn/completed', params: { threadId: thread, turn: { id: titleTurn, status: 'completed' } } });
+      return;
+    }
     turn = 'sidechat-' + ++turnCount;
     record({ method, turn });
     reply({ turn: { id: turn } });
@@ -174,7 +187,9 @@ test(
     const rpcEvents = async () =>
       (await readFile(logFile, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
     const defaultStarts = async () =>
-      (await rpcEvents()).filter((event) => event.method === 'initialize' && !event.sidechat);
+      (await rpcEvents()).filter(
+        (event) => event.method === 'initialize' && !event.sidechat && !event.isolated,
+      );
     await new Promise((resolve) => provider.listen(0, '127.0.0.1', resolve));
     t.after(async () => {
       await assembled?.close();
@@ -401,6 +416,7 @@ test(
       },
       { timeout: 5000, interval: 50 },
     );
+    assert.equal(sideRun.title, 'Side chat probe');
     assert.equal(sideRun.nativeSessionId, main.nativeSessionId);
     assert.equal(calls[1].origin.runtimeKind, 'codex');
     assert.equal(calls[1].origin.conversationId, sidechat.conversationId);

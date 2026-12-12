@@ -4,10 +4,14 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
-import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
+import {
+  createConversationService,
+  createRuntimeConversationService,
+} from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
-import { ChannelError } from '../../packages/contracts/dist/index.js';
+import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
+import { compileConversationContext } from '../../packages/context/dist/index.js';
 
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
@@ -427,3 +431,295 @@ for (const [shutdown, persisted] of [
     },
   );
 }
+
+async function titleFixture(t, { runtimes = fakeRuntimes(), sessionModel, ...options }) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 15,
+    ...options,
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const side = await bundle.chat.createHistoryDraft(owner, 'codex', randomUUID());
+  const id = side.conversationId;
+  if (sessionModel)
+    await bundle.conversations.selectProfile(
+      owner,
+      id,
+      'codex',
+      undefined,
+      undefined,
+      sessionModel,
+    );
+  async function send(text) {
+    const { turn } = await bundle.conversations.send(owner, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    return turn.turnId;
+  }
+  function waitForTurn(turnId, state) {
+    return eventually(async () =>
+      (await bundle.conversations.snapshot(owner, id)).turns.some(
+        (turn) => turn.turnId === turnId && turn.state === state,
+      ),
+    );
+  }
+  return {
+    send,
+    waitForTurn,
+    async finishTurn(text) {
+      await waitForTurn(await send(text), 'succeeded');
+    },
+    rename: (name) =>
+      bundle.chat.manageSidechats(owner, { action: 'rename', conversationId: id, name }),
+    title: async () =>
+      (await bundle.chat.sidechats(owner)).sessions.find((s) => s.conversationId === id).title,
+  };
+}
+
+for (const [question, title] of [
+  [
+    'My build failed after the disk filled up. How do I find the largest files?',
+    'Disk space troubleshooting',
+  ],
+  ['编译时磁盘空间不足，如何找出最大的文件？', '磁盘空间排查'],
+]) {
+  test(
+    'side chat proposes a title while the opening turn is awaiting approval: ' + title,
+    async (t) => {
+      const runtimes = fakeRuntimes({ approvals: true });
+      const calls = [];
+      const response = Promise.withResolvers();
+      runtimes.completeSidechatTitle = async (_ctx, profileId, request) => {
+        calls.push({ profileId, request });
+        return response.promise;
+      };
+      const side = await titleFixture(t, { runtimes });
+      const turnId = await side.send(question);
+      try {
+        await side.waitForTurn(turnId, 'awaiting_approval');
+        assert.equal(await side.title(), Array.from(question).slice(0, 40).join(''));
+        await eventually(() => calls.length === 1);
+        response.resolve(title);
+        await eventually(async () => (await side.title()) === title);
+      } finally {
+        runtimes.approval.resolve();
+        response.resolve(title);
+      }
+      await side.waitForTurn(turnId, 'succeeded');
+      const { profileId, request } = calls[0];
+      assert.equal(profileId, 'codex');
+      assert.equal(request.model, undefined);
+      assert.ok(request.prompt.includes(question));
+      await side.finishTurn('Continue');
+      assert.equal(calls.length, 1);
+      assert.equal(await side.title(), title);
+    },
+  );
+}
+
+test('a late title cannot overwrite an explicit rename, even back to the fallback', async (t) => {
+  const response = Promise.withResolvers();
+  const requests = [];
+  const runtimes = fakeRuntimes();
+  runtimes.completeSidechatTitle = async (_ctx, _profileId, request) => {
+    requests.push(request);
+    return response.promise;
+  };
+  const side = await titleFixture(t, {
+    runtimes,
+    sessionModel: { id: 'custom-model', configurationId: 'saved-model' },
+  });
+  const opening = 'Find large files';
+  await side.finishTurn(opening);
+  await eventually(() => requests.length === 1);
+  await side.rename('My investigation');
+  await side.rename(opening);
+  await side.finishTurn('Keep looking');
+  response.resolve('Disk space troubleshooting');
+  await side.finishTurn('Thanks');
+  assert.equal(await side.title(), opening);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].model.configurationId, 'saved-model');
+});
+
+test('a failed opening turn can receive a title without an assistant reply', async (t) => {
+  const runtimes = fakeRuntimes({ shutdown: 'failed' });
+  const response = Promise.withResolvers();
+  runtimes.completeSidechatTitle = async () => response.promise;
+  const side = await titleFixture(t, { runtimes, sessionModel: { id: 'native-model' } });
+  const turnId = await side.send('Explain our failed deployment');
+  runtimes.approval.resolve();
+  await side.waitForTurn(turnId, 'failed');
+  response.resolve('Deployment failure');
+  await eventually(async () => (await side.title()) === 'Deployment failure');
+});
+
+test('a queued opening message freezes its owner and model and is attempted once across restart', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const budget = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const calls = [];
+  function open() {
+    return createConversationService({
+      storage,
+      runtimeProfileId: 'other',
+      authorizeDispatch: async () => {},
+      canStartBackground: () => budget.promise,
+      async generateSidechatTitle(ctx, input) {
+        calls.push({ ctx, input });
+        return response.promise;
+      },
+    });
+  }
+  let queue = open();
+  t.after(async () => {
+    budget.resolve(true);
+    response.resolve('Late title');
+    await queue.close();
+    await storage.close();
+  });
+  const { conversationId } = await queue.create(owner, {
+    clientConversationId: randomUUID(),
+    historyProfileId: 'codex',
+    title: '',
+  });
+  const firstModel = { id: 'first', accountProviderId: 'provider-a' };
+  await queue.selectProfile(owner, conversationId, 'codex', firstModel);
+  await queue.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'source',
+    sourceRef: 'event:fixture',
+    text: 'Previous system input',
+  });
+  const opening = { conversationId, clientMessageId: 'first', text: 'Explain build caches' };
+  const receipts = await Promise.all([queue.send(owner, opening), queue.send(owner, opening)]);
+  assert.equal(receipts[0].turn.turnId, receipts[1].turn.turnId);
+  assert.equal((await queue.get(owner, conversationId)).title, opening.text);
+  await queue.selectProfile(owner, conversationId, 'codex', { id: 'second' });
+  await queue.send(owner, { ...opening, clientMessageId: 'next', text: 'New subject' });
+  budget.resolve(true);
+  await eventually(() => calls.length === 1);
+  assert.deepEqual(calls[0], {
+    ctx: owner,
+    input: { conversationId, profileId: 'codex', model: firstModel, user: opening.text },
+  });
+  await queue.close();
+  queue = open();
+  response.resolve('Late title');
+  await queue.resume(owner);
+  assert.equal((await queue.send(owner, opening)).duplicate, true);
+  await queue.send(owner, { ...opening, clientMessageId: 'after-restart', text: 'Hello again' });
+  assert.equal((await queue.get(owner, conversationId)).title, opening.text);
+  assert.equal(calls.length, 1);
+});
+
+for (const mode of [
+  'unavailable title capability',
+  'failed inference',
+  'invalid title',
+  'exhausted background budget',
+]) {
+  test('side chat keeps its opening title with ' + mode, async (t) => {
+    const runtimes = fakeRuntimes();
+    let calls = 0;
+    if (mode !== 'unavailable title capability')
+      runtimes.completeSidechatTitle = async () => {
+        calls++;
+        if (mode === 'failed inference') throw Error('provider unavailable');
+        return 'first line\nextra explanation';
+      };
+    const side = await titleFixture(t, {
+      runtimes,
+      canStartBackground: async () => mode !== 'exhausted background budget',
+    });
+    const opening = 'Could you explain why this backup directory uses so much space?';
+    await side.finishTurn(opening);
+    await side.finishTurn('Next question');
+    assert.equal(await side.title(), Array.from(opening).slice(0, 40).join(''));
+    assert.equal(
+      calls,
+      mode === 'unavailable title capability' || mode === 'exhausted background budget' ? 0 : 1,
+    );
+  });
+}
+
+test('renaming a side chat before the first message suppresses inference', async (t) => {
+  const runtimes = fakeRuntimes({ approvals: true });
+  let calls = 0;
+  runtimes.completeSidechatTitle = async () => {
+    calls++;
+    return 'Generated title';
+  };
+  const side = await titleFixture(t, {
+    runtimes,
+    sessionModel: { id: 'test-model' },
+  });
+  await side.rename('新旁聊');
+  const turnId = await side.send('Opening question');
+  await side.waitForTurn(turnId, 'awaiting_approval');
+  runtimes.approval.resolve();
+  await side.waitForTurn(turnId, 'succeeded');
+  await side.finishTurn('Another question');
+  assert.equal(await side.title(), '新旁聊');
+  assert.equal(calls, 0);
+});
+
+test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  runtimes.models = async () => [
+    { id: 'model-a', name: 'Model A' },
+    { id: 'model-b', name: 'Model B' },
+  ];
+  const compileInputs = [];
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(context, input) {
+        compileInputs.push(input);
+        const pack = await compileConversationContext(context, input);
+        if (pack.instruction.length > 1_048_576 || (pack.continuation?.length ?? 0) > 1_048_576) {
+          throw new ApplicationError('invalid_request', 'Invalid transformed prompt');
+        }
+        return pack;
+      },
+    },
+  });
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+
+  const main = await bundle.chat.main(owner, 'codex');
+  const payload = 'x'.repeat(20_000);
+  for (let i = 0; i < 60; i++) {
+    await bundle.conversations.appendExternalMessage(owner, {
+      conversationId: main.conversationId,
+      messageKey: `goal-report-${i}`,
+      sourceRef: `goal:g-${i}:conv`,
+      text: payload,
+    });
+  }
+
+  compileInputs.length = 0;
+  const updated = await bundle.chat.selectRuntime(owner, main.conversationId, {
+    profileId: 'codex',
+    model: { id: 'model-b' },
+  });
+  assert.equal(updated.model?.id, 'model-b');
+  assert.equal(compileInputs.length, 1);
+  assert.equal(compileInputs[0].messages.length, 0);
+  assert.equal(compileInputs[0].continuationOnly, true);
+  assert.equal(runtimes.sessions.at(-1)?.context.runtime?.model?.id, 'model-b');
+});

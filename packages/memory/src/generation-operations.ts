@@ -144,10 +144,21 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
       return [];
     }
     const key = String(index);
-    const profile = op.memory_type === 'user' || op.memory_type === 'reflection';
-    // Non-profile memories cannot be pinned. Some models spell an unused flag as false.
-    if (!profile && op.global === false) op.global = null;
-    if (profile !== (op.global != null) || (op.type === 'edit') !== !!op.edit_target)
+    const canBeGlobal =
+      op.memory_type === 'user' ||
+      op.memory_type === 'reflection' ||
+      op.memory_type === 'observation';
+    // Unpinned observations and experiences omit global so false and null match.
+    if (
+      (op.memory_type === 'observation' || op.memory_type === 'experience') &&
+      op.global === false
+    )
+      op.global = null;
+    if (
+      (!canBeGlobal && op.global != null) ||
+      ((op.memory_type === 'user' || op.memory_type === 'reflection') && op.global == null) ||
+      (op.type === 'edit') !== !!op.edit_target
+    )
       throw Error('memory_invalid_operation');
     byKey.set(key, op);
     const seen = new Set<string>();

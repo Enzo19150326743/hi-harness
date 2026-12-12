@@ -49,6 +49,8 @@ onunhandledrejection = e => { document.querySelector('#result').textContent = St
     ['runtime', 'acp-profiles'],
     ['runtime', 'acp-setup'],
     ['runtime', 'acp-setup-remote'],
+    ['references', 'main'],
+    ['references', 'history'],
     ['skills', 'skills'],
     ['skills', 'search'],
   ]) {

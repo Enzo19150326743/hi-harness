@@ -121,7 +121,6 @@ dialog.settings-form-dialog {
     .settings-field-group-heading .settings-field-group-actions .pill,
     .main-chat-appearance .appearance-reset,
     .general-local-list > .setup-channel-row > a,
-    .runtime-local-configuration > .configuration-link,
     .notification-add,
     .notification-permission-action,
     .cap-show-all,
@@ -200,12 +199,6 @@ dialog.settings-form-dialog {
   white-space: normal;
   overflow-wrap: anywhere;
   box-shadow: none;
-}
-.settings-dialog .runtime-local-configuration > .configuration-link {
-  margin-inline-end: 14px;
-}
-.settings-dialog .runtime-local-configuration:is(:hover, :focus-visible) > .configuration-link {
-  background-image: linear-gradient(var(--hover), var(--hover));
 }
 :is(.settings-dialog, .settings-form-group)
   .settings-list-entry:has(> button.channel-connect:enabled:is(:hover, :focus-visible)):not(

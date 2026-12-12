@@ -1,3 +1,8 @@
+import {
+  configureDshReferenceChat,
+  DshReferenceChat,
+  verifyDshReferences,
+} from './dsh-reference-acceptance.jsx';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
@@ -58,7 +63,6 @@ let releaseInstall;
 let releaseSwitch;
 let dshConfigured = false;
 let dshConfigureRunning = false;
-let resumedSnapshots = [];
 const acpSetupMode = mode === 'acp-setup' || mode === 'acp-setup-remote';
 const acpLocal = mode === 'acp-setup';
 const makeAcpSetup = () => ({
@@ -176,40 +180,10 @@ Object.assign(client, {
           dshConfigureRunning = false;
           return { status: 'cancelled', setup: makeAcpSetup('dsh') };
         },
-        historySessions: async (_profileId, query) =>
-          query?.cursor === 'page-2'
-            ? {
-                items: [
-                  {
-                    nativeSessionId: 'dsh-page-2',
-                    nativeSessionVersion: 'dsh-page-2',
-                    title: 'Second page DSH session',
-                    cwd: '/srv/work',
-                  },
-                ],
-                supportsTranscript: false,
-              }
-            : {
-                items: [
-                  {
-                    nativeSessionId: 'dsh-page-1',
-                    nativeSessionVersion: 'dsh-page-1',
-                    title:
-                      !acpLocal && dshConfigured
-                        ? 'New remote DSH session'
-                        : 'First page DSH session',
-                    cwd: '/srv/work',
-                  },
-                ],
-                nextCursor: 'page-2',
-                supportsTranscript: false,
-              },
-        resumeHistorySession: async (profileId, input) => ({
-          conversationId: 'resumed-' + input.nativeSessionId,
-          profileId,
-          nativeSessionId: input.nativeSessionId,
-          historySummaryOnly: true,
-        }),
+        historySessions: async () => {
+          scanRequests.push('historySessions');
+          return { items: [], supportsTranscript: false };
+        },
       }
     : {
         harnessSetupStatus: undefined,
@@ -219,6 +193,7 @@ Object.assign(client, {
 
 const root = document.querySelector('#root');
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
+const referenceChat = screen === 'references' ? configureDshReferenceChat(mode) : null;
 function App() {
   const language = useDesktopLanguage();
   const [currentProfileId, setCurrentProfileId] = useState('pi');
@@ -233,9 +208,11 @@ function App() {
       >
         {language === 'en' ? '简体中文' : 'English'}
       </button>
-      {screen === 'tasks' ? (
+      {screen === 'references' ? (
+        <DshReferenceChat chat={referenceChat} />
+      ) : screen === 'tasks' ? (
         <ItemsPage
-          agentName="hi bot"
+          agentName="Nova"
           goals={[]}
           scopeKey="fixture"
           onOpenGoal={() => {}}
@@ -252,9 +229,6 @@ function App() {
           initiallyExpandCodex={false}
           onConfigureModel={() => {}}
           onModelsChanged={() => {}}
-          onOpenResumedSession={(chat) => {
-            resumedSnapshots.push(chat);
-          }}
           modelSettingsRevision={0}
           selection={{
             currentProfileId,
@@ -382,6 +356,7 @@ async function verifyToast(fail, en, zh) {
 }
 
 async function verify() {
+  if (screen === 'references') return verifyDshReferences(waitFor, changeLanguage, mode);
   await waitFor(() =>
     screen === 'tasks'
       ? item('button', mode === 'empty' ? '需我处理' : '用户写的任务')
@@ -390,7 +365,7 @@ async function verify() {
         : item('button,span', '当前 Runtime'),
   );
   if (screen === 'tasks') {
-    assert(item('button', 'hi bot负责'), 'The Chinese assistant filter label is missing');
+    assert(item('button', 'Nova负责'), 'The Chinese assistant filter label is missing');
   }
   if (mode === 'acp' || mode === 'acp-member' || mode === 'acp-profiles' || acpSetupMode) {
     const row = (name) => item('.settings-list-row', name)?.closest('.settings-list-entry');
@@ -409,6 +384,11 @@ async function verify() {
     if (acpSetupMode) {
       row('DeepSeek Harness').querySelector('.settings-list-row').click();
       await waitFor(() => drawer()?.textContent.includes('/srv/dsh-home'));
+      const assertNoHistory = (heading) => {
+        assert(!drawer().textContent.includes(heading), 'DSH settings displayed session history');
+        assert(!scanRequests.includes('historySessions'), 'DSH settings requested session history');
+      };
+      assertNoHistory('已有会话');
       if (mode === 'acp-setup-remote') {
         assert(
           drawer().textContent.includes('build-box.internal') &&
@@ -422,23 +402,20 @@ async function verify() {
           !item('dialog[open] button', 'Configure DeepSeek'),
           'Remote DSH drawer offered local configure button',
         );
-        await waitFor(() => drawer().textContent.includes('First page DSH session'));
         dshConfigured = true;
         item('dialog[open] button', 'Check again').click();
         await waitFor(
           () =>
             drawer().textContent.includes('Models ready') &&
-            drawer().textContent.includes('Provider configured') &&
-            drawer().textContent.includes('New remote DSH session') &&
-            !drawer().textContent.includes('First page DSH session'),
+            drawer().textContent.includes('Provider configured'),
         );
+        assertNoHistory('Existing sessions');
         drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
         await waitFor(() => !drawer());
 
         return;
       }
 
-      // Local DSH setup + focus refresh + paginated summary-only history resume.
       assert(
         drawer().textContent.includes('尚未配置模型提供方') &&
           drawer().textContent.includes('暂无可用模型'),
@@ -456,17 +433,8 @@ async function verify() {
           drawer().textContent.includes('模型已就绪'),
       );
       await changeLanguage('en');
-      await waitFor(() => drawer().textContent.includes('First page DSH session'));
-      item('dialog[open] button', 'Load more').click();
-      await waitFor(() => drawer().textContent.includes('Second page DSH session'));
-      const page2Row = item('dialog[open] li', 'Second page DSH session');
-      page2Row.querySelector('button').click();
-      await waitFor(() => resumedSnapshots.length === 1);
-      assert(
-        resumedSnapshots[0].nativeSessionId === 'dsh-page-2' &&
-          resumedSnapshots[0].historySummaryOnly === true,
-        'Did not resume page-2 DSH history session',
-      );
+      await waitFor(() => drawer().textContent.includes('Models ready'));
+      assertNoHistory('Existing sessions');
       drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
       await waitFor(() => !drawer());
 
@@ -565,7 +533,7 @@ async function verify() {
   if (screen === 'tasks') {
     match(
       text(),
-      /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to hi bot[\s\S]*All[\s\S]*To do/,
+      /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to Nova[\s\S]*All[\s\S]*To do/,
     );
     if (mode === 'toast') {
       await verifyToast(
@@ -612,7 +580,17 @@ async function verify() {
       match(details.innerText, /Status[\s\S]*To do[\s\S]*Assigned to me[\s\S]*用户写的描述/);
       details.dispatchEvent(new Event('cancel', { cancelable: true }));
       await checkTaskFilter('Assigned to me', 'human', ['用户写的任务', 'In-flight task']);
-      await checkTaskFilter('Assigned to hi bot', 'agent', ['Approval task', 'Agent task']);
+      await checkTaskFilter('Assigned to Nova', 'agent', ['Approval task', 'Agent task']);
+      assert(
+        [...root.querySelectorAll('.task-state-open .item-assignee')].every(
+          (row) => row.textContent.trim() === 'Assigned to Nova',
+        ),
+        'Task rows must show the current agent name',
+      );
+      item('button', 'Agent task').click();
+      const agentDetail = await waitFor(() => root.querySelector('dialog[open]'));
+      match(agentDetail.innerText, /Assigned to Nova/);
+      agentDetail.dispatchEvent(new Event('cancel', { cancelable: true }));
       await checkTaskFilter('All', 'all', [
         'Approval task',
         '用户写的任务',
@@ -676,7 +654,7 @@ async function verify() {
   } else {
     for (const [kind, expected] of [
       ['Pi', /Select a model/],
-      ['Claude Code', /Uses your configured Claude Code/],
+      ['Claude Code', /Uses your installed Claude Code CLI/],
       ['OpenClaw', /OpenClaw CLI/],
       ['OpenCode', /OpenCode CLI/],
     ]) {

@@ -11,6 +11,7 @@ export function originalDocument(chunk) {
       kind: 'original',
       id: chunk.role === 'event' ? 'event:' + chunk.source : chunk.source,
       occurredAt: chunk.time,
+      ...(chunk.conversation ? { conversationId: chunk.conversation } : {}),
     },
     buildGraph: false,
   };

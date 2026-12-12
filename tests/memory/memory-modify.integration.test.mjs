@@ -28,7 +28,13 @@ test('main chat and side chat search, create, rewrite and delete the same memory
     const text = Array.isArray(latest?.content)
       ? latest.content.map((part) => part.text ?? '').join('\n')
       : latest?.content;
-    const turn = latest?.role === 'user' && [...turns].find(([prompt]) => text?.includes(prompt));
+    // The side chat's title request quotes the same user text but offers no memory tools.
+    const turn =
+      latest?.role === 'user' &&
+      [...turns].find(
+        ([prompt, request]) =>
+          text?.includes(prompt) && tools?.some((tool) => tool.function.name === request.name),
+      );
     let delta = { content: 'Processed.' };
     if (turn) {
       const [, request] = turn;

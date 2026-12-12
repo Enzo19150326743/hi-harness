@@ -1,8 +1,14 @@
 import { z } from 'zod';
+import { OutputReviewModelSchema } from './output.js';
 import type { RuntimeKind } from './runtime.js';
 
 const id = z.string().min(1).max(200);
 const name = z.string().trim().min(1).max(120);
+
+export const SidechatTitleSettingsSchema = z.strictObject({
+  model: OutputReviewModelSchema.nullable(),
+});
+export type SidechatTitleSettings = z.infer<typeof SidechatTitleSettingsSchema>;
 
 /** hi harness folders organize conversations; they are unrelated to native projects or directories. */
 export const SidechatCommandSchema = z.discriminatedUnion('action', [

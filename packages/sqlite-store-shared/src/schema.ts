@@ -285,6 +285,25 @@ export const WIKI_INDEX_STATEMENTS = [
     WHERE ${WIKI_VISIBLE};`,
 ];
 
+export const PROGRESS_FEED_TIME_INDEX_SQL =
+  'CREATE INDEX IF NOT EXISTS progress_feed_time ON progress(tenant_id, account_id, agent_id, owner_id, recorded_at DESC, seq DESC);';
+
+export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_progress_meta_task ON records (
+  tenant, account, agent,
+  CASE WHEN json_valid(value) THEN json_extract(value, '$.taskId') END,
+  id
+) WHERE collection = 'progress-meta' AND json_valid(value) AND (CASE WHEN json_valid(value) THEN json_extract(value, '$.taskId') END) IS NOT NULL;`;
+
+/**
+ * Rebuildable v2-only runtime query optimization indexes for `pa-main.sqlite`.
+ * Maintained idempotently on writable v2 open, v1->v2 migration, and v2->v2 logical rebuild;
+ * kept separate from `PA_MAIN_INDEX_STATEMENTS` so base schema DDL remains strictly v1 (38) compatible.
+ */
+export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
+  PROGRESS_FEED_TIME_INDEX_SQL,
+  PROGRESS_META_TASK_INDEX_SQL,
+];
+
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS output_duplicate ON output_index(tenant,account,agent,principal,fingerprint,run) WHERE merged IS NULL;',
   'CREATE INDEX IF NOT EXISTS output_resume ON output_index(tenant,account,agent,principal,id) WHERE outstanding=1;',
@@ -565,7 +584,15 @@ BEGIN DELETE FROM memory_recent_fts WHERE rowid = OLD.id; END;
 CREATE TRIGGER IF NOT EXISTS memory_recent_jsonl_delete_fts AFTER DELETE ON memory_recent_jsonl_chunks
 BEGIN DELETE FROM memory_recent_jsonl_fts WHERE rowid = OLD.row_id; END;`;
 
+export const ORIGINAL_CONVERSATION_INDEX_SQL = `CREATE INDEX IF NOT EXISTS memory_original_conversation_time ON memory_documents (
+    tenant, account, agent, json_extract(document,'$.source.conversationId'),
+    (substr(json_extract(document,'$.source.id'),1,6)='event:'),
+    julianday(json_extract(document,'$.source.occurredAt')), id
+  ) WHERE status='active' AND json_extract(document,'$.source.kind')='original'
+    AND json_extract(document,'$.goalId') IS NULL;`;
+
 export const PA_MEMORY_INDEX_STATEMENTS: readonly string[] = [
+  ORIGINAL_CONVERSATION_INDEX_SQL,
   `CREATE INDEX IF NOT EXISTS memory_documents_type ON memory_documents (
   tenant, account, agent, json_extract(document, '$.type')
 ) WHERE status = 'active';`,

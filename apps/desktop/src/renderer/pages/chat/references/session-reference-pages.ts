@@ -4,7 +4,7 @@ import type {
   SessionReferenceProjectPage,
   SessionReferenceProjectsInput,
   SessionReferenceSource,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 
 export const referenceMenuLimit = 3;
 
@@ -125,6 +125,28 @@ interface LibrarySource extends LibrarySectionBase {
   pages: ReferencePage[];
 }
 export type LibrarySection = LibraryProject | LibrarySource;
+
+/** Flat native cursors can span multiple projects. Group the loaded rows without consuming the next page. */
+export function libraryProjectGroups(section: LibrarySection) {
+  if ('project' in section)
+    return [{ key: section.key, project: section.project, items: section.items }];
+  if (!section.items.some((item) => item.source.profileId && item.project))
+    return [{ key: section.key, project: undefined, items: section.items }];
+  const groups = new Map<
+    string,
+    { key: string; project: SessionReferenceItem['project'] | null; items: LibraryItems }
+  >();
+  for (const item of section.items) {
+    const key = JSON.stringify([item.source.id, item.project?.id]);
+    let group = groups.get(key);
+    if (!group) {
+      group = { key, project: item.project ?? null, items: [] };
+      groups.set(key, group);
+    }
+    group.items.push(item);
+  }
+  return [...groups.values()];
+}
 
 export async function loadReferenceLibrary(
   sources: readonly SessionReferenceSource[],

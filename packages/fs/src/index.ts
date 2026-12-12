@@ -22,8 +22,12 @@ export { readTextFile } from './read-text.js';
 export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
+  statWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
+  readWorkspaceFileWithMeta,
+  toAuthorizedRelativePath,
+  sniffSafeImageMimeType,
   WorkspaceReadError,
 } from './workspace-read.js';
 export { readLogWindow, streamLogWindow } from './log-window.js';
@@ -96,6 +100,10 @@ export {
 } from './private-install.js';
 export { projectDirectory, resolveCanonicalPath, resolveContainedLocalPath } from './local.js';
 
+export {
+  cleanupInterruptedArchiveInstalls,
+  withInstallDownloadDirectory,
+} from './interrupted-install.js';
 export { createPrivateFile, readLocalFileChunks } from './private-stream.js';
 export {
   cleanupAbandonedStagedCleanupTarget,

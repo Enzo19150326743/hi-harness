@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { DecisionProviderError } from '@hh/contracts';
+import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
@@ -54,7 +54,7 @@ test('automatic recall uses native Codex Luna and degrades locally without spend
   let nativeFailure = false;
   const nativeCalls = [];
   const configuredCalls = [];
-  const assess = recallDecision.createMainMemoryAssessor({
+  const assess = recallDecision.createChatMemoryAssessor({
     selection: async () => selection,
     runtimes: {
       list: () => [

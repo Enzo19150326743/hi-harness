@@ -1,7 +1,7 @@
 import { fixtureCapabilities } from './driver-capabilities.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Harness } from '@hh/harness-adapter';
+import { Harness } from '@hi-harness/harness-adapter';
 
 function setup(overrides = {}, observe) {
   const calls = [];
@@ -531,4 +531,60 @@ test('session roles reach drivers, separate fingerprints, and reject unsupported
   assert.notEqual(goal.config, side.config);
   await assert.rejects(h.createConversation({ purpose: 'invalid' }), /Invalid session purpose/);
   await h.dispose();
+});
+
+test('readReference enforces capability gate and observation on driver.readHistoryReference', async (t) => {
+  const spans = [];
+  const tracer = {
+    startSpan(name) {
+      const attrs = {};
+      return {
+        setAttribute(k, v) {
+          attrs[k] = v;
+        },
+        setStatus() {},
+        end() {
+          spans.push({ name, outcome: attrs['hh.outcome'] });
+        },
+      };
+    },
+  };
+  let driverCalls = 0;
+  const blocked = setup(
+    {
+      describeCapabilities: async () =>
+        fixtureCapabilities({ 'history.search': { status: 'unavailable', reason: 'not ready' } }),
+      async readHistoryReference() {
+        driverCalls += 1;
+        return { id: 's1', title: 'S1', messages: [] };
+      },
+    },
+    { tracer },
+  );
+  t.after(() => blocked.h.dispose());
+  await assert.rejects(blocked.h.readReference('s1'), { name: 'ActionUnavailableError' });
+  assert.equal(driverCalls, 0);
+  assert.deepEqual(spans, [{ name: 'harness.api.history.readReference', outcome: 'failed' }]);
+
+  spans.length = 0;
+  const allowed = setup(
+    {
+      describeCapabilities: async () =>
+        fixtureCapabilities({ 'history.search': { status: 'supported' } }),
+      async readHistoryReference(nativeId) {
+        driverCalls += 1;
+        return {
+          id: nativeId,
+          title: 'S1',
+          messages: [{ id: 'm1', role: 'user', text: 'Hello' }],
+        };
+      },
+    },
+    { tracer },
+  );
+  t.after(() => allowed.h.dispose());
+  const ref = await allowed.h.readReference('s1');
+  assert.equal(driverCalls, 1);
+  assert.equal(ref.content, '用户：\nHello');
+  assert.deepEqual(spans, [{ name: 'harness.api.history.readReference', outcome: 'completed' }]);
 });

@@ -1,3 +1,3 @@
 {
-  "drivers": ["codex", "pi", "openclaw", "opencode", "antigravity", "dsh"]
+  "drivers": ["codex", "pi", "openclaw", "opencode", "antigravity", "dsh", "claude-code"]
 }

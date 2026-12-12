@@ -1,22 +1,26 @@
-import type { CodexLoginStatus } from '@hh/contracts';
-import { execFile } from 'node:child_process';
+import type { CodexLoginStatus } from '@hi-harness/contracts';
+import { execFile, spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { basename, dirname, isAbsolute, join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import {
   copyInstallPayload,
+  cleanupInterruptedArchiveInstalls,
+  withInstallDownloadDirectory,
+  createPrivateFile,
   hashLocalFile,
   installPrivateDirectory,
   isLocalExecutableFile,
   isLocalRegularFile,
   listDirectories,
   resolveLocalExecutableFile,
+  resolveContainedLocalPath,
   withPrivateTempDirectory,
   localFileSize,
   readLocalConfigText,
   writePrivateTextFile,
-} from '@hh/fs';
+} from '@hi-harness/fs';
 import { z } from 'zod';
 import { installEnvironment } from './environment.js';
 const exec = promisify(execFile);
@@ -94,17 +98,20 @@ async function fetchRelease(
   source: ReleaseSource,
   githubVersion?: string,
   timeout = 7000,
+  signal?: AbortSignal,
 ): Promise<Release | null> {
+  if (signal?.aborted) return null;
   let metadata: Release;
   try {
     const url =
       source === 'openai'
         ? openaiReleases + '/channels/latest'
         : githubReleases + (githubVersion ? '/tags/rust-v' + githubVersion : '/latest');
+    const timeoutSignal = AbortSignal.timeout(timeout);
     const response = await fetch(url, {
       headers: { accept: source === 'openai' ? 'application/json' : 'application/vnd.github+json' },
       redirect: 'error',
-      signal: AbortSignal.timeout(timeout),
+      signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
     });
     if (!response.ok) return null;
     const release = releaseSchema.parse(await response.json());
@@ -127,6 +134,7 @@ async function fetchRelease(
   } catch {
     return null;
   }
+  if (signal?.aborted) return null;
   // Failure to refresh the optional cache does not invalidate a verified response.
   await writePrivateTextFile(releaseCache(directory), JSON.stringify(metadata) + '\n').catch(
     () => undefined,
@@ -147,9 +155,12 @@ async function cachedRelease(directory: string, file = releaseCache(directory)) 
   }
 }
 
-export async function releaseForStatus(directory: string) {
+export async function releaseForStatus(directory: string, signal?: AbortSignal) {
   const latest =
-    (await fetchRelease(directory, 'openai')) ?? (await fetchRelease(directory, 'github'));
+    (await fetchRelease(directory, 'openai', undefined, 7000, signal)) ??
+    (await fetchRelease(directory, 'github', undefined, 7000, signal));
+  if (signal?.aborted)
+    return { release: null, recommendedVersion: null, latestVersionIsCached: false };
   if (latest)
     return { release: latest, recommendedVersion: latest.version, latestVersionIsCached: false };
   // Pre-Universal metadata can still display a version, but cannot authorize a download.
@@ -553,55 +564,62 @@ async function transferArchive(
   totalBytes: number,
   onProgress?: (progress: CodexUpdateProgress) => void,
 ) {
-  const reportDownload = (receivedBytes: number) =>
-    onProgress?.({ phase: 'downloading', receivedBytes, totalBytes });
-  reportDownload(0);
-  let downloading = true;
-  const download = exec(
-    systemTool('curl'),
-    [
-      '--disable',
-      '--fail',
-      '--silent',
-      '--show-error',
-      '--location',
-      '--proto',
-      '=https',
-      '--proto-redir',
-      '=https',
-      '--connect-timeout',
-      '15',
-      '--max-time',
-      '600',
-      '--max-filesize',
-      String(totalBytes),
-      '--output',
-      archive,
-      url,
-    ],
-    { env: installEnvironment(dirname(archive)), timeout: 605_000, windowsHide: true },
-  ).finally(() => {
-    downloading = false;
-  });
-  const trackBytes = async () => {
-    if (!onProgress) return;
-    let received = 0;
-    while (downloading) {
-      await delay(250);
-      if (!downloading) break;
-      const size = await localFileSize(archive);
-      if (size !== null && size > received && size < totalBytes) {
-        received = size;
-        reportDownload(received);
-      }
-    }
-  };
-  const [transfer, progress] = await Promise.allSettled([download, trackBytes()]);
-  if (transfer.status === 'rejected')
-    throw new CodexReleaseInstallError('desktop_codex_download_failed', {
-      cause: transfer.reason,
+  onProgress?.({ phase: 'downloading', receivedBytes: 0, totalBytes });
+  const output = await createPrivateFile(archive);
+  // The Runtime owns the archive writer. An orphaned curl cannot keep writing after it exits.
+  try {
+    const child = spawn(
+      systemTool('curl'),
+      [
+        '--disable',
+        '--fail',
+        '--silent',
+        '--show-error',
+        '--location',
+        '--proto',
+        '=https',
+        '--proto-redir',
+        '=https',
+        '--connect-timeout',
+        '15',
+        '--max-time',
+        '600',
+        '--max-filesize',
+        String(totalBytes),
+        url,
+      ],
+      {
+        env: installEnvironment(dirname(archive)),
+        timeout: 605_000,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      },
+    );
+    const exited = once(child, 'close').then(([code]) => {
+      if (code !== 0) throw new Error('curl exited with ' + code);
     });
-  if (progress.status === 'rejected') throw progress.reason;
+    const write = async () => {
+      let receivedBytes = 0;
+      let lastReport = performance.now();
+      for await (const chunk of child.stdout) {
+        await output.writeFile(chunk);
+        receivedBytes += chunk.length;
+        if (receivedBytes < totalBytes && performance.now() - lastReport >= 250) {
+          onProgress?.({ phase: 'downloading', receivedBytes, totalBytes });
+          lastReport = performance.now();
+        }
+      }
+    };
+    try {
+      await Promise.all([write(), exited]);
+    } finally {
+      child.kill();
+    }
+  } catch (cause) {
+    throw new CodexReleaseInstallError('desktop_codex_download_failed', { cause });
+  } finally {
+    await output.close();
+  }
 }
 
 async function installRelease(
@@ -616,35 +634,41 @@ async function installRelease(
   if (!(await isUsableCodex(command, release.version, installProbeTimeout))) {
     const url = archiveURL ?? releaseUrl(release.source, release.version);
     const totalBytes = await downloadSize(release, url);
-    await installPrivateDirectory(target, async (stage, scratch) => {
-      const archive = verifiedArchive ?? join(scratch, 'codex.tar.gz');
-      if (!verifiedArchive) await transferArchive(url, archive, totalBytes, onProgress);
-      if ((await localFileSize(archive)) !== totalBytes)
-        throw new CodexReleaseInstallError('desktop_codex_update_integrity');
-      onProgress?.({ phase: 'downloading', receivedBytes: totalBytes, totalBytes });
-      onProgress?.({ phase: 'verifying' });
-      if ((await hashLocalFile(archive, 'sha256', 'hex')) !== release.sha256)
-        throw new CodexReleaseInstallError('desktop_codex_update_integrity');
-      onProgress?.({ phase: 'installing' });
-      await exec(systemTool('tar'), ['-xzf', archive, '-C', stage], {
-        env: installEnvironment(scratch),
-        timeout: windows ? 120_000 : 30_000,
-        windowsHide: true,
+    const publish = (archive: string) =>
+      installPrivateDirectory(target, async (stage, scratch) => {
+        if ((await localFileSize(archive)) !== totalBytes)
+          throw new CodexReleaseInstallError('desktop_codex_update_integrity');
+        onProgress?.({ phase: 'downloading', receivedBytes: totalBytes, totalBytes });
+        onProgress?.({ phase: 'verifying' });
+        if ((await hashLocalFile(archive, 'sha256', 'hex')) !== release.sha256)
+          throw new CodexReleaseInstallError('desktop_codex_update_integrity');
+        onProgress?.({ phase: 'installing' });
+        await exec(systemTool('tar'), ['-xzf', archive, '-C', stage], {
+          env: installEnvironment(scratch),
+          timeout: windows ? 120_000 : 30_000,
+          windowsHide: true,
+        });
+        if (targetScoped && (await packagedCodexVersion(stage)) !== release.version)
+          throw new CodexReleaseInstallError('desktop_codex_update_target_mismatch');
+        const staged = join(stage, 'bin', binaryName);
+        if ((await versionForStatus(staged, installProbeTimeout)) !== release.version)
+          throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
+        const [appServerReady, failedHelpers] = await Promise.all([
+          canStartAppServer(staged, installProbeTimeout),
+          codexHelperFailures(staged, installProbeTimeout),
+        ]);
+        if (!appServerReady)
+          throw new CodexReleaseInstallError('desktop_codex_app_server_unavailable');
+        if (failedHelpers.length)
+          throw new CodexReleaseInstallError('desktop_codex_update_helpers_missing');
       });
-      if (targetScoped && (await packagedCodexVersion(stage)) !== release.version)
-        throw new CodexReleaseInstallError('desktop_codex_update_target_mismatch');
-      const staged = join(stage, 'bin', binaryName);
-      if ((await versionForStatus(staged, installProbeTimeout)) !== release.version)
-        throw new CodexReleaseInstallError('desktop_codex_update_version_mismatch');
-      const [appServerReady, failedHelpers] = await Promise.all([
-        canStartAppServer(staged, installProbeTimeout),
-        codexHelperFailures(staged, installProbeTimeout),
-      ]);
-      if (!appServerReady)
-        throw new CodexReleaseInstallError('desktop_codex_app_server_unavailable');
-      if (failedHelpers.length)
-        throw new CodexReleaseInstallError('desktop_codex_update_helpers_missing');
-    });
+    if (verifiedArchive) await publish(verifiedArchive);
+    else
+      await withInstallDownloadDirectory(installRoot(directory), async (scratch) => {
+        const archive = join(scratch, 'codex.tar.gz');
+        await transferArchive(url, archive, totalBytes, onProgress);
+        await publish(archive);
+      });
     // Moving the Intel payload can trigger another cold launch in Rosetta. Finish the
     // install at its published path before Settings switches back to short status probes.
     if (intelMacRuntime && !(await isUsableCodex(command, release.version, installProbeTimeout)))
@@ -659,6 +683,11 @@ export async function distributionPolicy(resources: string) {
     maxBytes: 4096,
   });
   return text === undefined ? undefined : distributionSchema.parse(JSON.parse(text));
+}
+
+export async function cleanupCodexDownloads(directory: string) {
+  const root = await resolveContainedLocalPath(directory, installRoot(directory));
+  await cleanupInterruptedArchiveInstalls(root, 'codex.tar.gz');
 }
 
 export async function provisionBundledCodex(directory: string, resources: string) {
@@ -703,7 +732,7 @@ export async function distributionCodex(
           distribution.shaURL ?? url + '.sha',
           Boolean(distribution.shaURL),
         ));
-      command = await withPrivateTempDirectory(async (scratch) => {
+      command = await withInstallDownloadDirectory(installRoot(directory), async (scratch) => {
         const archive = join(scratch, 'codex.tar.gz');
         const total = await downloadSize(
           { source: 'openai', version: distribution.version ?? '0.0.0', sha256: sha256 ?? '' },

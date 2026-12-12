@@ -5,7 +5,7 @@ import type {
   StorageInstancesResult,
   StorageInstancesSnapshot,
   StorageInstanceView,
-} from '@hh/contracts';
+} from '@hi-harness/contracts';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { desktopLanguage, t, useDesktopLanguage } from '../../../i18n/locale.js';
@@ -36,7 +36,7 @@ function extractErrorCode(error: unknown): string {
 
 function isStorageUnmanagedError(error: unknown): boolean {
   const code = extractErrorCode(error);
-  return code.includes('storage_not_managed') || code.includes('unavailable');
+  return code === 'unavailable' || code.includes('storage_not_managed');
 }
 
 async function requestStorageInstances(
@@ -160,6 +160,14 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
   const [cleanupTarget, setCleanupTarget] = useState<StorageInstanceView>();
   const mounted = useRef(true);
   const inFlight = useRef(false);
+  const awaitingRestart = useRef(false);
+  const pendingRestartEvent = useRef<string | undefined>(undefined);
+  const flushRestartEvent = () => {
+    const status = pendingRestartEvent.current;
+    pendingRestartEvent.current = undefined;
+    if (status && mounted.current)
+      window.dispatchEvent(new CustomEvent('hh-storage-restart', { detail: { status } }));
+  };
 
   useEffect(() => {
     mounted.current = true;
@@ -191,12 +199,36 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
     } finally {
       inFlight.current = false;
       if (mounted.current) setLoading(false);
+      flushRestartEvent();
     }
   }, []);
 
   useEffect(() => {
     if (active && !snapshot && !unavailable) void loadSnapshot();
   }, [active, snapshot, unavailable, loadSnapshot]);
+
+  useEffect(() => {
+    const onStorageRestart = (event: Event) => {
+      const status = (event as CustomEvent<{ status?: string }>).detail?.status;
+      if (status !== 'ready' && status !== 'recovered') return;
+      if (inFlight.current) {
+        pendingRestartEvent.current = status;
+        return;
+      }
+      const wasAwaiting = awaitingRestart.current;
+      awaitingRestart.current = false;
+      if (status === 'recovered') {
+        setNotice('');
+        setError(t('settings.storageInstances.restartRecoveredError'));
+      } else if (wasAwaiting) {
+        setError('');
+        setNotice(t('settings.storageInstances.restartCompleted'));
+      }
+      void loadSnapshot(false);
+    };
+    window.addEventListener('hh-storage-restart', onStorageRestart);
+    return () => window.removeEventListener('hh-storage-restart', onStorageRestart);
+  }, [loadSnapshot]);
 
   const runMutation = useCallback(
     async (
@@ -211,13 +243,16 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
       try {
         const result = await requestStorageInstances(command);
         if (!mounted.current) return false;
+        if (result.restartRequired) awaitingRestart.current = true;
         setSnapshot(result.snapshot);
         setNotice(successMessage(result));
         return true;
       } catch (caught) {
         if (!mounted.current) return false;
         const code = extractErrorCode(caught);
-        if (code.includes('conflict')) {
+        if (code.includes('identity_changed')) {
+          setError(t('settings.storageInstances.actionFailed'));
+        } else if (code.includes('conflict')) {
           setError(t('settings.storageInstances.conflictError'));
           try {
             const refreshed = await requestStorageInstances({ action: 'list' });
@@ -236,6 +271,7 @@ export function StorageInstancesSection({ active }: { active: boolean }) {
       } finally {
         inFlight.current = false;
         if (mounted.current) setBusy(false);
+        flushRestartEvent();
       }
     },
     [],

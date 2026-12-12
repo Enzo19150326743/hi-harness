@@ -104,7 +104,7 @@ private struct InstalledSetupSave: Decodable {
         guard message.frameInfo.isMainFrame, location.allows(message.frameInfo.request.url),
               let body = message.body as? [String: Any] else { replyHandler(nil, "invalid_request"); return }
         if !settingsOnly, body["method"] as? String == "desktopStatus" {
-            replyHandler(["notificationDatabase": notificationAccessStatus()], nil)
+            Task { replyHandler(["notificationDatabase": await notificationAccessStatusAsync()], nil) }
             return
         }
         if !settingsOnly, body["method"] as? String == "openPermissions" {

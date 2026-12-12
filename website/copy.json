@@ -27,6 +27,46 @@
     "en": "Docs",
     "zh": "文档"
   },
+  "blog": {
+    "en": "Blog",
+    "zh": "博客"
+  },
+  "peopleLabel": {
+    "en": "Contributors",
+    "zh": "贡献者"
+  },
+  "peopleIntro": {
+    "en": "Meet the people who make hi harness better.",
+    "zh": "感谢每一位让 hi harness 变得更好的人。"
+  },
+  "peopleGuide": {
+    "en": "How to contribute",
+    "zh": "参与贡献"
+  },
+  "allPeople": {
+    "en": "All contributors",
+    "zh": "全部贡献者"
+  },
+  "recentMerges": {
+    "en": "Recent merges",
+    "zh": "最近合并"
+  },
+  "searchName": {
+    "en": "Search GitHub username",
+    "zh": "搜索 GitHub 用户名"
+  },
+  "closeProfile": {
+    "en": "Close",
+    "zh": "关闭"
+  },
+  "sourceNote": {
+    "en": "From GitHub contributors and merged pull requests",
+    "zh": "数据来自 GitHub 贡献者列表和已合并的 PR"
+  },
+  "loadingPeople": {
+    "en": "Loading contributors…",
+    "zh": "正在加载贡献者…"
+  },
   "faq": {
     "en": "FAQ",
     "zh": "常见问题"
@@ -290,6 +330,26 @@
   "community": {
     "en": "Resources & community",
     "zh": "资源与社区"
+  },
+  "wechatGroup": {
+    "en": "WeChat Group",
+    "zh": "微信交流群"
+  },
+  "wechatTitle": {
+    "en": "hi harness on WeChat",
+    "zh": "hi harness 微信交流群"
+  },
+  "wechatHint": {
+    "en": "Scan with WeChat to join our Chinese-speaking community.",
+    "zh": "打开微信扫一扫，和开发团队聊聊"
+  },
+  "wechatCode": {
+    "en": "QR code for the hi harness WeChat group",
+    "zh": "hi harness 微信交流群二维码"
+  },
+  "saveWechatCode": {
+    "en": "Save QR code",
+    "zh": "保存二维码"
   },
   "communityQA": {
     "en": "Community Q&A",

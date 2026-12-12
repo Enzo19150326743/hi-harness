@@ -63,6 +63,94 @@ function ChatWithSettings({ initialChat = chat }) {
   );
 }
 
+const lightweightModels = [
+  {
+    selection: { configurationId: 'bfc42657-7687-44b4-b997-c983691fc8dd', model: 'flash' },
+    label: 'Saved Flash',
+  },
+  { selection: { profileId: 'codex', model: 'mini' }, label: 'Native Mini' },
+  { selection: { accountProviderId: 'edition', model: 'fast' }, label: 'Account Fast' },
+];
+let titleModel = null;
+let availableTitleModels = lightweightModels;
+let rejectTitleSave = false;
+const titleWrites = [];
+client.sidechatTitleSettings = async () => ({ model: titleModel });
+client.outputReviewModels = async () => ({ options: availableTitleModels, incomplete: false });
+client.saveSidechatTitleSettings = async (input) => {
+  if (rejectTitleSave) {
+    rejectTitleSave = false;
+    throw Error('unavailable');
+  }
+  titleWrites.push(input);
+  titleModel = input.model;
+  return input;
+};
+
+async function verifyTitleModel(language) {
+  localStorage.setItem('hh.desktop.language', language);
+  initializeLanguage();
+  client.profiles = async () => [{ profileId: 'codex', kind: 'codex', availability: 'ready' }];
+  client.models = async () => [];
+  client.watch = () => ({ close: noop, refresh: noop });
+  const label = language === 'en' ? 'Side chat title model' : '旁聊标题模型';
+  const follow = language === 'en' ? 'Use the first-turn model' : '使用首轮对话的模型';
+  const root = createRoot(document.querySelector('#root'));
+  const press = (element) => act(async () => element.click());
+  async function open() {
+    await press(document.querySelector('#open-settings'));
+    await press(
+      [...document.querySelectorAll('dialog[open] nav button')].find(
+        (button) => button.textContent === t('settings.nav.models'),
+      ),
+    );
+    const row = [...document.querySelectorAll('dialog[open] .settings-form-row')].find(
+      (item) => item.querySelector('h3')?.textContent === label,
+    );
+    if (!row) throw Error('Missing ' + label + ' under Settings → Models');
+    const select = row.querySelector('select');
+    if (!select) throw Error('Missing model selector');
+    return select;
+  }
+  async function selectOption(select, optionLabel) {
+    const choice = [...select.options].find((option) => option.text === optionLabel);
+    if (!choice) throw Error('Missing title model choice ' + optionLabel);
+    await act(async () => {
+      select.value = choice.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
+  try {
+    await act(async () => root.render(<ChatWithSettings />));
+    const select = await open();
+    if (select.selectedOptions[0]?.text !== follow) throw Error('Missing first-turn model default');
+    for (const model of lightweightModels) await selectOption(select, model.label);
+    await press(document.querySelector('dialog[open] .settings-heading-actions button'));
+    const reopened = await open();
+    if (reopened.selectedOptions[0]?.text !== 'Account Fast')
+      throw Error('Title model was not restored');
+    rejectTitleSave = true;
+    await selectOption(reopened, follow);
+    if (reopened.selectedOptions[0]?.text !== 'Account Fast')
+      throw Error('Unconfirmed save changed the persisted choice');
+    await press(document.querySelector('dialog[open] .settings-heading-actions button'));
+    availableTitleModels = [];
+    const unavailable = await open();
+    if (unavailable.selectedOptions[0]?.text !== 'fast')
+      throw Error('Missing saved choice when the catalog is empty');
+    await selectOption(unavailable, follow);
+    const expected = [
+      ...lightweightModels.map(({ selection }) => ({ model: selection })),
+      { model: null },
+    ];
+    if (JSON.stringify(titleWrites.splice(0)) !== JSON.stringify(expected))
+      throw Error('Incorrect title model save or reset');
+  } finally {
+    availableTitleModels = lightweightModels;
+    await act(async () => root.unmount());
+  }
+}
+
 async function verify(language, replyAt) {
   window.__hhDesktopLanguage = language;
   localStorage.setItem('hh.desktop.language', language);
@@ -231,6 +319,7 @@ window.IS_REACT_ACT_ENVIRONMENT = true;
 await verifyModelDialogReturnFocus();
 await verifyToastLifetime();
 for (const language of ['zh-CN', 'en']) {
+  await verifyTitleModel(language);
   for (const replyAt of ['chat', 'settings', 'after-close']) await verify(language, replyAt);
   await verifyMissingRuntime(language);
 }

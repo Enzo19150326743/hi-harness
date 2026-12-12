@@ -15,27 +15,56 @@ export const modelSelectionSchema = z.strictObject({
     .regex(/^[a-z][a-z0-9_-]{0,31}$/)
     .optional(),
 });
-const customSchema = modelSelectionSchema.extend({
-  provider: z.string().regex(/^hh-[a-zA-Z0-9_-]{1,100}$/),
-  name: identifier.optional(),
-  protocol: z.enum(['responses', 'chat-completions']),
-  baseUrl: z
-    .string()
-    .url()
-    .refine((value) => {
-      const url = new URL(value);
-      return (
-        ['http:', 'https:'].includes(url.protocol) &&
-        !url.username &&
-        !url.password &&
-        !url.search &&
-        !url.hash
-      );
-    }),
-  apiKey: z.string().min(1).max(16384).optional(),
-  contextWindow: z.number().int().positive().optional(),
-  maxOutputTokens: z.number().int().positive().optional(),
+const customModelCompatSchema = z.strictObject({
+  supportsReasoningEffort: z.boolean().optional(),
+  thinkingFormat: z
+    .enum(['openai', 'openrouter', 'deepseek', 'together', 'zai', 'qwen', 'qwen-chat-template'])
+    .optional(),
 });
+const customSchema = modelSelectionSchema
+  .extend({
+    provider: z.string().regex(/^hh-[a-zA-Z0-9_-]{1,100}$/),
+    name: identifier.optional(),
+    protocol: z.enum(['responses', 'chat-completions']),
+    baseUrl: z
+      .string()
+      .url()
+      .refine((value) => {
+        const url = new URL(value);
+        return (
+          ['http:', 'https:'].includes(url.protocol) &&
+          !url.username &&
+          !url.password &&
+          !url.search &&
+          !url.hash
+        );
+      }),
+    apiKey: z.string().min(1).max(16384).optional(),
+    contextWindow: z.number().int().positive().optional(),
+    maxOutputTokens: z.number().int().positive().optional(),
+    reasoning: z.boolean().optional(),
+    compat: customModelCompatSchema.optional(),
+  })
+  .superRefine((model, ctx) => {
+    const hasCompat =
+      model.compat !== undefined &&
+      (model.compat.supportsReasoningEffort !== undefined ||
+        model.compat.thinkingFormat !== undefined);
+    if (hasCompat && model.reasoning !== true) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['compat'],
+        message: 'Custom model compat reasoning options require reasoning: true',
+      });
+    }
+    if (model.protocol === 'responses' && model.compat?.thinkingFormat !== undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['compat', 'thinkingFormat'],
+        message: 'compat.thinkingFormat is only supported for chat-completions models',
+      });
+    }
+  });
 export function customModels(
   input: readonly CustomModel[] = [],
   responsesOnly = false,

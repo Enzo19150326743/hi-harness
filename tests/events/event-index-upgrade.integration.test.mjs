@@ -10,7 +10,7 @@ test('opening a current schema supplies its missing conversation and event index
   const dbPath = join(dataRoot, 'pa.sqlite');
   const initial = new DatabaseSync(dbPath);
   const first = applySqliteV1Migrations(initial);
-  assert.equal(first.schemaVersion, 37);
+  assert.equal(first.schemaVersion, 38);
   initial.exec('DROP INDEX records_chat_message_seq; DROP INDEX records_inbox_event');
   initial.close();
 

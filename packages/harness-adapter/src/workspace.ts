@@ -110,3 +110,17 @@ export class WorkspaceError extends Error {
     this.name = 'WorkspaceError';
   }
 }
+
+export const referenceTurnSeparator = '\n\n';
+
+/** Format a single conversation turn for a read-only history reference. */
+export function formatReferenceTurn(message: { role: 'user' | 'assistant'; text: string }): string {
+  return (message.role === 'user' ? '用户：\n' : '助手：\n') + message.text;
+}
+
+/** Join formatted conversation turns into a single reference transcript. */
+export function formatReferenceContent(
+  messages: readonly { role: 'user' | 'assistant'; text: string }[],
+): string {
+  return messages.map(formatReferenceTurn).join(referenceTurnSeparator);
+}

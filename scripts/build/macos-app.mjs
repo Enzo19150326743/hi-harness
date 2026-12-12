@@ -29,7 +29,7 @@ import { analyticsInfoPlist, macOSAppIdentity, nativeBuild } from './macos-distr
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
 const args = process.argv.slice(2);
 const universal = process.env.HH_MACOS_ARCH === 'universal';
-if (universal && distribution.package !== '@hh/distribution-public')
+if (universal && distribution.package !== '@hi-harness/distribution-public')
   throw new Error('Universal packaging requires the public distribution');
 const architecture = universal ? 'universal' : 'arm64';
 const output = resolve(args[0] ?? join(root, '.runtime/macos-dist'));
@@ -60,7 +60,7 @@ if (
 const manualUpdates = releaseConfig.manualUpdates === true;
 if (manualUpdates && (releaseConfig.manifestURL !== undefined || testVersion || previewVersion))
   throw new Error('Manual updates require a standalone installer without an update manifest');
-if (distribution.package === '@hh/distribution-public' && releaseConfig.manifestURL) {
+if (distribution.package === '@hi-harness/distribution-public' && releaseConfig.manifestURL) {
   const { origin, protocol } = new URL(releaseConfig.manifestURL);
   if (protocol !== 'https:' || !distribution.updateOrigins?.includes(origin))
     throw new Error('Public update service must be in the distribution updateOrigins list');
@@ -168,7 +168,7 @@ await writeFile(
 <key>CFBundleIdentifier</key><string>${bundleIdentifier}</string>
 <key>HHDataDirectoryName</key><string>${dataDirectoryName}</string>
 <key>CFBundleName</key><string>${appName}</string><key>CFBundleDisplayName</key><string>${appName}</string>
-${distribution.package === '@hh/distribution-public' ? '' : `<key>CFBundleAlternateNames</key><array><string>${testVersion ? 'hh sit' : 'hh'}</string></array>`}
+${distribution.package === '@hi-harness/distribution-public' ? '' : `<key>CFBundleAlternateNames</key><array><string>${testVersion ? 'hh sit' : 'hh'}</string></array>`}
 <key>CFBundleExecutable</key><string>HHCollector</string><key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>${build}</string><key>CFBundleShortVersionString</key><string>${shortVersion}</string>
 <key>CFBundleGetInfoString</key><string>${displayVersion}</string>
@@ -176,6 +176,7 @@ ${nativeBuild?.infoPlist(Boolean(testVersion)) ?? ''}
 ${analyticsInfoPlist}
 <key>HHSupportsInAppUpdates</key>${identity === '-' || manualUpdates ? '<false/>' : '<true/>'}
 <key>CFBundleIconFile</key><string>HH</string><key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSMicrophoneUsageDescription</key><string>Record speech for dictation and live transcription when you start voice input.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>\n`,
@@ -223,7 +224,8 @@ async function inspect(directory) {
   }
 }
 console.info('Packaged resource deduplication:', await dedupePackagedResources(resources));
-if (distribution.package === '@hh/distribution-public') await compactRuntime(resources, stage);
+if (distribution.package === '@hi-harness/distribution-public')
+  await compactRuntime(resources, stage);
 if (universal) await installUniversalNode(stage, join(resources, 'bin/node'));
 await auditBundleCredentials(app);
 await inspect(app);
@@ -262,7 +264,14 @@ for (const file of macho)
         ? ['--entitlements', codexEntitlements]
         : []),
   ]);
+const desktopEntitlements = join(stage, 'desktop-entitlements.plist');
+await writeFile(
+  desktopEntitlements,
+  '<?xml version="1.0"?><plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>',
+);
 await signMacOSCode(app, [
+  '--entitlements',
+  desktopEntitlements,
   '--force',
   '--options',
   'runtime',

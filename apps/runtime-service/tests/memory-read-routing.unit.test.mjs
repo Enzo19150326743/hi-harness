@@ -4,7 +4,7 @@ import {
   createIssuedMemoryEvidence,
   withMemoryRead,
 } from '../dist/bootstrap/memory/memory-read.js';
-import { ApplicationError } from '@hh/contracts';
+import { ApplicationError } from '@hi-harness/contracts';
 const ctx = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'g' },
   principalId: 'a',
@@ -157,7 +157,6 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
         assert.equal(context, ctx);
         assert.deepEqual(args, {
           query: 'prior rollout limit',
-          goalId: activeGoal.goalId,
           mode: 'hybrid',
           topK: 5,
           rerank: false,
@@ -234,6 +233,8 @@ test('managed event and schedule Goal runs read bounded Hybrid candidates and ex
           {
             ...candidate,
             readPath: 'local/generated:e1',
+            recordId: 'e1',
+            recordRevision: 3,
             evidence: [
               {
                 sourceId: 'event:old',
@@ -838,4 +839,125 @@ test('original search needs a managed Main call and rejects caller-specified sco
       .error,
     'invalid_input',
   );
+});
+
+test('original context is only returned for the same main chat, run, principal and revision', async () => {
+  const text = 'agentloop' + '🌏'.repeat(250);
+  const source = { kind: 'original', id: 'event:3', conversationId: 'thread' };
+  const item = {
+    memoryId: 'example',
+    revision: 1,
+    chunkId: 'matched',
+    content: text,
+    source,
+    sourceSpan: { start: 0, end: text.length },
+    matchedBy: ['keyword'],
+    truncated: false,
+  };
+  let revision = 1;
+  let calls = 0;
+  const reader = {
+    store: {
+      recall: async () => ({ items: [item], partial: false }),
+      get: async () => ({ source, status: 'active', revision, content: text }),
+    },
+    projection: { filterForConversation: async (_, items) => items },
+    originalNeighbors: async (scope, id, version) => {
+      calls++;
+      assert.deepEqual(scope, ctx.scope);
+      assert.equal(id, 'example');
+      assert.equal(version, 1);
+      return [
+        { side: 'before', content: '🌏'.repeat(220) + 'vendor' },
+        { side: 'before', content: 'name?' },
+        { side: 'after', content: 'example?' },
+        { side: 'after', content: 'exchange' },
+      ];
+    },
+  };
+  const tools = withMemoryRead({}, () => reader, {
+    getConversation: async () => ({ purpose: 'main' }),
+  });
+  const search = {
+    ...searchCall('human'),
+    name: 'memory_search_originals',
+    input: { query: 'agentloop' },
+  };
+  const get = { ...search, name: 'memory_get', input: { path: 'local/example' } };
+  const read = async (req = get, context = ctx) => (await tools.invoke(context, req)).output.text;
+  assert.equal(await read(), text);
+  const result = (await tools.invoke(ctx, search)).output;
+  assert.equal(calls, 0);
+  assert.equal(Array.from(result.items[0].content).length, 200);
+  assert.equal(result.items[0].truncated, true);
+  assert.equal(result.items[0].readPath, get.input.path);
+  assert(!JSON.stringify(result).includes('vendor'));
+  assert.equal(
+    await read(),
+    ['🌏'.repeat(220) + 'vendor', 'name?', text, 'example?', 'exchange'].join('\n'),
+  );
+  assert.equal(await read({ ...get, runId: 'another' }), text);
+  assert.equal(await read({ ...get, origin: { ...get.origin, conversationId: 'another' } }), text);
+  assert.equal(await read(get, { ...ctx, principalId: 'another' }), text);
+  assert.equal(await read({ ...get, input: { ...get.input, from: 1, lines: 1 } }), text);
+  revision = 2;
+  assert.equal(await read(), text);
+  assert.equal(calls, 1);
+});
+
+test('packed IM transcripts expand outward within budget and merge consecutive same-sender headers', async () => {
+  const entries = [
+    'outside-before',
+    'msg-1',
+    'msg-2',
+    'msg-3',
+    'msg-4',
+    'vendor',
+    'name?',
+    'agentloop',
+    'example?',
+    'exchange',
+    'msg+4',
+    'msg+5',
+    'msg+6',
+    'msg+7',
+    'outside-after',
+  ].map((m, i) => `[2030-02-15 18:10:${String(i).padStart(2, '0')} +08:00] user：\n${m}`);
+  const text = entries.join('\n');
+  const source = { kind: 'original', id: 'event:thread' };
+  const item = {
+    memoryId: 'thread',
+    revision: 1,
+    chunkId: 'match',
+    content: text,
+    source,
+    sourceSpan: { start: 0, end: text.length },
+    matchedBy: ['keyword'],
+    truncated: false,
+  };
+  const tools = withMemoryRead(
+    {},
+    () => ({
+      store: {
+        recall: async () => ({ items: [item], partial: false }),
+        get: async () => ({ source, status: 'active', revision: 1, content: text }),
+      },
+      projection: { filterForConversation: async (_, items) => items },
+    }),
+    { getConversation: async () => ({ purpose: 'main' }) },
+  );
+  const search = {
+    ...searchCall('human'),
+    name: 'memory_search_originals',
+    input: { query: 'agentloop' },
+  };
+  const hit = (await tools.invoke(ctx, search)).output.items[0];
+  assert.equal(hit.content.trim(), entries[7]);
+  assert.equal(text.slice(hit.sourceSpan.start, hit.sourceSpan.end), hit.content);
+  const read = (
+    await tools.invoke(ctx, { ...search, name: 'memory_get', input: { path: hit.readPath } })
+  ).output;
+  assert.match(read.text, /msg-1[\s\S]*vendor[\s\S]*agentloop[\s\S]*exchange[\s\S]*msg\+7/);
+  assert.doesNotMatch(read.text, /outside-before|outside-after/);
+  assert.equal(read.text.match(/\[2030-02-15 18:10:/g)?.length, 2);
 });

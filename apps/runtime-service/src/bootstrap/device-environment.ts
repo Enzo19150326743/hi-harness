@@ -1,5 +1,6 @@
 import { resolve } from 'node:path';
-import { readLocalConfigText } from '@hh/fs';
+import { hostTimezone } from '@hi-harness/contracts';
+import { readLocalConfigText } from '@hi-harness/fs';
 
 function languageTag(value: unknown) {
   if (typeof value !== 'string') return undefined;
@@ -71,11 +72,103 @@ export async function readAppDisplayLanguage(path: string) {
   return displayLanguage(await deviceEnvironment(path)) ?? 'en';
 }
 
-export async function renderDeviceEnvironment(path?: string, mainConversationId?: string) {
+export async function readDeviceOperatingSystem(
+  path?: string,
+): Promise<'macOS' | 'Windows' | undefined> {
+  const env = await deviceEnvironment(path);
+  return env?.operatingSystem === 'macOS' || env?.operatingSystem === 'Windows'
+    ? env.operatingSystem
+    : undefined;
+}
+
+function chineseDay(day: number) {
+  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (day <= 10) return '初' + (day === 10 ? '十' : digits[day]!);
+  if (day < 20) return '十' + digits[day - 10]!;
+  if (day === 20) return '二十';
+  if (day < 30) return '廿' + digits[day - 20]!;
+  return '三十';
+}
+
+/** A displayable IANA time zone for the snapshot, falling back to the host. */
+function resolvedTimezone(value: unknown) {
+  const candidate = timeZone(value) ?? hostTimezone();
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: candidate });
+    return candidate;
+  } catch {
+    return 'UTC';
+  }
+}
+
+/**
+ * Numeric UTC offset for the rendered instant, e.g. UTC+08:00. It lives in the
+ * static device-environment block so a host-local fallback (headless runtime,
+ * missing or invalid device snapshot) is never read as the user's own time,
+ * without repeating the offset on every turn.
+ */
+function utcOffset(timezone: string, instant: Date) {
+  let name: string | undefined;
+  try {
+    name = new Intl.DateTimeFormat('en-US', {
+      timeZone: timezone,
+      timeZoneName: 'longOffset',
+    })
+      .formatToParts(instant)
+      .find((part) => part.type === 'timeZoneName')?.value;
+  } catch {
+    name = undefined;
+  }
+  return !name || name === 'GMT' ? 'UTC+00:00' : 'UTC' + name.replace(/^GMT/, '');
+}
+
+/**
+ * Render the compact wall-clock tag injected once per agent loop by the runtime.
+ * Seconds are omitted to keep the tag small, and the lunar date keeps Chinese
+ * users aligned with the calendar used in everyday conversation. The time zone
+ * (including its numeric UTC offset) is stated once in the static device
+ * environment block instead of repeating it on every turn.
+ */
+export async function renderCurrentTime(path?: string, now = Date.now()) {
+  const env = await deviceEnvironment(path);
+  const timezone = resolvedTimezone(env?.timeZone);
+  const instant = new Date(now);
+  const stamp = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: timezone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(instant);
+  const systemLanguage = languageTag(env?.systemLanguage);
+  const chinese = env?.interfaceLanguage === 'zh-CN' || systemLanguage?.startsWith('zh');
+  const weekday = new Intl.DateTimeFormat(chinese ? 'zh-CN' : 'en-US', {
+    timeZone: timezone,
+    weekday: 'short',
+  }).format(instant);
+  if (!chinese) return `<current_time>${stamp} ${weekday}</current_time>`;
+  const parts = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+    timeZone: timezone,
+    month: 'long',
+    day: 'numeric',
+  }).formatToParts(instant);
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const day = Number(parts.find((part) => part.type === 'day')?.value ?? 0);
+  const lunar = month && day >= 1 && day <= 30 ? `农历${month}${chineseDay(day)}` : undefined;
+  return `<current_time>${stamp} ${weekday}${lunar ? ' ' + lunar : ''}</current_time>`;
+}
+
+export async function renderDeviceEnvironment(
+  path?: string,
+  mainConversationId?: string,
+  now = Date.now(),
+) {
   const env = await deviceEnvironment(path);
   const interfaceLanguage = displayLanguage(env);
   const systemLanguage = languageTag(env?.systemLanguage);
-  const timezone = timeZone(env?.timeZone);
+  const timezone = resolvedTimezone(env?.timeZone);
   const appField =
     interfaceLanguage &&
     'app display language: ' + (interfaceLanguage === 'en' ? 'English' : 'Simplified Chinese');
@@ -83,7 +176,7 @@ export async function renderDeviceEnvironment(path?: string, mainConversationId?
   const fields = [
     appField,
     systemField,
-    timezone && 'Time zone: ' + timezone,
+    `Time zone: ${timezone} (${utcOffset(timezone, new Date(now))})`,
     (env?.operatingSystem === 'macOS' || env?.operatingSystem === 'Windows') &&
       'Operating system: ' + env.operatingSystem,
     mainConversationId && 'Owning main conversation ID: ' + mainConversationId,

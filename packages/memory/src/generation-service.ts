@@ -1,17 +1,17 @@
-import type { ModelUsageService } from '@hh/model-usage';
+import type { ModelUsageService } from '@hi-harness/model-usage';
 import {
   readOptionalTextFile,
   removePrivateFile,
   updatePrivateTextFile,
   writePrivateTextFile,
-} from '@hh/fs';
-import { ApplicationError, type RequestContext } from '@hh/contracts';
-import { createLogger } from '@hh/observability';
-import { createPromptService } from '@hh/prompts';
+} from '@hi-harness/fs';
+import { ApplicationError, type EventRecord, type RequestContext } from '@hi-harness/contracts';
+import { createLogger } from '@hi-harness/observability';
+import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
 import { dirname, join, relative, resolve as resolvePath, sep } from 'node:path';
 import { z } from 'zod';
-import type { StorageService, StorageTransaction, StoredRecord } from '@hh/storage';
+import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import {
   manualSchema,
   adjudicationResultSchema,
@@ -152,6 +152,41 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
     if (selected.length === 40) break;
   }
   return selected;
+}
+
+/** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
+function followupEventSource(memory: MemoryDocument, state: MemoryState, now: number) {
+  if (
+    memory.type !== 'observation' ||
+    memory.origin !== 'memory-compress' ||
+    memory.applicability !== 'user' ||
+    memory.certainty !== 'confirmed' ||
+    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    memory.uncertainty ||
+    (memory.validFrom && Date.parse(memory.validFrom) > now) ||
+    (memory.validTo && Date.parse(memory.validTo) <= now) ||
+    state.removed[memory.memoryId] ||
+    state.superseded[memory.memoryId] ||
+    state.conflicts.some(({ memoryIds }) => memoryIds.includes(memory.memoryId)) ||
+    memory.sources.some(
+      (source) =>
+        source.role !== 'event' ||
+        source.origin !== 'event' ||
+        !source.sourceId.startsWith('event:') ||
+        source.goalId ||
+        source.conversationId ||
+        source.sourceConversation?.kind === 'direct',
+    )
+  )
+    return;
+
+  let last: MemorySource | undefined;
+  for (const { sourceId, quote } of memory.evidence) {
+    const source = memory.sources.find((item) => item.sourceId === sourceId);
+    if (!source || !quote.trim()) return;
+    if (!last || Date.parse(source.sourceTime) > Date.parse(last.sourceTime)) last = source;
+  }
+  return last;
 }
 
 function compactExistingContext(
@@ -555,7 +590,21 @@ export function createMemoryService(
     });
     if (entries.some(({ text }) => text.includes(begin) || text.includes(end)))
       throw new Error('memory_invalid_managed_text');
-    const lines = entries.map(({ id, text, entry }) => {
+    const sectionOf = (entry: MemoryDocument) => {
+      if (!entry.global) return '';
+      const label = `${entry.title}\n${entry.description ?? ''}`;
+      if (/(?:邮箱|账号|账户|email|@)/iu.test(label) && !/(?:职责|责任|负责|跟进)/u.test(label))
+        return '## 常用账号';
+      if (
+        entry.type === 'observation' ||
+        /(?:职责|责任|负责|跟进|主R|仓库|\bPR\b|\bIssue\b)/iu.test(label)
+      )
+        return '## 身份与职责';
+      if (entry.type === 'user') return '## 沟通与工作偏好';
+      return '## 个人背景';
+    };
+    const sectionOrder = ['## 身份与职责', '## 常用账号', '## 沟通与工作偏好', '## 个人背景', ''];
+    const items = entries.map(({ id, text, entry }) => {
       const source = resolvePath(options.userFile!);
       const path = options.wikiDir
         ? relative(dirname(source), resolvePath(options.wikiDir, wikiFileName(id)))
@@ -564,17 +613,22 @@ export function createMemoryService(
             .join('/')
         : undefined;
       if (entry.global) {
-        const title = entry.title.replace(/[\[\]<>\r\n]/g, ' ');
-        const label = path ? `[${title}](<${path}>)` : title;
+        const title = entry.title.replace(/[\[\]<>\r\n*]/g, ' ').trim();
         const summary = (entry.description ?? text)
           .replace(/[\r\n<>]/g, ' ')
-          .replace(/[\[\]]/g, '');
-        return `- ${label} 置信度 ${entry.confidence?.toFixed(2) ?? '未评分'} ${entry.type === 'reflection' ? '（推断）' : ''}${summary}`;
+          .replace(/[\[\]]/g, '')
+          .trim();
+        const note = entry.type === 'reflection' ? '（推断）' : '';
+        const link = path ? `（[详情](<${path}>)）` : '';
+        return { id, section: sectionOf(entry), line: `- **${title}**：${summary}${note}${link}` };
       }
-      if (!path) return `- ${text}`;
+      if (!path) return { id, section: '', line: `- ${text}` };
       const summary = text.trim().split(/\r?\n/, 1)[0]!;
-      return `- ${summary} [偏好 Wiki](<${path}>)`;
+      return { id, section: '', line: `- ${summary} [偏好 Wiki](<${path}>)` };
     });
+    const orderedItems = sectionOrder.flatMap((section) =>
+      items.filter((item) => item.section === section),
+    );
     // Count delimiters, escaped wiki paths and separators. Never truncate a link or
     // reject an otherwise valid memory because the resident context is full.
     const prefix = baseUser && !baseUser.endsWith('\n') ? '\n' : '';
@@ -582,15 +636,22 @@ export function createMemoryService(
       ? 8000 - (baseUser.length - oldManaged.length)
       : 8000 - baseUser.length - prefix.length - 1;
     let managed = '';
+    let currentSection = '';
     next.residentIds = [];
-    for (const [i, line] of lines.entries()) {
+    for (const item of orderedItems) {
+      const heading =
+        item.section && item.section !== currentSection
+          ? `${managed ? '\n' : ''}${item.section}\n\n`
+          : '';
+      const addition = `${heading}${item.line}\n`;
       const candidate = managed
-        ? managed.slice(0, -end.length) + line + '\n' + end
-        : [begin, line, end].join('\n');
+        ? managed.slice(0, -end.length) + addition + end
+        : [begin, addition + end].join('\n');
       if (candidate.length > available || Array.from(candidate).length > managedCharacterBudget)
         continue;
       managed = candidate;
-      next.residentIds.push(entries[i]!.id);
+      if (item.section) currentSection = item.section;
+      next.residentIds.push(item.id);
     }
     const after = oldManaged
       ? baseUser.replace(oldManaged, () => managed)
@@ -814,6 +875,69 @@ export function createMemoryService(
         await flushWiki(context);
       }
     },
+    async recentFollowupSources(context, conversationId) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const messages = (state.attentionSources ?? [])
+          .filter(
+            (source) =>
+              source.conversationId === conversationId &&
+              !source.goalId &&
+              source.role === 'user' &&
+              source.origin === 'session' &&
+              source.preferenceEligible === true &&
+              !state.retiredPreferenceSources?.includes(source.sourceId) &&
+              !state.retiredPreferenceEvidence?.includes(
+                fingerprint([source.sourceId, source.text]),
+              ),
+          )
+          .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
+
+        // A missing index must never turn an event into a full document scan.
+        if (!tx.wikiPage) return messages;
+        const page = await tx.wikiPage({
+          type: 'observation',
+          limit: 8,
+          offset: 0,
+          includeCounts: false,
+          superseded: Object.keys(state.superseded),
+        });
+        const documents = await tx.getMany<MemoryDocument>('memory-documents', page.ids);
+        const now = Date.now();
+        const candidates = documents.flatMap(({ value }) => {
+          const source = followupEventSource(value, state, now);
+          return source ? [{ source, memory: value }] : [];
+        });
+        if (!candidates.length) return messages;
+
+        // Older event memories do not retain routing targets. Check every contributing event.
+        const ids = candidates.flatMap(({ memory }) =>
+          memory.sources.map(({ sourceId }) => sourceId.slice('event:'.length)),
+        );
+        const events = await tx.getMany<EventRecord>('events', [...new Set(ids)]);
+        const originals = new Map(events.map(({ id, value }) => ['event:' + id, value]));
+        const observations = candidates
+          .filter(({ memory }) =>
+            memory.sources.every(({ sourceId, sourceConversation }) => {
+              const record = originals.get(sourceId);
+              if (!record) return sourceConversation?.kind === 'group';
+              const target = record.received.event.target;
+              if (target && (target.type !== 'main_session' || target.id !== conversationId))
+                return false;
+              return !record.evaluation?.decisions.some(
+                (d) => d.target.type === 'goal_session' && (d.tag === 'do' || d.tag === 'wait'),
+              );
+            }),
+          )
+          .map(({ memory, source }) => ({
+            sourceId: source.sourceId,
+            text: memory.content,
+            createdAt: source.sourceTime,
+            memoryId: memory.memoryId,
+          }));
+        return [...messages, ...observations];
+      });
+    },
     async scopedPreferences(context, triggerText) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
@@ -1013,6 +1137,9 @@ export function createMemoryService(
           { rule: EvaluatedPreference; requestedTarget: string | null }
         >();
         const proposalKeys = new Set<string>();
+        // Candidates whose quotes cannot be found in their sources; the rest of the batch still counts.
+        const ungrounded = new Set<string>();
+        let grounded = 0;
         const removedTarget = (path: string) => {
           const doc = operations?.docs.get(path);
           return doc && forgottenIds.has(doc.memoryId);
@@ -1031,7 +1158,8 @@ export function createMemoryService(
             operations?.byKey.delete(key);
             continue;
           }
-          if (proposalKeys.has(key) || all.has(key)) throw new Error('memory_duplicate_key');
+          if (proposalKeys.has(key) || ungrounded.has(key) || all.has(key))
+            throw new Error('memory_duplicate_key');
           if (memory.type === 'experience') {
             if (memory.certainty === 'inferred')
               throw new Error('memory_experience_must_not_be_inferred');
@@ -1055,14 +1183,27 @@ export function createMemoryService(
             Date.parse(memory.validFrom) > Date.parse(memory.validTo)
           )
             throw new Error('memory_invalid_time_interval');
-          const evidence = memory.evidence.flatMap((ref) => {
-            for (const source of evidenceSources) {
-              if (source.sourceId !== ref.sourceId) continue;
+          const evidence: { sourceId: string; quote: string }[] = [];
+          const cited = memory.evidence.every((ref) =>
+            evidenceSources.some((source) => {
+              if (source.sourceId !== ref.sourceId) return false;
               const quotes = groundQuote(ref.quote, source.text);
-              if (quotes) return quotes.map((quote) => ({ sourceId: ref.sourceId, quote }));
-            }
-            throw new Error('memory_invalid_evidence');
-          });
+              for (const quote of quotes ?? []) evidence.push({ sourceId: ref.sourceId, quote });
+              return Boolean(quotes);
+            }),
+          );
+          if (!cited) {
+            ungrounded.add(key);
+            skipped++;
+            operations?.byKey.delete(key);
+            log.warn('memory_generation.candidate_evidence_ungrounded', {
+              batchId: batch.batchId,
+              candidateKey: key,
+              type: memory.type,
+            });
+            continue;
+          }
+          grounded++;
           const usesHistory = memory.evidence.some(
             (ref) => !batch.sources.some((s) => s.sourceId === ref.sourceId),
           );
@@ -1115,6 +1256,8 @@ export function createMemoryService(
             confidence: operations ? proposal.confidence! : initialConfidence(proposal),
           });
         }
+        // A batch with no citable candidate is a broken answer; retry it as a whole.
+        if (ungrounded.size && !grounded) throw new Error('memory_invalid_evidence');
 
         const accepted: (MemoryCandidate & { key: string; importance?: MemoryImportance })[] = [];
         const assessments: {
@@ -1547,7 +1690,10 @@ export function createMemoryService(
         const conflicts = [
           ...result.conflicts.filter((conflict) =>
             conflict.memoryIds.every(
-              (id) => !automatic.has(id) && (!proposalKeys.has(id) || acceptedKeys.has(id)),
+              (id) =>
+                !automatic.has(id) &&
+                !ungrounded.has(id) &&
+                (!proposalKeys.has(id) || acceptedKeys.has(id)),
             ),
           ),
           ...adjudicatedConflicts,
@@ -1624,7 +1770,7 @@ export function createMemoryService(
               }
               if (options.userFile && (wasGlobal || doc.global)) {
                 globalChanged = true;
-                if (doc.global === false)
+                if (!doc.global)
                   next.promotedIds = next.promotedIds.filter((old) => old !== doc.memoryId);
                 else if (!wasGlobal) next.promotedIds.push(doc.memoryId);
               }

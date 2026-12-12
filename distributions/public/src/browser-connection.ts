@@ -2,10 +2,10 @@ import type {
   BrowserHostServices,
   LocalBrowserContribution,
   RuntimeServiceDependencies,
-} from '@hh/runtime-service';
-import { fileModifiedAt } from '@hh/fs';
+} from '@hi-harness/runtime-service';
+import { fileModifiedAt } from '@hi-harness/fs';
 import { join } from 'node:path';
-import { ApplicationError, type RequestContext, type Task } from '@hh/contracts';
+import { ApplicationError, type RequestContext, type Task } from '@hi-harness/contracts';
 
 type BrowserConnection = ReturnType<LocalBrowserContribution['open']>;
 // Match the extension's native request budget, including loading the local backend.
@@ -30,13 +30,14 @@ export function openBrowserConnection(
   root: string,
   ports: BrowserHostServices,
   load: () => Promise<
-    typeof import('@hh/plugin-hi-harness-chrome/local').localChromeConnection
-  > = async () => (await import('@hh/plugin-hi-harness-chrome/local')).localChromeConnection,
+    typeof import('@hi-harness/plugin-hi-harness-chrome/local').localChromeConnection
+  > = async () =>
+    (await import('@hi-harness/plugin-hi-harness-chrome/local')).localChromeConnection,
 ): BrowserConnection {
   let backend: BrowserConnection | undefined;
   let loading: Promise<BrowserConnection | undefined> | undefined;
   let receipts:
-    | Promise<typeof import('@hh/plugin-hi-harness-chrome/task-receipts') | undefined>
+    | Promise<typeof import('@hi-harness/plugin-hi-harness-chrome/task-receipts') | undefined>
     | undefined;
   const pairingFile = join(root, 'browser', 'hi-harness-chrome.json');
   let saved: Promise<boolean> | undefined;
@@ -83,7 +84,7 @@ export function openBrowserConnection(
     try {
       if (!(await hasSavedPairing()) || shutdown.signal.aborted) return;
       // A broken installation should report the missing package once, even if many tasks finish.
-      receipts ??= import('@hh/plugin-hi-harness-chrome/task-receipts').catch((error) => {
+      receipts ??= import('@hi-harness/plugin-hi-harness-chrome/task-receipts').catch((error) => {
         ports.maintenanceError?.(error);
         return undefined;
       });

@@ -165,6 +165,9 @@
       "path": "./packages/harness-driver-antigravity"
     },
     {
+      "path": "./packages/harness-driver-claude-code"
+    },
+    {
       "path": "./plugins/channels/windows-notifications"
     },
     {

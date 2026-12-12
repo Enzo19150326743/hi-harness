@@ -1,6 +1,6 @@
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
-import type { Task } from '@hh/contracts';
+import type { Task } from '@hi-harness/contracts';
 
 export const taskStatusOrder = ['awaiting_confirmation', 'open', 'done', 'closed'] as const;
 const taskStatusKeys: Record<Task['state'], MessageKey> = {

@@ -1,4 +1,15 @@
-# @hh/plugin-sdk
+# @hi-harness/plugin-sdk
+
+## Publishing the plugin author SDK
+
+The public package `@hi-harness/plugin-sdk` ships the extension and channel authoring API and the browser entry point. The workspace build also includes the host APIs used by Runtime. Public declarations are generated from the same TypeScript contracts. See the [npm package README](npm/README.md) for an example.
+
+1. Update the version in [npm/package.json](npm/package.json). Run `pnpm --filter @hi-harness/plugin-sdk build:npm` from the repository root and inspect the release with `npm pack ./packages/plugin-sdk/dist/npm --dry-run`.
+2. For a new npm package, a maintainer with access to the `@hi-harness` scope can bootstrap the first version from the built directory with `npm publish ./packages/plugin-sdk/dist/npm --access public` and interactive 2FA. Use a new version for the first automated release.
+3. In the npm package settings, add a GitHub Actions **Trusted Publisher** for the organization `hi-harness`, repository `hi-harness`, and workflow filename `publish-sdk.yml`. Allow direct `npm publish` and leave the environment field empty. Complete the first automated publish within two days of configuring trust. See [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/).
+4. After the version change lands on `main`, tag that commit with `sdk-v<version>` and push the tag. For version `0.1.1`, use `git tag sdk-v0.1.1 <commit>` and `git push origin sdk-v0.1.1`. Protect the `sdk-v*` tag pattern with a GitHub ruleset limiting who may create release tags.
+
+The [workflow](../../.github/workflows/publish-sdk.yml) checks the version, builds the package, installs the tarball into an isolated project, compiles a consumer and runs it. The release job publishes those exact bytes using GitHub OIDC. Stable versions use the npm `latest` tag and prereleases use `next`.
 
 渠道注册可通过 `managementHttp` 声明一个独立的 POST 管理入口。该入口经具备 `channels:manage` 的插件调用，接收宿主解析的当前账号和 Agent 上下文，可在渠道适配器连接前完成授权准备。渠道负责按身份隔离在途操作并在部署关闭时取消。
 
@@ -57,11 +68,11 @@ AccountLoginProvider 可提供 isAuthenticated(context)，由账号认证边界�
 
 登录完成结果可带 Provider 核实的 email，宿主仅用它识别并升级旧的邮箱默认显示名；不要把客户端声称的邮箱当作 Provider 资料。具体姓名拼接由来源适配器负责，界面与上下文共用最终显示名。
 
-动态安装目录与 UI 协议见 [插件装载与界面扩展](../../docs/api/plugin-loading-ui.md)。`@hh/plugin-sdk/browser` 仅导出浏览器 mount/unmount 契约与贡献组合逻辑，不引入 Node/Storage。插件 UI 支持按端选择独立入口，PC 已实现页面和 Tab 的新增/受限覆盖。插件默认值可被 Agent 持久设置覆盖，强制静态策略仍优先。
+动态安装目录与 UI 协议见 [插件装载与界面扩展](../../docs/api/plugin-loading-ui.md)。`@hi-harness/plugin-sdk/browser` 仅导出浏览器 mount/unmount 契约与贡献组合逻辑，不引入 Node/Storage。插件 UI 支持按端选择独立入口，PC 已实现页面和 Tab 的新增/受限覆盖。插件默认值可被 Agent 持久设置覆盖，强制静态策略仍优先。
 
 Extension 可通过 tools.register 注册工具，PluginHost.tools 并入当前 PA 的统一 ToolService，沿现有 Runtime 工具桥调用。events.get 读取当前调用者可见的原始事件；channels.deliver 和 channels.invokeTool 委托已有 ChannelHost，继续应用连接和身份校验。这些能力各需显式 grant，禁用时随插件调用一起排空。宿主不创建模型会话或执行业务判断。
 
-storage.list 仅查询当前插件的私有 collection，沿用 Storage 分页和读取 hooks。列表返回 value 与 revision，业务 id 由插件保存在 value 中。ToolInvocation、ToolResult、ToolService 的共同类型归 @hh/contracts；@hh/tools 继续公开重导出，避免插件 SDK 依赖工具装配层。
+storage.list 仅查询当前插件的私有 collection，沿用 Storage 分页和读取 hooks。列表返回 value 与 revision，业务 id 由插件保存在 value 中。ToolInvocation、ToolResult、ToolService 的共同类型归 @hi-harness/contracts；@hi-harness/tools 继续公开重导出，避免插件 SDK 依赖工具装配层。
 连接详情提供 `connections.detail.<channelPluginId>` 插槽，挂载时向插件 UI 传入当前 `connectionId`。具有 `channels:manage` 授权的 extension 可通过 `channels.request` 委托 Channel 的管理接口；宿主提供当前调用身份并等待在途调用结束，来源设置和已授权查询留在 Channel，不注册为 Agent 工具。同包包含多个服务端导出时，`hhPlugin.ui.ownerExport` 指定 UI 所属的 extension 导出。
 
 主聊提供 `chat.recommendations` 内联槽位，沿用现有 slot 发现与生命周期。仅此槽位注入可选 host，支持替换主聊草稿、读取连接和分页目标、显式保存持续关注目标；模板与交互归插件。接口与失败处理见 UI 协议。
@@ -78,7 +89,7 @@ product.startChat 的 contextText 选项可携带不显示在草稿中的补充�
 
 AccountModelProvider 是可信发行组合注入的账号模型接入端口：models 返回安全目录及可用性，forward 接收可信账号、实际 PA/业务会话/Run 和原生协议正文。具体 SSO、固定上游和字段映射属于实现包；宿主不识别厂商 ID。目录可见性和额度不等于正式推理成功，禁止用邮箱 Header 冒充登录身份。
 
-`createManagedPets` 将发行 Pet 目录与账号导入目录合并。ZIP 预检、摘要条件更新、删除和导出由此边界提供；tenant/account 隔离、原子文件更新经 @hh/fs。V1 导入包包含清单与单张 PNG，V2 支持清单声明的 PNG、静态 SVG 格图与 GIF 动画，不能覆盖内置 ID。账号导入的 ZIP 原样保存并受 20 MiB 上限约束，已有 Base64 文件可读取和更新。相关回归见[pet-package-lifecycle.integration.test.mjs](../../tests/plugins/pet-package-lifecycle.integration.test.mjs)。
+`createManagedPets` 将发行 Pet 目录与账号导入目录合并。ZIP 预检、摘要条件更新、删除和导出由此边界提供；tenant/account 隔离、原子文件更新经 @hi-harness/fs。V1 导入包包含清单与单张 PNG，V2 支持清单声明的 PNG、静态 SVG 格图与 GIF 动画，不能覆盖内置 ID。账号导入的 ZIP 原样保存并受 20 MiB 上限约束，已有 Base64 文件可读取和更新。相关回归见[pet-package-lifecycle.integration.test.mjs](../../tests/plugins/pet-package-lifecycle.integration.test.mjs)。
 
 DesktopDecisionContribution 可声明 defaultEndpoint，供模型设置在选择服务时预填地址；仅为非秘密默认值。
 
@@ -105,3 +116,15 @@ Event 队列元数据查询只选择宿主运行账本候选，inbox 条目沿�
 ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，模型通过 `connections_discover` 和 `connections_execute` 使用该连接的工具。声明 `direct` 时，模型直接使用插件声明的静态工具，并通过 `connectionId` 选择账号。两种模式都可通过 `connections_subscribe` 管理适配器支持的订阅。
 
 桌面插件可通过可选的 `PluginUiContext.showFeedback(source, message, tone, persistent?)` 在当前页面或弹窗显示本地化提示。操作指引与完成回执使用 `default`，失败和异常使用 `danger`。 缺少必需环境时调用 `showFeedback(source, message, 'danger', true)`，让用户手动关闭提示。
+
+## 运行中安装扩展和渠道
+
+配置 `PluginHostDependencies.packages` 后，`install(context, spec)` 为当前作用域安装并启用可信 npm 扩展。发行目录保持静态，作用域目录由 `initialize(context)` 后的 `catalog(context)` 读取。新实例在启动和设置提交成功后发布。已停用的扩展恢复时不导入模块。工具通过稳定的 `plugins_discover` 和 `plugins_execute` 按插件 ID 路由，继续沿用可用性检查、调用排空和撤销。兼容范围及示例见[插件指南](../../docs/zh/developers/plugin.md)。
+
+`update(context, { name, checkOnly })` 通过 `packages.latestVersion` 查询已安装扩展，按 SemVer 判断是否有更新。检查模式只查询版本。更新时在独立目录安装精确版本，核对插件 ID，保留配置和启停状态。普通扩展先启动并提交新实例，再排空旧调用并释放资源。独占扩展、渠道和数据版本变化先停止旧实例，失败时尝试恢复，恢复失败单独报告。失败按包返回，其他插件继续更新。
+
+可信 npm 扩展可在 `package.json` 的 `hhPlugin.ui` 中声明追加到桌面设置的页面。接口与发行插件复用同一份 UI 文件清单、SHA-256 校验、激活标识和资源读取授权。资源路径相对于包内 `ui/`，安装前校验完整清单，读取时再次检查内容。示例见 [测试时钟](../../tests/fixtures/clock/package.json)。
+
+通过 `hhPlugin.permissions` 申请额外权限。`hooks.on` 只异步通知已提交的新增消息、会话变更和事件。`storage.intercept` 只允许授权的集合。`resources.interval/listen/defer` 绑定当前激活周期，宿主在中止和排空调用后执行清理。`hhPlugin.schemaVersion` 升级时，私有数据转换和插件注册信息在同一事务中提交。详见[运行中安装测试](../../tests/plugins/npm-lifecycle.integration.test.mjs)。
+
+媒体模型配置支持插件级 `MediaService` 预设扩展、`MediaModelSettingsOptions.discoverModels` 模型发现回调，以及 `SpeechInputAdapters` / `SpeechOutputAdapters` 协议注入。内部供应商可在下游插件接入，不需要修改共用桌面界面，也不通过全局可变目录影响其他插件。具体二次开发示例见[模型供应商扩展](../../docs/zh/developers/plugin.md#在二次开发发行中扩展模型供应商)。
