@@ -27,6 +27,8 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
+With local Memory enabled, Main can connect an incoming event to a prior question or a confirmed event observation. Routing and execution independently shortlist up to two short excerpts from the current assistant's bounded SQLite history, at most 14 days old and earlier than the event. The matcher compares body text locally, without an embedding or model request. On a matching Main action, the existing local recall and relevance judge use the matched event body instead of the batch count. No recurring job or new delivery path is installed. Goal, scheduler and ordinary user turns retain their own behavior.
+
 Main chat reserves automatic memory candidates and the three injection slots for durable context. It excludes documents tagged with source kind `original` before ranking and does not append omitted recent messages. Normal conversation history and USER.md are unchanged. To check earlier wording, the agent can search the current conversation with `conversations_history`, look up events with `events_search`, or search indexed originals with `memory_search_originals` and open a returned `readPath` with `memory_get`.
 
 `main.ts` 只负责进程入口和信号；`bootstrap/application.ts` 装配 Identity、AgentDefineProvider、共享 Storage、插件宿主、持久队列、Runtime/采集服务与 Nest Gateway。公开配置和依赖注入在 `src/api.ts`。

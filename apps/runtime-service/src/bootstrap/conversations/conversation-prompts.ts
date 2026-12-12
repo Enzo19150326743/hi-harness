@@ -47,6 +47,7 @@ export async function transformConversationPrompt(
   input: Parameters<ConversationContextPort['compile']>[1],
   pack: ContextPack,
   memory: {
+    followup?: { query: string; reminder: string } | undefined;
     local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
     assessor?: MemoryContextAssessor | undefined;
   } = {},
@@ -69,7 +70,7 @@ export async function transformConversationPrompt(
     const local = await memory.local;
     return observePreparation('context.inject_memory', () =>
       compileMemoryInjection(context, {
-        query: recallQuery,
+        query: memory.followup?.query ?? recallQuery,
         now: input.trigger.createdAt,
         recalls: [...(local ? [local] : []), ...pluginRecalls],
         ...(recent ? { context: recent } : {}),
@@ -160,11 +161,15 @@ export async function transformConversationPrompt(
       initial: injection.initialText.length,
       continuation: injection.text.length,
     },
-    instruction: withCurrentTime([injection.initialText, prompt.text], feedback.text, currentTime),
+    instruction: withCurrentTime(
+      [injection.initialText, prompt.text, memory.followup?.reminder],
+      feedback.text,
+      currentTime,
+    ),
     ...(continuation
       ? {
           continuation: withCurrentTime(
-            [injection.text, continuation.text],
+            [injection.text, continuation.text, memory.followup?.reminder],
             feedback.text,
             currentTime,
           ),

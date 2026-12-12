@@ -237,6 +237,11 @@ export interface MemoryModel {
 }
 export interface MemoryService {
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
+  /** Direct Main inputs and recent confirmed observations with only external event evidence. */
+  recentFollowupSources(
+    context: RequestContext,
+    conversationId: string,
+  ): Promise<readonly { sourceId: string; text: string; createdAt: string; memoryId?: string }[]>;
   scopedPreferences(
     context: RequestContext,
     triggerText: string,

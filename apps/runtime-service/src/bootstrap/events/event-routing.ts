@@ -4,6 +4,7 @@ import {
   ApplicationError,
   type DecisionSnapshot,
   type Goal,
+  type ReceivedEvent,
   type RequestContext,
 } from '@hi-harness/contracts';
 import type { ConversationContextPort, ConversationService } from '@hi-harness/conversations';
@@ -11,6 +12,7 @@ import type { EventDeliveryReceiver, EventService } from '@hi-harness/events';
 import { listActiveGoals } from '@hi-harness/goals';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
+import { relatedMainInputs, type ReadFollowupSources } from './main-followups.js';
 import type { defaultScheduleIds } from '../schedules/default-schedules.js';
 
 /** 按实际触发执行的事件分类，不让同批暂存材料改变 query 来源。 */
@@ -55,6 +57,7 @@ export async function liveDecisionSnapshot(
     user_profile: '',
   },
   defaultSchedules: Partial<Awaited<ReturnType<typeof defaultScheduleIds>>> = {},
+  followups?: { read: ReadFollowupSources; events: readonly ReceivedEvent[] },
 ): Promise<DecisionSnapshot> {
   const goals = await listActiveGoals(storage, context);
   const main = await conversations.main(context);
@@ -98,6 +101,16 @@ export async function liveDecisionSnapshot(
     version: '1.2.0',
     variables: {},
   });
+  const relatedInputs = followups
+    ? await relatedMainInputs(followups.read, context, main.conversationId, followups.events)
+    : [];
+  const guidance = relatedInputs.length
+    ? await createPromptService().render({
+        id: 'decision.main-followups',
+        version: '1.0.0',
+        variables: {},
+      })
+    : undefined;
   return {
     ...preferences,
     routing_rules: [
@@ -114,12 +127,13 @@ export async function liveDecisionSnapshot(
       {
         target: { type: 'main_session', id: main.conversationId },
         title: '主聊',
-        description: mainRouting.text.trim(),
+        description: [mainRouting.text.trim(), guidance?.text.trim()].filter(Boolean).join('\n'),
         progress: JSON.stringify({
           observedAt: new Date().toISOString(),
           defaultSchedules,
           execution: execution(main.conversationId),
           lastHumanMessageAt,
+          ...(relatedInputs.length ? { relatedInputs } : {}),
           recentMessages: recentMessages.map(({ role, text, createdAt, sourceRef, turnState }) => ({
             // External speak/Goal messages are stored as system records but represent
             // delivered assistant replies, just as they do in the chat projection.

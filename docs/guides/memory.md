@@ -26,6 +26,12 @@ With Memory enabled, you can ask the assistant in main chat or a side chat to sa
 
 Open **Memory → Memory library** to see the result. Forgetting a saved entry removes it from the library and recall.
 
+## When new information answers an earlier question
+
+With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
+
+Main checks a limited set of recent direct questions and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
+
 ## See which memories were recalled
 
 When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend.
