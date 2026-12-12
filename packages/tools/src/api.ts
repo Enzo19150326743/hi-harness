@@ -1,6 +1,19 @@
 import type { GoalMutationHooks } from '@hi-harness/goals';
-import type { JsonValue, RequestContext, TaskOwner, ToolOrigin } from '@hi-harness/contracts';
+import type {
+  JsonValue,
+  ProgressAttachmentMeta,
+  ProgressCoverMeta,
+  RequestContext,
+  TaskOwner,
+  ToolOrigin,
+} from '@hi-harness/contracts';
 import type { GoalToolName } from './goal-definitions.js';
+
+export type ProgressAttachmentInput = { artifactId: string } | { path: string; title?: string };
+
+export type ProgressCoverInput =
+  | { artifactId: string; alt?: string }
+  | { path: string; alt?: string };
 
 export interface GoalToolServiceOptions extends GoalMutationHooks {
   enabled?(): boolean;
@@ -16,6 +29,21 @@ export interface GoalToolServiceOptions extends GoalMutationHooks {
     runId: string,
     keys: readonly string[],
   ): Promise<boolean>;
+  /** Resolve and authorize progress attachments / cover bound strictly to the trusted run origin. */
+  resolveProgressMedia?(
+    context: RequestContext,
+    origin: ToolOrigin,
+    callId: string,
+    input: {
+      attachments?: readonly ProgressAttachmentInput[];
+      cover?: ProgressCoverInput;
+    },
+  ): Promise<{
+    attachments?: readonly ProgressAttachmentMeta[];
+    cover?: ProgressCoverMeta;
+    /** Hidden conversation-artifact records committed atomically inside the progress write transaction. */
+    pendingArtifacts?: readonly { id: string; record: JsonValue }[];
+  }>;
   names?: readonly GoalToolName[];
   advance?(
     context: RequestContext,

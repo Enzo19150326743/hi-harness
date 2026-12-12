@@ -520,12 +520,52 @@ export interface AppendGoalProgressInput {
   runId?: string;
   evidenceRefs?: readonly string[];
   card?: GoalProgress['card'];
+  /** Write metadata atomically with the progress record. */
+  meta?: import('@hi-harness/contracts').ProgressMetaV1;
+  /** Allow evidence retries to return an existing entry when the body differs. */
+  allowChangedPayloadOnDuplicate?: boolean;
+  /** Commit hidden attachments only when the progress entry is created. */
+  pendingArtifacts?: readonly { id: string; record: JsonValue }[];
 }
 export type AppendGoalProgressResult =
-  | { status: 'created' | 'duplicate'; progress: GoalProgress; used: number }
+  | {
+      status: 'created' | 'duplicate';
+      progress: GoalProgress;
+      meta?: import('@hi-harness/contracts').ProgressMetaV1 | null;
+      used: number;
+    }
+  | { status: 'conflict' }
   | { status: 'quota_exceeded'; used: number }
-  | { status: 'not_found' };
-/** 发布配额：窗口起点以来的汇报数达到 limit 时拒绝写入。检查与写入在同一次操作内完成。 */
+  | { status: 'not_found' }
+  | { status: 'task_not_found' };
+export interface ProgressRecordWithMeta {
+  progress: GoalProgress;
+  seq: number;
+  meta: import('@hi-harness/contracts').ProgressMetaV1 | null;
+  taskTitle?: string;
+}
+export interface FeedProgressV2Query {
+  cursor?: string;
+  /** Local IANA time zone. Invalid values fall back to UTC. */
+  timezone?: string;
+  /** Maximum active days per page. Defaults to two. */
+  days?: number;
+  /** Page size defaults to 30 and is capped at 100. */
+  limit?: number;
+  /** Fetch later insertions, including backdated records. */
+  afterSeq?: number;
+}
+export interface FeedProgressV2Result {
+  items: ProgressRecordWithMeta[];
+  nextCursor?: string;
+  latestSeq: number;
+  hasMoreNewer?: boolean;
+}
+export type GoalTimelineScope = 'all' | 'goal_only' | 'legacy_only';
+export type GoalTimelinePage = Page<GoalProgress> & {
+  scopeApplied?: GoalTimelineScope;
+  hasLegacy?: boolean;
+};
 export interface GoalProgressQuota {
   since: string;
   limit: number;
@@ -543,14 +583,44 @@ export interface GoalProgressStore {
     subject: GoalProgress['subject'],
     query: PageQuery,
   ): Promise<Page<GoalProgress>>;
-  /** 目标时间线：已发布汇报与迁移前的旧记录按时间倒序合并分页，旧记录带 legacy。 */
+  /** Check the publication limit in the write transaction. */
+  /** The default scope includes legacy history. Goal-only excludes task entries. */
   timeline(
     scope: GoalStorageScope,
     subject: GoalProgress['subject'],
-    query: PageQuery,
-  ): Promise<Page<GoalProgress>>;
+    query: PageQuery & { scope?: GoalTimelineScope; ownerId?: string },
+  ): Promise<GoalTimelinePage>;
+  /** Read metadata in bulk to avoid per-entry lookups. */
+  getMetaByIds?(
+    scope: GoalStorageScope,
+    progressIds: readonly string[],
+  ): Promise<ReadonlyMap<string, import('@hi-harness/contracts').ProgressMetaV1>>;
   /** 当前用户的全部汇报；subjectTitle 随查询返回。 */
   feed(scope: GoalStorageScope, ownerId: string, query: PageQuery): Promise<Page<GoalProgress>>;
+  /** Page by recorded time and sequence, tolerating malformed metadata. */
+  feedV2(
+    scope: GoalStorageScope,
+    ownerId: string,
+    query?: FeedProgressV2Query,
+  ): Promise<FeedProgressV2Result>;
+  /** Read one entry and its metadata within the current scope. */
+  getById(
+    scope: GoalStorageScope,
+    ownerId: string,
+    progressId: string,
+  ): Promise<ProgressRecordWithMeta | null>;
+  /** Retrieve the existing operation and metadata for deduplication. */
+  getByOperation(
+    scope: GoalStorageScope,
+    operationId: string,
+  ): Promise<ProgressRecordWithMeta | null>;
+  /** Restrict task history to the current scope and optional goal. */
+  listByTask(
+    scope: GoalStorageScope,
+    ownerId: string,
+    taskId: string,
+    query: PageQuery & { goalId?: string },
+  ): Promise<Page<ProgressRecordWithMeta>>;
   /** 对象自 since（含）起的汇报数，用于发布配额。 */
   countSince(
     scope: GoalStorageScope,

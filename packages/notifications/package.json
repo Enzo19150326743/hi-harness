@@ -21,7 +21,10 @@
     "@hi-harness/storage": "workspace:*",
     "@hi-harness/contracts": "workspace:*",
     "@hi-harness/fs": "workspace:*",
-    "@hi-harness/observability": "workspace:*"
+    "@hi-harness/observability": "workspace:*",
+    "mdast-util-from-markdown": "2.0.2",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0"
   },
   "devDependencies": {
     "@types/node": "22.20.5"

@@ -51,7 +51,7 @@ import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-d
 import {
   saveConversationArtifacts,
   listConversationArtifacts,
-  type StoredArtifact,
+  readArtifactRecord,
 } from './artifacts.js';
 import {
   deleteGoalModelSelection,
@@ -2062,10 +2062,31 @@ export function createConversationService(deps: ConversationDependencies): Conve
         return listConversationArtifacts(state.tx, conversationId, context.principalId);
       });
     },
-    async previewArtifact(context, conversationId, artifactId) {
+    getArtifactSource(context, conversationId, artifactId) {
+      return read(context, async (state) => {
+        await requireConversation(state, conversationId);
+        const row = await readArtifactRecord(state.tx, artifactId, true);
+        if (
+          !row ||
+          row.value.conversationId !== conversationId ||
+          row.value.principalId !== context.principalId
+        ) {
+          return null;
+        }
+        return {
+          id: row.value.id,
+          conversationId: row.value.conversationId,
+          ...(row.value.title !== undefined ? { title: row.value.title } : {}),
+          ...(row.value.path !== undefined ? { path: row.value.path } : {}),
+          ...(row.value.subtype !== undefined ? { subtype: row.value.subtype } : {}),
+          ...(row.value.fileRoot !== undefined ? { fileRoot: row.value.fileRoot } : {}),
+        };
+      });
+    },
+    async previewArtifact(context, conversationId, artifactId, purpose) {
       const { artifact, session } = await read(context, async (state) => {
         await requireConversation(state, conversationId);
-        const row = await state.tx.get<StoredArtifact>('conversation-artifacts', artifactId);
+        const row = await readArtifactRecord(state.tx, artifactId, purpose === 'progress');
         if (
           !row ||
           row.value.conversationId !== conversationId ||
@@ -2087,19 +2108,28 @@ export function createConversationService(deps: ConversationDependencies): Conve
         try {
           url = new URL(artifact.url);
         } catch {
-          return { kind: 'unavailable', reason: '产物链接无效。' };
+          return {
+            kind: 'unavailable',
+            reasonCode: 'invalid_url',
+            reason: 'The output link is invalid.',
+          };
         }
         if (url.protocol === 'http:' || url.protocol === 'https:')
           return { kind: 'link', url: url.href };
-        return { kind: 'unavailable', reason: '不支持此链接协议。' };
+        return {
+          kind: 'unavailable',
+          reasonCode: 'unsupported_protocol',
+          reason: 'This link protocol is not supported.',
+        };
       }
       if (artifact.path && artifact.fileRoot && deps.previewArtifactFile)
         return deps.previewArtifactFile(artifact.fileRoot, artifact.path, session);
       return {
         kind: 'unavailable',
+        reasonCode: 'no_local_preview',
         reason: artifact.appCode
-          ? '此产物仅提供应用标识，暂无可预览链接。'
-          : '此产物没有已授权的本机文件预览入口。',
+          ? 'This output only provides an app identifier and has no inline preview link.'
+          : 'This output does not have an authorized local file preview.',
       };
     },
     async saveArtifacts(context, conversationId, input) {

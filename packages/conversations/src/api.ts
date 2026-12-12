@@ -147,10 +147,24 @@ export interface ConversationService {
     context: RequestContext,
     conversationId: string,
   ): Promise<import('@hi-harness/contracts').ConversationArtifact[]>;
+  /** Authorized internal lookup for progress media/attachment validation without exposing private tables. */
+  getArtifactSource(
+    context: RequestContext,
+    conversationId: string,
+    artifactId: string,
+  ): Promise<{
+    id: string;
+    conversationId: string;
+    title?: string;
+    path?: string;
+    subtype?: string;
+    fileRoot?: string;
+  } | null>;
   previewArtifact(
     context: RequestContext,
     conversationId: string,
     artifactId: string,
+    purpose?: 'progress',
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   send(
     context: RequestContext,

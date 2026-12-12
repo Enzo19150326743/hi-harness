@@ -89,8 +89,6 @@ export interface ConversationContextPort {
       /** Trusted runtime-selected skill source. */
       additionalSkillWorkspace?: string;
       goalContext?: GoalContext;
-      /** Last published progress (or Goal creation) is over 24 hours old; Context gates the reminder to a new baseline. */
-      goalProgressReminder?: boolean;
       /** Brief owned active Goals for the first Main input, not ongoing state injection. */
       activeGoals?: readonly Pick<Goal, 'goalId' | 'title' | 'description'>[];
       /**

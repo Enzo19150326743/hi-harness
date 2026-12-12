@@ -120,6 +120,103 @@ export async function routeRuntime(
     send(await services.updates.list(context, url.searchParams.get('cursor') ?? undefined));
     return true;
   }
+  if (
+    services.updates &&
+    request.method === 'GET' &&
+    parts[0] === 'v1' &&
+    parts[1] === 'goal-updates' &&
+    parts[2] === 'v2'
+  ) {
+    if (parts.length === 4 && parts[3] === 'feed') {
+      const cursor = url.searchParams.get('cursor') ?? undefined;
+      const timezone = url.searchParams.get('tz') ?? undefined;
+      const rawDays = url.searchParams.get('days');
+      const rawLimit = url.searchParams.get('limit');
+      const rawAfterSeq = url.searchParams.get('afterSeq');
+      const days = rawDays === null ? undefined : Number(rawDays);
+      const limit = rawLimit === null ? undefined : Number(rawLimit);
+      const afterSeq = rawAfterSeq === null ? undefined : Number(rawAfterSeq);
+      if (
+        (days !== undefined && (!Number.isSafeInteger(days) || days < 1 || days > 14)) ||
+        (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)) ||
+        (afterSeq !== undefined && (!Number.isSafeInteger(afterSeq) || afterSeq < 0))
+      ) {
+        throw new ChannelError('invalid_input');
+      }
+      send(
+        await services.updates.feedV2(context, {
+          ...(cursor ? { cursor } : {}),
+          ...(timezone ? { timezone } : {}),
+          ...(days !== undefined ? { days } : {}),
+          ...(limit !== undefined ? { limit } : {}),
+          ...(afterSeq !== undefined ? { afterSeq } : {}),
+        }),
+      );
+      return true;
+    }
+    if (parts[3] === 'items' && parts[4]) {
+      const progressId = parts[4];
+      if (parts.length === 5) {
+        send(await services.updates.getDetail(context, progressId));
+        return true;
+      }
+      if (parts.length === 8 && parts[5] === 'attachments' && parts[6] && parts[7] === 'preview') {
+        if (url.search) throw new ChannelError('invalid_input');
+        send(await services.updates.previewAttachment(context, progressId, parts[6]));
+        return true;
+      }
+      if (parts.length === 6 && parts[5] === 'cover') {
+        if (url.search) throw new ChannelError('invalid_input');
+        const image = await services.updates.readCover(context, progressId);
+        send({
+          kind: 'image',
+          mimeType: image.mimeType,
+          base64: Buffer.from(image.bytes).toString('base64'),
+        });
+        return true;
+      }
+      if (parts.length === 7 && parts[5] === 'inline-images' && parts[6] !== undefined) {
+        if (url.search || !/^(?:0|[1-9]\d*)$/.test(parts[6]))
+          throw new ChannelError('invalid_input');
+        const index = Number(parts[6]);
+        const image = await services.updates.readInlineImage(context, progressId, index);
+        send({
+          kind: 'image',
+          mimeType: image.mimeType,
+          base64: Buffer.from(image.bytes).toString('base64'),
+        });
+        return true;
+      }
+    }
+  }
+  if (
+    services.updates &&
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'tasks' &&
+    parts[2] &&
+    parts[3] === 'progress'
+  ) {
+    const cursor = url.searchParams.get('cursor') ?? undefined;
+    const rawLimit = url.searchParams.get('limit');
+    const limit = rawLimit === null ? undefined : Number(rawLimit);
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 100)) {
+      throw new ChannelError('invalid_input');
+    }
+    const goalId = url.searchParams.get('goalId') ?? undefined;
+    if (goalId !== undefined && !/^[a-zA-Z0-9_-]{1,128}$/.test(goalId)) {
+      throw new ChannelError('invalid_input');
+    }
+    send(
+      await services.updates.listByTask(context, parts[2], {
+        ...(cursor ? { cursor } : {}),
+        ...(limit !== undefined ? { limit } : {}),
+        ...(goalId ? { goalId } : {}),
+      }),
+    );
+    return true;
+  }
   const text = (v: JsonValue | undefined) => {
     if (typeof v !== 'string' || !v.trim()) throw new ChannelError('invalid_input');
     return v;
@@ -892,15 +989,39 @@ export async function routeRuntime(
         limit: Number(url.searchParams.get('limit') ?? 20),
         ...(url.searchParams.has('cursor') ? { cursor: url.searchParams.get('cursor')! } : {}),
       };
+      const rawScope = parts[3] === 'progress' ? url.searchParams.get('scope') : null;
+      if (
+        rawScope !== null &&
+        rawScope !== 'all' &&
+        rawScope !== 'goal_only' &&
+        rawScope !== 'legacy_only'
+      ) {
+        throw new ChannelError('invalid_input');
+      }
       const result =
         parts[3] === 'tasks'
           ? await goals.listTasks(page, { goalId: parts[2]! })
-          : await goals.listProgress({ goalId: parts[2]!, ...page });
+          : await goals.listProgress({
+              goalId: parts[2]!,
+              ...page,
+              ...(rawScope ? { scope: rawScope } : {}),
+            });
       if (result.isError) {
         const error = result.output as { error?: string };
         if (error.error !== 'not_found') throw new ChannelError('invalid_input');
         response.writeHead(404);
         response.end(JSON.stringify(result.output));
+      } else if (parts[3] === 'progress' && services.updates) {
+        const pageOut = result.output as {
+          items?: Array<{ progressId: string; content: string; legacy?: boolean }>;
+          nextCursor?: string;
+          scopeApplied?: string;
+          hasLegacy?: boolean;
+        };
+        const safeItems = Array.isArray(pageOut.items)
+          ? await services.updates.projectTimeline(pageOut.items)
+          : [];
+        send({ ...pageOut, items: safeItems });
       } else send(result.output);
       return true;
     }
