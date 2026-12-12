@@ -119,9 +119,6 @@ export function withGoalContext(
         ...input,
         sourceGoals,
         goalContext: { goal, tasks, progress: progress.items },
-        goalProgressReminder:
-          Date.now() - Date.parse(progress.items[0]?.recordedAt ?? goal.createdAt) >
-          6 * 60 * 60 * 1000,
       });
     },
   };

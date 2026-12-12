@@ -13,6 +13,7 @@ import {
   PA_EVENTS_INDEX_STATEMENTS,
   PA_EVENTS_TABLES_SQL,
   PA_MAIN_INDEX_STATEMENTS,
+  PA_MAIN_RUNTIME_INDEX_STATEMENTS,
   PA_MAIN_TABLES_SQL,
   PA_MEMORY_INDEX_STATEMENTS,
   PA_MEMORY_TABLES_SQL,
@@ -1820,7 +1821,7 @@ export async function migrateSqliteV1ToV2(
 
               await buildDeferredIndexes({
                 db: mainDb,
-                statements: PA_MAIN_INDEX_STATEMENTS,
+                statements: [...PA_MAIN_INDEX_STATEMENTS, ...PA_MAIN_RUNTIME_INDEX_STATEMENTS],
                 label: mainLabel,
                 progress: progressTracker,
               });

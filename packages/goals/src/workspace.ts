@@ -84,7 +84,17 @@ export function renderGoalMarkdown(
     '',
     '## 最近进展',
     ...(progress.length
-      ? progress.map((p) => `- ${p.recordedAt} ${p.summary}${p.content ? `：${p.content}` : ''}`)
+      ? progress.map((p) => {
+          const kindTag = p.kind && p.kind !== 'update' ? ` [${p.kind}]` : '';
+          const body = p.content.trim();
+          const hasDetails = Boolean(body && body !== p.summary.trim());
+          const hints: string[] = [];
+          if (p.taskId) hints.push(`task=${p.taskId}`);
+          if (p.evidenceRefs.length) hints.push(`refs=${p.evidenceRefs.length}`);
+          if (hasDetails) hints.push('正文用 goals_list_progress 按 progressId 读取');
+          const suffix = hints.length ? `（${hints.join('，')}）` : '';
+          return `- [${p.progressId}] ${p.recordedAt}${kindTag} ${p.summary}${suffix}`;
+        })
       : ['（无）']),
     '',
   ].join('\n');

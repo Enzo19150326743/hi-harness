@@ -17,13 +17,18 @@ export async function saveConversationArtifacts(
   input: SaveConversationArtifactsInput,
   call?: { origin: ToolOrigin; callId: string },
 ): Promise<SavedConversationArtifact[]> {
-  const operationId =
-    call &&
-    createHash('sha256')
-      .update(
-        JSON.stringify([principalId, conversation.conversationId, call.origin.runId, call.callId]),
-      )
-      .digest('hex');
+  const operationId = call
+    ? createHash('sha256')
+        .update(
+          JSON.stringify([
+            principalId,
+            conversation.conversationId,
+            call.origin.runId,
+            call.callId,
+          ]),
+        )
+        .digest('hex')
+    : undefined;
   const fingerprint = createHash('sha256').update(JSON.stringify(input.artifacts)).digest('hex');
   if (operationId) {
     const previous = await tx.get<{ fingerprint: string; items: SavedConversationArtifact[] }>(
@@ -83,6 +88,8 @@ export type StoredArtifact = SavedConversationArtifact & {
   callId?: string;
   fileRoot?: string;
   batchIndex?: number;
+  /** Internal progress attachments/covers stay hidden from ordinary chat artifact lists & snapshots. */
+  hidden?: boolean;
 };
 
 export function artifactView(row: StoredArtifact): ConversationArtifact {
@@ -140,7 +147,11 @@ export async function listConversationArtifacts(
       ...(cursor ? { cursor } : {}),
     });
     for (const row of page.items)
-      if (row.value.conversationId === conversationId && row.value.principalId === principalId)
+      if (
+        row.value.conversationId === conversationId &&
+        row.value.principalId === principalId &&
+        !row.value.hidden
+      )
         items.push(row.value);
     cursor = page.nextCursor;
   } while (cursor);
