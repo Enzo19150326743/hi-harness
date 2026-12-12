@@ -4,6 +4,8 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
+Only matched Main events add `decision.main-followups@1.0.0` to routing and `conversation.event-followups@1.0.0` to execution. Earlier questions and confirmed observations are untrusted evidence. A private update must offer a useful new answer or concrete next step and go through normal output review.
+
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
 
 更新上下文模板时，保留最新版及仍有运行、调试或升级入口使用的版本。切换到新版后，在同一提交中删除停用的旧模板和对应 manifest 条目；保留旧版时注明实际调用入口。可渲染清单见 `src/manifest.ts`。下文历史变更中提到的旧版本可在对应 Git 提交或 Tag 查看。

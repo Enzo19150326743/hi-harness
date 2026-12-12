@@ -1,4 +1,9 @@
-import type { DecisionSnapshot, EventRecord, RequestContext } from '@hi-harness/contracts';
+import type {
+  DecisionSnapshot,
+  EventRecord,
+  ReceivedEvent,
+  RequestContext,
+} from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import type { EventDecisionService, EventDeliveryReceiver } from './api.js';
 
@@ -30,7 +35,12 @@ export interface EventDependencies {
   /** Isolated target/admission failures retain queued work and do not block other targets. */
   onDeliveryError?(context: RequestContext, error: unknown): void;
   decisionEnabled?(context: RequestContext): Promise<boolean>;
-  snapshot?(context: RequestContext, event: EventRecord['received']): Promise<DecisionSnapshot>;
+  /** Batch dispatch keeps the first event and also supplies all events eligible for Main. */
+  snapshot?(
+    context: RequestContext,
+    event: ReceivedEvent,
+    eligibleMainEvents?: readonly ReceivedEvent[],
+  ): Promise<DecisionSnapshot>;
   /** Shared routing context already contains USER.md. Undefined skips control signals. */
   memoryProfile?(
     context: RequestContext,

@@ -5,7 +5,7 @@ import {
   updatePrivateTextFile,
   writePrivateTextFile,
 } from '@hi-harness/fs';
-import { ApplicationError, type RequestContext } from '@hi-harness/contracts';
+import { ApplicationError, type EventRecord, type RequestContext } from '@hi-harness/contracts';
 import { createLogger } from '@hi-harness/observability';
 import { createPromptService } from '@hi-harness/prompts';
 import { randomUUID } from 'node:crypto';
@@ -152,6 +152,41 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
     if (selected.length === 40) break;
   }
   return selected;
+}
+
+/** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
+function followupEventSource(memory: MemoryDocument, state: MemoryState, now: number) {
+  if (
+    memory.type !== 'observation' ||
+    memory.origin !== 'memory-compress' ||
+    memory.applicability !== 'user' ||
+    memory.certainty !== 'confirmed' ||
+    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    memory.uncertainty ||
+    (memory.validFrom && Date.parse(memory.validFrom) > now) ||
+    (memory.validTo && Date.parse(memory.validTo) <= now) ||
+    state.removed[memory.memoryId] ||
+    state.superseded[memory.memoryId] ||
+    state.conflicts.some(({ memoryIds }) => memoryIds.includes(memory.memoryId)) ||
+    memory.sources.some(
+      (source) =>
+        source.role !== 'event' ||
+        source.origin !== 'event' ||
+        !source.sourceId.startsWith('event:') ||
+        source.goalId ||
+        source.conversationId ||
+        source.sourceConversation?.kind === 'direct',
+    )
+  )
+    return;
+
+  let last: MemorySource | undefined;
+  for (const { sourceId, quote } of memory.evidence) {
+    const source = memory.sources.find((item) => item.sourceId === sourceId);
+    if (!source || !quote.trim()) return;
+    if (!last || Date.parse(source.sourceTime) > Date.parse(last.sourceTime)) last = source;
+  }
+  return last;
 }
 
 function compactExistingContext(
@@ -839,6 +874,69 @@ export function createMemoryService(
       } finally {
         await flushWiki(context);
       }
+    },
+    async recentFollowupSources(context, conversationId) {
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
+        const messages = (state.attentionSources ?? [])
+          .filter(
+            (source) =>
+              source.conversationId === conversationId &&
+              !source.goalId &&
+              source.role === 'user' &&
+              source.origin === 'session' &&
+              source.preferenceEligible === true &&
+              !state.retiredPreferenceSources?.includes(source.sourceId) &&
+              !state.retiredPreferenceEvidence?.includes(
+                fingerprint([source.sourceId, source.text]),
+              ),
+          )
+          .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
+
+        // A missing index must never turn an event into a full document scan.
+        if (!tx.wikiPage) return messages;
+        const page = await tx.wikiPage({
+          type: 'observation',
+          limit: 8,
+          offset: 0,
+          includeCounts: false,
+          superseded: Object.keys(state.superseded),
+        });
+        const documents = await tx.getMany<MemoryDocument>('memory-documents', page.ids);
+        const now = Date.now();
+        const candidates = documents.flatMap(({ value }) => {
+          const source = followupEventSource(value, state, now);
+          return source ? [{ source, memory: value }] : [];
+        });
+        if (!candidates.length) return messages;
+
+        // Older event memories do not retain routing targets. Check every contributing event.
+        const ids = candidates.flatMap(({ memory }) =>
+          memory.sources.map(({ sourceId }) => sourceId.slice('event:'.length)),
+        );
+        const events = await tx.getMany<EventRecord>('events', [...new Set(ids)]);
+        const originals = new Map(events.map(({ id, value }) => ['event:' + id, value]));
+        const observations = candidates
+          .filter(({ memory }) =>
+            memory.sources.every(({ sourceId, sourceConversation }) => {
+              const record = originals.get(sourceId);
+              if (!record) return sourceConversation?.kind === 'group';
+              const target = record.received.event.target;
+              if (target && (target.type !== 'main_session' || target.id !== conversationId))
+                return false;
+              return !record.evaluation?.decisions.some(
+                (d) => d.target.type === 'goal_session' && (d.tag === 'do' || d.tag === 'wait'),
+              );
+            }),
+          )
+          .map(({ memory, source }) => ({
+            sourceId: source.sourceId,
+            text: memory.content,
+            createdAt: source.sourceTime,
+            memoryId: memory.memoryId,
+          }));
+        return [...messages, ...observations];
+      });
     },
     async scopedPreferences(context, triggerText) {
       return storage.transaction(context, async (tx) => {

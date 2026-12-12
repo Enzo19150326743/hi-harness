@@ -725,6 +725,13 @@ export const promptManifest = [
     variables: ['cwd'],
   },
   {
+    id: 'conversation.event-followups',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-followups.v1.md',
+    variables: ['evidence'],
+  },
+  {
     id: 'conversation.events',
     version: '1.3.0',
     status: 'draft',
@@ -983,6 +990,13 @@ export const promptManifest = [
     status: 'draft',
     templatePath: 'templates/decision/answers.v1.1.md',
     variables: ['criteria'],
+  },
+  {
+    id: 'decision.main-followups',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/decision/main-followups.v1.md',
+    variables: [],
   },
   {
     id: 'decision.main-routing',

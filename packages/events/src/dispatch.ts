@@ -105,7 +105,14 @@ export async function processDispatch(
   let committed = false;
   let evidence: EventBatch | undefined;
   try {
-    const snapshot = await deps.snapshot(context, claimed[0]!.record.received);
+    const eligibleMainEvents = claimed
+      .filter(
+        ({ record, outstanding }) =>
+          record.received.event.target?.type !== 'goal_session' &&
+          (!outstanding || outstanding.some((target) => target.type === 'main_session')),
+      )
+      .map(({ record }) => record.received);
+    const snapshot = await deps.snapshot(context, claimed[0]!.record.received, eligibleMainEvents);
     const materials = [];
     const candidates = new Map<string, EventTarget[]>();
     const rules = new Map<string, DecisionInput['routing_rules'][number]>();
