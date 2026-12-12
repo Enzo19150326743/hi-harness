@@ -286,6 +286,7 @@ export const zhCN = {
   'desktop.sidechats.welcomeDescription': '把同一话题的对话放在一起，随时回来接着聊',
   'desktop.sidechats.emptyArchive': '暂无已归档的旁聊',
   'desktop.sidechats.noRuntime': '请先在设置中配置可用的 Runtime。',
+  'desktop.sidechats.configureRuntime': '配置',
   'desktop.sidechats.showActive': '返回会话',
   'desktop.sidechats.showArchived': '已归档会话',
   'desktop.sidechats.editFolder': '管理文件夹',
@@ -306,6 +307,7 @@ export const zhCN = {
   'desktop.sidechats.create': '创建',
   'desktop.sidechats.save': '保存',
   'desktop.sidechats.saving': '保存中…',
+  'desktop.sidechats.createUnconfirmed': '无法确认会话是否已创建。请重试以确认同一会话。',
   'desktop.sidechats.saveUnconfirmed': '操作结果未确认，请关闭后刷新列表核对，勿重复提交。',
 
   'settings.windowsNotifications.choose': '选择应用',
@@ -3377,6 +3379,7 @@ export const en = {
   'desktop.sidechats.welcomeDescription': 'Keep one topic in its own chat and pick it up anytime',
   'desktop.sidechats.emptyArchive': 'No archived side chats',
   'desktop.sidechats.noRuntime': 'Configure an available runtime in Settings first.',
+  'desktop.sidechats.configureRuntime': 'Configure',
   'desktop.sidechats.showActive': 'Back to chats',
   'desktop.sidechats.showArchived': 'Archived chats',
   'desktop.sidechats.editFolder': 'Manage folder',
@@ -3398,6 +3401,8 @@ export const en = {
   'desktop.sidechats.create': 'Create',
   'desktop.sidechats.save': 'Save',
   'desktop.sidechats.saving': 'Saving…',
+  'desktop.sidechats.createUnconfirmed':
+    'Couldn’t confirm creation. Retry to confirm the same chat.',
   'desktop.sidechats.saveUnconfirmed':
     'Couldn’t confirm the change. Close this dialog and refresh the list before trying again.',
 

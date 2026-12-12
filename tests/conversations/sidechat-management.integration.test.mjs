@@ -97,6 +97,14 @@ test('Gateway exposes only hi harness sidechat management, validates commands, a
     null,
   );
   const created = await client.createHistoryDraft('codex', 'client-draft');
+  // Recovering an unknown response with the same key must return the original draft.
+  const recovered = await Promise.all([
+    client.createHistoryDraft('codex', 'client-draft'),
+    client.createHistoryDraft('codex', 'client-draft'),
+  ]);
+  assert.ok(recovered.every((draft) => draft.conversationId === created.conversationId));
+  assert.equal((await client.sidechats()).sessions.length, 1);
+
   await client.manageSidechats({
     action: 'move',
     conversationId: created.conversationId,
