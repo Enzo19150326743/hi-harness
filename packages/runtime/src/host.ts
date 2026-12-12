@@ -630,7 +630,9 @@ export function createRuntimeHost(
                 selected?.model.provider ?? selection.model?.provider,
                 selected?.model.id ?? selection.model?.id,
               ])
-            : 'sidechat'
+            : selected
+              ? 'sidechat:' + JSON.stringify([selection.conversationId, selected.model.provider])
+              : 'sidechat'
         : selected
           ? JSON.stringify([selection?.conversationId, selected.model.provider])
           : 'native');
@@ -699,7 +701,8 @@ export function createRuntimeHost(
       if (
         (connection.isCurrent() &&
           !(selection?.nativeSession
-            ? profiles.get(requested.profileId)?.nativeSessionScope !== undefined
+            ? profiles.get(requested.profileId)?.nativeSessionScope !== undefined ||
+              Boolean(selection?.model?.configurationId || selection?.model?.accountProviderId)
             : selection?.model?.configurationId || selection?.model?.accountProviderId)) ||
         !connection.idle()
       )
@@ -776,8 +779,11 @@ export function createRuntimeHost(
     await connection.closing;
     if (desktopDefaults.get(key) === attempt) desktopDefaults.delete(key);
   }
+  function supportsSidechat(profile: RuntimeProfileConfiguration): boolean {
+    return profile.sidechat ?? profile.historySidechat === true;
+  }
   function exposesHistory(profile: RuntimeProfileConfiguration): boolean {
-    return profile.historySidechat === true;
+    return profile.nativeHistory ?? profile.historySidechat === true;
   }
   function historyProfile(context: RequestContext, profileId: string) {
     const profile = authorized(context, profileId);
@@ -972,6 +978,13 @@ export function createRuntimeHost(
           );
         },
       };
+    },
+    sidechatSources(context) {
+      assertDataScope(context.scope);
+      if (closed) throw new Error('runtime_host_closed');
+      return [...profiles.values()]
+        .filter((profile) => permitted(context, profile) && supportsSidechat(profile))
+        .map(({ profileId, kind }) => ({ profileId, kind }));
     },
     historySources(context) {
       assertDataScope(context.scope);

@@ -60,7 +60,14 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   };
   /** @deprecated Cards use request_output for every profile. */
   cardTools?: 'host' | 'native';
-  /** Whether this trusted Profile supports browsing and continuing native history. */
+  /** Whether this trusted Profile supports creating and continuing hi harness sidechats. */
+  sidechat?: boolean;
+  /** Whether this trusted Profile supports browsing and reading external native history. */
+  nativeHistory?: boolean;
+  /**
+   * @deprecated Use `sidechat` and `nativeHistory` separately.
+   * When set without explicit `sidechat` / `nativeHistory`, enables both.
+   */
   historySidechat?: boolean;
   /** Runtime-owned product routing, before selecting a connection. */
   historyRoute?(nativeId: string | undefined): 'managed' | 'native';
@@ -216,6 +223,9 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     context: RequestContext,
     profileId: string,
   ): ReturnType<import('@hi-harness/harness-adapter').Harness['workspace']>;
+  /** Authorized profiles that support creating and continuing hi harness sidechats. */
+  sidechatSources?(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
+  /** Authorized profiles that expose external native history browsing and reading. */
   historySources(context: RequestContext): Pick<RuntimeProfile, 'profileId' | 'kind'>[];
   historyRoute?(
     context: RequestContext,

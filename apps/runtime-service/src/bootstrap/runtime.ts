@@ -323,7 +323,14 @@ export async function assembleRuntime(
   const profiles: RuntimeProfileConfiguration[] = [];
   for (const profile of config.profiles) {
     const common = {
-      historySidechat: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
+      sidechat:
+        profile.kind === 'codex' ||
+        profile.kind === 'pi' ||
+        profile.kind === 'dsh' ||
+        profile.kind === 'antigravity' ||
+        profile.kind === 'claude-code' ||
+        profile.kind === 'opencode',
+      nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
       profileId: profile.profileId,
       kind: profile.kind,
       hostId: 'local',

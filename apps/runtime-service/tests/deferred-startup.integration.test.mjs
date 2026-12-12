@@ -298,6 +298,8 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
 
   await harnesses.registerSaved(control);
   assert.equal(registered.length, 1);
+  assert.equal(registered[0].sidechat, true);
+  assert.equal(registered[0].nativeHistory, undefined);
   assert.equal(registered[0].isStarting(), true);
   let readyResolved = false;
   const readyPromise = registered[0].waitUntilReady().then(() => {

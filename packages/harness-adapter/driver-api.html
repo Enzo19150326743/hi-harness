@@ -1102,7 +1102,7 @@ interface WorkspacePort extends Omit&lt;Workspace, 'createThread'&gt; {
           </h2>
           <div class="method">
             <pre><code>create(snapshot: Snapshot) → Promise&lt;string&gt;
-resume(nativeId: string, snapshot: Snapshot) → Promise&lt;void&gt;
+resume(nativeId: string, snapshot: Snapshot, fingerprintForModel?: (model?: ModelSelection) =&gt; string) → Promise&lt;void&gt;
 fork?(nativeId: string, snapshot: Snapshot) → Promise&lt;string&gt;</code></pre>
             <p data-lang="zh">
               create 返回新原生身份；resume 恢复既有身份；fork
@@ -1113,6 +1113,15 @@ fork?(nativeId: string, snapshot: Snapshot) → Promise&lt;string&gt;</code></pr
               create returns a new native identity; resume restores an existing identity; fork
               returns an independent identity with source history. None starts a Run. fork must
               declare independentConversation; directory/process isolation is a separate claim.
+            </p>
+            <p data-lang="zh">
+              OpenCode 1.x 允许旁聊按消息选择模型。恢复时，驱动用 fingerprintForModel
+              和创建时记录的模型重算指纹，核对其余配置后在下一条消息中使用新模型。
+            </p>
+            <p data-lang="en">
+              OpenCode 1.x side chats select a model per message. On resume, the driver calls
+              fingerprintForModel with the recorded creation model to verify the other settings
+              before sending the next message with the selected model.
             </p>
           </div>
           <div class="method">

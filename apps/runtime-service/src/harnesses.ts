@@ -154,7 +154,7 @@ function configureRuntimeProfile(
               }),
           },
         }
-      : configured.kind === 'dsh' && profile.historySidechat === true
+      : configured.kind === 'dsh' && (profile.nativeHistory ?? profile.historySidechat === true)
         ? {
             referenceSource: {
               searchable: true,
