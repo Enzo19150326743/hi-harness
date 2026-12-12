@@ -337,7 +337,9 @@ export function ItemsPage({
                       <span className="item-card-description">
                         <span className="item-assignee" id={`item-assignee-${item.taskId}`}>
                           <Icon name="person" />
-                          {assigneeLabel(item.worker, agentName)}
+                          <span className="item-assignee-label">
+                            {assigneeLabel(item.worker, agentName)}
+                          </span>
                         </span>
                         {item.description.trim() && (
                           <>
