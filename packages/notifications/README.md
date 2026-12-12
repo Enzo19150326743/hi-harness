@@ -16,7 +16,7 @@ Gateway 的 `/v1/notifications` 使用可信账号作用域返回投影，不接
 
 通过包公开入口引用；新增共享类型先判断是否属于 contracts，模块内部类型留在本包。
 
-`createGoalUpdateService` 管理独立动态。只接受可信 Goal 会话的发布，目标和作者由服务端绑定；Agent 提供标题、正文、依据及是否立即通知主聊。同一 Run/Call 幂等发布，可选主聊通知沿 notifyGoal 的同一操作身份恢复。原有 notifyGoal、GoalProgress 与来源活动记录不变；动态自身不会触发另一轮 Agent。列表按发布时间倒序并按主体隔离。
+`createGoalUpdateService` 负责进展列表、详情、任务时间线与附件预览的只读投影。历史按记录时间和序号倒序排列，增量按写入序号追赶。列表复用同一正文的解析结果，不缓存文件或授权状态。请求图片或附件时按原始会话和工作区重新鉴权。进展专用文件引用与进展在同一事务写入，保存在独立的 `progress-artifacts` 集合，普通聊天产物列表不扫描该集合。发布进展不会自动通知主聊。
 
 点名催回复经渠道核实后可在会话写入前抑制，或者在桌面领取时仅撤下待发通知。来源复核失败保留原审核决定，规则与契约见[统一输出](../../packages/notifications/output-source-recheck.md)。
 

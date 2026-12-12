@@ -43,14 +43,6 @@ export function compareFeedItems(
   return b.updateId < a.updateId ? -1 : 1;
 }
 
-export function encodeFeedCursor(recordedAt: string, seq: number, timezone: string): string {
-  const json = JSON.stringify([recordedAt, seq, timezone]);
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-}
-
 /** Deduplicates by updateId and sorts strictly by `publishedAt DESC, seq DESC`. */
 export function mergeUpdates(
   old: readonly GoalUpdateV2FeedItem[],
@@ -71,13 +63,13 @@ export interface MergeIncrementalOptions {
 /**
  * Merges `afterSeq` incremental items without letting late-recorded older days pollute the initial
  * 2-day window or diverge from a fresh reload, while merging late items inside already-loaded
- * history and exposing a composite history cursor when older days are deferred.
+ * history and asking for a server-issued cursor when older days are deferred.
  */
 export function mergeIncrementalUpdates(
   current: readonly GoalUpdateV2FeedItem[],
   delta: readonly GoalUpdateV2FeedItem[],
   options: MergeIncrementalOptions,
-): { items: GoalUpdateV2FeedItem[]; nextCursor?: string } {
+): { items: GoalUpdateV2FeedItem[]; nextCursor?: string; needsCursor?: boolean } {
   const initialDays = options.initialDays ?? 2;
   if (delta.length === 0) {
     return {
@@ -106,13 +98,7 @@ export function mergeIncrementalUpdates(
       seenDays.add(dayKey);
       kept.push(item);
     }
-    const tail = kept[kept.length - 1];
-    return {
-      items: kept,
-      ...(deferredOlder && tail && tail.seq > 0
-        ? { nextCursor: encodeFeedCursor(tail.publishedAt, tail.seq, options.timezone) }
-        : {}),
-    };
+    return { items: kept, needsCursor: deferredOlder };
   }
 
   const existingById = new Map(current.map((item) => [item.updateId, item]));
@@ -131,7 +117,7 @@ export function mergeIncrementalUpdates(
     }
   }
 
-  let nextCursor = options.currentCursor;
+  const nextCursor = options.currentCursor;
   if (olderThanFloor.length > 0) {
     if (options.currentCursor) {
       // Unloaded history already sits below `floor`; keep strictly older late records behind cursor.
@@ -153,12 +139,7 @@ export function mergeIncrementalUpdates(
         }
       }
       if (deferredOlder) {
-        const mergedNow = mergeUpdates(current, accepted);
-        const tail = mergedNow[mergedNow.length - 1];
-        if (tail && tail.seq > 0) {
-          nextCursor = encodeFeedCursor(tail.publishedAt, tail.seq, options.timezone);
-        }
-        return { items: mergedNow, ...(nextCursor ? { nextCursor } : {}) };
+        return { items: mergeUpdates(current, accepted), needsCursor: true };
       }
     }
   }

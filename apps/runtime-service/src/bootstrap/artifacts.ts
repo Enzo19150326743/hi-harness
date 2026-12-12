@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { prepareProgressArtifact } from '@hi-harness/conversations';
 import path from 'node:path';
 import {
   ApplicationError,
@@ -230,8 +230,8 @@ const mediaTypesByExt: Record<string, string> = {
 };
 
 /**
- * Authorize progress attachments & cover strictly bound to `origin`, preparing hidden
- * conversation-artifact records to be committed atomically inside the progress write transaction.
+ * Authorize progress attachments & cover strictly bound to `origin`, preparing isolated
+ * progress artifact references to be committed atomically inside the progress write transaction.
  * Rejects the entire request if any item is missing, unauthorized, or invalid.
  */
 export async function resolveProgressMediaForOrigin(
@@ -460,25 +460,19 @@ export async function resolveProgressMediaForOrigin(
     if (slot.kind === 'existing') {
       artifactId = slot.artifactId;
     } else {
-      artifactId = randomUUID();
-      const batchIndex = pendingArtifacts.length;
-      pendingArtifacts.push({
-        id: artifactId,
-        record: {
-          ...slot.artifactInput,
-          id: artifactId,
-          conversationId: conversation.conversationId,
-          sessionTitle: conversation.title,
-          principalId: context.principalId,
-          runId: origin.runId,
+      const pending = prepareProgressArtifact(
+        slot.artifactInput,
+        conversation,
+        context.principalId,
+        timestamp,
+        pendingArtifacts.length,
+        {
+          origin: cachedCanonicalRoot ? { ...origin, artifactRoot: cachedCanonicalRoot } : origin,
           callId,
-          ...(cachedCanonicalRoot ? { fileRoot: cachedCanonicalRoot } : {}),
-          batchIndex,
-          hidden: true,
-          firstSeen: timestamp,
-          lastUpdated: timestamp,
-        } as unknown as JsonValue,
-      });
+        },
+      );
+      artifactId = pending.id;
+      pendingArtifacts.push(pending);
     }
     const source = { conversationId: origin.conversationId, artifactId };
     if (slot.role === 'cover') {

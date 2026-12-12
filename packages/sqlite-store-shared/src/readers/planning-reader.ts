@@ -930,7 +930,7 @@ export function createSqlitePlanningReader(
         const slice = rows.slice(0, query.limit);
         const items = slice.map((row) => {
           const meta = parseProgressMetaSafe(row['meta_json'], String(row['progress_id']));
-          return progressFromRow(row, false, meta);
+          return { ...progressFromRow(row, false, meta), seq: Number(row['seq']) };
         });
         const last = slice[slice.length - 1];
         return {

@@ -84,7 +84,7 @@ export function TaskProgressTimeline({
     void client.taskProgress(taskId, undefined, PAGE_LIMIT, goalId).then(
       (page) => {
         if (!active || requestSeqRef.current !== seq) return;
-        setItems(mergeUpdates([], page.items));
+        setItems((current) => mergeUpdates(current, page.items));
         setCursor(page.nextCursor);
         setLoading(false);
       },
@@ -110,13 +110,13 @@ export function TaskProgressTimeline({
   useEffect(() => {
     if (!latestDelta || latestDelta.seq <= lastAppliedDeltaSeqRef.current) return;
     lastAppliedDeltaSeqRef.current = latestDelta.seq;
-    if (loading || error) return;
+    if (error) return;
     const matching = latestDelta.items.filter(
       (item) => item.taskId === taskId && (!goalId || item.goalId === goalId),
     );
     if (matching.length === 0) return;
     setItems((current) => mergeUpdates(current, matching));
-  }, [latestDelta, taskId, goalId, loading, error]);
+  }, [latestDelta, taskId, goalId, error]);
 
   const loadMore = useCallback(async () => {
     if (morePendingRef.current || !cursor) return;
@@ -307,11 +307,12 @@ export function GoalTaskDetailPanel({
   onBack(): void;
 }) {
   useDesktopLanguage();
-  const [editing, setEditing] = useState(false);
+  // A draft must keep the revision it was opened against, even when polling replaces the task.
+  const [editing, setEditing] = useState<Task>();
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
-    setEditing(false);
+    setEditing(undefined);
     setFeedback('');
   }, [task.taskId]);
 
@@ -333,7 +334,7 @@ export function GoalTaskDetailPanel({
           }
           event.preventDefault();
           event.stopPropagation();
-          setEditing(false);
+          setEditing(undefined);
         }
         return;
       }
@@ -391,9 +392,9 @@ export function GoalTaskDetailPanel({
         <button
           type="button"
           className="pill"
-          disabled={editing}
+          disabled={!!editing}
           onClick={() => {
-            setEditing(true);
+            setEditing(task);
             setFeedback('');
           }}
         >
@@ -409,13 +410,13 @@ export function GoalTaskDetailPanel({
 
       {editing && (
         <TaskEditor
-          key={task.taskId}
-          task={task}
+          key={editing.taskId}
+          task={editing}
           tasks={tasks}
           actions={actions}
-          onCancel={() => setEditing(false)}
+          onCancel={() => setEditing(undefined)}
           onSaved={(result) => {
-            setEditing(false);
+            setEditing(undefined);
             handleSaved(result);
           }}
         />

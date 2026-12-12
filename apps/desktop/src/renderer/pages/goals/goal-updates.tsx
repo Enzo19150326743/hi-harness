@@ -19,6 +19,7 @@ import {
 import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { Button } from '@heroui/react/button';
+import { Tabs } from '@heroui/react/tabs';
 import { Chip } from '@heroui/react/chip';
 import { Icon, Drawer } from '../../ui/components.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
@@ -186,7 +187,14 @@ function DetailCoverImage({
   if (state.status !== 'ready' || !state.src) return null;
   return (
     <figure className="update-detail-cover">
-      <img src={state.src} alt={alt} />
+      <img
+        src={state.src}
+        alt={alt}
+        onError={() => {
+          invalidateCardCover(`cover:${desktopIdentity() ?? ''}:${updateId}`);
+          setState({ status: 'failed' });
+        }}
+      />
     </figure>
   );
 }
@@ -243,7 +251,14 @@ function ProgressInlineImage({
 
   if (matchedNode) {
     if (state.status === 'ready' && state.src) {
-      return <img className="progress-inline-image" src={state.src} alt={fallbackText} />;
+      return (
+        <img
+          className="progress-inline-image"
+          src={state.src}
+          alt={fallbackText}
+          onError={() => setState({ status: 'failed' })}
+        />
+      );
     }
     if (state.status === 'loading') {
       return (
@@ -600,6 +615,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
       }
       refreshInFlight = true;
       needsCatchUp = false;
+      const deliveredInCycle: GoalUpdateV2FeedItem[] = [];
       const timezone = boundTzRef.current;
       try {
         if (legacyModeRef.current) {
@@ -631,7 +647,7 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
           let batches = 0;
           let batchAfterSeq = latestSeqRef.current;
           let keepGoing = true;
-          const deliveredInCycle: GoalUpdateV2FeedItem[] = [];
+
           while (keepGoing && batches < 10 && !stopped) {
             batches++;
             const delta = await client.goalUpdatesFeedV2({
@@ -641,12 +657,20 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
             });
             if (stopped) break;
             if (delta.items.length > 0) {
-              deliveredInCycle.push(...delta.items);
               const merged = mergeIncrementalUpdates(itemsRef.current, delta.items, {
                 ...(cursorRef.current ? { currentCursor: cursorRef.current } : {}),
                 hasLoadedOlder: hasLoadedOlderRef.current,
                 timezone,
               });
+              if (merged.needsCursor) {
+                // A backfill created history below a previously complete first page.
+                // Fetch its opaque cursor without advancing the incremental watermark.
+                const anchor = await client.goalUpdatesFeedV2({ timezone, days: 2, limit: 30 });
+                if (stopped) break;
+                if (anchor.nextCursor) merged.nextCursor = anchor.nextCursor;
+                else merged.items = mergeUpdates(merged.items, anchor.items);
+              }
+              deliveredInCycle.push(...delta.items);
               itemsRef.current = merged.items;
               setItems(merged.items);
               if (merged.nextCursor !== cursorRef.current) {
@@ -663,9 +687,6 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
             );
             batchAfterSeq = nextSeq;
           }
-          if (!stopped && deliveredInCycle.length > 0) {
-            setLatestDelta({ seq: latestSeqRef.current, items: deliveredInCycle });
-          }
           if (!stopped) {
             setRefreshError('');
           }
@@ -673,6 +694,10 @@ export function useGoalUpdates(scope: DataScope, isOpen: boolean) {
       } catch {
         if (!stopped) setRefreshError(t('desktop.goal.reconnecting'));
       } finally {
+        // Deliver committed batches even if the next request failed.
+        if (!stopped && deliveredInCycle.length > 0) {
+          setLatestDelta({ seq: latestSeqRef.current, items: deliveredInCycle });
+        }
         refreshInFlight = false;
         if (!stopped) {
           setLoading(false);
@@ -918,7 +943,14 @@ export function ProgressUpdateCard({
             aria-hidden="true"
           >
             {coverState.src ? (
-              <img src={coverState.src} alt={item.cover?.alt ?? ''} loading="lazy" />
+              <img
+                src={coverState.src}
+                onError={() =>
+                  invalidateCardCover(`cover:${desktopIdentity() ?? ''}:${item.updateId}`)
+                }
+                alt={item.cover?.alt ?? ''}
+                loading="lazy"
+              />
             ) : (
               <span className="update-card-media-placeholder" />
             )}
@@ -1291,6 +1323,31 @@ export function useProgressOverlays({
             ]
               .filter(Boolean)
               .join(' ');
+            const previewBody = (
+              <div ref={attachmentBodyRef} className={bodyClasses}>
+                {attachmentError ? (
+                  <div className="update-attachment-error" role="alert">
+                    <p className="update-attachment-error-text">{attachmentError}</p>
+                    <button
+                      type="button"
+                      className="update-load-more-btn"
+                      onClick={() => setAttachmentReloadTick((n) => n + 1)}
+                    >
+                      {t('desktop.task.timelineRetry')}
+                    </button>
+                  </div>
+                ) : attachmentPreview ? (
+                  <ArtifactPreviewContent
+                    preview={attachmentPreview}
+                    title={activeAttachment.name}
+                  />
+                ) : (
+                  <p role="status">
+                    <LoadingLabel>{t('desktop.artifacts.loading')}</LoadingLabel>
+                  </p>
+                )}
+              </div>
+            );
             return (
               <Drawer
                 title={
@@ -1354,61 +1411,54 @@ export function useProgressOverlays({
                 }
                 onClose={closeAttachmentPreview}
               >
-                {attachmentDialog.attachments.length > 1 && (
-                  <div
-                    className="update-attachment-tabs"
-                    role="tablist"
-                    aria-label={t('desktop.goal.allAttachments')}
+                {attachmentDialog.attachments.length > 1 ? (
+                  <Tabs
+                    className="update-attachment-switcher"
+                    variant="secondary"
+                    selectedKey={attachmentDialog.activeRef}
+                    onSelectionChange={(key) =>
+                      setAttachmentDialog((current) =>
+                        current ? { ...current, activeRef: String(key) } : current,
+                      )
+                    }
                   >
-                    {attachmentDialog.attachments.map((att, idx) => {
-                      const isActive = att.ref === attachmentDialog.activeRef;
-                      const suffix = duplicateNames.has(att.name) ? `\u00A0#${idx + 1}` : undefined;
-                      const fullLabel = suffix ? `${att.name}${suffix}` : att.name;
-                      return (
-                        <button
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          aria-label={fullLabel}
-                          data-ui-tooltip={fullLabel}
-                          key={att.ref}
-                          className={`update-attachment-tab${isActive ? ' is-active' : ''}`}
-                          onClick={() => {
-                            setAttachmentDialog((current) =>
-                              current ? { ...current, activeRef: att.ref } : current,
-                            );
-                          }}
-                        >
-                          <Icon name="paperclip" />
-                          <AttachmentFileName filename={att.name} {...(suffix ? { suffix } : {})} />
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                <div ref={attachmentBodyRef} className={bodyClasses}>
-                  {attachmentError ? (
-                    <div className="update-attachment-error" role="alert">
-                      <p className="update-attachment-error-text">{attachmentError}</p>
-                      <button
-                        type="button"
-                        className="update-load-more-btn"
-                        onClick={() => setAttachmentReloadTick((n) => n + 1)}
+                    <Tabs.ListContainer>
+                      <Tabs.List
+                        className="update-attachment-tabs"
+                        aria-label={t('desktop.goal.allAttachments')}
                       >
-                        {t('desktop.task.timelineRetry')}
-                      </button>
-                    </div>
-                  ) : attachmentPreview ? (
-                    <ArtifactPreviewContent
-                      preview={attachmentPreview}
-                      title={activeAttachment.name}
-                    />
-                  ) : (
-                    <p role="status">
-                      <LoadingLabel>{t('desktop.artifacts.loading')}</LoadingLabel>
-                    </p>
-                  )}
-                </div>
+                        {attachmentDialog.attachments.map((att, idx) => {
+                          const suffix = duplicateNames.has(att.name) ? ` #${idx + 1}` : undefined;
+                          const fullLabel = suffix ? att.name + suffix : att.name;
+                          return (
+                            <Tabs.Tab
+                              id={att.ref}
+                              key={att.ref}
+                              className="update-attachment-tab"
+                              aria-label={fullLabel}
+                              data-ui-tooltip={fullLabel}
+                            >
+                              <Icon name="paperclip" />
+                              <AttachmentFileName
+                                filename={att.name}
+                                {...(suffix ? { suffix } : {})}
+                              />
+                            </Tabs.Tab>
+                          );
+                        })}
+                      </Tabs.List>
+                    </Tabs.ListContainer>
+                    <Tabs.Panel
+                      key={attachmentDialog.activeRef}
+                      className="update-attachment-panel"
+                      id={attachmentDialog.activeRef}
+                    >
+                      {previewBody}
+                    </Tabs.Panel>
+                  </Tabs>
+                ) : (
+                  previewBody
+                )}
               </Drawer>
             );
           })()}

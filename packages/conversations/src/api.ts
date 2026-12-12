@@ -164,6 +164,7 @@ export interface ConversationService {
     context: RequestContext,
     conversationId: string,
     artifactId: string,
+    purpose?: 'progress',
   ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   send(
     context: RequestContext,

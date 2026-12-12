@@ -99,6 +99,9 @@ function isGoalUpdatesV2Route(method, target) {
       ),
     );
   }
+  if (/^\/v1\/goals\/[a-zA-Z0-9_-]{1,128}\/tasks\/counts$/.test(pathname)) {
+    return query === undefined;
+  }
   if (/^\/v1\/goals\/[a-zA-Z0-9_-]{1,128}\/progress$/.test(pathname)) {
     if (query === undefined) return true;
     const pairs = query.split('&');

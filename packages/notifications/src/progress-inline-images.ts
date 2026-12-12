@@ -182,14 +182,17 @@ function scanHtmlNodeImages(
  * in deterministic document order with exact source offsets, skipping code blocks, inline code,
  * and HTML comments.
  */
-export function scanProgressInlineImages(markdown: string): {
+export function scanProgressInlineImages(
+  markdown: string,
+  parsed?: MdastNode,
+): {
   localImages: ParsedInlineImageNode[];
   unsafeSpans: Array<{ start: number; end: number; alt: string }>;
   localDefinitions: RefDefinition[];
 } {
-  if (!markdown) return { localImages: [], unsafeSpans: [], localDefinitions: [] };
+  if (!/[!<\[]/.test(markdown)) return { localImages: [], unsafeSpans: [], localDefinitions: [] };
 
-  const root = parseMdast(markdown);
+  const root = parsed ?? parseMdast(markdown);
   const definitions = new Map<string, RefDefinition>();
   const collectDefinitions = (node: MdastNode) => {
     if (node.type === 'code' || node.type === 'inlineCode') return;
@@ -397,7 +400,7 @@ export function projectProgressMarkdownForClient(
   out += markdown.slice(cursor);
 
   return {
-    content: out.replace(/\n{3,}/g, '\n\n').trimEnd(),
+    content: out,
     inlineImages,
   };
 }
@@ -448,11 +451,41 @@ function summarizeMdastTables(root: MdastNode): string {
  * Build a short plain-text preview for feed cards via mdast + GFM:
  * never leaks local image paths or Markdown table pipes, preserves comparison symbols and inline code.
  */
-export function projectProgressPreviewText(markdown: string, maxChars = 180): string {
-  if (!markdown.trim()) return '';
-  const root = parseMdast(markdown);
+function previewText(markdown: string, root?: MdastNode): string {
+  if (!root) return markdown.replace(/\s+/g, ' ').trim();
   const prose = mdastText(root, true).replace(/\s+/g, ' ').trim();
-  const plain = prose || summarizeMdastTables(root).replace(/\s+/g, ' ').trim();
-  if (plain.length <= maxChars) return plain;
-  return plain.slice(0, maxChars).trimEnd() + '…';
+  return prose || summarizeMdastTables(root).replace(/\s+/g, ' ').trim();
+}
+
+function plainProse(markdown: string) {
+  return (
+    !/^(?:\s{4}|\s{0,3}(?:[-+]|\d+[.)])\s)/.test(markdown) &&
+    !/[\n\r\\`*_<>~!\[\]|&#]/.test(markdown)
+  );
+}
+
+export function projectProgressPreviewText(markdown: string, maxChars = 180): string {
+  const plain = previewText(markdown, plainProse(markdown) ? undefined : parseMdast(markdown));
+  return shorten(plain, maxChars);
+}
+
+function shorten(plain: string, maxChars: number) {
+  return plain.length <= maxChars ? plain : plain.slice(0, maxChars).trimEnd() + '…';
+}
+
+// Cache only deterministic text and offsets, never access decisions, file data or the AST.
+export function createProgressProjection() {
+  const cache = new Map<string, { plain: string; scan: ProgressMarkdownScan }>();
+  return (markdown: string, limit: number) => {
+    let data = cache.get(markdown);
+    if (!data) {
+      const root = plainProse(markdown) ? undefined : parseMdast(markdown);
+      data = { plain: previewText(markdown, root), scan: scanProgressInlineImages(markdown, root) };
+      if (markdown.length <= 4096) {
+        if (cache.size >= 128) cache.delete(cache.keys().next().value!);
+        cache.set(markdown, data);
+      }
+    }
+    return { previewText: shorten(data.plain, limit), scan: data.scan };
+  };
 }

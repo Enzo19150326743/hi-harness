@@ -2216,8 +2216,7 @@ export const zhCN = {
   'desktop.goal.legacyHistoryNote':
     '以下为迁移前留存的旧进展记录，仅保留只读查阅，不计入正式发布或全局进展流。',
   'desktop.goal.legacyHistoryLoadFailed': '早期历史记录读取失败，请重试。',
-  'desktop.goal.scopeUnsupportedNotice':
-    '当前服务端版本较旧，无法仅按目标整体筛选，以下为该目标的全部历史进展（可能含任务进展）。',
+  'desktop.goal.scopeUnsupportedNotice': '请升级服务端以单独查看目标整体进展。',
   'desktop.items.group': '{action}任务分组：{group}',
   'desktop.items.notifyFailed': '状态已保存，但送达尚未确认。请到目标会话核对。',
   'desktop.items.statusUnconfirmed': '有 {count} 项任务未确认更新结果，请核对最新状态后处理。',
@@ -5561,7 +5560,7 @@ export const en = {
     'These pre-migration updates are read-only archive records and are not counted as formal updates or shown in the global feed.',
   'desktop.goal.legacyHistoryLoadFailed': 'Could not load earlier legacy history. Try again.',
   'desktop.goal.scopeUnsupportedNotice':
-    'Connected runtime is an older version and cannot filter goal-only updates; showing all goal history (may include task updates).',
+    'Update the runtime to view goal-wide progress separately.',
   'desktop.items.group': '{action} task group: {group}',
   'desktop.items.notifyFailed':
     'Changes saved. Couldn’t confirm delivery. Check the related chat for the update. Don’t submit the changes again.',

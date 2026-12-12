@@ -1019,9 +1019,7 @@ export async function routeRuntime(
           hasLegacy?: boolean;
         };
         const safeItems = Array.isArray(pageOut.items)
-          ? await Promise.all(
-              pageOut.items.map((item) => services.updates!.projectTimelineItem(context, item)),
-            )
+          ? await services.updates.projectTimeline(pageOut.items)
           : [];
         send({ ...pageOut, items: safeItems });
       } else send(result.output);

@@ -597,8 +597,7 @@ export async function assembleRuntime(
   const updates = createGoalUpdateService({
     storage,
     conversations: {
-      previewArtifact: (request, conversationId, artifactId) =>
-        bundle.conversations.previewArtifact(request, conversationId, artifactId),
+      previewArtifact: (...args) => bundle.conversations.previewArtifact(...args),
       get: (request, conversationId) => bundle.conversations.get(request, conversationId),
       getArtifactSource: (request, conversationId, artifactId) =>
         bundle.conversations.getArtifactSource(request, conversationId, artifactId),

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { setImmediate as yieldToIO } from 'node:timers/promises';
 import {
   ApplicationError,
   resolveProgressEmoji,
@@ -28,7 +29,7 @@ import type {
 } from '@hi-harness/storage';
 import {
   projectProgressMarkdownForClient,
-  projectProgressPreviewText,
+  createProgressProjection,
   scanProgressInlineImages,
 } from './progress-inline-images.js';
 
@@ -82,12 +83,12 @@ function deduplicatedProgressBody(progress: GoalProgress): string {
   return progress.content;
 }
 
-function toV2FeedItem(entry: ProgressRecordWithMeta): GoalUpdateV2FeedItem {
+function toV2FeedItem(entry: ProgressRecordWithMeta, preview: string): GoalUpdateV2FeedItem {
   const { progress, seq, meta, taskTitle } = entry;
   const kind = meta?.kind ?? 'update';
   const emoji = resolveProgressEmoji(kind, meta?.emoji);
   const body = deduplicatedProgressBody(progress);
-  const preview = projectProgressPreviewText(body);
+
   const attachments = meta?.attachments ?? [];
   const first = attachments[0] ? toClientAttachment(attachments[0]) : undefined;
   const hasDetail =
@@ -136,7 +137,25 @@ export interface GoalUpdateServiceDeps {
   ) => Promise<string | null>;
 }
 
+// Let lightweight requests run between expensive cold Markdown projections.
+async function mapPage<T, R>(items: readonly T[], project: (item: T) => R): Promise<R[]> {
+  const output: R[] = [];
+  let start = performance.now();
+  for (const item of items) {
+    if (performance.now() - start >= 6) {
+      await yieldToIO();
+      start = performance.now();
+    }
+    output.push(project(item));
+  }
+  return output;
+}
+
 export function createGoalUpdateService(deps: GoalUpdateServiceDeps) {
+  const project = createProgressProjection();
+  function feedItem(entry: ProgressRecordWithMeta) {
+    return toV2FeedItem(entry, project(deduplicatedProgressBody(entry.progress), 180).previewText);
+  }
   async function readAuthorizedArtifactSource(
     context: RequestContext,
     conversationId: string,
@@ -196,7 +215,7 @@ export function createGoalUpdateService(deps: GoalUpdateServiceDeps) {
         query,
       );
       return {
-        items: page.items.map(toV2FeedItem),
+        items: await mapPage(page.items, feedItem),
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
         latestSeq: page.latestSeq,
         ...(page.hasMoreNewer ? { hasMoreNewer: true } : {}),
@@ -220,7 +239,7 @@ export function createGoalUpdateService(deps: GoalUpdateServiceDeps) {
         },
       );
       return {
-        items: page.items.map(toV2FeedItem),
+        items: await mapPage(page.items, feedItem),
         ...(page.nextCursor ? { nextCursor: page.nextCursor } : {}),
       };
     },
@@ -325,23 +344,12 @@ export function createGoalUpdateService(deps: GoalUpdateServiceDeps) {
           reason: 'Attachment preview service is currently unavailable.',
         };
       }
-      const artifact = await readAuthorizedArtifactSource(
-        context,
-        attachment.source.conversationId,
-        attachment.source.artifactId,
-      );
-      if (!artifact) {
-        return {
-          kind: 'unavailable',
-          reasonCode: 'missing_or_unauthorized',
-          reason: 'The referenced attachment is missing or inaccessible.',
-        };
-      }
       try {
         return await deps.conversations.previewArtifact(
           context,
           attachment.source.conversationId,
           attachment.source.artifactId,
+          'progress',
         );
       } catch (error) {
         if (error instanceof ApplicationError && error.code === 'not_found') {
@@ -460,42 +468,17 @@ export function createGoalUpdateService(deps: GoalUpdateServiceDeps) {
       throw new ApplicationError('not_found', 'Inline image unavailable');
     },
 
-    /** Skip extra lookups for timeline entries without local media. */
-    async projectTimelineItem<T extends { progressId: string; content: string; legacy?: boolean }>(
-      context: RequestContext,
-      item: T,
-    ): Promise<T & { previewText?: string }> {
-      if (!item.content.trim()) return item;
-      const previewText = projectProgressPreviewText(item.content, 240);
-      const scan = scanProgressInlineImages(item.content);
-      const hasLocalMedia =
-        scan.localImages.length > 0 ||
-        scan.unsafeSpans.length > 0 ||
-        scan.localDefinitions.length > 0;
-      if (!hasLocalMedia) {
-        return {
-          ...item,
-          previewText,
-        };
-      }
-      const entry = item.legacy
-        ? null
-        : await deps.storage.goalProgress.getById(
-            context.scope,
-            context.principalId,
-            item.progressId,
-          );
-      const trustedRoot = entry ? await resolveTrustedRoot(context, entry) : null;
-      const projected = projectProgressMarkdownForClient(item.content, {
-        progressId: item.progressId,
-        hasTrustedSource: Boolean(trustedRoot),
-        scan,
+    // Timeline text needs only opaque image URLs. The image endpoint authorizes each read.
+    projectTimeline<T extends { progressId: string; content: string }>(items: readonly T[]) {
+      return mapPage(items, (item) => {
+        const { previewText, scan } = project(item.content, 240);
+        const { content } = projectProgressMarkdownForClient(item.content, {
+          progressId: item.progressId,
+          hasTrustedSource: false,
+          scan,
+        });
+        return { ...item, content, previewText };
       });
-      return {
-        ...item,
-        content: projected.content,
-        previewText,
-      };
     },
   };
 }

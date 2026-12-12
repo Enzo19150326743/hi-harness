@@ -1091,7 +1091,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             op: 'record.put',
             scope,
             streamDomain: 'main',
-            collection: 'conversation-artifacts',
+            collection: 'progress-artifacts',
             id: pending.id,
             revision: 1,
             expectedRevision: null,

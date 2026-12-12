@@ -825,10 +825,24 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   color: var(--foreground);
 }
 
+.update-attachment-switcher,
+.update-attachment-panel {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.update-attachment-switcher > :first-child {
+  flex: none;
+  overflow-x: auto;
+}
+
 .update-attachment-tabs {
   flex-shrink: 0;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 6px;
   margin-block-end: 10px;
 }
@@ -859,7 +873,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   height: 13px;
 }
 
-.update-attachment-tab.is-active {
+.update-attachment-tab[data-selected] {
   border-color: color-mix(in srgb, var(--foreground) 24%, var(--border));
   background: color-mix(in srgb, var(--foreground) 6%, transparent);
   color: var(--foreground);
@@ -985,7 +999,7 @@ dialog.drawer.prd-dialog.update-attachment-dialog.is-maximized[open] {
   line-height: 1.55;
 }
 
-:is(.dark, [data-theme='dark']) .update-attachment-tab.is-active {
+:is(.dark, [data-theme='dark']) .update-attachment-tab[data-selected] {
   background: color-mix(in srgb, var(--foreground) 12%, transparent);
   border-color: color-mix(in srgb, var(--foreground) 26%, var(--border));
 }

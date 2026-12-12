@@ -51,7 +51,7 @@ import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-d
 import {
   saveConversationArtifacts,
   listConversationArtifacts,
-  type StoredArtifact,
+  readArtifactRecord,
 } from './artifacts.js';
 import {
   deleteGoalModelSelection,
@@ -2065,7 +2065,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
     getArtifactSource(context, conversationId, artifactId) {
       return read(context, async (state) => {
         await requireConversation(state, conversationId);
-        const row = await state.tx.get<StoredArtifact>('conversation-artifacts', artifactId);
+        const row = await readArtifactRecord(state.tx, artifactId, true);
         if (
           !row ||
           row.value.conversationId !== conversationId ||
@@ -2083,10 +2083,10 @@ export function createConversationService(deps: ConversationDependencies): Conve
         };
       });
     },
-    async previewArtifact(context, conversationId, artifactId) {
+    async previewArtifact(context, conversationId, artifactId, purpose) {
       const { artifact, session } = await read(context, async (state) => {
         await requireConversation(state, conversationId);
-        const row = await state.tx.get<StoredArtifact>('conversation-artifacts', artifactId);
+        const row = await readArtifactRecord(state.tx, artifactId, purpose === 'progress');
         if (
           !row ||
           row.value.conversationId !== conversationId ||

@@ -297,47 +297,88 @@ function isValidGif(bytes: Uint8Array): boolean {
     bytes[5] !== 0x61
   )
     return false;
-  return (
-    validImageDimensions(readU16LE(bytes, 6), readU16LE(bytes, 8)) &&
-    bytes[bytes.length - 1] === 0x3b
-  );
+  if (!validImageDimensions(readU16LE(bytes, 6), readU16LE(bytes, 8))) return false;
+  const paletteSize = (flags: number) => (flags & 0x80 ? 6 << (flags & 7) : 0);
+  let pos = 13 + paletteSize(bytes[10]!);
+  let sawFrame = false;
+  while (pos < bytes.length) {
+    const code = bytes[pos++];
+    if (code === 0x3b) return sawFrame && pos === bytes.length;
+    if (code === 0x21) {
+      pos++; // Extension label, followed by data sub-blocks.
+    } else if (code === 0x2c) {
+      if (
+        pos + 9 > bytes.length ||
+        !validImageDimensions(readU16LE(bytes, pos + 4), readU16LE(bytes, pos + 6))
+      )
+        return false;
+      pos += 9 + paletteSize(bytes[pos + 8]!);
+      const codeSize = bytes[pos++];
+      if (codeSize === undefined || codeSize < 2 || codeSize > 8 || !bytes[pos]) return false;
+      sawFrame = true;
+    } else return false;
+    while (pos < bytes.length && bytes[pos]) pos += 1 + bytes[pos]!;
+    pos++; // Sub-block terminator.
+  }
+  return false;
+}
+
+function webpFrame(
+  bytes: Uint8Array,
+  start: number,
+  end: number,
+  allowAnimation: boolean,
+): boolean {
+  let found = false;
+  for (let pos = start; pos < end; ) {
+    if (pos + 8 > end) return false;
+    const tag = String.fromCharCode(...bytes.subarray(pos, pos + 4));
+    const size = readU32LE(bytes, pos + 4);
+    const data = pos + 8;
+    pos = data + size + (size & 1);
+    if (pos > end) return false;
+    if (tag === 'VP8 ') {
+      if (
+        size <= 10 ||
+        bytes[data + 3] !== 0x9d ||
+        bytes[data + 4] !== 1 ||
+        bytes[data + 5] !== 0x2a ||
+        !validImageDimensions(
+          readU16LE(bytes, data + 6) & 0x3fff,
+          readU16LE(bytes, data + 8) & 0x3fff,
+        )
+      )
+        return false;
+      found = true;
+    } else if (tag === 'VP8L') {
+      if (size <= 5 || bytes[data] !== 0x2f) return false;
+      const bits = readU32LE(bytes, data + 1);
+      if (!validImageDimensions((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1)) return false;
+      found = true;
+    } else if (tag === 'VP8X' || tag === 'ANMF') {
+      const frame = tag === 'ANMF';
+      if (!allowAnimation || (frame ? size <= 16 : size !== 10)) return false;
+      const offset = data + (frame ? 6 : 4);
+      const dimension = (i: number) => 1 + (readU32LE(bytes, i) & 0xffffff);
+      if (!validImageDimensions(dimension(offset), dimension(offset + 3))) return false;
+      if (frame) {
+        if (!webpFrame(bytes, data + 16, data + size, false)) return false;
+        found = true;
+      }
+    }
+  }
+  return found;
 }
 
 function isValidWebp(bytes: Uint8Array): boolean {
-  if (bytes.length < 26) return false;
   if (
-    bytes[0] !== 0x52 ||
-    bytes[1] !== 0x49 ||
-    bytes[2] !== 0x46 ||
-    bytes[3] !== 0x46 ||
-    bytes[8] !== 0x57 ||
-    bytes[9] !== 0x45 ||
-    bytes[10] !== 0x42 ||
-    bytes[11] !== 0x50
+    bytes.length < 26 ||
+    String.fromCharCode(...bytes.subarray(0, 4)) !== 'RIFF' ||
+    String.fromCharCode(...bytes.subarray(8, 12)) !== 'WEBP'
   )
     return false;
-  const riffSize = readU32LE(bytes, 4);
-  if (riffSize < 12 || riffSize + 8 > bytes.length + 1) return false;
-  const chunk = String.fromCharCode(bytes[12]!, bytes[13]!, bytes[14]!, bytes[15]!);
-  const chunkSize = readU32LE(bytes, 16);
-  if (20 + chunkSize > bytes.length + 1) return false;
-  if (chunk === 'VP8X') {
-    if (chunkSize < 10 || bytes.length < 30) return false;
-    const width = 1 + (bytes[24]! | (bytes[25]! << 8) | (bytes[26]! << 16));
-    const height = 1 + (bytes[27]! | (bytes[28]! << 8) | (bytes[29]! << 16));
-    return validImageDimensions(width, height);
-  }
-  if (chunk === 'VP8 ') {
-    if (chunkSize < 10 || bytes.length < 30) return false;
-    if (bytes[23] !== 0x9d || bytes[24] !== 0x01 || bytes[25] !== 0x2a) return false;
-    return validImageDimensions(readU16LE(bytes, 26) & 0x3fff, readU16LE(bytes, 28) & 0x3fff);
-  }
-  if (chunk === 'VP8L') {
-    if (chunkSize < 5 || bytes.length < 25 || bytes[20] !== 0x2f) return false;
-    const bits = readU32LE(bytes, 21);
-    return validImageDimensions((bits & 0x3fff) + 1, ((bits >>> 14) & 0x3fff) + 1);
-  }
-  return false;
+  const end = readU32LE(bytes, 4) + 8;
+  return end === bytes.length && webpFrame(bytes, 12, end, true);
 }
 
 /**

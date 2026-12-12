@@ -97,6 +97,8 @@ export interface ProgressCard {
 export type ProgressKind = 'update' | 'risk' | 'insight';
 
 export interface GoalProgress {
+  /** Stable publication order on goal-only timeline pages. */
+  seq?: number;
   progressId: string;
   subject: { type: 'goal'; id: string };
   summary: string;

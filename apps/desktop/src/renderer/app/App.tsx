@@ -287,6 +287,7 @@ function feedDeltaToGoalProgress(item: GoalUpdateV2FeedItem): GoalProgress & {
 } {
   return {
     progressId: item.updateId,
+    seq: item.seq,
     subject: { type: 'goal', id: item.goalId },
     subjectTitle: item.goalTitle,
     summary: item.title,
@@ -308,6 +309,7 @@ function mergeGoalProgressItems(
     ...new Map([...current, ...incoming].map((item) => [item.progressId, item])).values(),
   ].sort((a, b) => {
     if (a.recordedAt !== b.recordedAt) return b.recordedAt < a.recordedAt ? -1 : 1;
+    if (a.seq !== undefined && b.seq !== undefined) return b.seq - a.seq;
     if (a.progressId === b.progressId) return 0;
     return b.progressId < a.progressId ? -1 : 1;
   });
@@ -394,6 +396,10 @@ function GoalRuntimeDetail({
     const seq = ++progressReqSeqRef.current;
     let live = true;
     lastAppliedGoalDeltaSeqRef.current = latestDelta?.seq ?? 0;
+    setProgressItems([]);
+    setProgressCursor(undefined);
+    setProgressLoadingMore(false);
+    setProgressScopeApplied(undefined);
     setProgressLoading(true);
     setProgressFailed(false);
     setLegacyOpen(false);
@@ -405,10 +411,15 @@ function GoalRuntimeDetail({
       .progress(goalId, undefined, 20, 'goal_only')
       .then((page) => {
         if (!live || progressReqSeqRef.current !== seq) return;
-        setProgressItems([...page.items]);
-        setProgressCursor(page.nextCursor);
+        // Keep deltas received while the initial page was in flight.
+        if (page.scopeApplied === 'goal_only') {
+          setProgressItems((current) => mergeGoalProgressItems(current, page.items));
+          setProgressCursor(page.nextCursor);
+        } else {
+          setProgressItems([]);
+        }
         setProgressScopeApplied(page.scopeApplied);
-        setHasLegacy(Boolean(page.hasLegacy));
+        setHasLegacy(page.scopeApplied === 'goal_only' && Boolean(page.hasLegacy));
         setProgressLoading(false);
       })
       .catch(() => {
@@ -425,13 +436,13 @@ function GoalRuntimeDetail({
   useEffect(() => {
     if (!latestDelta || latestDelta.seq <= lastAppliedGoalDeltaSeqRef.current) return;
     lastAppliedGoalDeltaSeqRef.current = latestDelta.seq;
-    if (progressLoading || progressFailed) return;
+    if (!progressLoading && progressScopeApplied !== 'goal_only') return;
     const matching = latestDelta.items
       .filter((item) => item.goalId === goalId && !item.taskId)
       .map(feedDeltaToGoalProgress);
     if (matching.length === 0) return;
     setProgressItems((current) => mergeGoalProgressItems(current, matching));
-  }, [latestDelta, goalId, progressLoading, progressFailed]);
+  }, [latestDelta, goalId, progressLoading, progressScopeApplied]);
 
   const loadMoreProgress = useCallback(async () => {
     if (!progressCursor || progressLoadingMore) return;
@@ -440,6 +451,13 @@ function GoalRuntimeDetail({
     try {
       const page = await client.progress(goalId, progressCursor, 20, 'goal_only');
       if (progressReqSeqRef.current !== seq) return;
+      setProgressFailed(false);
+      if (page.scopeApplied !== 'goal_only') {
+        setProgressScopeApplied(page.scopeApplied);
+        setProgressCursor(undefined);
+        setHasLegacy(false);
+        return;
+      }
       setProgressItems((current) => mergeGoalProgressItems(current, page.items));
       setProgressCursor(page.nextCursor);
     } catch {
@@ -456,6 +474,7 @@ function GoalRuntimeDetail({
       setLegacyFailed(false);
       try {
         const page = await client.progress(goalId, cursor, 20, 'legacy_only');
+        if (page.scopeApplied !== 'legacy_only') throw new Error('Unsupported legacy scope');
         setLegacyItems((current) =>
           cursor ? mergeGoalProgressItems(current, page.items) : [...page.items],
         );
@@ -706,7 +725,7 @@ function GoalRuntimeDetail({
           {t('desktop.goal.scopeUnsupportedNotice')}
         </p>
       )}
-      {progressFailed && progressItems.length === 0 ? (
+      {progressFailed && !progressCursor ? (
         <div className="task-timeline-error-state" role="alert">
           <button
             type="button"
@@ -717,34 +736,36 @@ function GoalRuntimeDetail({
           </button>
         </div>
       ) : null}
-      <ol className="goal-timeline">
-        {progressItems.map((item) => {
-          const preview = ((item as { previewText?: string }).previewText ?? item.content).trim();
-          return (
-            <li key={item.progressId} data-goal-progress-id={item.progressId}>
-              <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
-              <button type="button" onClick={() => openGoalProgressDetail(item)}>
-                <strong>
-                  {item.summary}
-                  {item.legacy && (
-                    <span className="goal-legacy-badge">
-                      {t('desktop.goal.legacyHistoryBadge')}
-                    </span>
-                  )}
-                </strong>
-                {preview && preview !== item.summary.trim() && <p>{preview}</p>}
-              </button>
+      {progressScopeApplied === 'goal_only' && (
+        <ol className="goal-timeline">
+          {progressItems.map((item) => {
+            const preview = ((item as { previewText?: string }).previewText ?? item.content).trim();
+            return (
+              <li key={item.progressId} data-goal-progress-id={item.progressId}>
+                <time dateTime={item.recordedAt}>{goalTimelineTime(item.recordedAt)}</time>
+                <button type="button" onClick={() => openGoalProgressDetail(item)}>
+                  <strong>
+                    {item.summary}
+                    {item.legacy && (
+                      <span className="goal-legacy-badge">
+                        {t('desktop.goal.legacyHistoryBadge')}
+                      </span>
+                    )}
+                  </strong>
+                  {preview && preview !== item.summary.trim() && <p>{preview}</p>}
+                </button>
+              </li>
+            );
+          })}
+          {!progressCursor && (
+            <li>
+              <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
+              <strong>{t('settings.App.goalCreated')}</strong>
+              <p>{goal.description}</p>
             </li>
-          );
-        })}
-        {!progressCursor && (
-          <li>
-            <time dateTime={goal.createdAt}>{goalTimelineTime(goal.createdAt)}</time>
-            <strong>{t('settings.App.goalCreated')}</strong>
-            <p>{goal.description}</p>
-          </li>
-        )}
-      </ol>
+          )}
+        </ol>
+      )}
       {progressCursor && (
         <button
           type="button"
@@ -754,6 +775,8 @@ function GoalRuntimeDetail({
         >
           {progressLoadingMore ? (
             <LoadingLabel>{t('desktop.action.loading')}</LoadingLabel>
+          ) : progressFailed ? (
+            t('desktop.task.timelineRetry')
           ) : (
             t('settings.refinement.loadMore')
           )}
