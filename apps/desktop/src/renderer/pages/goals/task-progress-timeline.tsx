@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import type { GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
+import type { ChatEvidenceSource, GoalUpdateV2FeedItem, Task } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { desktopLanguage, t, useDesktopLanguage } from '../../i18n/locale.js';
 import { Icon } from '../../ui/components.js';
@@ -38,10 +38,12 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 export function TaskProgressTimeline({
+  onOpenMessage,
   taskId,
   goalId,
   latestDelta,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   taskId: string;
   goalId?: string | undefined;
   latestDelta?: ProgressFeedDelta | undefined;
@@ -64,7 +66,7 @@ export function TaskProgressTimeline({
   const lastAppliedDeltaSeqRef = useRef(0);
   const timeId = useId();
 
-  const { openUpdate, openAttachmentFromCard, overlays } = useProgressOverlays({});
+  const { openUpdate, openAttachmentFromCard, overlays } = useProgressOverlays({ onOpenMessage });
 
   // Load this Task's published progress on demand (no eager prefetch across tasks, no extra polling).
   useEffect(() => {
@@ -286,6 +288,7 @@ export function TaskProgressTimeline({
 }
 
 export function GoalTaskDetailPanel({
+  onOpenMessage,
   task,
   tasks,
   goalTitle,
@@ -296,6 +299,7 @@ export function GoalTaskDetailPanel({
   onChanged,
   onBack,
 }: {
+  onOpenMessage?: ((source: ChatEvidenceSource) => void) | undefined;
   task: Task;
   tasks: readonly Task[];
   goalTitle: string;
@@ -471,6 +475,7 @@ export function GoalTaskDetailPanel({
           <h3>{t('desktop.task.relatedUpdates')}</h3>
         </div>
         <TaskProgressTimeline
+          onOpenMessage={onOpenMessage}
           key={task.taskId}
           taskId={task.taskId}
           goalId={task.goalId ?? undefined}

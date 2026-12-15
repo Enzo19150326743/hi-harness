@@ -659,6 +659,12 @@ export function desktopAccounts(
             (request.method === 'POST' &&
               /^\/v1\/events\/[a-f0-9]{64}\/(?:retry|deliver)$/.test(target));
           const skillsRoute = isSkillRoute(request.method, target);
+          const chatEvidenceRoute =
+            (request.method === 'POST' && target === '/v1/chat/message-sources') ||
+            (request.method === 'GET' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\?limit=(?:[1-9][0-9]?|1[0-9]{2}|200)&beforeSeq=[1-9][0-9]{0,15}&paged=1&source=conversation$/.test(
+                target,
+              ));
           const goalUpdatesV2Route = isGoalUpdatesV2Route(request.method, target);
           const goalDraftRoute =
             request.method === 'GET'
@@ -724,6 +730,7 @@ export function desktopAccounts(
             !goalDraftRoute &&
             !tasksRoute &&
             !skillsRoute &&
+            !chatEvidenceRoute &&
             !goalUpdatesV2Route &&
             !memoryRoute &&
             !activityRoute &&

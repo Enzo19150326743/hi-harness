@@ -90,6 +90,10 @@ export interface ConversationService {
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
   ): Promise<void>;
+  chatEvidenceSources(
+    context: RequestContext,
+    ids: readonly string[],
+  ): Promise<import('@hi-harness/contracts').ChatEvidenceSource[]>;
   outputMessages(
     context: RequestContext,
     query: import('@hi-harness/contracts').OutputMessageQuery,

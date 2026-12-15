@@ -2442,6 +2442,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     return (await snapshot(context, input.conversationId))!;
   }
   const chat: ChatService = traceServiceObject<ChatService>('conversation.chat', {
+    chatEvidenceSources: (context, ids) => conversations.chatEvidenceSources(context, ids),
     async sidechats(context, page) {
       const sources = await chat.historySources(context);
       const [views, folders] = await Promise.all([

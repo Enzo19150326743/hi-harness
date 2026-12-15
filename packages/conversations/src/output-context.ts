@@ -7,9 +7,9 @@ import type {
 import { dataScopeKey } from '@hi-harness/contracts';
 import type { ConversationRows } from './conversation-rows.js';
 
-function visible(m: MessageView, query: OutputMessageQuery) {
+function visible(m: MessageView, query?: OutputMessageQuery) {
   return (
-    m.messageId !== query.excludeMessageId &&
+    m.messageId !== query?.excludeMessageId &&
     m.displayText !== '' &&
     (m.role === 'assistant' ||
       (m.role === 'user' && !m.origin) ||
@@ -75,6 +75,14 @@ export async function rowOutputMessages(
     }
     rows.push(...selected);
   }
+  return compact(await authorizedMessages(state, context, rows), refs);
+}
+
+async function authorizedMessages(
+  state: ConversationRows,
+  context: RequestContext,
+  rows: MessageView[],
+) {
   if (!rows.length) return [];
   const messageIds = rows.map((m) => m.messageId);
   const deliveries = await state.deliveries({ messageIds });
@@ -88,8 +96,56 @@ export async function rowOutputMessages(
       denied.add(w.view.messageId);
       if (w.view.runId) deniedRuns.add(w.view.runId);
     }
-  return compact(
-    rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? '')),
-    refs,
-  );
+  return rows.filter((m) => !denied.has(m.messageId) && !deniedRuns.has(runId(m) ?? ''));
+}
+
+export async function chatEvidenceSources(
+  state: ConversationRows,
+  context: RequestContext,
+  ids: readonly string[],
+) {
+  const limit = ids.length * 2 + 1;
+  const matches = await state.messages({ messageIds: ids, limit });
+  const byId = new Map<string, MessageView | null>();
+  for (const m of matches) byId.set(m.messageId, byId.has(m.messageId) ? null : m);
+
+  // A truncated batch can hide a unique ID or a second copy of an apparent singleton.
+  if (matches.length === limit) {
+    for (const messageId of ids) {
+      if (byId.get(messageId) === null) continue;
+      const [first, second] = await state.messages({ messageId, limit: 2 });
+      byId.set(messageId, second ? null : (first ?? null));
+    }
+  }
+  const candidates: MessageView[] = [];
+  for (const m of byId.values()) {
+    if (
+      m &&
+      !m.transcriptOnly &&
+      visible(m) &&
+      (m.role !== 'system' || m.sourceRef?.startsWith('speak:'))
+    ) {
+      candidates.push(m);
+    }
+  }
+  const rows = await authorizedMessages(state, context, candidates);
+  const sources: import('@hi-harness/contracts').ChatEvidenceSource[] = [];
+  for (const m of rows) {
+    const conversation = await state.get('conversation-views', m.conversationId);
+    if (!conversation) continue;
+    sources.push({
+      messageId: m.messageId,
+      conversationId: m.conversationId,
+      seq: m.seq,
+      preview: (m.displayText ?? m.text)
+        .trim()
+        .replace(/\s+/gu, ' ')
+        .replace(/^(.{120}).+$/u, '$1'),
+      createdAt: m.createdAt,
+      title: conversation.title,
+      purpose: conversation.purpose ?? 'main',
+      ...(conversation.goalId && { goalId: conversation.goalId }),
+    });
+  }
+  return sources;
 }

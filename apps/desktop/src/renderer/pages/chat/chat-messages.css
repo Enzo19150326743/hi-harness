@@ -83,6 +83,12 @@
   min-width: 0;
   scrollbar-width: none;
 }
+.chat-header-controls > .evidence-return {
+  align-self: center;
+}
+.chat-view.reading-evidence .messages {
+  clip-path: inset(var(--chat-header-height, 0px) 0 0);
+}
 .chat-messages-track {
   box-sizing: border-box;
   width: 100%;

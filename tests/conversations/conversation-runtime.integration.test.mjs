@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { join } from 'node:path';
 import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { conversationMessageKey } from '../../packages/storage/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createConversationService,
@@ -495,6 +496,32 @@ test('Nest HTTP and WS project one durable queue through Runtime tools, approval
     0,
   );
   await new Promise((resolve) => setTimeout(resolve, 100));
+  const original = desktopSnapshots.at(-1).messages.find((message) => message.text === 'one');
+  const sources = await desktop.chatEvidenceSources([original.id, original.id, randomUUID()]);
+  assert.equal(sources.length, 1);
+  const [source] = sources;
+  assert.equal(source.messageId, original.id);
+  assert.equal(source.preview, 'one');
+  assert.equal(source.conversationId, chat.conversationId);
+  assert.equal(source.createdAt, original.createdAt);
+  const anchored = await desktop.get(source.conversationId, 200, {
+    beforeSeq: source.seq + 1,
+    paged: true,
+    source: 'conversation',
+  });
+  assert.ok(anchored.messages.some((message) => message.id === original.id));
+  assert.deepEqual(
+    await bundle.chat.chatEvidenceSources(
+      { ...owner, scope: { ...owner.scope, agentId: 'another' } },
+      [original.id],
+    ),
+    [],
+  );
+  assert.deepEqual(
+    await bundle.chat.chatEvidenceSources({ ...owner, principalId: 'another' }, [original.id]),
+    [],
+  );
+  assert.deepEqual(await desktop.chatEvidenceSources([randomUUID()]), []);
   const idleGets = desktopGets;
   await new Promise((resolve) => setTimeout(resolve, 800));
   assert.equal(desktopGets, idleGets, 'idle desktop does not poll HTTP');
@@ -738,6 +765,75 @@ test('shutdown drains execution once while final conversation reads are still av
   await Promise.all([service.close(), service.close()]);
   assert.deepEqual(reads, [conversationId]);
   await assert.rejects(service.get(owner, conversationId), { code: 'unavailable' });
+});
+
+test('citation lookup preserves unique Goal and history messages even when duplicates fill the batch', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const service = createConversationService({
+    storage,
+    runtimeProfileId: 'codex',
+    authorizeDispatch: async () => {},
+  });
+  t.after(async () => {
+    await service.close();
+    await storage.close();
+  });
+  const goal = await service.goal(owner, { goalId: randomUUID(), title: 'Launch' });
+  const history = await service.create(owner, {
+    clientConversationId: randomUUID(),
+    historyProfileId: 'codex',
+    title: 'Research',
+  });
+  const repeated = randomUUID(),
+    ambiguous = randomUUID(),
+    hidden = randomUUID();
+  const goalMessageId = randomUUID(),
+    historyMessageId = randomUUID();
+  const prefix = 'a'.repeat(117);
+  await storage.transaction(owner, async (tx) => {
+    async function put({ conversationId }, seq, messageId, text, extra = {}) {
+      await tx.put('conversation-messages', {
+        id: conversationMessageKey(conversationId, seq),
+        expectedRevision: null,
+        value: {
+          conversationId,
+          seq,
+          messageId,
+          role: 'user',
+          text,
+          createdAt: new Date().toISOString(),
+          ...extra,
+        },
+      });
+    }
+    await put(goal, 1, ambiguous, 'Not unique');
+    for (let i = 2; i <= 15; i++) await put(goal, i, repeated, 'Duplicate');
+    await put(history, 1, ambiguous, 'Also not unique');
+    await put(goal, 16, goalMessageId, '  ' + prefix + '\n  x😀more');
+    await put(history, 2, historyMessageId, 'Result');
+    await put(history, 3, hidden, 'Internal transcript', { transcriptOnly: true });
+  });
+  const ids = [repeated, ambiguous, hidden, goalMessageId, historyMessageId];
+  const sources = await service.chatEvidenceSources(owner, ids);
+  assert.equal(sources.length, 2);
+  const launch = sources.find((s) => s.messageId === goalMessageId);
+  assert.equal(launch.purpose, 'goal');
+  assert.equal(launch.goalId, goal.goalId);
+  assert.equal(launch.conversationId, goal.conversationId);
+  assert.equal(launch.seq, 16);
+  assert.equal(launch.preview, prefix + ' x😀');
+  const research = sources.find((s) => s.messageId === historyMessageId);
+  assert.equal(research.purpose, 'history');
+  assert.equal(research.conversationId, history.conversationId);
+  assert.equal(research.title, history.title);
+  assert.deepEqual(await service.chatEvidenceSources(owner, [ambiguous, hidden]), []);
+  assert.equal(
+    (await service.chatEvidenceSources(owner, Array(30).fill(historyMessageId))).length,
+    1,
+  );
+  for (const invalid of [[], Array(31).fill(historyMessageId)]) {
+    assert.throws(() => service.chatEvidenceSources(owner, invalid), { code: 'invalid_request' });
+  }
 });
 
 test('a queued opening message freezes its owner and model and is attempted once across restart', async (t) => {

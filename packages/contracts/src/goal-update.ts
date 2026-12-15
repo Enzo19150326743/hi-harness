@@ -1,6 +1,17 @@
 import type { ProgressCard, ProgressKind } from './goal.js';
 export type { ProgressCard, ProgressKind };
 
+export interface ChatEvidenceSource {
+  messageId: string;
+  conversationId: string;
+  seq: number;
+  preview: string;
+  createdAt: string;
+  title: string;
+  purpose: 'main' | 'goal' | 'history';
+  goalId?: string;
+}
+
 /** Progress projection for older desktop clients. */
 export interface GoalUpdate {
   title: string;

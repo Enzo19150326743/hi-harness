@@ -189,7 +189,9 @@ export const goalToolInputs = {
       .array(text.max(2000))
       .max(30)
       .optional()
-      .describe('用户可打开核对的来源链接或文件路径；引用不等于结论已验证。'),
+      .describe(
+        'Cite the original user-visible message IDs, source URLs, or file paths that support the conclusion. For a correction cite the message that supplied it; a reply restating the conclusion is not its source. Do not invent IDs.',
+      ),
     dedupeEvidence: z
       .array(z.string().trim().min(1).max(512))
       .min(2)

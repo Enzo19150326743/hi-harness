@@ -803,7 +803,7 @@ function chatApprovals(chat: ChatSnapshot | undefined) {
 export type AttentionNavigation = Pick<
   AttentionItem,
   'kind' | 'conversationId' | 'messageId' | 'runId' | 'approvalId'
->;
+> & { evidenceSeq?: number };
 
 // Only the initiating view owns the automatic send. Model context follows the text it describes.
 export type MainDraftRequest = DraftPrefill & {
@@ -1533,8 +1533,15 @@ export function ChatView({
   const submittedForChat = submittedMessages.filter(
     (item) => item.conversationId === chat?.conversationId,
   );
+  const [evidencePage, setEvidencePage] = useState<ChatSnapshot>();
+  const readingEvidence = !!evidencePage && evidencePage.conversationId === chat?.conversationId;
+  useEffect(() => {
+    if (hidden) setEvidencePage(undefined);
+  }, [hidden]);
   const persistedMessageIds = new Set(chat?.messages.map((message) => message.id));
   const displayMessages = useMemo(() => {
+    if (readingEvidence)
+      return historyKind ? sidechatDisplayMessages(evidencePage.messages) : evidencePage.messages;
     const messages = chat?.messages ?? [];
     const extra = submittedMessages.filter(
       (item) =>
@@ -1543,10 +1550,18 @@ export function ChatView({
     );
     const displayed = [...messages, ...extra.map((item) => item.message)];
     return historyKind ? sidechatDisplayMessages(displayed) : displayed;
-  }, [chat?.conversationId, chat?.messages, historyKind, submittedMessages]);
+  }, [
+    chat?.conversationId,
+    chat?.messages,
+    historyKind,
+    submittedMessages,
+    readingEvidence,
+    evidencePage,
+  ]);
+  const displayedRuns = readingEvidence ? evidencePage.runs : chat?.runs;
   const { rows, firstReplyByRun, mergedRuns } = useMemo(
-    () => chatTimeline(displayMessages, chat?.runs ?? [], purpose),
-    [displayMessages, chat?.runs, purpose],
+    () => chatTimeline(displayMessages, displayedRuns ?? [], purpose),
+    [displayMessages, displayedRuns, purpose],
   );
   const replyVisible = chat?.runId !== undefined && firstReplyByRun.has(chat.runId);
   const {
@@ -1990,6 +2005,7 @@ export function ChatView({
     contextText = text === composer.shortcut?.text ? composer.shortcut.guide : composer.contextText,
   ) {
     if (stopRequested.current) return;
+    setEvidencePage(undefined);
     const packageCommand = packageDraft && !clientMessageId && !contextText && text === draft;
     const visibleText = [text.trim(), ...attachments.map(attachmentMarkdown)]
       .filter(Boolean)
@@ -2434,8 +2450,11 @@ export function ChatView({
     target: AttentionNavigation;
     messageId?: string;
   }>();
+  const evidenceConversationReady =
+    attention?.evidenceSeq === undefined || attention.conversationId === chat?.conversationId;
   useEffect(() => {
-    if (!attention || hidden) return;
+    if (!attention || hidden || !evidenceConversationReady) return;
+    setEvidencePage(undefined);
     let disposed = false;
     const target = attention;
     const locateReply = (view: ChatSnapshot) => {
@@ -2465,7 +2484,20 @@ export function ChatView({
         view?.conversationId === target.conversationId && target.kind === 'result'
           ? locateReply(view)
           : undefined;
-      if (!view || !loadedReply) {
+      if (target.evidenceSeq !== undefined && !loadedReply) {
+        view = await client.get(target.conversationId, historyPage, {
+          beforeSeq: target.evidenceSeq + 1,
+          paged: true,
+          source: 'conversation',
+        });
+        if (disposed) return;
+        if (!locateReply(view)) {
+          setError(t('desktop.evidence.unavailable'));
+          onAttentionHandled?.(target);
+          return;
+        }
+        setEvidencePage(view);
+      } else if (!view || !loadedReply) {
         const loaded = historyLimit.current;
         let limit = loaded.conversationId === target.conversationId ? loaded.limit : historyPage;
         view = await client.get(target.conversationId, limit);
@@ -2501,19 +2533,27 @@ export function ChatView({
       setAttentionFocus({ target, ...(messageId ? { messageId } : {}) });
     })().catch(() => {
       if (disposed) return;
-      setError(t('desktop.chat.reminderUnavailable'));
+      if (target.evidenceSeq !== undefined) {
+        setError(t('desktop.evidence.unavailable'));
+        onAttentionHandled?.(target);
+      } else setError(t('desktop.chat.reminderUnavailable'));
     });
     return () => {
       disposed = true;
     };
-  }, [attention, hidden, onAttentionHandled]);
+  }, [attention, hidden, onAttentionHandled, evidenceConversationReady]);
   useEffect(() => {
     if (hidden || !attentionFocus || attentionFocus.target !== attention) return;
     const { target, messageId } = attentionFocus;
     const frame = requestAnimationFrame(() => {
       if (messageId) {
         if (!messageList.current?.focusMessage(messageId)) {
-          setError(t('desktop.chat.replyUnavailable'));
+          if (target.evidenceSeq !== undefined) {
+            setEvidencePage(undefined);
+            setAttentionFocus(undefined);
+            onAttentionHandled?.(target);
+            setError(t('desktop.evidence.unavailable'));
+          } else setError(t('desktop.chat.replyUnavailable'));
           return;
         }
       } else {
@@ -2984,6 +3024,7 @@ export function ChatView({
       ref={chatSection}
       className={
         'chat-view' +
+        (readingEvidence ? ' reading-evidence' : '') +
         (historyKind ? ' sidechat' : '') +
         (profileSidebar ? ' with-runs' : '') +
         (selectedArtifact ? ' with-artifact' : '')
@@ -3103,6 +3144,15 @@ export function ChatView({
               {goal.title}
             </p>
           ))}
+        {readingEvidence && (
+          <button
+            type="button"
+            className="pill evidence-return"
+            onClick={() => setEvidencePage(undefined)}
+          >
+            {t('desktop.evidence.backToLatest')}
+          </button>
+        )}
         {chatError && (
           <FeedbackToast
             {...(typeof error === 'object' && { event: error })}
@@ -3122,14 +3172,17 @@ export function ChatView({
         )}
       </div>
       <ChatMessages
+        key={readingEvidence ? 'evidence' : 'live'}
         panelOpen={profileSidebar || Boolean(selectedArtifact)}
         conversationId={chat?.conversationId}
         turns={turns}
         lastMessageText={rows.at(-1)?.message.text}
         ref={messageList}
         composerActions={composerActions}
-        hasEarlier={!!chat?.hasEarlier}
-        petOverlapComposer={desktopMain && !hidden && !attention ? chatFooter : null}
+        hasEarlier={!readingEvidence && !!chat?.hasEarlier}
+        petOverlapComposer={
+          desktopMain && !hidden && !attention && !readingEvidence ? chatFooter : null
+        }
         onReachTop={() => {
           if (!chat) return;
           const loaded = historyLimit.current;
