@@ -37,3 +37,21 @@ pnpm package:win:exe --test-zip
 ```
 
 在 `.runtime/windows-dist/` 取 `hi-harness-Setup-<版本>-x64-TEST.zip` 和同名 `.sha256` 文件。ZIP 内只有已签名的 Test EXE。安装器内置公开证书，设备尚未信任它时会显示证书确认并请求 UAC 授权，批准后将证书导入本机「受信任的人」证书库。此流程用于测试分发。正式官网包使用正式签名并运行 `pnpm package:win:exe`。
+
+### 准备 GitHub Release 资产
+
+在发布机上选定已签名和公证的 Apple Silicon DMG、已签名的 Windows x64 测试 EXE 和 Android ARM APK。在仓库根目录执行下面的命令，把示例路径换成实际文件。目标目录必须尚未创建。
+
+```sh
+node scripts/release/prepare-assets.mjs release-assets \
+  /path/mac-arm64.dmg /path/windows-x64-TEST.exe /path/android.apk
+```
+
+脚本只复制文件并生成校验值。发布人需确认来源、架构和签名。Windows 自签名测试包只供测试设备使用。改用正式签名时，需同步调整测试版标记及官网链接。
+
+将输出目录中的四个文件一起上传到对应版本的 Release。官网与脚本共用 [安装包文件名](../../scripts/release/asset-names.json)。官网使用 `https://github.com/hi-harness/hi-harness/releases/latest/download/` 加以下文件名。版本号保留在 Release 标签中。发布说明中的链接则使用 `releases/download/<tag>/` 指向本次版本。
+
+- `hi-harness-macos-arm64.dmg`
+- `hi-harness-windows-x64-TEST.exe`
+- `hi-harness-android.apk`
+- `SHA256SUMS.txt`

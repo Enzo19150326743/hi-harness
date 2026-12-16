@@ -1,5 +1,10 @@
 export type * from './api.js';
-export { prepareLocalDatabaseFile, readPackageText, readLocalConfigText } from './local.js';
+export {
+  prepareLocalDatabaseFile,
+  readPackageText,
+  readLocalConfigText,
+  isInvalidConfigContentError,
+} from './local.js';
 export {
   readOptionalTextFile,
   readOptionalTextFilePrefix,

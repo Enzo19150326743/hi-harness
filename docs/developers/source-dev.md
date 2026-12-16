@@ -28,13 +28,15 @@ pnpm runtime:dev
 
 ## Pair a device with Direct or Hub
 
+For setup in the desktop app, including [requesting access to the official Relay Hub](../guides/multi-device.md#relay-hub), see [Connect devices](../guides/multi-device.md).
+
 The mobile app follows the device language by default. It displays Simplified Chinese for Chinese language settings and English otherwise. Under **Settings → General → Language**, select **Simplified Chinese**, **English**, or **Follow System**. Manual choices persist across restarts and updates.
 
 In the mobile app, open **Privacy Policy** on the sign-in screen to read it offline. After connecting, **Settings → General → About** shows the same policy and the installed app version and build number.
 
 On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
 
-- **Self-hosted Direct**. On the same network, turn on Direct, select a reachable address if several appear, and scan its QR code. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
+- **Self-hosted Direct**. Turn on Direct and select a local or public HTTPS address your device can reach. Pair using the QR code for that address. A public endpoint also works over mobile data. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
 - **Hub relay**. Enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Save, enable Hub, and wait for **Connected** before scanning. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
 
 Finish pairing before generating another pairing code. Each new pairing code replaces the outstanding invitation for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.

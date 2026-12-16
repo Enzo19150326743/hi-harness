@@ -1193,18 +1193,25 @@ export const zhCN = {
     'Codex 已安装，等待开发 Runtime 加载新版。如果没有自动切换，请重启开发 Runtime。',
   'settings.codex.lastKnownVersion': '上次检测到的版本：',
   'settings.harnessSettings.usesYourConfiguredClaudeCode':
-    '使用本机已安装的 Claude Code CLI（claude）及其账号模型与权限配置。',
+    '使用服务主机上的 Claude Code CLI（claude）及其账号、模型和权限配置。',
   'settings.harnessSettings.claudeCodeSignIn':
-    '首次对话前，请在服务主机终端运行 claude auth login 登录账号（或配置 ANTHROPIC_API_KEY），再点击「重新检查」。',
-  'settings.harnessSettings.claudeCodeInstallHint':
-    '服务主机上未检测到可用的 Claude Code CLI（claude）。请先在本机安装并完成登录，再点击「重新检查」。',
+    '如需登录，请在服务主机的终端运行以下命令，或配置 ANTHROPIC_API_KEY，然后点击「重新检测」。',
+  'settings.harnessSettings.needsSetup': '待设置',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
-    '使用本机已安装的 Antigravity CLI（agy）及其账号模型。',
+    '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
-    '首次对话前，请在服务主机终端运行 agy acp --login 登录 Antigravity 账号，再点击「重新检查」。',
+    '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
+  'settings.harnessSettings.antigravityApiKeyHint':
+    '密钥仅用于 Antigravity，沿用主机上的权限规则和会话记录。清除后恢复 CLI 原有的登录方式。',
+  'settings.harnessSettings.geminiSetupLoadFailed': '无法读取 API Key 设置。',
+  'settings.harnessSettings.geminiKeyUnreadable':
+    '已保存的密钥无法读取。当前沿用 CLI 原有的登录方式。重置会清除本地保存的密钥，之后可以重新配置。',
+  'settings.harnessSettings.geminiResetKey': '重置密钥',
+  'settings.harnessSettings.geminiUpdateSuperseded': '已收到更新的请求，本次操作已取消。',
+  'settings.harnessSettings.antigravityVerifyKey': '验证并保存',
   'settings.harnessSettings.geminiSignIn':
     '首次对话前，请在服务主机终端配置 GEMINI_API_KEY，或使用 Google Workspace / Enterprise 账号登录 gemini 并设置 GOOGLE_CLOUD_PROJECT，再点击「重新检查」。',
   'settings.harnessSettings.geminiSetupHeading': 'API Key 自动配置',
@@ -2797,6 +2804,8 @@ export const zhCN = {
   'desktop.chat.accessScope': '授权范围',
   'desktop.chat.requestApproval': '请求批准',
   'desktop.chat.requestApprovalHint': '编辑外部文件和使用互联网时始终询问',
+  'desktop.chat.antigravityAcceptEdits': '自动批准编辑',
+  'desktop.chat.antigravityAcceptEditsHint': '自动允许工作区内的文件编辑，其他操作仍按原有规则审批',
   'desktop.chat.antigravityAskHint': '对运行时提交审批的操作由你决定是否批准',
   'desktop.chat.antigravityFullHint': '自动允许运行时请求的操作，实际访问范围由运行环境决定',
   'desktop.chat.antigravityFullConfirmHint': '确认自动允许运行时请求的操作？',
@@ -3044,6 +3053,9 @@ export const zhCN = {
     '运行时模型列表暂不可用。下方显示已保存的模型配置。',
   'settings.runtimeModels.noSelection': '当前会话未指定模型。',
   'settings.harnessSettings.currentRuntime': '当前 Runtime',
+  'settings.harnessSettings.readyRuntimes': '可直接使用',
+  'settings.harnessSettings.setupRuntimes': '待设置或不可用',
+  'settings.harnessSettings.checkingRuntimes': '正在检查可用性',
   'settings.harnessSettings.setRuntime': '设为 Runtime',
   'settings.harnessSettings.switchingRuntime': '切换中…',
   'desktop.chat.runtimeAppliesNext': '切换对后续对话生效，进行中的任务继续使用原 Runtime。',
@@ -3125,6 +3137,16 @@ export const zhCN = {
   'desktop.chat.assistantPanel': '助手面板',
   'desktop.chat.collapseAssistantPanel': '收起助手面板',
 
+  'desktop.ideas.repository': 'GitHub 仓库地址',
+  'desktop.ideas.reviewSchedule': '检查时间（本地时区）',
+  'desktop.ideas.reviewScheduleDefault': '每小时 :20 和 :50',
+  'desktop.ideas.reviewLanguage': '行内意见语言',
+  'desktop.ideas.notificationLanguage': '通知语言',
+  'desktop.ideas.languageEnglish': '英语',
+  'desktop.ideas.languageChinese': '中文',
+  'desktop.ideas.languagePreference': '遵循我的语言偏好',
+  'desktop.ideas.repositoryInvalid':
+    '请输入完整的 GitHub 仓库地址，例如 https://github.com/owner/repo。',
   'desktop.ideas.draftUnavailable': '暂时无法准备草稿，请重试。',
   'desktop.ideas.includes': '包含哪些内容',
   'desktop.ideas.how': '如何运作',
@@ -4748,18 +4770,25 @@ export const en = {
     'Codex is installed. If the development Runtime does not reload automatically, restart it to use the new version.',
   'settings.codex.lastKnownVersion': 'Last detected version:',
   'settings.harnessSettings.usesYourConfiguredClaudeCode':
-    'Uses your installed Claude Code CLI (claude), models, and permission settings.',
+    'Uses your installed Claude Code CLI (claude), account, models, and permissions on the service host.',
   'settings.harnessSettings.claudeCodeSignIn':
-    'Before the first conversation, run claude auth login on the Runtime Service host (or configure ANTHROPIC_API_KEY), then click Check again.',
-  'settings.harnessSettings.claudeCodeInstallHint':
-    'No usable Claude Code CLI (claude) was found on the service host. Install and sign in locally, then click Check again.',
+    'To sign in, run the command below on the service host or set ANTHROPIC_API_KEY, then select Check again.',
+  'settings.harnessSettings.needsSetup': 'Needs setup',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
-    'Uses your installed Antigravity CLI (agy) and account models.',
+    'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
-    'Before the first conversation, run agy acp --login as the Runtime Service host user to sign in, then click Check again.',
+    'You can use your existing sign-in. To sign in, run agy acp --login on the Runtime host, then click Check again.',
+  'settings.harnessSettings.antigravityApiKeyHint':
+    'Only Antigravity uses this key. It keeps the host’s permission rules and session history. Clear the key to restore the original CLI sign-in method.',
+  'settings.harnessSettings.geminiSetupLoadFailed': 'Could not load API key settings.',
+  'settings.harnessSettings.geminiKeyUnreadable':
+    'The saved key is unreadable. The CLI will use its usual sign-in method. Reset the key to remove the saved copy and set up a new one.',
+  'settings.harnessSettings.geminiResetKey': 'Reset saved key',
+  'settings.harnessSettings.geminiUpdateSuperseded': 'A newer request cancelled this change.',
+  'settings.harnessSettings.antigravityVerifyKey': 'Verify and save',
   'settings.harnessSettings.geminiSignIn':
     'Before the first conversation, set GEMINI_API_KEY on the Runtime Service host, or sign in to gemini with a Google Workspace / Enterprise account and set GOOGLE_CLOUD_PROJECT, then click Check again.',
   'settings.harnessSettings.geminiSetupHeading': 'API key setup',
@@ -6509,6 +6538,9 @@ export const en = {
   'desktop.chat.requestApproval': 'Request approval',
   'desktop.chat.requestApprovalHint':
     'Always ask before editing external files or using the internet',
+  'desktop.chat.antigravityAcceptEdits': 'Accept edits',
+  'desktop.chat.antigravityAcceptEditsHint':
+    'Automatically allow file edits in the workspace. Other actions follow the existing permission rules.',
   'desktop.chat.antigravityAskHint':
     'Decide whether to approve operations submitted for approval by the runtime.',
   'desktop.chat.antigravityFullHint':
@@ -6786,6 +6818,9 @@ export const en = {
     'The runtime model list is temporarily unavailable. Saved model configurations are shown below.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
   'settings.harnessSettings.currentRuntime': 'Current runtime',
+  'settings.harnessSettings.readyRuntimes': 'Ready to use',
+  'settings.harnessSettings.setupRuntimes': 'Needs setup or unavailable',
+  'settings.harnessSettings.checkingRuntimes': 'Checking availability',
   'settings.harnessSettings.setRuntime': 'Set as runtime',
   'settings.harnessSettings.switchingRuntime': 'Switching…',
   'desktop.chat.runtimeAppliesNext':
@@ -6875,6 +6910,16 @@ export const en = {
   'desktop.chat.assistantPanel': 'Assistant panel',
   'desktop.chat.collapseAssistantPanel': 'Collapse assistant panel',
 
+  'desktop.ideas.repository': 'GitHub repository URL',
+  'desktop.ideas.reviewSchedule': 'Check schedule (local time)',
+  'desktop.ideas.reviewScheduleDefault': 'At :20 and :50 every hour',
+  'desktop.ideas.reviewLanguage': 'Inline comment language',
+  'desktop.ideas.notificationLanguage': 'Notification language',
+  'desktop.ideas.languageEnglish': 'English',
+  'desktop.ideas.languageChinese': 'Chinese',
+  'desktop.ideas.languagePreference': 'Follow my language preference',
+  'desktop.ideas.repositoryInvalid':
+    'Enter a GitHub repository URL, such as https://github.com/owner/repo.',
   'desktop.ideas.draftUnavailable': 'Could not prepare the draft. Please retry.',
   'desktop.ideas.includes': 'What’s included',
   'desktop.ideas.how': 'How it works',

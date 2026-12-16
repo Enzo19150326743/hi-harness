@@ -1,3 +1,5 @@
+import githubPrReview from '../templates/ideas/github-pr-review.v1.md?raw';
+import githubPrReviewEn from '../templates/ideas/github-pr-review.en.v1.md?raw';
 import syncMemory from '../templates/ideas/sync-memory.v1.md?raw';
 import introWork from '../templates/ideas/intro-work.v1.md?raw';
 import projects from '../templates/ideas/projects.v1.md?raw';
@@ -34,6 +36,13 @@ import approvalsEn from '../templates/ideas/approvals.en.v1.md?raw';
 export const ideaPrompts = {
   'sync-memory': syncMemory.trim(),
   'intro-work': introWork.trim(),
+  'github-pr-review': githubPrReview
+    .trim()
+    .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness')
+    .replace('{{timezoneInstruction}}', '无法获取本地时区，请向我询问')
+    .replace('{{schedule}}', '每小时 :20 和 :50')
+    .replace('{{reviewLanguage}}', '英语')
+    .replace('{{notificationLanguage}}', '中文'),
   projects: projects.trim(),
   messages: messages.trim(),
   meetings: meetings.trim(),
@@ -54,6 +63,16 @@ export const ideaPromptsByLocale = {
   en: {
     'sync-memory': syncMemoryEn.trim(),
     'intro-work': introWorkEn.trim(),
+    'github-pr-review': githubPrReviewEn
+      .trim()
+      .replace('{{repository}}', 'https://github.com/hi-harness/hi-harness')
+      .replace(
+        '{{timezoneInstruction}}',
+        'The local time zone could not be determined; ask me for it',
+      )
+      .replace('{{schedule}}', 'At :20 and :50 every hour')
+      .replace('{{reviewLanguage}}', 'English')
+      .replace('{{notificationLanguage}}', 'Chinese'),
     projects: projectsEn.trim(),
     messages: messagesEn.trim(),
     meetings: meetingsEn.trim(),

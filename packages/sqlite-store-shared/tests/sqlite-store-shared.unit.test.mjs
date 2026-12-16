@@ -848,6 +848,88 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
+  it('pushes sourceIds and conversationIds filters down to keyword and vector recall', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const peer = createSqliteV1MemoryBackend('v1-peer');
+    const manager = createManagerWithBackends(primary, [peer]);
+    const store = manager.memory.documents;
+    const put = async (memoryId, sourceId, conversationId, vector) => {
+      await store.upsert(ctxA, {
+        memoryId,
+        operationId: 'op-' + memoryId,
+        expectedRevision: null,
+        document: {
+          source: {
+            kind: 'original',
+            id: sourceId,
+            ...(conversationId ? { conversationId } : {}),
+          },
+        },
+        chunks: [
+          {
+            chunkId: 'c1',
+            content: `coding hours note ${memoryId}`,
+            headingPath: [],
+            sourceSpan: { start: 0, end: 20 },
+            searchText: `coding hours note ${memoryId}`,
+          },
+        ],
+        keywordVersion: 'kw',
+        vectorProfile: 'vec-v1',
+        graphProfile: null,
+        graphNotRequested: true,
+      });
+      const job = await store.claimJob('vector', 'vec-v1');
+      assert.ok(job);
+      await store.completeJob(job, { vectors: [{ chunkId: 'c1', vector }] });
+    };
+    try {
+      await put('orig-a', 'src-a', 'conv-1', [1, 0]);
+      await put('orig-b', 'src-b', 'conv-1', [0.9, 0.1]);
+      await put('orig-c', 'src-c', 'conv-2', [1, 0]);
+
+      const kwByConv = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(kwByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const kwBySrc = await store.keywordSearch(
+        scopeA,
+        ['coding'],
+        { sourceKinds: ['original'], sourceIds: ['src-c'] },
+        10,
+      );
+      assert.deepEqual(
+        kwBySrc.map((h) => h.memoryId),
+        ['orig-c'],
+      );
+
+      const vecByConv = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], conversationIds: ['conv-1'] },
+        10,
+      );
+      assert.deepEqual(vecByConv.map((h) => h.memoryId).sort(), ['orig-a', 'orig-b']);
+
+      const vecBySrc = await store.vectorCandidates(
+        scopeA,
+        'vec-v1',
+        { sourceKinds: ['original'], sourceIds: ['src-a'] },
+        10,
+      );
+      assert.deepEqual(
+        vecBySrc.map((h) => h.memoryId),
+        ['orig-a'],
+      );
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('expires only event embeddings at seven days and prevents stale claims and reindexing', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const peer = createSqliteV1MemoryBackend('v1-peer');

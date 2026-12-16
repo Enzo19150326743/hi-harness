@@ -40,6 +40,7 @@ import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 export type { ContentBlock as AcpContentBlock };
 export type AcpTurnUsage = NonNullable<PromptResponse['usage']>;
 
+export { fetchGeminiApiModels } from './gemini-models.js';
 export {
   AcpClient,
   AcpMcpHttpBridge,

@@ -8,7 +8,11 @@ import { mkdir, readFile, stat, utimes, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { createFileSecretStore } from '../../packages/credentials/dist/index.js';
+import {
+  createFileSecretStore,
+  createRuntimeSecretStore,
+  isUnreadableCredentialError,
+} from '../../packages/credentials/dist/index.js';
 async function fixture(t) {
   const root = await testDirectory('hh-file-secrets-');
   return join(root, 'auth', 'provider.json');
@@ -83,9 +87,35 @@ test('invalid files fail explicitly without leaking or overwriting their content
     await writeFile(file, contents);
     await assert.rejects(store.read('key'), { message: 'credential_file_invalid' });
     await assert.rejects(store.write('key', 'new'), { message: 'credential_file_invalid' });
+    await assert.rejects(store.delete('key'), { message: 'credential_file_invalid' });
     assert.equal(await readFile(file, 'utf8'), contents);
   }
   assert.throws(() => createFileSecretStore('relative.json'), /absolute_path_required/);
+});
+
+test('only an explicit Runtime reset can replace invalid bytes and it preserves other valid keys', async (t) => {
+  const file = await fixture(t);
+  const store = createRuntimeSecretStore(file);
+  await mkdir(join(file, '..'), { recursive: true });
+  const truncated = Buffer.from([0x7b, 0xc3]);
+  await writeFile(file, truncated);
+  await assert.rejects(store.delete('key'), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+  assert.deepEqual(await readFile(file), truncated);
+  await store.delete('key', { resetInvalidFile: true });
+  assert.equal(await store.read('key'), null);
+  const oversized = Buffer.alloc(1_048_577, 0x61);
+  await writeFile(file, oversized);
+  await assert.rejects(store.read('key'), isUnreadableCredentialError);
+  await assert.rejects(store.write('key', 'new'), isUnreadableCredentialError);
+  await assert.rejects(store.delete('key'), isUnreadableCredentialError);
+  assert.ok((await readFile(file)).equals(oversized));
+  await store.delete('key', { resetInvalidFile: true });
+  assert.equal(await store.read('key'), null);
+  await store.write('other', 'kept');
+  await store.write('key', 'remove');
+  await store.delete('key', { resetInvalidFile: true });
+  assert.equal(await store.read('key'), null);
+  assert.equal(await store.read('other'), 'kept');
 });
 
 test('a stale lock can recover after a crashed writer; updates reject symbolic links', async (t) => {
@@ -99,6 +129,10 @@ test('a stale lock can recover after a crashed writer; updates reject symbolic l
   const linked = file + '.linked';
   await testFileSymlink(t, file, linked, async () => {
     await assert.rejects(createFileSecretStore(linked).write('key', 'replaced'), /regular file/);
+    await assert.rejects(
+      createRuntimeSecretStore(linked).delete('key', { resetInvalidFile: true }),
+      /regular file/,
+    );
     assert.equal(await createFileSecretStore(file).read('key'), 'saved');
   });
 });

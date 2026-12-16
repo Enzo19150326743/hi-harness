@@ -4,6 +4,7 @@ import {
   Badge,
   Banner,
   Button,
+  HaiAvatar,
   Icon,
   Label,
   ListRow,
@@ -33,24 +34,35 @@ export function ConversationRow({
   onPress,
 }: ConversationRowProps) {
   const { colors: c } = useTheme();
-  const icons = { main: 'chat', goal: 'calendar', sidechat: 'quote', archived: 'folder' } as const;
+  const icons = { goal: 'target', sidechat: 'chat', archived: 'folder' } as const;
   return (
     <ListRow
       title={title}
       onPress={onPress}
-      subtitle={preview}
-      leading={<Icon name={icons[kind]} />}
+      active={active}
+      subtitle={preview === title ? undefined : preview}
+      leading={
+        kind === 'main' ? (
+          <HaiAvatar size={30} />
+        ) : (
+          <Icon name={icons[kind]} size={18} color={c.inkSecondary} />
+        )
+      }
       trailing={
-        <View style={{ alignItems: 'flex-end', gap: 3 }}>
-          <Label variant="meta" style={{ color: c.inkMuted }}>
-            {timestamp}
-          </Label>
-          {!!unread && <Badge tone="accent" label={String(unread)} />}
-        </View>
+        (timestamp || !!unread) && (
+          <View style={{ alignItems: 'flex-end', gap: 3 }}>
+            <Label variant="meta" style={{ color: c.inkMuted }}>
+              {timestamp}
+            </Label>
+            {!!unread && <Badge tone="accent" label={String(unread)} />}
+          </View>
+        )
       }
       style={{
         backgroundColor: active ? c.drawerActive : undefined,
-        paddingHorizontal: 12,
+        minHeight: 42,
+        paddingHorizontal: kind === 'main' ? 6 : 12,
+        gap: kind === 'main' ? 10 : 16,
         borderRadius: 12,
       }}
     />
@@ -161,12 +173,12 @@ export function ConnectionStatusBanner({ state, transport, onRetry }: Connection
           : state === 'unauthorized'
             ? 'lock'
             : state === 'offline'
-              ? 'alert'
+              ? 'wifi-off'
               : 'refresh'
       }
       tone={tones[state]}
       label={labels[state]}
-      trailing={<Badge label={transport} />}
+      trailing={<Label variant="meta">{transport}</Label>}
       action={
         onRetry && state !== 'connected'
           ? {

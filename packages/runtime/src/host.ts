@@ -808,6 +808,55 @@ export function createRuntimeHost(
       throw new ApplicationError('unavailable', 'graph_native_inference_unsupported');
     return profile.nativeInference;
   }
+  async function invalidate(
+    kind: RuntimeProfileConfiguration['kind'],
+    source: 'managedEntry' | 'managedCredentials',
+    discoveredIdentity?: string | null,
+  ) {
+    const changed = new Set(
+      [...profiles.values()].filter((p) => p.kind === kind && p[source]).map((p) => p.profileId),
+    );
+    if (discoveredIdentity !== undefined) {
+      const stale = new Set<string>();
+      await Promise.all(
+        [...connections].map(async ([key, pending]) => {
+          const id = JSON.parse(key.split('\n')[0]!)[2] as string;
+          if (!changed.has(id)) return;
+          const connection = await pending.catch(() => undefined);
+          if (connection?.isCurrent() && connection.entryIdentity !== discoveredIdentity)
+            stale.add(id);
+        }),
+      );
+      for (const id of changed) if (!stale.has(id)) changed.delete(id);
+    }
+    for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
+    const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
+    const cleanup: Promise<void>[] = [];
+    for (const [key, reader] of referenceReaders)
+      if (affected(key)) {
+        referenceReaders.delete(key);
+        cleanup.push(reader.dispose());
+      }
+    for (const [key, attempt] of desktopDefaults)
+      if (affected(key) && !attempt.connection) {
+        desktopDefaults.delete(key);
+        cleanup.push(attempt.retire(unavailable()));
+      }
+    for (const [key, pending] of connections)
+      if (affected(key))
+        cleanup.push(
+          pending.then(
+            async (connection) => {
+              if (connections.get(key) !== pending || connection.isCurrent() || !connection.idle())
+                return;
+              await closeCachedConnection(key, connection);
+              if (connections.get(key) === pending) connections.delete(key);
+            },
+            () => {},
+          ),
+        );
+    await Promise.all(cleanup);
+  }
   return {
     async runEventDispatch(context, input) {
       const profile = authorized(context, input.profileId);
@@ -1103,57 +1152,9 @@ export function createRuntimeHost(
         ];
       });
     },
-    async invalidateManagedEntry(kind, discoveredIdentity) {
-      const changed = new Set(
-        [...profiles.values()]
-          .filter((p) => p.kind === kind && p.managedEntry)
-          .map((p) => p.profileId),
-      );
-      if (discoveredIdentity !== undefined) {
-        const stale = new Set<string>();
-        await Promise.all(
-          [...connections].map(async ([key, pending]) => {
-            const id = JSON.parse(key.split('\n')[0]!)[2] as string;
-            if (!changed.has(id)) return;
-            const connection = await pending.catch(() => undefined);
-            if (connection?.isCurrent() && connection.entryIdentity !== discoveredIdentity)
-              stale.add(id);
-          }),
-        );
-        for (const id of changed) if (!stale.has(id)) changed.delete(id);
-      }
-      for (const id of changed) revisions.set(id, (revisions.get(id) ?? 0) + 1);
-      const affected = (key: string) => changed.has(JSON.parse(key.split('\n')[0]!)[2]);
-      const cleanup: Promise<void>[] = [];
-      for (const [key, reader] of referenceReaders)
-        if (affected(key)) {
-          referenceReaders.delete(key);
-          cleanup.push(reader.dispose());
-        }
-      for (const [key, attempt] of desktopDefaults)
-        if (affected(key) && !attempt.connection) {
-          desktopDefaults.delete(key);
-          cleanup.push(attempt.retire(unavailable()));
-        }
-      for (const [key, pending] of connections)
-        if (affected(key))
-          cleanup.push(
-            pending.then(
-              async (connection) => {
-                if (
-                  connections.get(key) !== pending ||
-                  connection.isCurrent() ||
-                  !connection.idle()
-                )
-                  return;
-                await closeCachedConnection(key, connection);
-                if (connections.get(key) === pending) connections.delete(key);
-              },
-              () => {},
-            ),
-          );
-      await Promise.all(cleanup);
-    },
+    invalidateManagedEntry: (kind, discoveredIdentity) =>
+      invalidate(kind, 'managedEntry', discoveredIdentity),
+    invalidateManagedCredentials: (kind) => invalidate(kind, 'managedCredentials'),
     defaultEntryPath(context, kind) {
       for (const profile of profiles.values()) {
         if (!profile.managedEntry || profile.kind !== kind || !permitted(context, profile))

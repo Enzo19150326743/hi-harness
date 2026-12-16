@@ -68,7 +68,7 @@ hi harness 不强制要求注册账号。
 
 如果你的电脑上已经安装并登录了 Codex，hi harness 会自动检测到它。**直接选择 Codex，即可复用已有的登录状态。**
 
-你也可以根据自己的使用习惯接入其他支持的 Harness。
+1.2.0 还支持 Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。选你常用的一个就行，具体步骤见[运行时和模型设置指南](/docs/zh/runtime-model.html)。
 
 ![初始化向导列出的本地 Harness](/assets/blog/user-guide/harness-setup.webp)
 
@@ -327,7 +327,7 @@ Goal 本身也会保留持续跟进所需的上下文。因此，你不需要把
 
 如果聊天、定时任务和事件处理都没有正常工作，可以进入「设置 → Runtime」，检查 Harness 的连接状态。
 
-![已连接或可连接的 Runtime 列表](/assets/blog/user-guide/runtime.webp)
+![1.2.0 的七种 Harness 设置示意图，这里选用 Codex 作为当前 Runtime。](/assets/zh/runtime.webp)
 
 另外需要注意，关闭 hi harness 的窗口后，后台服务仍然可以继续工作。但如果完全退出应用并停止内置 Runtime，或者电脑进入休眠状态，本地任务就无法正常按时执行。
 
@@ -351,4 +351,4 @@ hi harness 目前仍处于早期阶段，欢迎大家在 GitHub 上分享自己�
 
 ---
 
-![小嗨与支持的 Harness](/assets/blog/user-guide/closing.webp)
+![小嗨与七种可选的 Harness，包括 Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。](/docs/assets/readme/hero-zh.webp)

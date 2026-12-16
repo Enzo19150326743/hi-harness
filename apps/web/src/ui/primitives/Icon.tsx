@@ -1,118 +1,114 @@
-import { View } from '../rn.js';
 import { useTheme } from '../theme/index.js';
 
-// Connected strokes on a 24-unit grid. A three-number segment is a circle (x,y,r).
+// Keep the 24-unit paths in sync with the mobile client's Icon.tsx.
+const shield = <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z" />;
 const shapes = {
-  menu: [
-    [4, 6, 20, 6],
-    [4, 12, 20, 12],
-    [4, 18, 20, 18],
-  ],
-  plus: [
-    [4, 12, 20, 12],
-    [12, 4, 12, 20],
-  ],
-  send: [
-    [5, 11, 12, 4, 19, 11],
-    [12, 4, 12, 20],
-  ],
-  stop: [[6, 6, 18, 6, 18, 18, 6, 18, 6, 6]],
-  check: [[4, 12, 9, 17, 20, 6]],
-  close: [
-    [5, 5, 19, 19],
-    [5, 19, 19, 5],
-  ],
-  'chevron-right': [[9, 5, 16, 12, 9, 19]],
-  'chevron-down': [[5, 9, 12, 16, 19, 9]],
-  shield: [[12, 2, 20, 6, 20, 13, 18, 17, 12, 22, 6, 17, 4, 13, 4, 6, 12, 2]],
-  terminal: [
-    [4, 6, 10, 12, 4, 18],
-    [12, 18, 21, 18],
-  ],
-  file: [
-    [5, 2, 14, 2, 19, 7, 19, 22, 5, 22, 5, 2],
-    [14, 2, 14, 7, 19, 7],
-    [9, 13, 15, 13],
-    [9, 17, 13, 17],
-  ],
-  folder: [[2, 5, 9, 5, 12, 8, 22, 8, 22, 20, 2, 20, 2, 5]],
-  bell: [
-    [10, 20, 12, 22, 14, 20],
-    [3, 17, 5, 13, 6, 7, 8, 4, 12, 3, 16, 4, 18, 7, 19, 13, 21, 17, 3, 17],
-  ],
-  calendar: [
-    [3, 5, 21, 5, 21, 21, 3, 21, 3, 5],
-    [3, 10, 21, 10],
-    [8, 2, 8, 7],
-    [16, 2, 16, 7],
-  ],
-  settings: [
-    [2, 7, 5, 7],
-    [8, 7, 3],
-    [11, 7, 22, 7],
-    [2, 17, 13, 17],
-    [16, 17, 3],
-    [19, 17, 22, 17],
-  ],
-  spark: [
-    [11, 3, 13, 10, 20, 12, 13, 14, 11, 21, 9, 14, 2, 12, 9, 10, 11, 3],
-    [19, 2, 19, 7],
-    [16.5, 4.5, 21.5, 4.5],
-  ],
-  link: [
-    [10, 7, 14, 3, 18, 3, 21, 6, 21, 10, 17, 14],
-    [14, 17, 10, 21, 6, 21, 3, 18, 3, 14, 7, 10],
-    [8, 16, 16, 8],
-  ],
-  qr: [
-    [3, 3, 9, 3, 9, 9, 3, 9, 3, 3],
-    [15, 3, 21, 3, 21, 9, 15, 9, 15, 3],
-    [3, 15, 9, 15, 9, 21, 3, 21, 3, 15],
-    [15, 21, 15, 15, 18, 15, 18, 18, 21, 18, 21, 21],
-  ],
-  copy: [
-    [9, 9, 21, 9, 21, 21, 9, 21, 9, 9],
-    [5, 15, 3, 15, 3, 3, 15, 3, 15, 5],
-  ],
-  quote: [
-    [4, 18, 9, 13, 9, 6, 3, 6, 3, 12, 9, 12],
-    [16, 18, 21, 13, 21, 6, 15, 6, 15, 12, 21, 12],
-  ],
-  paperclip: [
-    [7, 12, 15, 4, 18, 3, 21, 6, 20, 9, 9, 20, 5, 20, 2, 17, 2, 13, 12, 3],
-    [16, 8, 8, 16, 6, 16, 6, 14, 9, 11],
-  ],
-  moon: [[11, 3, 6, 5, 3, 10, 4, 16, 8, 20, 14, 21, 19, 18, 21, 14, 16, 15, 12, 13, 10, 9, 11, 3]],
-  sun: [
-    [12, 12, 5],
-    ...Array.from({ length: 8 }, (_, i) =>
-      [8, 11].flatMap((r) => [
-        12 + r * Math.cos((i * Math.PI) / 4),
-        12 + r * Math.sin((i * Math.PI) / 4),
-      ]),
-    ),
-  ],
-  alert: [
-    [12, 12, 10],
-    [12, 7, 12, 13],
-    [12, 17, 12, 17.2],
-  ],
-  lock: [
-    [5, 10, 19, 10, 19, 21, 5, 21, 5, 10],
-    [8, 10, 8, 6, 9, 4, 12, 3, 15, 4, 16, 6, 16, 10],
-    [12, 14, 12, 17],
-  ],
-  refresh: [
-    [21, 10, 19, 6, 15, 3, 9, 3, 5, 6, 3, 11],
-    [16, 10, 21, 10, 21, 4],
-    [3, 14, 5, 18, 9, 21, 15, 21, 19, 18, 21, 14],
-    [8, 14, 3, 14, 3, 20],
-  ],
-  search: [
-    [10, 10, 7],
-    [15, 15, 21, 21],
-  ],
-  chat: [[3, 20, 4, 15, 3, 10, 5, 6, 9, 3, 15, 3, 20, 7, 21, 13, 18, 18, 13, 20, 8, 19, 3, 20]],
+  menu: <path d="M4 7h16M4 12h16M4 17h16" />,
+  plus: <path d="M12 5v14M5 12h14" />,
+  send: <path d="M12 19V6m-5.5 5.5L12 6l5.5 5.5" />,
+  stop: <rect x="6.5" y="6.5" width="11" height="11" rx="2" />,
+  check: <polyline points="5 12.5 10 17.5 19 7.5" />,
+  'check-circle': (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <polyline points="8.5 12.3 10.9 14.7 15.6 9.5" />
+    </>
+  ),
+  circle: <circle cx="12" cy="12" r="8.5" />,
+  spinner: <path d="M21 12a9 9 0 1 1-6.2-8.56" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
+  'chevron-right': <polyline points="9 6 15 12 9 18" />,
+  'chevron-down': <polyline points="6 9 12 15 18 9" />,
+  shield,
+  'shield-check': (
+    <>
+      {shield}
+      <polyline points="9 12 11 14 15.5 9.5" />
+    </>
+  ),
+  'shield-alert': (
+    <>
+      {shield}
+      <path d="M12 8.5v4" />
+      <circle cx="12" cy="15.5" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  'shield-question': (
+    <>
+      {shield}
+      <path d="M10.2 9.8a1.9 1.9 0 0 1 3.6.7c0 1.3-1.8 1.6-1.8 2.8" />
+      <circle cx="12" cy="16" r="0.7" fill="currentColor" stroke="none" />
+    </>
+  ),
+  chat: (
+    <path d="M20 11.5a8 8 0 0 1-8 8 8.4 8.4 0 0 1-3.8-.9L4 20l1.4-3.9A7.9 7.9 0 0 1 4 11.5a8 8 0 1 1 16 0Z" />
+  ),
+  work: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 12h18" />
+    </>
+  ),
+  folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z" />,
+  bell: <path d="M18 8a6 6 0 0 0-12 0c0 7-3 8.5-3 8.5h18s-3-1.5-3-8.5M10.3 20a2 2 0 0 0 3.4 0" />,
+  calendar: (
+    <>
+      <rect x="3" y="5" width="18" height="16" rx="2" />
+      <path d="M16 3v4M8 3v4M3 10h18" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
+    </>
+  ),
+  settings: (
+    <>
+      <path d="M4 8h9M11 16h9" />
+      <circle cx="16" cy="8" r="2.5" />
+      <circle cx="8" cy="16" r="2.5" />
+    </>
+  ),
+  server: (
+    <>
+      <rect x="3" y="4" width="18" height="7" rx="1.8" />
+      <rect x="3" y="13" width="18" height="7" rx="1.8" />
+      <circle cx="7" cy="7.5" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="7" cy="16.5" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  scan: (
+    <path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2M5 12h14" />
+  ),
+  download: <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M7 11l5 5 5-5M12 3v13" />,
+  moon: <path d="M21 13a9 9 0 0 1-10-10A9 9 0 1 0 21 13Z" />,
+  sun: (
+    <>
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 2.5V5M12 19v2.5M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M2.5 12H5M19 12h2.5M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" />
+    </>
+  ),
+  'wifi-off': (
+    <>
+      <path d="M3 3l18 18M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0" />
+      <circle cx="12" cy="19.5" r="0.9" fill="currentColor" stroke="none" />
+    </>
+  ),
+  alert: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v6M12 16v.1" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="10" width="14" height="11" rx="2" />
+      <path d="M8 10V7a4 4 0 0 1 8 0v3m-4 4v3" />
+    </>
+  ),
+  refresh: <path d="M21 10a9 9 0 0 0-15.7-4L3 9m0-5v5h5m-5 5a9 9 0 0 0 15.7 4l2.3-3m0 5v-5h-5" />,
 };
 export type IconName = keyof typeof shapes;
 export interface IconProps {
@@ -120,54 +116,22 @@ export interface IconProps {
   size?: number;
   color?: string | undefined;
 }
-export function Icon({ name, size = 20, color }: IconProps) {
-  const theme = useTheme(),
-    ink = color ?? theme.colors.ink,
-    k = size / 24,
-    w = theme.metrics.iconStroke * k;
+export function Icon({ name, size, color }: IconProps) {
+  const { metrics } = useTheme();
   return (
-    <View accessible={false} style={{ width: size, height: size }}>
-      {shapes[name].map((path, i) => {
-        const [x = 0, y = 0, r = 0] = path;
-        if (path.length === 3)
-          return (
-            <View
-              key={i}
-              style={{
-                position: 'absolute',
-                left: (x - r) * k,
-                top: (y - r) * k,
-                width: 2 * r * k,
-                height: 2 * r * k,
-                borderWidth: w,
-                borderColor: ink,
-                borderRadius: r * k,
-              }}
-            />
-          );
-        return path.map((a, j) => {
-          if (j % 2 || j + 3 >= path.length) return null;
-          const b = path[j + 1]!,
-            dx = path[j + 2]! - a,
-            dy = path[j + 3]! - b,
-            length = Math.hypot(dx, dy) * k + w;
-          return (
-            <View
-              key={j}
-              style={{
-                position: 'absolute',
-                left: (a + dx / 2) * k - length / 2,
-                top: (b + dy / 2) * k - w / 2,
-                width: length,
-                height: w,
-                borderRadius: w,
-                backgroundColor: ink,
-                transform: [{ rotate: Math.atan2(dy, dx) + 'rad' }],
-              }}
-            />
-          );
-        });
-      })}
-    </View>
+    <svg
+      aria-hidden="true"
+      width={size ?? metrics.iconSize}
+      height={size ?? metrics.iconSize}
+      viewBox="0 0 24 24"
+      fill="none"
+      color={color}
+      stroke="currentColor"
+      strokeWidth={metrics.iconStroke}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {shapes[name]}
+    </svg>
   );
 }

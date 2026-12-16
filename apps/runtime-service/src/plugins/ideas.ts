@@ -1,7 +1,25 @@
 import { z } from 'zod';
-import { ApplicationError, type IdeaDefinition } from '@hi-harness/contracts';
+import {
+  ApplicationError,
+  githubRepositorySchema,
+  ideaScheduleSchema,
+  type IdeaDefinition,
+} from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import type { PluginRegistration } from '@hi-harness/plugin-sdk';
+
+const timezoneSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .refine((timezone) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: timezone });
+      return true;
+    } catch {
+      return false;
+    }
+  });
 
 type BuiltInIdeaSpec = {
   definition: IdeaDefinition;
@@ -79,6 +97,29 @@ const builtInSpecs: readonly BuiltInIdeaSpec[] = [
   },
 
   // Projects and tracking
+  {
+    definition: {
+      id: 'github-pr-review',
+      form: 'github-pr-review',
+      group: 'projects',
+      placements: ['ideas', 'inspiration'],
+      order: 105,
+      icon: 'checklist',
+      defaultLocale: 'zh-CN',
+      copy: {
+        title: '自动评审 GitHub PR',
+        description: '按指定仓库和时间检查请求我评审的 PR，只发布有依据的行内意见。',
+      },
+      translations: {
+        en: {
+          title: 'Automatically review GitHub PRs',
+          description:
+            'Check review requests in a chosen repository on a schedule and post evidence-backed inline feedback.',
+        },
+      },
+    },
+    prompt: { id: 'ideas.github-pr-review', version: '1.0.0' },
+  },
   {
     definition: {
       id: 'projects',
@@ -296,14 +337,56 @@ export const builtInIdeas = (prompts = createPromptService()): PluginRegistratio
         api.ideas.register(spec.definition, async (_context, selection, _signal, locale) => {
           if (!spec.prompt)
             throw new ApplicationError('invalid_request', 'This idea navigates directly');
-          if (!z.strictObject({}).safeParse(selection).success)
-            throw new ApplicationError('invalid_request', 'Unexpected idea selection');
+          const fields =
+            spec.definition.form === 'github-pr-review'
+              ? z
+                  .strictObject({
+                    repository: githubRepositorySchema,
+                    timezone: timezoneSchema.optional(),
+                    schedule: ideaScheduleSchema.optional(),
+                    reviewLanguage: z.enum(['en', 'zh-CN', 'preference']).optional(),
+                    notificationLanguage: z.enum(['en', 'zh-CN', 'preference']).optional(),
+                  })
+                  .safeParse(selection)
+              : z.strictObject({}).safeParse(selection);
+          if (!fields.success)
+            throw new ApplicationError('invalid_request', 'Invalid idea selection');
+          const variables: Record<string, string> = {};
+          if ('repository' in fields.data) {
+            variables.repository = fields.data.repository;
+            const english = locale === 'en';
+            variables.schedule =
+              fields.data.schedule ?? (english ? 'At :20 and :50 every hour' : '每小时 :20 和 :50');
+            const language = (value: string | undefined, fallback: 'en' | 'zh-CN') => {
+              const choice = value ?? fallback;
+              if (choice === 'preference')
+                return english
+                  ? 'my saved communication language, or my UI language if unset'
+                  : '我保存的沟通语言偏好，未设置时使用界面语言';
+              return choice === 'en'
+                ? english
+                  ? 'English'
+                  : '英语'
+                : english
+                  ? 'Chinese'
+                  : '中文';
+            };
+            variables.reviewLanguage = language(fields.data.reviewLanguage, 'en');
+            variables.notificationLanguage = language(fields.data.notificationLanguage, 'zh-CN');
+            variables.timezoneInstruction = fields.data.timezone
+              ? locale === 'en'
+                ? `Use the selected local time zone ${fields.data.timezone}`
+                : `使用所选本地时区 ${fields.data.timezone}`
+              : locale === 'en'
+                ? 'The local time zone could not be determined; ask me for it'
+                : '无法获取本地时区，请向我询问';
+          }
           return {
             draft: (
               await prompts.render({
                 id: spec.prompt.id + (locale === 'en' ? '.en' : ''),
                 version: spec.prompt.version,
-                variables: {},
+                variables,
               })
             ).text.trim(),
           };

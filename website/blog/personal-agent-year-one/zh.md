@@ -498,7 +498,7 @@ Macaron 的研究还涉及模型与 Harness 的联合设计。这种方式可以
 
 [hi harness 官网](https://hi-harness.com/) · [GitHub 仓库](https://github.com/hi-harness/hi-harness)
 
-<figure style="margin:2em 0"><a href="/assets/blog/personal-agent-year-one/25-hi-harness.png"><img src="/assets/blog/personal-agent-year-one/25-hi-harness.png" alt="hi harness · 让你熟悉的 Harness 成为主动工作的个人助手" width="2172" height="724" loading="lazy" decoding="async" style="width:auto;height:auto;margin:0 auto;max-height:46rem" /></a></figure>
+![小嗨与七种可选的 Harness，包括 Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。](/docs/assets/readme/hero-zh.webp)
 
 ## 参考文献
 

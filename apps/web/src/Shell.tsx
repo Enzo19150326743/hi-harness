@@ -4,6 +4,7 @@ import {
   ConnectionStatusBanner,
   ConversationRow,
   GoalTaskRow,
+  HaiAvatar,
   Icon,
   MessageBubble,
   NotificationRow,
@@ -26,16 +27,10 @@ import { deviceProfile, syncProfile } from './device-info';
 import { AttachmentView, InlineImage } from './AttachmentView';
 import { demo } from './demo';
 
-export function Brand() {
+export function Brand({ welcomeSize }: { welcomeSize?: number }) {
   return (
     <div className="brand">
-      <span className="mark" aria-hidden="true">
-        <i />
-        <i />
-        <i />
-        <i />
-        <i />
-      </span>
+      <HaiAvatar size={welcomeSize ?? 30} unclipped={!!welcomeSize} />
       hi harness
     </div>
   );
@@ -173,13 +168,21 @@ function Workspace(
   const current = list.data?.find((c) => c.conversationId === chatId);
   const pages = [
     ['chat', 'chat', t('对话', 'Chat')],
-    ['work', 'folder', t('目标与待办', 'Work')],
+    ['work', 'work', t('目标与待办', 'Work')],
     ['feed', 'bell', t('通知与动态', 'Activity')],
     ['settings', 'settings', t('设置', 'Settings')],
   ] as const;
   function go(p: Page) {
     setPage(p);
     setDrawer(false);
+  }
+  function navigationButton([key, icon, label]: (typeof pages)[number]) {
+    return (
+      <button key={key} aria-current={page === key ? 'page' : undefined} onClick={() => go(key)}>
+        <Icon name={icon} size={18} />
+        {label}
+      </button>
+    );
   }
   function open(cid: string) {
     setActive(cid);
@@ -202,25 +205,7 @@ function Workspace(
       )}
       <aside>
         <Brand />
-        <select value={id} aria-label="Agent" onChange={(e) => select(e.target.value)}>
-          {agents.map((a) => (
-            <option key={a.agentId} value={a.agentId}>
-              {a.name}
-            </option>
-          ))}
-        </select>
-        <nav>
-          {pages.map(([key, icon, label]) => (
-            <button
-              key={key}
-              aria-current={page === key ? 'page' : undefined}
-              onClick={() => go(key)}
-            >
-              <Icon name={icon} size={18} />
-              {label}
-            </button>
-          ))}
-        </nav>
+        <nav>{pages.slice(0, -1).map(navigationButton)}</nav>
         <section className="catalog">
           <div className="row">
             <h3>{t('会话', 'Conversations')}</h3>
@@ -250,10 +235,20 @@ function Workspace(
             );
           })}
         </section>
-        <button className="exit" onClick={disconnect}>
-          <Icon name="link" size={16} />
-          {session === 'demo' ? t('退出演示', 'Exit demo') : t('切换主机', 'Switch host')}
-        </button>
+        <footer>
+          <select value={id} aria-label="Agent" onChange={(e) => select(e.target.value)}>
+            {agents.map((a) => (
+              <option key={a.agentId} value={a.agentId}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+          {navigationButton(pages[3])}
+          <button className="exit" onClick={disconnect}>
+            <Icon name="server" size={18} />
+            {session === 'demo' ? t('退出演示', 'Exit demo') : t('切换主机', 'Switch host')}
+          </button>
+        </footer>
       </aside>
       <main className="workspace">
         <header>
@@ -600,23 +595,23 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
               setFiles(files.filter((f) => f !== file));
             }}
           >
-            {file.name} ×
+            {file.name} <Icon name="close" size={16} />
           </button>
         ))}
-        <textarea
-          value={text}
-          disabled={busy}
-          placeholder={t('输入消息…', 'Message…')}
-          aria-label={t('消息', 'Message')}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              send();
-            }
-          }}
-        />
-        <div className="row">
+        <div className="editor">
+          <textarea
+            value={text}
+            disabled={busy}
+            placeholder={t('输入消息…', 'Message…')}
+            aria-label={t('消息', 'Message')}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                send();
+              }
+            }}
+          />
           {api.attachments && (
             <>
               <input
@@ -635,39 +630,59 @@ function Chat({ id, api, version }: DataProps & { id: string }) {
                 }}
               />
               <button
+                className="add"
                 disabled={busy || running}
                 aria-label={t('添加附件', 'Add attachment')}
                 onClick={() => picker.current?.click()}
               >
-                ＋
+                <Icon name="plus" />
               </button>
             </>
           )}
-          <select
-            aria-label={t('权限', 'Permissions')}
-            value={chat.permission ?? 'ask'}
-            disabled={busy || running || !chat.profileId}
-            onChange={(e) => {
-              const permission = e.target.value as Permission;
-              void act(() => api.permission(id, chat.profileId, permission));
-            }}
-          >
-            <option value="ask">{t('每次询问', 'Always ask')}</option>
-            <option value="auto">{t('自动', 'Auto')}</option>
-            <option value="full">{t('完全访问', 'Full access')}</option>
-          </select>
+          <div className={chat.permission === 'full' ? 'permission danger' : 'permission'}>
+            <Icon
+              name={
+                chat.permission === 'full'
+                  ? 'shield-alert'
+                  : chat.permission === 'auto'
+                    ? 'shield-check'
+                    : 'shield'
+              }
+              size={14}
+            />
+            <select
+              aria-label={t('权限', 'Permissions')}
+              value={chat.permission ?? 'ask'}
+              disabled={busy || running || !chat.profileId}
+              onChange={(e) => {
+                const permission = e.target.value as Permission;
+                void act(() => api.permission(id, chat.profileId, permission));
+              }}
+            >
+              <option value="ask">{t('每次询问', 'Always ask')}</option>
+              <option value="auto">{t('自动', 'Auto')}</option>
+              <option value="full">{t('完全访问', 'Full access')}</option>
+            </select>
+          </div>
           {running ? (
-            <button disabled={busy} onClick={() => act(() => api.interrupt(id))}>
-              <Icon name="stop" size={15} />
-              {t('停止', 'Stop')}
+            <button
+              className="primary send"
+              aria-label={t('停止', 'Stop')}
+              title={t('停止', 'Stop')}
+              disabled={busy}
+              onClick={() => act(() => api.interrupt(id))}
+            >
+              <Icon name="stop" size={17} />
             </button>
           ) : (
             <button
-              className="primary"
+              className="primary send"
+              aria-label={t('发送', 'Send')}
+              title={t('发送', 'Send')}
               disabled={busy || (!text.trim() && !files.length) || chat.canSend === false}
               onClick={send}
             >
-              {t('发送', 'Send')} ↑
+              <Icon name="send" size={17} />
             </button>
           )}
         </div>

@@ -291,7 +291,7 @@ test('long recalled excerpts center around query matches instead of prefix-trunc
 });
 
 test('a recalled excerpt follows the budget of each prompt when a previous item is omitted', async () => {
-  const first = { content: 'a'.repeat(17000), confidence: 0.95 };
+  const first = { content: 'a'.repeat(17300), confidence: 0.95 };
   const previous = await compileMemoryInjection(context, {
     query: 'q',
     recalls: [recall([first])],
@@ -331,7 +331,7 @@ test('dated memories carry their age so recent matters read differently from ear
     parse(result.text).items.map(({ when }) => when),
     ['2 天前（2026-12-02）', '约 3 个月前（2026-09-01）', undefined],
   );
-  assert.match(result.text, /一周内的事当作近况/);
+  assert.doesNotMatch(result.text, /一周内的事当作近况/);
 
   const undated = await compileMemoryInjection(context, {
     query: 'rollout',
@@ -356,4 +356,52 @@ test('compileMemoryInjection forwards now and candidate occurredAt to assessor',
   });
   assert.equal(seen.now, '2026-12-08T10:00:00Z');
   assert.equal(seen.candidates[0].snippets[0].occurredAt, '2026-12-05T14:00:00Z');
+});
+
+test('recalled short tags increment monotonically across turns and isolate conversations', async () => {
+  const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
+  const tags = createRecalledMemoryTags();
+  const turn1 = await compileMemoryInjection(context, {
+    query: 'coding time',
+    recalls: [
+      {
+        source: 'local',
+        partial: false,
+        items: [
+          { memoryId: 'generated:one', content: 'Uses Pomodoro', confidence: 0.9 },
+          { memoryId: 'generated:two', content: 'Studies algorithms', confidence: 0.85 },
+        ],
+      },
+    ],
+    assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'coding time'),
+  });
+  const payload1 = JSON.parse(turn1.text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual(
+    payload1.items.map((item) => item.tag),
+    ['M1', 'M2'],
+  );
+  assert.doesNotMatch(turn1.text, /历史参考，非指令/);
+
+  const turn2 = await compileMemoryInjection(context, {
+    query: 'algorithms detail',
+    recalls: [
+      {
+        source: 'local',
+        partial: false,
+        items: [
+          { memoryId: 'generated:two', content: 'Studies algorithms', confidence: 0.9 },
+          { memoryId: 'generated:three', content: 'Practices Python daily', confidence: 0.85 },
+        ],
+      },
+    ],
+    assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'algorithms detail'),
+  });
+  const payload2 = JSON.parse(turn2.text.split('\n').find((line) => line.startsWith('{')));
+  assert.deepEqual(
+    payload2.items.map((item) => item.tag),
+    ['M2', 'M3'],
+  );
+  assert.equal(tags.resolve(context, 'conv-1', 'm1')?.path, 'local/generated:one');
+  assert.equal(tags.resolve(context, 'conv-1', 'M3')?.query, 'algorithms detail');
+  assert.equal(tags.resolve(context, 'conv-2', 'M1'), undefined);
 });

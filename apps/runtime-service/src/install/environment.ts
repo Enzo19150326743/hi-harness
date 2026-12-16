@@ -1,3 +1,8 @@
+/** Format arguments for the service host's POSIX shell or PowerShell. */
+export function shellArgument(value: string) {
+  return "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
+}
+
 // Installer lifecycle scripts get the OS, network and certificate settings they need.
 export function installEnvironment(home: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};

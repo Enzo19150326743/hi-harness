@@ -39,13 +39,15 @@ export function MessageBubble({
     user = role === 'user';
   return (
     <View
-      style={{ alignSelf: user ? 'flex-end' : 'stretch', gap: 8, maxWidth: user ? '90%' : '100%' }}
+      style={{ alignSelf: user ? 'flex-end' : 'stretch', gap: 6, maxWidth: user ? '86%' : '100%' }}
     >
       {!user && (
-        <Row>
-          <HaiAvatar />
-          <Label variant="bodyStrong">{author ?? t('小嗨', 'Hai')}</Label>
-          <Label variant="meta" style={{ color: c.inkMuted }}>
+        <Row style={{ gap: 6 }}>
+          <HaiAvatar size={22} />
+          <Label variant="subtext" style={{ fontWeight: '600', color: c.inkStrong, flexShrink: 1 }}>
+            {author ?? t('小嗨', 'Hai')}
+          </Label>
+          <Label variant="meta" style={{ color: c.inkFaint }}>
             {timestamp}
           </Label>
         </Row>
@@ -55,10 +57,10 @@ export function MessageBubble({
           user
             ? {
                 backgroundColor: c.userBubble,
-                borderRadius: 18,
-                paddingHorizontal: 16,
-                paddingVertical: 12,
-                gap: 8,
+                borderRadius: 16,
+                paddingHorizontal: 12,
+                paddingVertical: 8,
+                gap: 6,
               }
             : undefined
         }
@@ -140,7 +142,7 @@ export function RunStepsTimeline({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         onPress={() => setExpanded(!expanded)}
-        style={[styles.row, { minHeight: 36 }]}
+        style={[styles.row, { alignSelf: 'flex-start', minHeight: 34, gap: 6 }]}
       >
         <StatusLabel tone={tone[state]} label={summary + (duration ? ' · ' + duration : '')} />
         <Icon name={expanded ? 'chevron-down' : 'chevron-right'} color={c.inkMuted} size={14} />

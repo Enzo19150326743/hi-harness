@@ -100,7 +100,7 @@ This arrangement draws the clearest lines between domains. Finance stays with fi
 
 ### 1.4 One session per Goal in hi harness
 
-The fourth approach pairs each Goal with a dedicated session. [hi harness](https://github.com/hi-harness/hi-harness) is an open-source project that turns a harness you already use into a proactive personal assistant.<sup><a href="https://github.com/hi-harness/hi-harness">[17]</a></sup> Codex, Pi, OpenClaw, or OpenCode still runs the work. hi harness adds goals, memory, event triage, and scheduling. The project provides a macOS installer, and the Windows version can be built from source.
+The fourth approach pairs each Goal with a dedicated session. [hi harness](https://github.com/hi-harness/hi-harness) is an open-source project that turns a harness you already use into a proactive personal assistant.<sup><a href="https://github.com/hi-harness/hi-harness">[17]</a></sup> In 1.2.0, you can delegate the work to [any of seven harnesses](/docs/runtimes.html), including Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness. hi harness adds goals, memory, event triage, and scheduling. The project provides a macOS installer, and the Windows version can be built from source.
 
 You delegate work in the main chat. Each ongoing responsibility becomes a separate Goal with its own conversation, tasks, constraints, and progress log.
 

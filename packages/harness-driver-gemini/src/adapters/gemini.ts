@@ -5,6 +5,7 @@ import {
   AcpTransportError,
   asAcpRecord,
   extractAcpModels,
+  fetchGeminiApiModels,
   type AcpInitializeResult,
   type AcpMcpBridgeOptions,
   type AcpModeInfo,
@@ -15,64 +16,7 @@ import type { GeminiOptions } from '@hi-harness/harness-driver-gemini/contract';
 export type { GeminiOptions } from '@hi-harness/harness-driver-gemini/contract';
 import { sanitizeGeminiToolSchema } from './mcp-server.js';
 
-const DEFAULT_GEMINI_API_BASE_URL = 'https://generativelanguage.googleapis.com';
 const MCP_SERVER_NAME = 'hh';
-
-function isChatGeminiModelId(id: string): boolean {
-  if (!id.startsWith('gemini-')) return false;
-  if (
-    /-(?:tts|image|transcribe|robotics|computer-use|embedding|customtools|latest)(?:-|$)/i.test(id)
-  )
-    return false;
-  if (/(?:nano-banana|omni|aqa|bisect)/i.test(id)) return false;
-  return true;
-}
-
-async function fetchGeminiApiModels(apiKey?: string, baseUrl?: string): Promise<HarnessModel[]> {
-  const key = apiKey?.trim();
-  if (!key) return [];
-  const origin = (baseUrl?.trim() || DEFAULT_GEMINI_API_BASE_URL).replace(/\/+$/, '');
-  try {
-    const response = await fetch(`${origin}/v1beta/models?pageSize=200`, {
-      headers: { 'x-goog-api-key': key },
-      redirect: 'error',
-      signal: AbortSignal.timeout(5_000),
-    });
-    if (!response.ok) return [];
-    const payload = (await response.json()) as {
-      models?: {
-        name?: string;
-        displayName?: string;
-        description?: string;
-        supportedGenerationMethods?: string[];
-      }[];
-    };
-    if (!Array.isArray(payload.models)) return [];
-    const discovered: HarnessModel[] = [];
-    for (const entry of payload.models) {
-      const methods = entry.supportedGenerationMethods;
-      if (!Array.isArray(methods) || !methods.includes('generateContent')) continue;
-      const rawName = typeof entry.name === 'string' ? entry.name.trim() : '';
-      const id = rawName.replace(/^models\//, '');
-      if (!id || !isChatGeminiModelId(id)) continue;
-      const description =
-        typeof entry.description === 'string' && entry.description.trim()
-          ? entry.description.trim()
-          : typeof entry.displayName === 'string' && entry.displayName.trim()
-            ? entry.displayName.trim()
-            : undefined;
-      discovered.push({
-        id,
-        name: entry.displayName?.trim() || id,
-        source: 'native',
-        ...(description ? { description } : {}),
-      });
-    }
-    return discovered;
-  } catch {
-    return [];
-  }
-}
 
 function mergeDiscoveredModels(
   acpModels: HarnessModel[],
@@ -210,14 +154,17 @@ export class GeminiDriver extends AcpSessionDriver {
     created: AcpSessionResult,
     env: NodeJS.ProcessEnv,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
-    const apiModels = await fetchGeminiApiModels(env.GEMINI_API_KEY, env.GEMINI_API_BASE_URL);
+    const { models: apiModels, cacheable } = await fetchGeminiApiModels(
+      env.GEMINI_API_KEY,
+      env.GEMINI_API_BASE_URL,
+    );
     if (this.requireAuthenticatedCatalog && !apiModels.length) {
       return { models: [], cacheable: false };
     }
     const models = mergeDiscoveredModels(extractAcpModels(created), apiModels);
     return {
       models,
-      cacheable: models.length > 0 && (!env.GEMINI_API_KEY?.trim() || apiModels.length > 0),
+      cacheable: cacheable && models.length > 0,
     };
   }
 

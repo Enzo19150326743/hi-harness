@@ -1,25 +1,59 @@
-# 在 macOS 上安装
+# 下载和安装
 
-安装桌面应用，设置助手，再发一条消息，确认它能在你的 Mac 上回复。
+先在 [Mac](#macos) 或 [Windows 测试电脑](#windows)上安装小嗨（hi harness）。桌面版自带运行服务。电脑上已经能聊天了？可以直接[连接手机或浏览器](multi-device.md)。
 
-## 检查安装包
+## macOS
 
-桌面安装包支持 Apple 芯片和 macOS 14 或更高版本。在「关于本机」确认芯片和系统版本。前往 [GitHub Releases](https://github.com/hi-harness/hi-harness/releases) 查找 macOS 安装包，用同一版本的 SHA-256 校验值核对 DMG。如果你使用的是源码，请参阅[从源码运行](../developers/source-dev.md)。
+点苹果菜单里的「关于本机」，确认是 Apple 芯片，系统为 macOS 14 或更高版本。
 
-## 打开应用
+1. 下载[已签名并公证的 DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)，[核对安装包](#check-the-download)。
+2. 打开 DMG，把 **hi harness** 拖到「应用程序」文件夹。
+3. 推出磁盘映像，从「应用程序」打开 **hi harness**，按下方步骤[开始聊天](#get-a-first-reply)。
 
-1. 打开 DMG，将应用拖入「应用程序」。
-2. 推出磁盘映像，从「应用程序」启动 **hi harness**。
-3. 首次使用时选择 **Create account** 创建账户。已有账户可选择 **Sign in**，登录后完成助手设置。
+## Windows
 
-![桌面账户页面提供创建账户和登录两个选项。](../../assets/install/example.png)
+**仅限 Windows 11 x64 测试设备。** 测试版使用自签名证书 `HH Desktop Local Test`。
 
-_示例选中了注册标签。已有账户可以先切换标签，再填写邮箱。_
+1. 下载[测试版 EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe)，[核对安装包](#check-the-download)后运行。
+2. 如果安装程序请求管理员权限，请先看清证书提示。批准后，证书会加入本机所有用户的「受信任的人」证书库，其他用它签名的软件包也会受信任。无法接受这项变更时，请取消安装。
+3. 安装完成后打开 **hi harness**。
 
 ## 收到第一条回复
 
-在设置中[选择运行时和模型](runtime-model.md)，然后在主聊天里问「你能帮我跟进哪些事？」。收到回复说明当前运行时能访问模型。你可以先[跟进第一个目标](first-goal.md)，稍后再连接消息来源或授权通知。
+第一次打开时，小嗨会问怎么称呼你。只在电脑上试用，填好昵称就能点 **下一步**。想用手机或浏览器接着聊，点 **使用邮箱登录或注册**。
 
-## 更新已安装的应用
+![小嗨首次启动时的昵称和语气设置。邮箱登录入口在「下一步」上方。](../../assets/install/example-zh.png)
 
-运行 `shasum -a 256`，后接 DMG 路径，将结果与发行方提供的校验值逐字核对。退出应用，替换「应用程序」中的旧版本，然后重新打开。默认手动更新，用户数据目录会保留。
+1. 选一个显示 **已就绪** 或 **已登录** 的 Agent，点 **下一步**。如果还没有可用的助手，先按提示登录或[配置运行时和模型](runtime-model.md)。
+2. 只想先聊几句，可以跳过 **权限与连接器**。在 **模型配置** 中选好 **主聊模型**，点 **保存并进入**。
+3. 打开 **主聊**，发一句「你能帮我跟进哪些事？」。收到回复后，可以[试着跟进一个目标](first-goal.md)。如果[没有回复](../troubleshooting/no-reply.md)，先检查模型是否可用。
+
+## Android
+
+支持 Android 7.0 及以上的 ARM64 和 ARMv7 设备。
+
+1. [下载 Android 安装包（APK）](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)，并[核对安装包](#check-the-download)。
+2. 在手机上打开 APK。如果系统提示，只给打开文件的应用临时安装权限，装好后关闭这项权限。
+3. 在电脑上[生成配对码](multi-device.md)。打开手机上的小嗨，点 **扫码登录**，对准电脑上的二维码。
+
+![Android 登录页提供扫码登录、从相册识别和粘贴配对链接三种方式。](../../assets/install/android-zh.png)
+
+## iOS
+
+目前没有公开的 TestFlight 邀请。Relay Hub 邀请仅用于开通中继服务，不能用来安装 iOS 应用。
+
+## Web
+
+用浏览器打开[小嗨网页版](https://web.hi-harness.com/)，按[浏览器配对步骤](multi-device.md#web)连接电脑。无需安装。
+
+如果你还想把小嗨运行在另一台电脑上，可以[单独部署运行服务](../developers/source-dev.md#build-and-start-the-runtime-service)。
+
+## 核对安装包
+
+打开同一版本的 [SHA256SUMS.txt](https://github.com/hi-harness/hi-harness/releases/latest/download/SHA256SUMS.txt)，找到对应的文件名。旧版本请用该版发行页附带的校验文件。
+
+- **Mac** 打开「终端」，输入 `shasum -a 256` 和一个空格，把文件拖进窗口，按回车。
+- **Windows** 打开 PowerShell，输入 `Get-FileHash -Algorithm SHA256` 和一个空格，再输入带引号的文件路径，按回车。
+- **Android** 可以先在电脑上用上述方法核对 APK，再传到手机。
+
+核对 SHA-256 值时可以忽略字母大小写。如果结果和文件名旁的值不符，请勿打开安装包。

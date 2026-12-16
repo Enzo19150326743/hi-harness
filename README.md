@@ -20,13 +20,13 @@
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
 
-<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="Turn the Harness you already use into a proactive personal assistant."></p>
+<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness."></p>
 
 <p align="center"><a href="https://hi-harness.com/demo/">Try the interactive demo →</a></p>
 
 ## Why hi harness?
 
-Codex, Pi, and OpenClaw can already do a lot once you ask. But between conversations, it’s usually up to you to spot a change, remember where you left off, and start the next round of work.
+Your Harness can already do a lot once you ask. Between conversations, it’s usually up to you to spot a change, remember where you left off, and start the next round of work.
 
 We built hi harness because an assistant should be able to notice what changed, keep a goal moving, and learn how you work. When a decision needs your attention, it should bring you in.
 
@@ -78,7 +78,7 @@ hi harness then checks your current activity, quiet hours, and notification budg
 
 ## Open and extensible
 
-- **Bring your own Harness.** Codex, Pi, OpenClaw, and OpenCode keep their own tools and permissions.
+- **Bring your own Harness.** Version 1.2.0 supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness. Choose [any of the seven](docs/reference/runtimes.md) for Main Chat.
 - **Connect your apps.** Follow Feishu documents you authorize. With event decisions enabled, relevant edits can trigger a follow-up.
 - **Choose where to run it.** Run the desktop client and Runtime Service together, or host the service separately.
 - **Build on it.** Add connections and tools with a Channel Plugin, or integrate another Harness through the Harness Adapter.
@@ -87,12 +87,16 @@ hi harness then checks your current activity, quiet hours, and notification budg
 
 ### Installation
 
-| Platform                                                                                     | Requirements             | Installation                                                                           |
-| -------------------------------------------------------------------------------------------- | ------------------------ | -------------------------------------------------------------------------------------- |
-| <img src="docs/assets/readme/links/apple.svg" width="16" height="16" alt=""> **macOS**       | Apple silicon, macOS 14+ | [Installation guide](docs/guides/install.md)                                           |
-| <img src="docs/assets/readme/links/windows11.svg" width="16" height="16" alt=""> **Windows** | x64                      | [Build from source](docs/developers/source-dev.md#build-the-standalone-desktop-client) |
+| Platform            | Requirements                           | Installation and availability                                                                                                                                                                                              |
+| ------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **macOS**           | Apple silicon, macOS 14+               | [Signed and notarized DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)                                                                                                   |
+| **Windows**         | Windows 11 x64, test devices only      | [Test EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe) with a self-signed certificate. [Review the trust change](docs/guides/install.md#windows) before installing. |
+| **Android**         | Android 7.0+, ARM64 or ARMv7           | [Download APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                                                   |
+| **iOS**             | TestFlight                             | External testing is not yet open.                                                                                                                                                                                          |
+| **Web**             | A browser with WebCrypto and IndexedDB | [Open the Web client](https://web.hi-harness.com/)                                                                                                                                                                         |
+| **Runtime Service** | macOS or Windows                       | Included with the desktop installers or [built from source](docs/developers/source-dev.md#build-and-start-the-runtime-service)                                                                                             |
 
-[GitHub Releases](https://github.com/hi-harness/hi-harness/releases)
+See [Download and install](docs/guides/install.md) for checksums and setup. To continue a conversation from a phone or browser, [pair with Direct or Relay Hub](docs/guides/multi-device.md). Use Direct if your device can reach the Runtime over the local network or at a public HTTPS address. Otherwise, [request official Hub access](https://apply.hi-harness.com/), or [run your own Hub](apps/hub/README.md). Keep the Runtime host online.
 
 <p align="center"><strong>Join our WeChat group</strong><br>Chat with the team in Chinese, ask questions, and share feedback.</p>
 
@@ -115,7 +119,7 @@ For service-only development on macOS, run `pnpm runtime:dev`.
 
 ### Connect your Harness
 
-Open runtime settings and connect Codex, Pi CLI, an OpenClaw Gateway, or an OpenCode service. [Harness and model setup](docs/guides/runtime-model.md)
+Open **Settings → Runtime**, choose the Harness you already use, and click **Set as runtime**. If it needs setup, follow the [Harness and model guide](docs/guides/runtime-model.md).
 
 ### Create your first goal
 
@@ -182,7 +186,7 @@ You can also reach us here.
 
 ## Acknowledgements
 
-Thanks to [Codex](https://github.com/openai/codex), [Pi](https://github.com/earendil-works/pi), [OpenClaw](https://github.com/openclaw/openclaw), and [OpenCode](https://github.com/anomalyco/opencode) for open-sourcing their Harnesses.
+Thanks to the teams behind [Codex](https://github.com/openai/codex), Claude Code, [OpenCode](https://github.com/anomalyco/opencode), [OpenClaw](https://github.com/openclaw/openclaw), [Pi](https://github.com/earendil-works/pi), Antigravity, and [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 Thanks to [Composio](https://composio.dev) for event integration.
 

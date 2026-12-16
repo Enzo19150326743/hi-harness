@@ -12,7 +12,7 @@ import {
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
 import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/codex';
 import { acpEntryIdentity } from './install/harness-tools.js';
-import { applyGeminiAuthEnvironment, readSavedGeminiApiKey } from './install/gemini-setup.js';
+import { geminiLaunch, readSavedGeminiApiKey } from './install/gemini-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { withPrivateTempDirectory } from '@hi-harness/fs';
 import { createCodexInferenceConnection } from './codex-inference.js';
@@ -90,6 +90,7 @@ function configureRuntimeProfile(
     iconUrl: '/source-opencode.png',
     searchable: true,
   };
+  const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
     kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
@@ -99,27 +100,26 @@ function configureRuntimeProfile(
     command?: string;
     commandArgs?: string[];
     entryIdentity?: string | null;
+    useGeminiApiKey?: boolean;
   }> {
     const commandAlias = kind === 'antigravity' ? 'agy' : kind === 'claude-code' ? 'claude' : kind;
     const installations =
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
         : options.harnessInstallations;
-    const geminiRoot =
-      kind === 'gemini'
-        ? (options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot)
-        : undefined;
+    const googleCli = kind === 'gemini' || kind === 'antigravity';
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
       localHarnessEnvironment(native.env),
       kind === 'opencode'
         ? installations?.discover(kind, true, undefined, 'acp')
         : installations?.discover(kind),
-      geminiRoot ? readSavedGeminiApiKey(geminiRoot) : undefined,
+      googleCli && geminiRoot ? readSavedGeminiApiKey(geminiRoot, kind) : undefined,
     ]);
-    const env = geminiRoot
-      ? await applyGeminiAuthEnvironment(baseEnv, geminiRoot, savedGeminiKey)
-      : baseEnv;
-    if (!installations) return { env };
+    const launch =
+      googleCli && geminiRoot
+        ? await geminiLaunch(kind, baseEnv, geminiRoot, savedGeminiKey)
+        : { env: baseEnv };
+    if (!installations) return launch;
     if (!selected) throw missingCliError();
     const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
     if (
@@ -129,7 +129,7 @@ function configureRuntimeProfile(
     )
       commandArgs.push('--no-daemon');
     return {
-      env,
+      ...launch,
       ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode'
         ? { entryIdentity: await acpEntryIdentity(selected) }
         : {}),
@@ -140,6 +140,8 @@ function configureRuntimeProfile(
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   return {
     ...base,
+    managedCredentials:
+      !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
     managedEntry:
       !!options.harnessInstallations &&
       (openCodeAcp

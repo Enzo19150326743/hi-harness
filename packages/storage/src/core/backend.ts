@@ -363,6 +363,8 @@ export interface BackendMemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
+  sourceIds?: readonly string[];
+  conversationIds?: readonly string[];
   tags?: readonly string[];
   types?: readonly string[];
 }

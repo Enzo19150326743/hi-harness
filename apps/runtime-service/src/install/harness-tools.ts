@@ -45,7 +45,7 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { installEnvironment } from './environment.js';
+import { installEnvironment, shellArgument } from './environment.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
@@ -69,8 +69,13 @@ export const harnessKinds = installableHarnessKinds.filter(
     (kind !== 'dsh' && kind !== 'antigravity' && kind !== 'claude-code' && kind !== 'gemini') ||
     selectedHarnesses().includes(kind),
 );
-type ManagedInstallKind = 'pi' | 'opencode' | 'openclaw' | 'dsh' | 'antigravity' | 'gemini';
+type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
 type Entry = { command: string; args: string[] };
+export function claudeCodeLoginCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command + ' auth login';
+}
+
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
   kind === 'antigravity'
@@ -85,6 +90,7 @@ const versions: Record<ManagedInstallKind, string> = {
   pi: '1.5.2',
   // Resolve the newest stable 2.x release only when an installation is requested.
   opencode: '2.x',
+  'claude-code': '2.1.348',
   openclaw: '2026.10.9',
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
@@ -99,12 +105,19 @@ const piHashes: Record<string, string> = {
 };
 
 const openCodePackage = '@opencode/cli';
+const claudeCodePackage = '@anthropic-ai/claude-code';
+// The npm package links its platform binary at bin/claude.exe on Unix as well as Windows.
+function claudeCodeEntry(root: string) {
+  return direct(join(root, 'node_modules', claudeCodePackage, 'bin', 'claude.exe'));
+}
+
 function openCodeEntry(root: string, name = openCodePackage) {
   return direct(join(root, 'node_modules', name, 'bin', 'opencode.exe'));
 }
 
 function* executableEntries(dir: string, name: string) {
   yield direct(join(dir, windows ? name + '.exe' : name));
+  if (windows && name === 'claude') yield claudeCodeEntry(dir);
   if (windows && name === 'opencode') {
     // npm may only expose a .cmd shim. Probe its native executable directly.
     yield openCodeEntry(dir);
@@ -116,6 +129,7 @@ function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
+  if (kind === 'claude-code') return claudeCodeEntry(root);
   const script =
     kind === 'dsh'
       ? '@deepseek-ai/dsh/lib/bin.js'
@@ -326,9 +340,10 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     return;
   }
   const installWith = await npmInstaller(scratch);
-  if (kind === 'opencode')
-    await installWith(process.execPath, stage, [openCodePackage + '@' + versions.opencode]);
-  else {
+  if (kind === 'opencode' || kind === 'claude-code') {
+    const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
+    await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
+  } else {
     // npm can replace binaries in its target tree during lifecycle scripts. Keep Node outside it.
     // The generic node package shells out to a global npm. Install its native payload directly.
     const nodePackage =
@@ -530,7 +545,7 @@ export function createHarnessInstallations(
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
-    if (kind === 'opencode') {
+    if (kind === 'opencode' || kind === 'claude-code') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
       const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
       for (const name of executableNames(kind))
@@ -543,11 +558,11 @@ export function createHarnessInstallations(
         yield direct(entry.command);
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
-    } else if (kind !== 'claude-code') {
+    } else {
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
-          const match = /^(\w+)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
+          const match = /^([\w-]+?)-(\d+\.\d+\.\d+(?:-[\w.]+)?)-managed$/.exec(name);
           return match?.[1] === kind && match[2] !== versions[kind];
         })
         .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
@@ -737,8 +752,6 @@ export function createHarnessInstallations(
         if (!supported) throw new Error('harness_install_unsupported');
         await selectCodexRelease(directory, null);
       }
-    } else if (kind === 'claude-code') {
-      throw new Error('harness_install_unsupported');
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
         await installPackage(kind, stage, scratch);

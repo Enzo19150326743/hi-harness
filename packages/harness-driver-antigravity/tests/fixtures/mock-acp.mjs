@@ -1,4 +1,6 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { homedir } from 'node:os';
 import { createInterface } from 'node:readline';
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -13,6 +15,22 @@ const hangSteer = process.env.MOCK_ACP_HANG_STEER === '1';
 const mockVersion = process.env.MOCK_ACP_VERSION || '1.5.27';
 const hasProcessPerSession = process.argv.includes('--process-per-session');
 let currentModel = 'gemini-4-neon-high';
+const arg = (name) =>
+  process.argv.includes(name) ? process.argv[process.argv.lastIndexOf(name) + 1] : undefined;
+const root = arg('--gemini-dir') ?? join(homedir(), '.gemini');
+const app = join(root, 'antigravity-cli');
+const settingsPath = join(app, arg('--cli_dir_name') ?? '', 'settings.json');
+function checkSettings() {
+  const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+  if (!process.env.GEMINI_API_KEY || settings.modelProvider !== 'gemini') return false;
+  if (process.env.MOCK_REQUIRE_GEMINI_AUTH === 'probe')
+    return !!arg('--gemini-dir') && !!arg('--cli_dir_name');
+  const expected = JSON.parse(readFileSync(join(app, 'settings.json'), 'utf8'));
+  return (
+    !arg('--gemini-dir') &&
+    JSON.stringify(settings) === JSON.stringify({ ...expected, modelProvider: 'gemini' })
+  );
+}
 let currentMode = 'default';
 let activePromptId = null;
 let thirdId;
@@ -32,7 +50,40 @@ rl.on('line', async (line) => {
   if (!line.trim()) return;
   const msg = JSON.parse(line);
   if (msg.method && msg.id !== undefined) {
+    if (
+      process.env.MOCK_REQUIRE_GEMINI_AUTH &&
+      ['session/new', 'session/resume', 'session/load'].includes(msg.method) &&
+      !checkSettings()
+    ) {
+      send({
+        jsonrpc: '2.0',
+        id: msg.id,
+        error: {
+          code: -32000,
+          message: 'Expected API key authentication in the host session directory',
+        },
+      });
+      return;
+    }
     switch (msg.method) {
+      case 'authenticate':
+        // agy remembers the auth method before validating the key against the catalog.
+        if (process.env.MOCK_REQUIRE_GEMINI_AUTH) {
+          mkdirSync(join(app, 'cache'), { recursive: true });
+          writeFileSync(
+            join(app, 'cache', 'acp-auth-state.json'),
+            JSON.stringify({ methodId: msg.params?.methodId }),
+          );
+        }
+        if (msg.params?.methodId === 'gemini-api-key' && process.env.GEMINI_API_KEY)
+          send({ jsonrpc: '2.0', id: msg.id, result: {} });
+        else
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32000, message: 'Authentication failed' },
+          });
+        break;
       case 'initialize':
         send({
           jsonrpc: '2.0',
@@ -98,7 +149,8 @@ rl.on('line', async (line) => {
               currentModeId: currentMode,
               availableModes: [
                 { id: 'default', name: 'Default' },
-                { id: 'auto', name: 'Auto' },
+                { id: 'accept-edits', name: 'Accept edits' },
+                ...(process.env.MOCK_ACP_NO_AUTO ? [] : [{ id: 'auto', name: 'Auto' }]),
               ],
             },
           },
@@ -124,6 +176,14 @@ rl.on('line', async (line) => {
         break;
       }
       case 'session/set_model':
+        if (msg.params.modelId === process.env.MOCK_REJECT_MODEL) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32602, message: 'Unknown model ID' },
+          });
+          break;
+        }
         if (configOnly) {
           send({
             jsonrpc: '2.0',
@@ -142,6 +202,17 @@ rl.on('line', async (line) => {
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;
       case 'session/set_mode':
+        if (
+          (process.env.MOCK_ACP_NO_AUTO && msg.params.modeId === 'auto') ||
+          msg.params.modeId === process.env.MOCK_REJECT_MODE
+        ) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32602, message: 'Mode unavailable' },
+          });
+          break;
+        }
         currentMode = msg.params?.modeId;
         send({ jsonrpc: '2.0', id: msg.id, result: {} });
         break;

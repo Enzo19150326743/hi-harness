@@ -196,9 +196,14 @@ private struct InstalledSetupSave: Decodable {
         }
         if action == "scanResult", !settingsOnly {
             let input = body["input"] as? [String: Any]
-            let pending = input?["kind"] as? String == "codex" ? runtime.onboardingScan : runtime.onboardingInstallationsScan
+            let codex = input?["kind"] as? String == "codex"
+            let pending = codex ? runtime.onboardingScan : runtime.onboardingInstallationsScan
             guard let pending else { return NSNull() }
-            return try JSONSerialization.jsonObject(with: await pending.value)
+            let result = try JSONSerialization.jsonObject(with: await pending.value)
+            if codex { return result }
+            // The pre-login screen only needs availability, never local executable paths.
+            guard let status = result as? [String: Any] else { return NSNull() }
+            return status.compactMapValues { $0 as? Bool }
         }
         if action == "inspect" { return try await inspectCodex() }
         if action == "loginOptions", !settingsOnly {

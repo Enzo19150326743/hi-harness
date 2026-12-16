@@ -1,25 +1,59 @@
-# Install on macOS
+# Download and install
 
-Open the desktop app, set up your assistant, and get a reply on your own Mac.
+Start on a [Mac](#macos) or a [Windows test computer](#windows). The desktop installer includes the service that runs your assistant. If you can already chat on your computer, [connect a phone or browser](multi-device.md).
 
-## Check the package
+## macOS
 
-The desktop installer supports Apple silicon and macOS 14 or later. Check **About This Mac** for both the chip and macOS version. Open [GitHub Releases](https://github.com/hi-harness/hi-harness/releases) to find the macOS installer. Verify the DMG against the SHA-256 checksum for the same release. If you are working from a checkout, follow [Run from source](../developers/source-dev.md).
+Open **About This Mac** from the Apple menu. Check that your Mac has Apple silicon and runs macOS 14 or later.
 
-## Open the app
+1. Download the [signed and notarized DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg) and [check the download](#check-the-download).
+2. Open the DMG and drag **hi harness** into **Applications**.
+3. Eject the disk image, open **hi harness** from Applications, and [start a chat](#get-a-first-reply).
 
-1. Open the DMG and drag the application into **Applications**.
-2. Eject the disk image and launch **hi harness** from Applications.
-3. Choose **Create account** on first use or **Sign in** for an existing email account. Complete the assistant setup.
+## Windows
 
-![The desktop account screen with Create account and Sign in tabs.](../assets/install/example.png)
+**Windows 11 x64 test devices only.** This build uses the self-signed `HH Desktop Local Test` certificate.
 
-_Choose the tab for your account before entering your email. This example shows the registration tab._
+1. Download the [test EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe), [check the download](#check-the-download), and run it.
+2. If Setup asks for administrator approval, review the certificate prompt. Approving adds the certificate to **Trusted People** for all users on this computer. Other packages signed with it will also be trusted. Cancel if you cannot accept that change.
+3. Open **hi harness** when installation finishes.
 
 ## Get a first reply
 
-In settings, [choose a runtime and model](runtime-model.md). Send a simple question such as “What can you help me track?” in the main chat. A reply confirms that the selected runtime can reach a model. You can [track your first goal](first-goal.md) before connecting an inbox or granting notification access.
+When hi harness asks what to call you, enter a nickname and click **Next** to try it on this computer. To continue on a phone or browser, choose **Sign in or register with email**.
 
-## Update an installation
+![First launch shows nickname and tone settings, with the email sign-in option above Next.](../assets/install/example.png)
 
-Verify the replacement DMG against the checksum supplied for that release. For example, run `shasum -a 256` followed by the path to the DMG. Quit the running app, replace it in Applications, then reopen it. The default build uses manual updates and retains the user data directory.
+1. Choose an agent marked **Ready** or **Signed in** and click **Next**. If none are ready, follow the sign-in prompt or [set up a runtime and model](runtime-model.md).
+2. You can skip **Permissions and connections** for your first chat. In **Model setup**, select a **Main Chat model** and click **Finish setup**.
+3. In **Main Chat**, ask “What can you help me track?” Once you get a reply, [try tracking a goal](first-goal.md). If you [get no reply](../troubleshooting/no-reply.md), check that the model is available.
+
+## Android
+
+The app runs on ARM64 or ARMv7 devices with Android 7.0 or later.
+
+1. [Download the Android APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk) and [check the download](#check-the-download).
+2. Open the APK on your phone. If prompted, allow the app opening the file to install it. Turn that permission off again afterward.
+3. [Generate a pairing code](multi-device.md) on your computer. Open hi harness on your phone, tap **Scan to sign in**, and scan the code on the computer.
+
+![Android sign-in options include Scan to sign in, Photos, and Paste link.](../assets/install/android-en.png)
+
+## iOS
+
+There’s no public TestFlight invitation for iOS. A Relay Hub invitation only grants access to the relay service.
+
+## Web
+
+Open [hi harness Web](https://web.hi-harness.com/) and [pair your browser](multi-device.md#web) with your computer. There’s nothing to install.
+
+To run your assistant on another computer, you can [set up the Runtime Service separately](../developers/source-dev.md#build-and-start-the-runtime-service).
+
+## Check the download
+
+Find the installer filename in [SHA256SUMS.txt](https://github.com/hi-harness/hi-harness/releases/latest/download/SHA256SUMS.txt). For older versions, use the file attached to that release.
+
+- **Mac** — Open Terminal, type `shasum -a 256` followed by a space, drag the file into the window, and press Return.
+- **Windows** — Open PowerShell, type `Get-FileHash -Algorithm SHA256` followed by a space and the file path in quotes, then press Enter.
+- **Android** — You can check the APK on a Mac or Windows computer before transferring it to your phone.
+
+Open the installer only if the SHA-256 value matches the one next to its filename. You can ignore differences in letter case.

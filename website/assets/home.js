@@ -68,26 +68,30 @@ const ua = navigator.userAgent;
 const android = /Android/.test(ua);
 const ios = /iPad|iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 
-if (/Windows/.test(ua) && !android && !ios) {
-  download.href = platforms.querySelector('[data-os="windows"]').href;
-  download.querySelector('use').setAttribute('href', '#os-windows');
-  download.querySelector('span').textContent = download.dataset.windows;
-  requirements.textContent = 'Windows x64, .NET 10 SDK';
-} else if (android || ios || !/Macintosh|Mac OS X/.test(ua)) {
-  download.hidden = true;
-  platformButton.querySelector('span').textContent = platformButton.dataset.choose;
-  requirements.textContent = requirements.dataset[android ? 'android' : ios ? 'ios' : 'default'];
+const mac = !android && !ios && /Macintosh|Mac OS X/.test(ua);
+if (!mac) {
+  const os = android ? 'android' : ios ? 'ios' : /Windows/.test(ua) ? 'windows' : '';
+  const platform = platforms.querySelector(`[data-os="${os}"]`);
+  requirements.textContent = platform?.dataset.hint ?? requirements.dataset.default;
+  if (platform?.dataset.label) {
+    download.href = platform.href;
+    download.querySelector('use').setAttribute('href', '#os-' + os);
+    download.querySelector('span').textContent = platform.dataset.label;
+  } else {
+    download.hidden = true;
+    platformButton.querySelector('span').textContent = platformButton.dataset.choose;
+  }
 }
 
-// Keep the native popover outside the clipped artwork and clear of the system requirements.
+// Keep the native popover clear of the requirements and guide links.
 function positionPlatforms() {
   const button = platformButton.getBoundingClientRect();
-  const hint = requirements.getBoundingClientRect();
+  const links = document.querySelector('.download-links').getBoundingClientRect();
   const { offsetHeight: height, offsetWidth: width } = platforms;
   const narrow = innerWidth <= 540;
   const anchor = narrow ? (innerWidth - width) / 2 : button.left;
   const left = Math.max(12, Math.min(anchor, innerWidth - width - 12));
-  const below = hint.right + 8 > left ? Math.max(button.bottom, hint.bottom) : button.bottom;
+  const below = Math.max(button.bottom, links.bottom);
   const above = below + height + 20 > innerHeight && button.top > innerHeight - below;
   const top = above ? button.top - height - 8 : below + 8;
   platforms.style.top = scrollY + Math.max(12, Math.min(top, innerHeight - height - 12)) + 'px';

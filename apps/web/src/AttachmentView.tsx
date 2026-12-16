@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Media } from './runtime';
-import { useCopy } from './ui/index';
+import { Icon, useCopy } from './ui/index';
 
 interface MediaProps {
   item: Media;
@@ -68,7 +68,8 @@ export function AttachmentView({ item, read }: MediaProps) {
   if (error || !item.image)
     return (
       <button className="file-chip" disabled={loading} onClick={() => retry((n) => n + 1)}>
-        {error ? t('重试', 'Retry') : loading ? '…' : '↓'} {item.name}
+        {error ? t('重试', 'Retry') : loading ? '…' : <Icon name="download" size={16} />}{' '}
+        {item.name}
       </button>
     );
   if (!url || loading) return <small>{t('加载图片…', 'Loading image…')}</small>;
@@ -78,7 +79,9 @@ export function AttachmentView({ item, read }: MediaProps) {
         <img alt={item.name} src={url} onError={() => setError(true)} />
       </button>
       <dialog ref={dialog} className="preview" onClick={() => dialog.current?.close()}>
-        <button aria-label={t('关闭', 'Close')}>×</button>
+        <button aria-label={t('关闭', 'Close')}>
+          <Icon name="close" />
+        </button>
         <img src={url} alt={item.name} />
       </dialog>
     </>

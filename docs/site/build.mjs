@@ -10,6 +10,17 @@ const out = join(docs, '../dist/docs');
 const read = (file) => readFile(join(docs, file), 'utf8');
 const groups = JSON.parse(await read('site/navigation.json'));
 const translations = JSON.parse(await read('site/strings.json'));
+const applyOrigin = process.env.HH_HUB_APPLY_ORIGIN ?? 'https://apply.hi-harness.com';
+const applyUrl = new URL(applyOrigin);
+if (
+  applyOrigin !== applyUrl.origin ||
+  !(
+    applyUrl.protocol === 'https:' ||
+    (applyUrl.protocol === 'http:' &&
+      ['localhost', '127.0.0.1', '[::1]'].includes(applyUrl.hostname))
+  )
+)
+  throw Error('HH_HUB_APPLY_ORIGIN must be an HTTPS or loopback HTTP origin without a path');
 const chineseGroups = {
   'Get started': '入门',
   'User guides': '使用指南',
@@ -67,6 +78,8 @@ async function buildLanguage(locale) {
   function article(page, idx) {
     marked.walkTokens(page.tokens, (token) => {
       if (token.type !== 'link' && token.type !== 'image') return;
+      if (token.href.startsWith('https://apply.hi-harness.com/'))
+        token.href = applyOrigin + new URL(token.href).pathname;
       if (/^(?:https?:|mailto:|#)/.test(token.href)) return;
       const [file, fragment] = token.href.split('#');
       const path = posix.join(dirname(page.file), file);

@@ -1,14 +1,6 @@
 import type { ReactNode, PropsWithChildren } from 'react';
 import type { TextProps, ViewProps, ViewStyle } from 'react-native';
-import {
-  Text,
-  View,
-  SafeAreaView,
-  Platform,
-  StyleSheet,
-  Pressable,
-  ActivityIndicator,
-} from '../rn.js';
+import { Text, View, SafeAreaView, StyleSheet, Pressable, ActivityIndicator } from '../rn.js';
 import { useTheme, useCopy, type ClientTheme } from '../theme/index.js';
 import { Icon, type IconName } from './Icon.js';
 
@@ -16,7 +8,7 @@ export const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   fill: { flex: 1, minWidth: 0 },
   center: { alignItems: 'center', justifyContent: 'center' },
-  mono: { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
+  mono: { fontFamily: 'var(--font-mono)' },
 });
 export function Label({
   variant = 'body',
@@ -28,7 +20,7 @@ export function Label({
     <Text
       {...props}
       style={[
-        { color: t.colors.ink },
+        { color: t.colors.ink, fontFamily: 'inherit' },
         t.typography[variant],
         variant === 'mono' && styles.mono,
         style,
@@ -166,12 +158,12 @@ export function Button({
         styles.row,
         styles.center,
         {
-          minHeight: small ? 34 : size === 'md' ? metrics.controlHeight : 50,
-          paddingHorizontal: small ? 12 : 20,
-          gap: 6,
+          minHeight: small ? 34 : size === 'md' ? metrics.rowMinHeight : 50,
+          paddingHorizontal: small ? 14 : 18,
+          gap: 8,
           alignSelf: fullWidth ? 'stretch' : 'center',
           width: fullWidth ? '100%' : undefined,
-          borderRadius: radius.pill,
+          borderRadius: small ? radius.pill : radius.md,
           backgroundColor,
           opacity: disabled ? 0.45 : pressed ? 0.7 : 1,
         },
@@ -182,7 +174,7 @@ export function Button({
       ) : (
         icon && <Icon name={icon} size={16} color={color} />
       )}
-      <Label variant={small ? 'subtext' : 'bodyStrong'} style={{ color, fontWeight: '600' }}>
+      <Label variant="bodyStrong" style={[{ color }, small && { fontSize: 13, lineHeight: 19 }]}>
         {label}
       </Label>
     </Pressable>
@@ -222,12 +214,22 @@ export function InitialAvatar({
     </View>
   );
 }
-export function HaiAvatar({ size = 26 }: { size?: number }) {
-  const { colors } = useTheme();
+const haiAvatar = new URL('../../assets/hai-avatar.png', import.meta.url).href;
+export function HaiAvatar({
+  size = 24,
+  unclipped = false,
+}: {
+  size?: number;
+  unclipped?: boolean;
+}) {
   return (
-    <InitialAvatar name="Hai" size={size}>
-      <Icon name="spark" size={size * 0.68} color={colors.avatarText} />
-    </InitialAvatar>
+    <img
+      alt=""
+      src={haiAvatar}
+      width={size}
+      height={size}
+      style={{ objectFit: 'contain', borderRadius: unclipped ? 0 : '50%' }}
+    />
   );
 }
 export function Divider() {
@@ -262,12 +264,19 @@ export interface StatusProps {
   label: string;
   tone?: Tone;
 }
-export function StatusLabel({ label, tone }: StatusProps) {
+export function StatusLabel({ label, tone = 'neutral' }: StatusProps) {
   const { color } = useTone(tone);
+  const icons = {
+    success: 'check-circle',
+    warning: 'spinner',
+    danger: 'shield-alert',
+    neutral: 'circle',
+    accent: 'spinner',
+  } as const;
   return (
     <Row style={{ gap: 6 }}>
-      <View style={{ backgroundColor: color, width: 6, height: 6, borderRadius: 3 }} />
-      <Label variant="meta" style={{ color }}>
+      <Icon name={icons[tone]} color={color} size={15} />
+      <Label variant="meta" style={{ color, fontWeight: '500' }}>
         {label}
       </Label>
     </Row>
@@ -299,6 +308,7 @@ export interface ListRowProps {
   trailing?: ReactNode;
   value?: string;
   chevron?: boolean;
+  active?: boolean | undefined;
   danger?: boolean;
   onPress?: (() => void) | undefined;
   style?: ViewStyle;
@@ -310,6 +320,7 @@ export function ListRow({
   trailing,
   value,
   chevron,
+  active,
   danger,
   onPress,
   style,
@@ -325,19 +336,24 @@ export function ListRow({
         {
           width: '100%',
           minHeight: metrics.rowMinHeight,
-          paddingVertical: 10,
+          paddingVertical: 8,
+          gap: 12,
           opacity: pressed ? 0.55 : 1,
         },
         style,
       ]}
     >
       {leading}
-      <View style={[styles.fill, { gap: 3 }]}>
-        <Label variant="bodyStrong" style={{ color: danger ? c.danger : c.ink }}>
+      <View style={[styles.fill, { gap: 2 }]}>
+        <Label
+          variant={active ? 'bodyStrong' : 'body'}
+          numberOfLines={active === undefined ? 0 : 1}
+          style={{ color: danger ? c.danger : c.ink }}
+        >
           {title}
         </Label>
         {subtitle && (
-          <Label variant="subtext" numberOfLines={2} style={{ color: c.inkMuted }}>
+          <Label variant="meta" numberOfLines={2} style={{ color: c.inkMuted }}>
             {subtitle}
           </Label>
         )}
@@ -374,9 +390,18 @@ export interface BannerProps extends StatusProps {
 export function Banner({ label, tone, icon, action, trailing }: BannerProps) {
   const { color, backgroundColor } = useTone(tone);
   return (
-    <Row style={{ padding: 12, borderRadius: 12, backgroundColor, flexWrap: 'wrap', gap: 8 }}>
+    <Row
+      style={{
+        paddingVertical: 8,
+        paddingHorizontal: 12,
+        borderRadius: 12,
+        backgroundColor,
+        flexWrap: 'wrap',
+        gap: 8,
+      }}
+    >
       {icon && <Icon name={icon} color={color} size={17} />}
-      <Label variant="subtext" style={{ color, flexGrow: 1, flexBasis: 100 }}>
+      <Label variant="subtext" style={{ color, flexGrow: 1, flexBasis: 76 }}>
         {label}
       </Label>
       {trailing}

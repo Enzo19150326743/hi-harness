@@ -15,7 +15,7 @@ Replace the example domain, ports and paths with your own. Use the public origin
 
 ## 1. Set two separate tokens
 
-The CLI requires both environment variables. Set `HH_HUB_RELAY_TOKEN` on the Runtime to the same value as `HUB_HOST_TOKEN`. Reserve `HUB_ADMIN_TOKEN` for the operator at `/admin`. Keep both out of client links and Web builds.
+The CLI requires both environment variables. Set `HH_HUB_RELAY_TOKEN` to a managed Host Token or the original, unrestricted `HUB_HOST_TOKEN`. Reserve `HUB_ADMIN_TOKEN` for the operator at `/admin`. Keep both out of client links and Web builds.
 
 For a temporary shell with OpenSSL, generate independent values once.
 
@@ -25,6 +25,14 @@ export HUB_ADMIN_TOKEN="$(openssl rand -hex 32)"
 ```
 
 For a persistent deployment, set these in your service's secret store and reuse them on restart. Running the commands again changes both tokens. The CLI also accepts `--host-token` and `--admin-token`, which may expose values in process listings.
+
+### Issue individual Host Tokens
+
+Sign in at `/admin/tokens` with the Admin Token. Choose **生成 Host Token**, enter an optional note, set the Runtime limit (1–1000, default 1) and optionally choose an expiry in local time. Copy the secret when it appears. Give the user the Hub origin and this Host Token for the existing **Hub 中继** settings in desktop 1.2.0. Phone pairing still uses the Runtime's one-time invitation.
+
+The first WebSocket connection binds the supplied Host ID. Offline hosts keep their slots. The limit counts distinct IDs. Disable or expiry disconnects the affected hosts but retains their bindings for reactivation or renewal. Unbinding frees a slot and prevents that ID from reconnecting with the same token. Revocation is permanent and releases all bindings. The server's original Host Token remains unrestricted and separate. Keep it private.
+
+Set `HUB_DATA_DIR` for persistence across restarts. The private `host-tokens.sqlite` file stores hashes, notes, limits, timestamps and Host IDs. Without a data directory the grants exist only in memory.
 
 ## 2A. Serve HTTPS and WSS directly
 
@@ -61,6 +69,8 @@ pnpm hub:start \
 
 Point the proxy at `http://127.0.0.1:8787`. Preserve paths, query strings and authorization headers. Forward WebSocket upgrades for `/v1/relay/host` and `/v1/relay/stream`, and POST and OPTIONS requests for `/v1/relay/rpc`. Allow 40 MiB request bodies and WebSocket frames. Avoid logging query strings, credentials and bodies. The backend log should show `HTTP/WS`.
 
+For per-client rate limits, set `HUB_TRUST_LOOPBACK_PROXY=1` only if the proxy connects from `127.0.0.1` and overwrites `X-Real-IP` with the client address for both HTTP and WebSocket requests. In Nginx, use `proxy_set_header X-Real-IP $remote_addr;`. Hub ignores this header by default.
+
 ```sh
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS https://hub.example.com/healthz
@@ -76,14 +86,14 @@ Check /healthz for HTTP 200. Start the Runtime with HH_HUB_RELAY_URL and HH_HUB_
 
 ## CLI reference
 
-| Flag              | Environment variable | Meaning                                                                                       |
-| ----------------- | -------------------- | --------------------------------------------------------------------------------------------- |
-| `--host`          | `HUB_HOST`           | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces.                           |
-| `--port`          | `HUB_PORT`           | Local listener port, default `8787`. TLS depends on the two files, regardless of the port.    |
-| `--data-dir`      | `HUB_DATA_DIR`       | Private, writable directory for `hourly-analytics.json` and `recent-events.json`.             |
-| `--log-retention` | `HUB_LOG_RETENTION`  | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`. |
-| `--log-hours`     | `HUB_LOG_HOURS`      | Numeric hour fallback when no retention duration is set.                                      |
-| `--stats-file`    | `HUB_STATS_FILE`     | Overrides the hourly file path. Without a data directory, recent events stay in memory.       |
+| Flag              | Environment variable | Meaning                                                                                                 |
+| ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------- |
+| `--host`          | `HUB_HOST`           | Bind address. The default `0.0.0.0` listens on all IPv4 interfaces.                                     |
+| `--port`          | `HUB_PORT`           | Local listener port, default `8787`. TLS depends on the two files, regardless of the port.              |
+| `--data-dir`      | `HUB_DATA_DIR`       | Private, writable directory for `hourly-analytics.json`, `recent-events.json` and `host-tokens.sqlite`. |
+| `--log-retention` | `HUB_LOG_RETENTION`  | Keep up to 5,000 recent events for a positive duration such as `6h` or `7d`. Default is `1d`.           |
+| `--log-hours`     | `HUB_LOG_HOURS`      | Numeric hour fallback when no retention duration is set.                                                |
+| `--stats-file`    | `HUB_STATS_FILE`     | Overrides the hourly file path. Without a data directory, recent events stay in memory.                 |
 
 Hourly UTC totals have no automatic expiry. Without a data directory or stats file, statistics stay in memory. The relay records routing IDs, byte counts and unverified device hints. It does not persist raw IP addresses or User-Agent strings. Device nicknames and message contents stay encrypted.
 
@@ -91,11 +101,13 @@ Hourly UTC totals have no automatic expiry. Without a data directory or stats fi
 
 Open `/admin` for live connections, process counters and a global trend. The dashboard and analysis page follow the browser’s system time zone. Choose 6 or 12 hourly buckets (default 12), including the current partial hour. Select a metric to change the chart. The window counts each Host and device ID once. Host activity includes connections and disconnections. Online devices count distinct valid IDs with open streams. Process counters reset on restart.
 
-Use **查询分析** at `/admin/analysis` to enter a complete Host ID, device ID or both. **查看全部** restores the global analysis, online Host management and latest 100 devices. The hourly table covers 24 hours, 7 days or 30 days. Recent events have their own retention period. Preserve both admin routes on a reverse proxy. The pages share the admin token in memory during navigation. Reloading requires signing in again.
+Use **查询分析** at `/admin/analysis` to enter a complete Host ID, device ID or both. **查看全部** restores the global analysis, online Host management and latest 100 devices. The hourly table covers 24 hours, 7 days or 30 days. Recent events have their own retention period. Forward all three admin pages and the admin API through the reverse proxy. The pages share the admin token in memory during navigation. Reloading requires signing in again.
 
 Existing statistics files remain readable. New hours record per-Host totals and per-device usage on each Host. Older hourly totals still count globally and by device. Their Host membership does not establish which device used which Host. Host breakdowns include only confirmed activity, even during the upgrade hour. The dashboard flags gaps and never assigns past usage from the last Host. Existing recent events retain their recorded routes.
 
 ## API and library
+
+- The Admin Bearer token authorizes `GET /api/host-tokens` (list) and `POST /api/host-tokens` (create, returns the full token once). Use `PATCH /api/host-tokens/:id` to change `note`, `maxHosts`, `expiresAt` (Unix milliseconds or `null`) or `disabled`. Use `POST /api/host-tokens/:id/unbind` with `{"hostId":"…"}` or `POST /api/host-tokens/:id/revoke`.
 
 - `GET /v1/relay/host-status?hostId=...` returns the host ID and availability to Web clients.
 - `GET /api/stats`, `POST /api/hosts/:id/disconnect` and all analytics endpoints require the admin Bearer token. `/api/stats?view=summary` omits the Host and device lists.

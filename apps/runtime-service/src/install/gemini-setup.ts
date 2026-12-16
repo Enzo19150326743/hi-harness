@@ -3,7 +3,7 @@ import { homedir, hostname, userInfo } from 'node:os';
 import { join } from 'node:path';
 import type { NativeCliActionResult, NativeCliSetupStatus } from '@hi-harness/contracts';
 import { ApplicationError } from '@hi-harness/contracts';
-import { createRuntimeSecretStore } from '@hi-harness/credentials';
+import { createRuntimeSecretStore, isUnreadableCredentialError } from '@hi-harness/credentials';
 import {
   ensurePrivateDirectory,
   updatePrivateTextFile,
@@ -12,12 +12,13 @@ import {
 import { createHarness } from '@hi-harness/harness-adapter';
 import { localHarnessEnvironment } from '../launch/environment.js';
 
+type GeminiRuntime = 'gemini' | 'antigravity';
 type DiscoveredEntry = { command: string; args: string[]; version: string };
 
 const GEMINI_API_KEY_SECRET = 'api-key';
 
-function geminiSecretStore(directory: string) {
-  return createRuntimeSecretStore(join(directory, 'auth', 'gemini.json'));
+function geminiSecretStore(directory: string, kind: GeminiRuntime) {
+  return createRuntimeSecretStore(join(directory, 'auth', kind + '.json'));
 }
 
 function safeUsername(): string {
@@ -28,24 +29,39 @@ function safeUsername(): string {
   }
 }
 
-export async function readSavedGeminiApiKey(directory: string): Promise<string | undefined> {
+async function readGeminiCredential(
+  directory: string,
+  kind: GeminiRuntime,
+): Promise<{ key?: string; unreadable?: true }> {
   try {
-    const raw = await geminiSecretStore(directory).read(GEMINI_API_KEY_SECRET);
-    if (!raw) return undefined;
-    const trimmed = raw.trim();
-    return trimmed.length > 0 ? trimmed : undefined;
-  } catch {
-    return undefined;
+    const key = (await geminiSecretStore(directory, kind).read(GEMINI_API_KEY_SECRET))?.trim();
+    if (key && /[\r\n\0]/.test(key)) return { unreadable: true };
+    return key ? { key } : {};
+  } catch (error) {
+    if (!isUnreadableCredentialError(error)) throw error;
+    // Keep the file intact and let the CLI use its native sign-in.
+    return { unreadable: true };
   }
 }
 
-export async function saveGeminiApiKey(directory: string, apiKey?: string): Promise<void> {
-  const store = geminiSecretStore(directory);
+export async function readSavedGeminiApiKey(
+  directory: string,
+  kind: GeminiRuntime = 'gemini',
+): Promise<string | undefined> {
+  return (await readGeminiCredential(directory, kind)).key;
+}
+
+export async function saveGeminiApiKey(
+  directory: string,
+  apiKey?: string,
+  kind: GeminiRuntime = 'gemini',
+): Promise<void> {
+  const store = geminiSecretStore(directory, kind);
   const trimmed = apiKey?.trim();
   if (trimmed) {
     await store.write(GEMINI_API_KEY_SECRET, trimmed);
   } else {
-    await store.delete(GEMINI_API_KEY_SECRET);
+    await store.delete(GEMINI_API_KEY_SECRET, { resetInvalidFile: true });
   }
 }
 
@@ -80,12 +96,25 @@ export async function applyGeminiAuthEnvironment(
   };
 }
 
+export async function geminiLaunch(
+  kind: GeminiRuntime,
+  env: NodeJS.ProcessEnv,
+  directory: string,
+  savedKey?: string,
+): Promise<{ env: NodeJS.ProcessEnv; useGeminiApiKey?: boolean }> {
+  const key = savedKey?.trim();
+  if (!key) return { env };
+  if (kind === 'gemini') return { env: await applyGeminiAuthEnvironment(env, directory, key) };
+  return { useGeminiApiKey: true, env: { ...env, GEMINI_API_KEY: key } };
+}
+
 function maskApiKey(key: string): string {
   if (key.length <= 8) return '••••';
   return `${key.slice(0, 4)}••••${key.slice(-4)}`;
 }
 
 function probeSignature(
+  kind: GeminiRuntime,
   entry: DiscoveredEntry,
   effectiveKey: string | undefined,
   env: NodeJS.ProcessEnv,
@@ -93,26 +122,28 @@ function probeSignature(
   const keyDigest = effectiveKey ? createHash('sha256').update(effectiveKey).digest('hex') : '';
   return JSON.stringify([
     entry.command,
+    entry.version,
     ...entry.args,
     keyDigest,
-    env.GEMINI_API_BASE_URL,
-    env.GEMINI_CLI_HOME,
+    kind === 'antigravity' ? env.GOOGLE_GEMINI_BASE_URL : env.GEMINI_API_BASE_URL,
+    kind === 'gemini' ? env.GEMINI_CLI_HOME : undefined,
     env.GOOGLE_CLOUD_PROJECT?.trim() ?? '',
     env.GOOGLE_CLOUD_PROJECT_ID?.trim() ?? '',
   ]);
 }
 
 async function verifyGeminiCatalog(
+  kind: GeminiRuntime,
   entry: DiscoveredEntry,
-  env: NodeJS.ProcessEnv,
+  launch: Awaited<ReturnType<typeof geminiLaunch>>,
 ): Promise<boolean> {
   return withPrivateTempDirectory(async (cwd) => {
-    const harness = createHarness('gemini', {
+    const harness = createHarness(kind, {
       cwd,
       command: entry.command,
       commandArgs: entry.args,
       requireAuthenticatedCatalog: true,
-      env,
+      ...launch,
     });
     try {
       return (await harness.listModels()).length > 0;
@@ -128,21 +159,25 @@ const DEFAULT_FAILURE_PROBE_TTL_MS = 10_000;
 
 export function createGeminiSetupManager(options: {
   directory: string;
-  discover(kind: 'gemini'): Promise<DiscoveredEntry | undefined>;
+  kind?: GeminiRuntime;
+  discover(kind: GeminiRuntime): Promise<DiscoveredEntry | undefined>;
   localRuntime: boolean;
   invalidate(): Promise<void>;
   failureProbeTtlMs?: number;
   now?: () => number;
 }) {
+  const target = options.kind ?? 'gemini';
   const failureProbeTtlMs = options.failureProbeTtlMs ?? DEFAULT_FAILURE_PROBE_TTL_MS;
   const now = options.now ?? Date.now;
+  let generation = 0;
+  let writes: Promise<unknown> = Promise.resolve();
   let cachedProbe: { signature: string; apiKeyVerified: boolean; expiresAt?: number } | undefined;
   let inFlightProbe: { signature: string; promise: Promise<boolean> } | undefined;
 
   async function probeOnce(
     signature: string,
     entry: DiscoveredEntry,
-    env: NodeJS.ProcessEnv,
+    launch: Awaited<ReturnType<typeof geminiLaunch>>,
   ): Promise<boolean> {
     if (
       cachedProbe?.signature === signature &&
@@ -154,11 +189,12 @@ export function createGeminiSetupManager(options: {
       cachedProbe = undefined;
     }
     if (inFlightProbe?.signature === signature) return inFlightProbe.promise;
-    const promise = verifyGeminiCatalog(entry, env)
+    const promise = verifyGeminiCatalog(target, entry, launch)
       .then((apiKeyVerified) => {
-        cachedProbe = apiKeyVerified
-          ? { signature, apiKeyVerified: true }
-          : { signature, apiKeyVerified: false, expiresAt: now() + failureProbeTtlMs };
+        if (inFlightProbe?.promise === promise)
+          cachedProbe = apiKeyVerified
+            ? { signature, apiKeyVerified: true }
+            : { signature, apiKeyVerified: false, expiresAt: now() + failureProbeTtlMs };
         return apiKeyVerified;
       })
       .finally(() => {
@@ -168,26 +204,28 @@ export function createGeminiSetupManager(options: {
     return promise;
   }
 
-  async function status(kind: 'gemini', canManage: boolean): Promise<NativeCliSetupStatus> {
+  async function status(kind: GeminiRuntime, canManage: boolean): Promise<NativeCliSetupStatus> {
     if (!canManage) {
       throw new ApplicationError(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
     }
+    if (kind !== target) throw new ApplicationError('invalid_request', 'Mismatched runtime');
     const host = hostname();
     const user = safeUsername();
-    const [entry, savedKey, baseEnv] = await Promise.all([
+    const [entry, { key: savedKey, unreadable }, baseEnv] = await Promise.all([
       options.discover(kind),
-      readSavedGeminiApiKey(options.directory),
+      readGeminiCredential(options.directory, target),
       localHarnessEnvironment(process.env),
     ]);
-    const effectiveEnv = await applyGeminiAuthEnvironment(baseEnv, options.directory, savedKey);
+    const launch = await geminiLaunch(target, baseEnv, options.directory, savedKey);
+    const effectiveEnv = launch.env;
     const effectiveKey = savedKey || effectiveEnv.GEMINI_API_KEY?.trim() || undefined;
     // Project IDs and a native login are independent. Do not start interactive OAuth on a status read.
     const apiKeyVerified =
       entry && effectiveKey
-        ? await probeOnce(probeSignature(entry, effectiveKey, effectiveEnv), entry, effectiveEnv)
+        ? await probeOnce(probeSignature(kind, entry, effectiveKey, effectiveEnv), entry, launch)
         : false;
     return {
       kind,
@@ -199,9 +237,10 @@ export function createGeminiSetupManager(options: {
       modelReady: false,
       host,
       user,
-      configHome: join(effectiveEnv.GEMINI_CLI_HOME || homedir(), '.gemini'),
+      configHome: join((kind === 'gemini' && effectiveEnv.GEMINI_CLI_HOME) || homedir(), '.gemini'),
       ...(savedKey ? { maskedCredential: maskApiKey(savedKey) } : {}),
-      commandHint: 'export GEMINI_API_KEY="<your-api-key>"',
+      ...(unreadable && { savedCredentialUnreadable: true }),
+      ...(kind === 'gemini' && { commandHint: 'export GEMINI_API_KEY="<your-api-key>"' }),
       canManage,
       localRuntime: options.localRuntime,
     };
@@ -217,31 +256,59 @@ export function createGeminiSetupManager(options: {
         'Runtime installation management requires an administrator credential',
       );
     }
-    if (input.clear) {
-      cachedProbe = undefined;
-      await saveGeminiApiKey(options.directory, undefined);
-      await options.invalidate();
-      return { status: 'completed', setup: await status('gemini', canManage) };
-    }
-    const key = input.apiKey?.trim() ?? '';
-    if (!key || /[\r\n\0]/.test(key)) {
+    const key = input.clear ? undefined : input.apiKey?.trim();
+    if (!input.clear && (!key || /[\r\n\0]/.test(key))) {
       throw new ApplicationError('invalid_request', 'Invalid Gemini API key');
     }
-    const entry = await options.discover('gemini');
-    if (!entry) throw new ApplicationError('unavailable', 'harness_cli_missing');
-    const baseEnv = await localHarnessEnvironment(process.env);
-    const probeEnv = await applyGeminiAuthEnvironment(baseEnv, options.directory, key);
-    const ready = await verifyGeminiCatalog(entry, probeEnv);
-    if (!ready) {
-      return { status: 'failed', setup: await status('gemini', canManage) };
+    const request = ++generation;
+    let verified: typeof cachedProbe;
+    if (key) {
+      if ((await readGeminiCredential(options.directory, target)).unreadable) {
+        return {
+          status: request === generation ? 'failed' : 'cancelled',
+          setup: await status(target, canManage),
+        };
+      }
+      const entry = await options.discover(target);
+      if (!entry) throw new ApplicationError('unavailable', 'harness_cli_missing');
+      const baseEnv = await localHarnessEnvironment(process.env);
+      const launch = await geminiLaunch(target, baseEnv, options.directory, key);
+      if (await verifyGeminiCatalog(target, entry, launch)) {
+        verified = {
+          signature: probeSignature(target, entry, key, launch.env),
+          apiKeyVerified: true,
+        };
+      } else {
+        return {
+          status: request === generation ? 'failed' : 'cancelled',
+          setup: await status(target, canManage),
+        };
+      }
     }
-    await saveGeminiApiKey(options.directory, key);
-    cachedProbe = {
-      signature: probeSignature(entry, key, probeEnv),
-      apiKeyVerified: true,
+
+    // Verification can run concurrently. Serialize only writes so clear never waits
+    // for an older network request, even when a secret-store write is already in progress.
+    const commit = async (): Promise<NativeCliActionResult['status']> => {
+      if (key && request !== generation) return 'cancelled';
+      try {
+        await saveGeminiApiKey(options.directory, key, target);
+      } catch (error) {
+        // Verification can outlive a change to the credential file. Keep unreadable data intact.
+        if (key && isUnreadableCredentialError(error)) return 'failed';
+        throw error;
+      }
+      inFlightProbe = undefined;
+      cachedProbe = verified;
+      await options.invalidate();
+      // Later requests cannot cancel a write that has already reached disk.
+      return 'completed';
     };
-    await options.invalidate();
-    return { status: 'completed', setup: await status('gemini', canManage) };
+    const result = writes.then(commit, commit);
+    writes = result;
+    return {
+      status: await result,
+      setup: await status(target, canManage),
+    };
   }
 
   return { status, configure };

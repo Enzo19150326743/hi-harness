@@ -56,6 +56,15 @@ const installations = async () => ({
 test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back per kind on failure', async () => {
   const codex = profile('codex', 'codex', 'unavailable');
   const pi = profile('pi-1', 'pi', 'ready');
+  const configured = profile('claude-code', 'claude-code');
+  const probed = [
+    profile('claude-code', 'claude-code', 'unavailable'),
+    profile('custom-claude', 'claude-code'),
+  ];
+  const probes = [
+    { kind: 'claude-code', desktopMain: undefined },
+    { kind: 'dsh', desktopMain: undefined },
+  ];
   const calls: Array<{
     kind: RuntimeKind | undefined;
     desktopMain: boolean | 'selection' | undefined;
@@ -64,17 +73,14 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
   const single = beginAgentScan('scan-single', false, {
     readProfiles: async (kind, desktopMain) => {
       calls.push({ kind, desktopMain });
-      return [codex, pi];
+      return kind === 'claude-code' ? probed : [codex, pi, configured];
     },
     readInstallations: installations,
   });
   await Promise.all(single.catalog.map(({ read }) => read));
   await setImmediate();
-  assert.deepEqual(calls, [
-    { kind: undefined, desktopMain: 'selection' },
-    ...(runtimeKinds.includes('dsh') ? [{ kind: 'dsh' as const, desktopMain: undefined }] : []),
-  ]);
-  assert.deepEqual(single.profiles, [codex, pi]);
+  assert.deepEqual(calls, [{ kind: undefined, desktopMain: 'selection' }, ...probes]);
+  assert.deepEqual(single.profiles, [codex, pi, ...probed]);
   assert.deepEqual(single.failedKinds, []);
 
   calls.length = 0;
@@ -91,9 +97,9 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
   await setImmediate();
   assert.deepEqual(calls, [
     { kind: undefined, desktopMain: 'selection' },
-    ...(runtimeKinds.includes('dsh') ? [{ kind: 'dsh' as const, desktopMain: undefined }] : []),
+    ...probes,
     ...runtimeKinds
-      .filter((kind) => kind !== 'dsh')
+      .filter((kind) => kind !== 'dsh' && kind !== 'claude-code')
       .map((kind) => ({ kind, desktopMain: 'selection' as const })),
   ]);
   assert.deepEqual(fallback.profiles, [codex]);

@@ -1,7 +1,25 @@
 import { isAbsolute } from 'node:path';
-import { readLocalConfigText, updatePrivateTextFile } from '@hi-harness/fs';
+import {
+  isInvalidConfigContentError,
+  readLocalConfigText,
+  updatePrivateTextFile,
+} from '@hi-harness/fs';
 import { transformWindowsSecret } from './dpapi.js';
 import type { SecretStore } from './ports.js';
+
+interface RuntimeSecretStore extends SecretStore {
+  /** Only for an explicit reset of a file dedicated to one credential. */
+  delete(key: string, options?: { resetInvalidFile?: boolean }): Promise<void>;
+}
+
+export function isUnreadableCredentialError(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message === 'credential_file_invalid' ||
+      error.message === 'windows_credential_unavailable' ||
+      isInvalidConfigContentError(error))
+  );
+}
 
 type Stored = string | { dpapi: string };
 function decode(text: string | undefined, encrypted: boolean): Record<string, Stored> {
@@ -32,13 +50,13 @@ export function createFileSecretStore(file: string): SecretStore {
 }
 
 // 托管 Windows worker 由宿主提供 DPAPI 程序；其它服务保留原有存储格式。
-export function createRuntimeSecretStore(file: string): SecretStore {
+export function createRuntimeSecretStore(file: string): RuntimeSecretStore {
   const helper = process.platform === 'win32' ? process.env.HH_WINDOWS_SECRET_HELPER : undefined;
   if (helper && !isAbsolute(helper)) throw new Error('invalid_windows_credential_helper');
   return openStore(file, helper);
 }
 
-function openStore(file: string, helper?: string): SecretStore {
+function openStore(file: string, helper?: string): RuntimeSecretStore {
   if (!isAbsolute(file)) throw new Error('credential_file_absolute_path_required');
   return {
     async read(key) {
@@ -64,12 +82,23 @@ function openStore(file: string, helper?: string): SecretStore {
           JSON.stringify({ ...decode(current, Boolean(helper)), [key]: stored }, null, 2) + '\n',
       );
     },
-    async delete(key) {
-      await updatePrivateTextFile(file, (current) => {
-        const values = decode(current, Boolean(helper));
-        delete values[key];
-        return JSON.stringify(values, null, 2) + '\n';
-      });
+    async delete(key, options) {
+      const reset = options?.resetInvalidFile === true;
+      await updatePrivateTextFile(
+        file,
+        (current) => {
+          let values: Record<string, Stored>;
+          try {
+            values = decode(current, Boolean(helper));
+          } catch (error) {
+            if (!reset || !isUnreadableCredentialError(error)) throw error;
+            values = {};
+          }
+          delete values[key];
+          return JSON.stringify(values, null, 2) + '\n';
+        },
+        { resetInvalidContent: reset },
+      );
     },
   };
 }

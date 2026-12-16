@@ -3,6 +3,7 @@ import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
+  claudeCodeLoginCommand,
   openCodeTransport,
   harnessKinds,
   installPluginPackage,
@@ -26,6 +27,7 @@ import {
   withMemoryRead,
   type LocalMemoryReader,
 } from './memory/memory-read.js';
+import { createRecalledMemoryTags } from './memory/recalled-tags.js';
 import { createMemoryModifyTools } from './memory/memory-modify.js';
 import {
   createModelUsageService,
@@ -935,6 +937,7 @@ async function startWithProvider(
     getConversation: (context, id) => conversations.get(context, id),
   });
   const memoryEvidence = createIssuedMemoryEvidence(() => localMemoryReader);
+  const recalledTags = createRecalledMemoryTags();
   const memoryTools = withMemoryRead(
     plugins.tools,
     () => localMemoryReader,
@@ -942,6 +945,7 @@ async function startWithProvider(
       getConversation: (context, id) => conversations.get(context, id),
       goals: storage.goals,
       evidence: memoryEvidence,
+      recalledTags,
     },
     dependencies.verifyLocalMemorySource
       ? {
@@ -1103,6 +1107,7 @@ async function startWithProvider(
                           local: memoryRecall,
                           followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
+                          recalledTags,
                         },
                     backgroundBudget.executionPolicy,
                     currentTime,
@@ -2789,16 +2794,18 @@ async function startWithProvider(
         discover: (kind) => installs.discover(kind),
         localRuntime: localGatewayHost,
       });
-    const geminiSetup =
+    const googleSetup = (kind: 'antigravity' | 'gemini') =>
       installs &&
       createGeminiSetupManager({
+        kind,
         directory: config.storage.dataRoot,
-        discover: (kind) => installs.discover(kind),
+        discover: (target) => installs.discover(target),
         localRuntime: localGatewayHost,
         invalidate: async () => {
-          await nativeRuntime?.runtimes.invalidateManagedEntry('gemini');
+          await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
       });
+    const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
@@ -2816,7 +2823,7 @@ async function startWithProvider(
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
-        async status(requestedKind) {
+        async status(requestedKind, canManage) {
           const kinds = requestedKind
             ? harnessKinds.filter((kind) => kind === requestedKind)
             : harnessKinds;
@@ -2835,6 +2842,8 @@ async function startWithProvider(
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
+              if (kind === 'claude-code' && entry && canManage)
+                status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2848,15 +2857,20 @@ async function startWithProvider(
         },
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
-          const { version, command } = await installs.install(kind);
-          if (
+          const entry = await installs.install(kind);
+          if (kind === 'claude-code')
+            await nativeRuntime?.runtimes.invalidateManagedEntry(
+              kind,
+              await acpEntryIdentity(entry),
+            );
+          else if (
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
-            (kind === 'codex' && before?.command !== command)
+            (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
-          return { version };
+          return { version: entry.version };
         },
         async connect(context, kind) {
           if (context.principalId !== context.scope.accountId)
@@ -2881,12 +2895,12 @@ async function startWithProvider(
           },
         }),
         setupStatus: (kind, canManage) =>
-          kind === 'gemini'
-            ? geminiSetup!.status(kind, canManage)
-            : dshSetup!.status(kind, canManage),
+          kind === 'dsh'
+            ? dshSetup!.status(kind, canManage)
+            : keySetups[kind]!.status(kind, canManage),
         startConfigure: () => dshSetup!.startDshConfigure(true),
         cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
-        configureGemini: (input) => geminiSetup!.configure(input, true),
+        configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);

@@ -961,3 +961,108 @@ test('packed IM transcripts expand outward within budget and merge consecutive s
   assert.doesNotMatch(read.text, /outside-before|outside-after/);
   assert.equal(read.text.match(/\[2030-02-15 18:10:/g)?.length, 2);
 });
+
+test('memory_get resolves short tags in batch or single mode and scopes original chunk recall', async () => {
+  const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
+  const tags = createRecalledMemoryTags();
+  const m1 = tags.register(ctx, 'main-conv', 'local/generated:coding', 'daily coding hours');
+  assert.equal(m1, 'M1');
+
+  const recallCalls = [];
+  const generatedRecord = {
+    memoryId: 'coding',
+    revision: 3,
+    content: 'User uses Pomodoro for coding exercises.',
+    evidence: [{ sourceId: 'message:msg-1', quote: 'I use Pomodoro for coding.' }],
+    sources: [
+      {
+        sourceId: 'message:msg-1',
+        role: 'user',
+        sourceTime: '2026-12-10T10:00:00Z',
+        conversationId: 'orig-thread-1',
+        text: 'I use Pomodoro for coding.',
+        preferenceEligible: false,
+      },
+    ],
+  };
+  const originalHit = {
+    memoryId: 'orig-doc-1',
+    revision: 1,
+    chunkId: 'chunk-2',
+    content: 'user: I dedicate about two hours each day to coding exercises.',
+    source: {
+      kind: 'original',
+      id: 'orig-thread-1',
+      conversationId: 'orig-thread-1',
+      occurredAt: '2026-12-10T10:05:00Z',
+    },
+    sourceSpan: { start: 0, end: 62 },
+    matchedBy: ['keyword', 'vector'],
+    truncated: false,
+  };
+  const tools = withMemoryRead(
+    { list: async () => [], invoke: async () => ({ callId: 'x', isError: true, output: {} }) },
+    () => ({
+      store: {
+        get: async () => null,
+        recall: async (_ctx, req) => {
+          recallCalls.push(req);
+          return { items: [originalHit], partial: false };
+        },
+      },
+      projection: { filterForConversation: async (_, items) => items },
+      generated: {
+        get: async (_ctx, id) => (id === 'coding' ? generatedRecord : null),
+      },
+    }),
+    {
+      getConversation: async () => ({ purpose: 'main' }),
+      recalledTags: tags,
+    },
+  );
+
+  const origin = { conversationId: 'main-conv', trigger: { kind: 'human' } };
+  const batch = await tools.invoke(ctx, {
+    callId: 'batch-1',
+    runId: 'run-1',
+    name: 'memory_get',
+    origin,
+    input: { ids: ['M1'] },
+  });
+  assert.equal(batch.isError, false);
+  assert.equal(batch.output.items.length, 1);
+  assert.equal(batch.output.items[0].id, 'M1');
+  assert.equal(batch.output.items[0].text, undefined);
+  assert.equal(batch.output.items[0].evidence[0].quote, 'I use Pomodoro for coding.');
+  assert.equal(batch.output.originalChunks.length, 1);
+  assert.match(batch.output.originalChunks[0].content, /about two hours/);
+  assert.deepEqual(recallCalls[0].filter, {
+    sourceKinds: ['original'],
+    conversationIds: ['orig-thread-1'],
+  });
+  assert.equal(recallCalls[0].query, 'daily coding hours');
+  assert.equal(recallCalls[0].mode, 'hybrid');
+
+  const single = await tools.invoke(ctx, {
+    callId: 'single-1',
+    runId: 'run-1',
+    name: 'memory_get',
+    origin,
+    input: { path: 'M1', query: 'coding duration' },
+  });
+  assert.equal(single.isError, false);
+  assert.equal(single.output.tag, 'M1');
+  assert.equal(single.output.evidence.length, 1);
+  assert.equal(single.output.originalChunks.length, 1);
+  assert.equal(recallCalls[1].query, 'coding duration');
+
+  const isolated = await tools.invoke(ctx, {
+    callId: 'other-conv',
+    runId: 'run-2',
+    name: 'memory_get',
+    origin: { conversationId: 'other-conv', trigger: { kind: 'human' } },
+    input: { path: 'M1' },
+  });
+  assert.equal(isolated.isError, false);
+  assert.equal(isolated.output.status, 'not_found');
+});

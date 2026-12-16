@@ -32,6 +32,8 @@ readLocalConfigText 检查普通文件、UTF-8 和读取上限（默认 1 MiB）
 
 updatePrivateTextFile 用于私密文件的同步变换：跨进程加锁后读取最新内容，再使用既有私密原子写替换文件；仅获取锁时等待，写入结果未知时不重放变换。更新目录设为 0700，文件为 0600，拒绝对符号链接更新；进程崩溃遗留的锁按 proper-lockfile 的过期机制恢复。该方法不实现草案 FileStore 的全部能力。
 
+`updatePrivateTextFile` 只在调用方显式传入 `{ resetInvalidContent: true }` 时允许重置超出读取上限或 UTF-8 无效的普通文件。此时更新回调收到 `undefined`，读取和替换仍在同一把锁内完成。权限、路径和其他 I/O 错误继续向调用方报告。
+
 公开入口见 api.ts/index.ts。相关回归见[file-credentials.integration.test.mjs](../../tests/accounts/file-credentials.integration.test.mjs)。
 
 `readNpmArchive` 仅读取本地 npm 包中的普通文件，限制条目数量、单文件大小和总大小，拒绝链接、路径逃逸与重复条目。调用方可通过 `{ maxFiles, maxBytes }` 进一步收紧普通文件数量和总大小。读取每个条目头时检查限额，超限即中止解压。校验过程不会解包到磁盘。

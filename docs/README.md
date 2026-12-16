@@ -4,12 +4,13 @@
 
 ## Get started
 
-- [Install on macOS](guides/install.md)
+- [Download and install](guides/install.md)
 - [Choose a runtime and model](guides/runtime-model.md)
 - [Track your first goal](guides/first-goal.md)
 
 ## User guides
 
+- [Connect devices with Direct or Relay Hub](guides/multi-device.md)
 - [Manage goals and tasks](guides/goals.md)
 - [Schedule a check-in](guides/schedules.md)
 - [Connect a message source](guides/sources.md)
@@ -40,5 +41,7 @@
 ## Build and maintain the site
 
 Run `pnpm install --frozen-lockfile` and `pnpm docs:build` from the repository root. Serve the generated `dist/docs/` directory with any static HTTP server. The site works under the `/docs/` path.
+
+For a local preview with the standalone Hub request service, set `HH_HUB_APPLY_ORIGIN=http://127.0.0.1:4181` when building. Leave it unset in published builds to link to `https://apply.hi-harness.com`.
 
 Edit the Markdown for article content. Keep screenshots from the English desktop app in `assets/<topic>/`, with sample data and descriptive alt text. The guide screenshots in this edition show the desktop components rendered with fictional records. Navigation is listed in `site/navigation.json`; the shared template, styles, search and overview are in `site/`. Only listed articles enter the build. For each listed path, keep a matching translation under `zh/` with the same section order. Both editions use the English section anchors so readers can switch languages at the same section. To preview or publish the homepage and both editions together, see the [website instructions](../website/README.md).

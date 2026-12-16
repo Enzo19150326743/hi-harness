@@ -19,6 +19,18 @@ import lockfile from 'proper-lockfile';
 import type { LocalConfigReadOptions } from './api.js';
 import { installPrivateDirectory } from './private-install.js';
 
+class ConfigTooLargeError extends Error {}
+
+/** Distinguish invalid content from permission, path and other I/O errors. */
+export function isInvalidConfigContentError(error: unknown): boolean {
+  return (
+    error instanceof ConfigTooLargeError ||
+    (error instanceof Error &&
+      'code' in error &&
+      error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA')
+  );
+}
+
 /** Trusted startup configuration, never a client-supplied path. No config content in errors. */
 export async function readLocalConfigText(
   filename: string,
@@ -36,8 +48,8 @@ export async function readLocalConfigText(
   if (!file) return undefined;
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > limit)
-      throw new Error('Configuration must be a regular file within size limit');
+    if (!stat.isFile()) throw new Error('Configuration must be a regular file');
+    if (stat.size > limit) throw new ConfigTooLargeError('Configuration exceeds size limit');
     const bytes = Buffer.alloc(limit + 1);
     let length = 0;
     while (length < bytes.length) {
@@ -45,7 +57,7 @@ export async function readLocalConfigText(
       if (!result.bytesRead) break;
       length += result.bytesRead;
     }
-    if (length > limit) throw new Error('Configuration exceeds size limit');
+    if (length > limit) throw new ConfigTooLargeError('Configuration exceeds size limit');
     return new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(0, length));
   } finally {
     await file.close();

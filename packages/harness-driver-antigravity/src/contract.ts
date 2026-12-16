@@ -9,6 +9,10 @@ export interface AntigravityOptions {
   /** Maximum wait for an ACP turn or startup handshake, excluding interactive approvals. */
   timeoutMs?: number;
   model?: string;
+  /** Use the Runtime-managed GEMINI_API_KEY with process-specific CLI settings. */
+  useGeminiApiKey?: boolean;
+  /** Only the authenticated Gemini API catalog can verify a newly entered key. */
+  requireAuthenticatedCatalog?: boolean;
   /** Host-owned environment, prepared for this driver lifecycle. */
   shellEnvironment?: ShellEnvironment;
 }

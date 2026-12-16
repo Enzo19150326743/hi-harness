@@ -1,6 +1,7 @@
 {
   "Get started": ["guides/install.md", "guides/runtime-model.md", "guides/first-goal.md"],
   "User guides": [
+    "guides/multi-device.md",
     "guides/goals.md",
     "guides/schedules.md",
     "guides/sources.md",

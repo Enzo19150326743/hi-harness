@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import test from 'node:test';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
-import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { homedir, tmpdir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { distributionRoot } from '../../scripts/dev/distribution.mjs';
 import {
   createHarnessInstallations,
   probeHarness,
@@ -14,6 +17,8 @@ import {
   applyGeminiAuthEnvironment,
   createGeminiSetupManager,
   readSavedGeminiApiKey,
+  saveGeminiApiKey,
+  geminiLaunch,
 } from '../../apps/runtime-service/dist/install/gemini-setup.js';
 import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
@@ -358,8 +363,9 @@ test('Gemini discovery requires an ACP peer handshake', async (t) => {
   );
 });
 
-test('Claude Code discovery requires a stream-json control handshake', async (t) => {
+test('Claude Code prefers a working PATH entry and falls back to a verified managed installation', async (t) => {
   const dir = await temporary(t);
+  usePath(t, dir);
   const impostor = join(dir, cliName('claude'));
   await writeFile(impostor, await cliFixture("console.log('2.1.337 (Claude Code)')"), {
     mode: 0o700,
@@ -374,13 +380,38 @@ test('Claude Code discovery requires a stream-json control handshake', async (t)
     await probeHarness('claude-code', { command: process.execPath, args: [mockClaude] }),
     '2.1.337',
   );
+  const cli = await cliFixture(`import(${JSON.stringify(pathToFileURL(mockClaude).href)})`);
+  const managed = join(
+    dir,
+    'harnesses/tools/claude-code-2.1.337-managed/node_modules/@anthropic-ai/claude-code/bin/claude.exe',
+  );
+  await mkdir(dirname(managed), { recursive: true });
+  await writeFile(managed, cli, { mode: 0o700 });
+  const manager = createHarnessInstallations(dir, dir);
+  const expected = { command: managed, args: [], version: '2.1.337' };
+  assert.deepEqual(await manager.discover('claude-code', true), expected);
+  assert.deepEqual(await manager.install('claude-code'), expected);
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    [join(distributionRoot, 'dist/desktop.js'), 'inspect-onboarding-harnesses', dir, dir],
+    { env: { ...process.env, HOME: dir, USERPROFILE: dir } },
+  );
+  const early = JSON.parse(stdout);
+  assert.equal(early['claude-code'], true);
+  assert.equal(
+    early.claudeCodeLoginCommand,
+    (process.platform === 'win32' ? '& ' : '') + `'${managed}' auth login`,
+  );
+  await writeFile(impostor, cli);
+  assert.deepEqual(await manager.install('claude-code'), { ...expected, command: impostor });
 });
 
-async function geminiCatalog(t) {
+async function geminiCatalog(t, beforeReply) {
   const requests = [];
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     const key = req.headers['x-goog-api-key'];
     requests.push(key);
+    await beforeReply?.(key);
     if (!req.url.startsWith('/v1beta/models?') || !key || key === 'rejected-by-server') {
       res.writeHead(401).end();
       return;
@@ -407,6 +438,220 @@ async function geminiCatalog(t) {
   });
   return requests;
 }
+
+async function antigravitySetup(t, beforeReply) {
+  const requests = await geminiCatalog(t, beforeReply);
+  const directory = await temporary(t);
+  const mock = join(
+    dirname(fileURLToPath(import.meta.url)),
+    '../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs',
+  );
+  const priorUrl = process.env.GOOGLE_GEMINI_BASE_URL;
+  const priorKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  process.env.GOOGLE_GEMINI_BASE_URL = process.env.GEMINI_API_BASE_URL;
+  t.after(() => {
+    if (priorUrl === undefined) delete process.env.GOOGLE_GEMINI_BASE_URL;
+    else process.env.GOOGLE_GEMINI_BASE_URL = priorUrl;
+    if (priorKey !== undefined) process.env.GEMINI_API_KEY = priorKey;
+  });
+  return { directory, mock, requests };
+}
+
+test(
+  'A pending key verification cannot undo a clear or replace a newer save',
+  { timeout: 15000 },
+  async (t) => {
+    const gates = new Map();
+    const { directory, mock } = await antigravitySetup(t, async (key) => {
+      const gate = gates.get(key);
+      if (gate) {
+        gate.started.resolve();
+        await gate.release.promise;
+      }
+    });
+    let invalidated = 0;
+    const manager = createGeminiSetupManager({
+      directory,
+      kind: 'antigravity',
+      localRuntime: true,
+      invalidate: async () => {
+        invalidated++;
+      },
+      discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.26' }),
+    });
+    for (const action of [{ clear: true }, { apiKey: 'newest-key' }]) {
+      const apiKey = action.clear ? 'prior-to-clear' : 'prior-to-save';
+      const gate = { started: Promise.withResolvers(), release: Promise.withResolvers() };
+      gates.set(apiKey, gate);
+      const pending = manager.configure({ apiKey }, true);
+      try {
+        await gate.started.promise;
+        assert.equal((await manager.configure(action, true)).status, 'completed');
+      } finally {
+        gate.release.resolve();
+      }
+      const previous = await pending;
+      assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), action.apiKey);
+      assert.equal(previous.status, 'cancelled');
+    }
+    assert.equal(invalidated, 2);
+  },
+);
+
+test(
+  'a committed save or clear stays completed when a later key is rejected',
+  { timeout: 15000 },
+  async (t) => {
+    const { directory, mock } = await antigravitySetup(t);
+    for (const input of [{ apiKey: 'first' }, { clear: true }]) {
+      const written = Promise.withResolvers();
+      const release = Promise.withResolvers();
+      const manager = createGeminiSetupManager({
+        directory,
+        kind: 'antigravity',
+        localRuntime: true,
+        discover: async () => ({
+          command: process.execPath,
+          args: [mock, 'acp'],
+          version: '1.5.31',
+        }),
+        invalidate: async () => {
+          written.resolve();
+          await release.promise;
+        },
+      });
+      const pending = manager.configure(input, true);
+      try {
+        await written.promise;
+        const failed = await manager.configure({ apiKey: 'rejected-by-server' }, true);
+        assert.equal(failed.status, 'failed');
+      } finally {
+        release.resolve();
+      }
+      assert.equal((await pending).status, 'completed');
+      assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), input.apiKey);
+    }
+  },
+);
+
+test('credential corruption during verification leaves the file intact until an explicit reset', async (t) => {
+  const damaged = Buffer.from('{"api-key":');
+  const { directory, mock } = await antigravitySetup(t, async () => {
+    await writeFile(file, damaged);
+  });
+  const file = join(directory, 'auth', 'antigravity.json');
+  await mkdir(dirname(file), { recursive: true });
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory,
+    kind: 'antigravity',
+    localRuntime: true,
+    discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.31' }),
+    invalidate: async () => {
+      invalidated++;
+    },
+  });
+  const result = await manager.configure({ apiKey: 'valid' }, true);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.setup.savedCredentialUnreadable, true);
+  assert.equal(invalidated, 0);
+  assert.deepEqual(await readFile(file), damaged);
+  assert.equal((await manager.configure({ clear: true }, true)).status, 'completed');
+  assert.equal(invalidated, 1);
+});
+
+test('Antigravity key probes leave the host ACP login alone on failure, save, status and clear', async (t) => {
+  const { directory, mock } = await antigravitySetup(t);
+  const home = join(directory, 'host');
+  const cache = join(home, '.gemini', 'antigravity-cli', 'cache');
+  await mkdir(cache, { recursive: true });
+  const path = join(cache, 'acp-auth-state.json');
+  const login = JSON.stringify({ methodId: 'oauth-personal' });
+  await writeFile(path, login);
+  for (const [name, value] of Object.entries({
+    HOME: home,
+    USERPROFILE: home,
+    MOCK_REQUIRE_GEMINI_AUTH: 'probe',
+  })) {
+    const previous = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+  const create = () =>
+    createGeminiSetupManager({
+      directory,
+      kind: 'antigravity',
+      localRuntime: true,
+      discover: async () => ({ command: process.execPath, args: [mock, 'acp'], version: '1.5.31' }),
+      invalidate: async () => {},
+    });
+  const manager = create();
+  assert.equal((await manager.configure({ apiKey: 'rejected-by-server' }, true)).status, 'failed');
+  assert.equal(await readFile(path, 'utf8'), login);
+  assert.equal((await manager.configure({ apiKey: 'valid' }, true)).status, 'completed');
+  assert.equal((await create().status('antigravity', true)).apiKeyVerified, true);
+  await manager.configure({ clear: true }, true);
+  assert.equal(await readFile(path, 'utf8'), login);
+});
+
+test('Antigravity verifies its own API key and clearing restores the original CLI environment', async (t) => {
+  const { directory, mock, requests } = await antigravitySetup(t);
+  await saveGeminiApiKey(directory, 'other-secret');
+  let invalidated = 0;
+  const manager = createGeminiSetupManager({
+    directory,
+    kind: 'antigravity',
+    localRuntime: true,
+    invalidate: async () => {
+      invalidated++;
+    },
+    discover: async (kind) => {
+      assert.equal(kind, 'antigravity');
+      return { command: process.execPath, args: [mock, 'acp'], version: '1.5.26' };
+    },
+  });
+  await assert.rejects(manager.status('antigravity', false), { code: 'forbidden' });
+  await assert.rejects(manager.configure({ apiKey: 'forbidden' }, false), { code: 'forbidden' });
+  assert.equal((await manager.status('antigravity', true)).maskedCredential, undefined);
+  const key = 'local-antigravity-credential';
+  const saved = await manager.configure({ apiKey: key }, true);
+  assert.equal(saved.status, 'completed');
+  assert.equal(saved.setup.kind, 'antigravity');
+  assert.equal(saved.setup.apiKeyVerified, true);
+  assert.equal(saved.setup.modelReady, false);
+  assert.equal(saved.setup.maskedCredential, 'loca••••tial');
+  assert.ok(!JSON.stringify(saved).includes(key));
+  const rejected = await manager.configure({ apiKey: 'rejected-by-server' }, true);
+  assert.equal(rejected.status, 'failed');
+  assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), key);
+  assert.equal(invalidated, 1);
+  const original = { HOME: join(directory, 'my-home'), GEMINI_API_KEY: 'ambient' };
+  const config = join(original.HOME, '.gemini', 'antigravity-cli', 'settings.json');
+  const rules = JSON.stringify({
+    permissions: { deny: ['command(*)'] },
+    sandbox: { enabled: true },
+  });
+  await mkdir(dirname(config), { recursive: true });
+  await writeFile(config, rules);
+  const launch = await geminiLaunch('antigravity', original, directory, key);
+  assert.equal(launch.env.GEMINI_API_KEY, key);
+  assert.equal(launch.env.HOME, original.HOME);
+  assert.equal(original.GEMINI_API_KEY, 'ambient');
+  assert.equal(saved.setup.configHome, join(homedir(), '.gemini'));
+  assert.equal(launch.useGeminiApiKey, true);
+  assert.equal(await readFile(config, 'utf8'), rules);
+  const cleared = await manager.configure({ clear: true }, true);
+  assert.equal(cleared.setup.maskedCredential, undefined);
+  assert.equal(await readSavedGeminiApiKey(directory, 'antigravity'), undefined);
+  assert.deepEqual(await geminiLaunch('antigravity', original, directory), { env: original });
+  assert.equal(await readSavedGeminiApiKey(directory), 'other-secret');
+  assert.equal(invalidated, 2);
+  assert.deepEqual(requests, [key, 'rejected-by-server']);
+});
 
 test('Gemini rejects an unverified replacement even when ACP still lists models', async (t) => {
   const requests = await geminiCatalog(t);

@@ -11,3 +11,5 @@ createFileSecretStore 接收宿主提供的绝对文件路径，保存 key → s
 `prepareLocalCodexLogin(codexHome)` 仅用于已开启本机登录复用的隔离 Codex 目录：读取本机未过期的 ChatGPT 访问令牌，原子写入权限为 0600 的原生认证快照，让继承该 CODEX_HOME 的 `codex exec` 子进程可认证。快照不含刷新令牌、不改本机登录；每次连接初始化、轮次准备和宿主处理令牌更新时同步。hi harness 保存授权对应的账号标识摘要。本机登录失效或改用其他账号时，清理独立目录的已复用快照，等待重新授权。刷新仍由本机 Codex 负责；已运行的独立 CLI 不获得宿主 RPC 刷新能力。
 
 `createRuntimeSecretStore` 供模型密钥等 Runtime 凭据使用。托管 Windows worker 将新值经宿主的当前用户 DPAPI 加密后写回原文件，每个键使用独立的附加熵，密钥只通过标准输入输出传递。原有字符串仍可读取，该键下次写入时升级。缺少解密能力或解密失败会报错。macOS 与独立服务沿用原有私有文件实现。外部登录、浏览器会话和第三方 CLI 自有凭据各走其原存储入口。
+
+仅当一个文件专用于单个 Runtime 凭据、且管理员明确要求重置时，调用方可以向 `delete` 传入 `{ resetInvalidFile: true }` 清除无法解码的文件内容。常规读写和删除仍保留损坏文件并报错。

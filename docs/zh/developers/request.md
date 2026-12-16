@@ -10,6 +10,14 @@
 
 设备建立加密连接后，通过 `session()` 读取 Runtime、账号和可用加密路径。保存连接时按 Runtime 和账号区分。切换路径继续校验同一主机密钥。撤销设备后，两条路径都无法继续访问。
 
+## 管理 Runtime 主机上的 Gemini API Key
+
+以下密钥管理接口适用于从 `main` 分支构建的开发版。v1.2.0 的 Antigravity 沿用 CLI 登录，尚未包含 Gemini CLI。
+
+对 `antigravity` 和 `gemini`，客户端 SDK 通过 `GET /v1/harness-installations/{kind}/setup` 读取设置，通过 `POST /v1/harness-installations/{kind}/configure` 保存或清除密钥。两项操作都需要主机管理权限。桌面端管理本机 Runtime 时，代理会先验证登录账号，再使用设备凭证。OpenCode 和 OpenClaw 的 `/connect` 请求继续使用账号凭证。
+
+当 `savedCredentialUnreadable` 为 `true` 时，CLI 仍可沿用原有登录方式。替换密钥前，需要管理员通过 `{ "clear": true }` 重置已保存的密钥。
+
 ## 读取助手回复中的本地图片
 
 助手可以在两段正文之间插入 `![架构图](<architecture diagram.png>)`。Runtime 保存原始 Markdown，移动端和 Web 收到形如 `/v1/chat/conversations/c1/messages/m1/inline-images/0` 的引用。桌面端保留现有的本地图片展示方式。正文插图不会自动创建附件或产物。

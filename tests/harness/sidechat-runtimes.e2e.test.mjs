@@ -231,6 +231,11 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
   });
   assert.equal(agySelected.model?.id, 'gemini-4-neon-high');
 
+  const edits = await client.selectRuntime(agyDraft.conversationId, {
+    profileId: 'antigravity',
+    permission: 'auto',
+  });
+  assert.equal(edits.permission, 'auto');
   const agyPrompt1 = 'Antigravity sidechat first turn for temporary title check';
   await client.send(agyDraft.conversationId, agyPrompt1, 'agy-t1');
   let agyNativeId = '';
@@ -241,7 +246,7 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
       const reply = snap.messages.find((m) => m.role === 'assistant');
       assert.ok(reply, snap.status);
       assert.match(reply.text, /model=gemini-4-neon-high/);
-      assert.match(reply.text, /mode=default/);
+      assert.match(reply.text, /mode=accept-edits/);
       assert.equal(snap.title, agyPrompt1.slice(0, 40));
       assert.ok(snap.nativeSessionId);
       agyNativeId = snap.nativeSessionId;
@@ -376,6 +381,7 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
       const replies = snap.messages.filter((m) => m.role === 'assistant');
       assert.equal(replies.length, 3);
       assert.match(replies[2].text, /model=claude-opus-5-5-high/);
+      assert.equal(snap.permission, 'full');
       assert.match(replies[2].text, /mode=auto/);
       assert.equal(snap.nativeSessionId, agyNativeId);
     },

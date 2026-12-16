@@ -14,7 +14,11 @@ Keep this file when publishing a new static build. To preview with live data, ru
 
 ## Downloads
 
-The homepage links Mac users to the [latest GitHub release](https://github.com/hi-harness/hi-harness/releases/latest) and Windows users to the [source build instructions](../docs/developers/source-dev.md#build-the-standalone-desktop-client). Other devices see the platform picker. iOS and Android are listed as coming soon. When a new package ships, update the links in `index.html`, device selection in `assets/home.js`, and labels in both languages in `copy.json`.
+The platform picker links to the latest macOS installer, self-signed Windows **test** installer and Android APK. Keep the Windows warning visible. All three links use GitHub `releases/latest/download/` with the stable filenames in [asset-names.json](../scripts/release/asset-names.json). Publish those assets before deploying the website. The release notes link also gives users access to historical names.
+
+On Android, the main download button also links directly to the APK. The Web entry opens the [Web app](https://web.hi-harness.com/). The iOS entry shows that TestFlight is not open yet. Runtime Service links to the source build guide.
+
+For local review with the independent [Hub request service](../services/hub-requests/README.md), run `HH_HUB_APPLY_ORIGIN=http://127.0.0.1:4181 pnpm site:build`. The public build defaults to `https://apply.hi-harness.com`.
 
 ## Interactive demo
 

@@ -1362,9 +1362,21 @@ details[open] summary::after {
   color: var(--deep);
   opacity: 0.82;
 }
+.download-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 18px;
+  font-size: var(--small);
+  font-weight: 550;
+}
+.download-links a:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 #platforms {
   max-height: calc(100dvh - 24px);
-  width: min(320px, calc(100vw - 32px));
+  width: min(350px, calc(100vw - 32px));
   padding: 6px;
   border-radius: 16px;
   border: 0.5px solid var(--line);
@@ -1393,10 +1405,11 @@ details[open] summary::after {
 }
 #platforms span {
   margin-left: auto;
+  text-align: right;
   font-size: var(--small);
   color: var(--soft);
 }
-#platforms .icon {
+#platforms .icon:not(.os-glyph) {
   width: 16px;
   height: 16px;
   margin-left: -5px;
@@ -1411,8 +1424,9 @@ details[open] summary::after {
 #platforms a :is(span, .icon) {
   color: var(--deep);
 }
-#platforms [aria-disabled] {
-  color: var(--soft);
+#platforms .icon.os-glyph {
+  fill: none;
+  color: inherit;
 }
 .download-cta[hidden] + .platform-trigger {
   background: var(--solid);
@@ -1605,6 +1619,10 @@ details[open] summary::after {
   }
   .download-actions {
     display: contents;
+  }
+  .download-links {
+    order: 2;
+    justify-content: center;
   }
   .platform-trigger {
     min-height: 42px;

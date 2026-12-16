@@ -3,6 +3,7 @@ import {
   DshReferenceChat,
   verifyDshReferences,
 } from './dsh-reference-acceptance.jsx';
+import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -12,6 +13,8 @@ import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page.js';
 import { SkillsPanel } from '../src/renderer/pages/skills/skills.js';
 import { HarnessSettingsPanel } from '../src/renderer/pages/harnesses/harness-settings.js';
+import { OnboardingGate } from '../src/renderer/pages/onboarding/onboarding.js';
+import { onboardingKey } from '../src/renderer/pages/onboarding/onboarding-state.js';
 
 const connected = { reconnecting: false, revision: 0 };
 const scanRequests = [];
@@ -58,7 +61,12 @@ const confirmationRequests = [];
 let failedOperations = 0;
 const cliInstalled = {
   dsh: mode === 'acp-setup' || mode === 'acp-setup-remote',
+  ...((mode === 'claude-code' || mode === 'acp-member') && { 'claude-code': false }),
 };
+const claudeLogin = "'/service tools/claude.exe' auth login";
+let claudeProfileUnavailable = false;
+let releaseScan;
+let failRecheck = false;
 let recheckGate;
 let releaseInstall;
 let releaseSwitch;
@@ -123,7 +131,8 @@ Object.assign(client, {
   taskCounts: async () => ({
     items: taskRows.map(({ worker, state }) => ({ worker, state, count: 1 })),
   }),
-  profiles: async (kind) => {
+  profiles: async (kind, view) => {
+    if (screen === 'onboarding' && view === 'selection') return [profile('claude-code', 'ready')];
     if (openCodeSelection && kind === 'opencode') {
       const legacy = { ...profile(kind, 'ready', 'legacy'), capabilities: { version: '1.19.5' } };
       const acp = { ...profile(kind, 'ready', 'local-acp'), capabilities: { version: '2.4.6' } };
@@ -142,6 +151,10 @@ Object.assign(client, {
         : [];
     scanRequests.push('profiles/' + kind);
     if (kind === 'opencode' && mode === 'error') throw Error('fixture');
+    if (kind === 'claude-code' && kind in cliInstalled)
+      return [
+        profile(kind, cliInstalled[kind] && !claudeProfileUnavailable ? 'ready' : 'unavailable'),
+      ];
     if (mode === 'acp-profiles' && kind === 'dsh') {
       return [
         profile(kind, 'ready', kind + '-work'),
@@ -163,9 +176,14 @@ Object.assign(client, {
   }),
   harnessInstallations: async () => {
     scanRequests.push('installations');
+    if (screen === 'runtime' && mode === 'claude-code' && !releaseScan)
+      await new Promise((resolve) => {
+        releaseScan = resolve;
+      });
     return {
       canManage: mode !== 'acp-member' && mode !== 'opencode-acp',
       ...cliInstalled,
+      ...(cliInstalled['claude-code'] && { claudeCodeLoginCommand: claudeLogin }),
       openclaw: false,
       ...(mode.startsWith('opencode-acp') && {
         openCodeAcpVersion: '2.4.6',
@@ -184,8 +202,13 @@ Object.assign(client, {
   },
   harnessInstallation: async (kind) => {
     scanRequests.push('installation/' + kind);
+    if (failRecheck) throw Error('fixture');
     await recheckGate;
-    return { canManage: mode !== 'acp-member', [kind]: cliInstalled[kind] };
+    return {
+      canManage: mode !== 'acp-member',
+      [kind]: cliInstalled[kind],
+      ...(kind === 'claude-code' && cliInstalled[kind] && { claudeCodeLoginCommand: claudeLogin }),
+    };
   },
   codexInstallation: async () => ({
     cliAvailability: 'available',
@@ -200,13 +223,14 @@ Object.assign(client, {
       cliInstalled.opencode = true;
       return { version: managedOpenCodeVersion };
     }
-    if (mode === 'acp' && kind === 'dsh') {
+    if ((mode === 'acp' && kind === 'dsh') || (mode === 'claude-code' && kind === mode)) {
       await new Promise((resolve) => {
         releaseInstall = resolve;
       });
-      if (installRequests.length === 1) throw Error('harness_install_failed');
+      if (screen === 'runtime' && installRequests.length === 1)
+        throw Error('harness_install_failed');
       cliInstalled[kind] = true;
-      return { version: '0.2.2-rc.5' };
+      return { version: kind === 'claude-code' ? '2.1.348' : '0.2.2-rc.5' };
     }
     failedOperations += 1;
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -249,12 +273,24 @@ Object.assign(client, {
 
 const root = document.querySelector('#root');
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
+const onboardingSession = {
+  account: { tenantId: 'fixture', accountId: 'fixture', providerId: 'fixture' },
+  agent: { agentId: 'fixture', name: 'Nova' },
+};
+if (screen === 'onboarding') {
+  localStorage.setItem(onboardingKey(onboardingSession), 'agent');
+  claudeProfileUnavailable = true;
+  client.connections = async () => [];
+  client.channelApplications = async () => ({ applications: [] });
+}
 const referenceChat =
-  screen === 'references'
-    ? configureDshReferenceChat(mode)
-    : screen === 'opencode-chat'
-      ? configureOpenCodeChat()
-      : null;
+  mode === 'antigravity'
+    ? configureAntigravity(screen)
+    : screen === 'references'
+      ? configureDshReferenceChat(mode)
+      : screen === 'opencode-chat'
+        ? configureOpenCodeChat()
+        : null;
 function App() {
   const language = useDesktopLanguage();
   const [currentProfileId, setCurrentProfileId] = useState('pi');
@@ -284,6 +320,8 @@ function App() {
         />
       ) : screen === 'skills' ? (
         <SkillsPanel />
+      ) : screen === 'onboarding' ? (
+        <OnboardingGate session={onboardingSession} onUpdated={() => {}} />
       ) : (
         <HarnessSettingsPanel
           scope={{ tenantId: 'fixture', accountId: 'fixture', agentId: 'fixture' }}
@@ -420,6 +458,61 @@ async function verifyToast(fail, en, zh) {
 }
 
 async function verify() {
+  if (screen === 'onboarding') {
+    const row = () => item('.harness-pick-row', 'Claude Code');
+    const action = () => row()?.querySelector('.harness-row-action');
+    const signIn = () => root.querySelector('#onboarding-claude-code');
+    const install = await waitFor(action);
+    assert(
+      !item('[role="radio"]', 'Claude Code') && install.textContent === '安装',
+      'Missing CLI was selectable',
+    );
+    await changeLanguage('en');
+    assert(install.textContent === 'Install', 'Missing English install action');
+    install.click();
+    await waitFor(() => releaseInstall);
+    releaseInstall();
+    await waitFor(
+      () =>
+        signIn()?.textContent.includes(claudeLogin) &&
+        signIn()?.textContent.includes('To sign in') &&
+        action()?.textContent === 'Configure',
+    );
+    assert(
+      !item('[role="radio"]', 'Claude Code') && row()?.textContent.includes('Needs configuration'),
+      'Unauthenticated Claude Code should show sign-in guidance instead of ready state',
+    );
+    await changeLanguage('zh-CN');
+    await waitFor(
+      () =>
+        signIn()?.textContent.includes('如需登录') &&
+        signIn()?.textContent.includes(claudeLogin) &&
+        action()?.textContent === '配置',
+    );
+    action().click();
+    await waitFor(() => !signIn());
+    action().click();
+    await waitFor(() => signIn()?.textContent.includes(claudeLogin));
+    const beforeRecheck = scanRequests.length;
+    claudeProfileUnavailable = false;
+    item('#onboarding-claude-code button', '重新检测').click();
+    const ready = await waitFor(() => item('[role="radio"]', 'Claude Code'));
+    assert(
+      !signIn() &&
+        ready.textContent.includes('已就绪') &&
+        installRequests.join() === 'claude-code' &&
+        scanRequests.slice(beforeRecheck).includes('installation/claude-code'),
+      'Recheck after sign-in did not transition Claude Code to ready',
+    );
+    ready.click();
+    await changeLanguage('en');
+    assert(
+      ready.getAttribute('aria-checked') === 'true' && ready.textContent.includes('Ready'),
+      'Lost the selected profile',
+    );
+    return;
+  }
+  if (mode === 'antigravity') return verifyAntigravity(screen, waitFor, changeLanguage);
   if (screen === 'opencode-chat') return verifyOpenCodeModelPicker(waitFor, changeLanguage);
   if (screen === 'references') return verifyDshReferences(waitFor, changeLanguage, mode);
   await waitFor(() =>
@@ -479,6 +572,14 @@ async function verify() {
     releaseSwitch();
     await waitFor(() => row().textContent.includes('Current runtime'));
     assert(
+      row().closest('section[aria-label="Current runtime"]'),
+      'The selected runtime did not move to the current group',
+    );
+    assert(
+      item('section[aria-label="Ready to use"] .settings-list-row', 'Pi'),
+      'The previous runtime did not return to the ready group',
+    );
+    assert(
       openCodeSelected === (openCodeHttp ? 'legacy' : 'local-acp'),
       'Selected a stale profile',
     );
@@ -501,6 +602,10 @@ async function verify() {
     const install = () => drawer()?.querySelector('footer .channel-connect');
     const zhLabel = unsupported ? '安装 2.x' : '安装';
     await waitFor(() => action()?.textContent === zhLabel);
+    assert(
+      row().closest('section[aria-label="待设置或不可用"]'),
+      'The missing runtime should be grouped by setup status',
+    );
     if (unsupported)
       assert(row().textContent.includes('已检测到 OpenCode 3.0.0'), 'Missing version warning');
     row().querySelector('.settings-list-row').click();
@@ -518,8 +623,13 @@ async function verify() {
       'Missing English installation guidance',
     );
     assert(!install().disabled && !installRequests.length, 'Missing explicit install action');
+    const openDrawer = drawer();
     install().click();
     await waitFor(() => action()?.textContent === 'Set as runtime' && openCodeLoginReads > 0);
+    assert(
+      drawer() === openDrawer && row().closest('section[aria-label="Ready to use"]'),
+      'The installed runtime did not move to the ready group with its drawer still open',
+    );
     assert(
       installRequests.join() === 'opencode' &&
         install()?.textContent === 'Set as runtime' &&
@@ -544,7 +654,13 @@ async function verify() {
   if (screen === 'tasks') {
     assert(item('button', 'Nova负责'), 'The Chinese assistant filter label is missing');
   }
-  if (mode === 'acp' || mode === 'acp-member' || mode === 'acp-profiles' || acpSetupMode) {
+  if (
+    mode === 'acp' ||
+    mode === 'acp-member' ||
+    mode === 'acp-profiles' ||
+    acpSetupMode ||
+    mode === 'claude-code'
+  ) {
     const row = (name) => item('.settings-list-row', name)?.closest('.settings-list-entry');
     const action = (name) => row(name)?.querySelector('.channel-connect');
     const has = (name, copy) => row(name)?.textContent.includes(copy);
@@ -649,6 +765,11 @@ async function verify() {
       return;
     }
     if (mode === 'acp-member') {
+      await waitFor(() => has('Claude Code', '管理员安装'));
+      assert(
+        !action('Claude Code') && has('Claude Code', '待设置'),
+        'Unexpected member install action',
+      );
       await waitFor(() => has('DeepSeek Harness', '设为 Runtime'));
       row('DeepSeek Harness').querySelector('.settings-list-row').click();
       const readyProfile = await waitFor(() => item('dialog[open] li', 'dsh-work'));
@@ -667,16 +788,75 @@ async function verify() {
       assert(!drawer(), 'Selecting the only ready profile opened a chooser');
       return;
     }
-    await waitFor(() => has('DeepSeek Harness', '可在这里安装'));
-    match(action('DeepSeek Harness').textContent, /安装/);
-    action('DeepSeek Harness').click();
-    await waitFor(() => has('DeepSeek Harness', '正在服务主机上下载并安装'));
+    const name = mode === 'claude-code' ? 'Claude Code' : 'DeepSeek Harness';
+    if (mode === 'claude-code') {
+      await waitFor(() => releaseScan && has(name, '正在检测'));
+      row(name).querySelector('.settings-list-row').click();
+      const recheck = await waitFor(() => item('dialog[open] button', '重新检测'));
+      assert(recheck.disabled && !action(name), 'Recheck was enabled during initial discovery');
+      releaseScan();
+      await waitFor(() => !recheck.disabled);
+      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
+      await waitFor(() => !drawer());
+    }
+    await waitFor(() => has(name, '可在这里安装'));
+    match(action(name).textContent, /安装/);
+    action(name).click();
+    await waitFor(() => has(name, '正在服务主机上下载并安装'));
     releaseInstall();
     await changeLanguage('en');
-    await waitFor(() => has('DeepSeek Harness', 'Installation did not finish'));
+    await waitFor(() => has(name, 'Installation did not finish'));
+    if (mode === 'claude-code') {
+      assert(drawer().textContent.includes('Needs setup'), 'Missing setup state');
+    }
     await clickFooter('Install');
-    await waitFor(() => has('DeepSeek Harness', 'Downloading and installing DeepSeek Harness'));
+    await waitFor(() => has(name, 'Downloading and installing ' + name));
     releaseInstall();
+    if (mode === 'claude-code') {
+      await waitFor(
+        () =>
+          action(name)?.textContent === 'Set as runtime' &&
+          drawer().textContent.includes(claudeLogin),
+      );
+      assert(
+        row(name).closest('section[aria-label="Ready to use"]'),
+        'Claude Code did not move to ready',
+      );
+      await changeLanguage('zh-CN');
+      await waitFor(() => drawer().textContent.includes('如需登录'));
+      failRecheck = true;
+      item('dialog[open] button', '重新检测').click();
+      await waitFor(() => has(name, '状态未知'));
+      const status = drawer().querySelector('.settings-list-status');
+      assert(
+        status.textContent === '状态未知' && !status.classList.contains('ready') && !action(name),
+        'Stale ready state after a failed recheck',
+      );
+      failRecheck = false;
+      claudeProfileUnavailable = true;
+      item('dialog[open] button', '重新检测').click();
+      await waitFor(() => has(name, '当前配置无法连接'));
+      assert(!action(name) && has(name, '暂不可用'), 'A failed profile prompted a reinstall');
+      claudeProfileUnavailable = false;
+      item('dialog[open] button', '重新检测').click();
+      await waitFor(() => action(name)?.textContent === '设为 Runtime');
+      await clickFooter('设为 Runtime');
+      await waitFor(() => releaseSwitch);
+      releaseSwitch();
+      await waitFor(() => has(name, '当前 Runtime'));
+      await waitFor(
+        () => drawer()?.querySelector('.settings-list-status')?.textContent === '当前 Runtime',
+      );
+      await changeLanguage('en');
+      await waitFor(
+        () => drawer()?.querySelector('.settings-list-status')?.textContent === 'Current runtime',
+      );
+      assert(
+        installRequests.join() === 'claude-code,claude-code',
+        'Unexpected installation requests',
+      );
+      return;
+    }
     await changeLanguage('zh-CN');
     await waitFor(() => has('DeepSeek Harness', '已检测到 DeepSeek Harness'));
     await clickFooter('设为 Runtime');

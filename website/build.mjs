@@ -3,6 +3,7 @@ import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { escape, fill } from './template.mjs';
 import { buildBlog } from './blog/build.mjs';
 import { controls } from './controls/render.mjs';
+import assetNames from '../scripts/release/asset-names.json' with { type: 'json' };
 
 const source = new URL('./', import.meta.url);
 const output = new URL('../dist/site/', source);
@@ -35,6 +36,7 @@ const privacy = JSON.parse(
   await readFile(new URL('../apps/mobile/src/i18n/mobile-privacy.json', source), 'utf8'),
 );
 const reportScript = await readFile(new URL('weekly-reports.json', source), 'utf8');
+const downloads = 'https://github.com/hi-harness/hi-harness/releases/latest/download/';
 for (const locale of ['en', 'zh']) {
   const zh = locale === 'zh';
   const dir = zh ? new URL('zh/', output) : output;
@@ -43,6 +45,7 @@ for (const locale of ['en', 'zh']) {
   );
   const story = Object.fromEntries(Object.entries(demo).map(([key, pair]) => [key, pair[locale]]));
   const weeks = JSON.parse(reportScript, (_, value) => value?.[locale] ?? value);
+  const docsUrl = zh ? '/docs/zh/' : '/docs/';
   const values = {
     ...text,
     ...Object.fromEntries(Object.entries(story).map(([key, value]) => [key, escape(value)])),
@@ -52,7 +55,10 @@ for (const locale of ['en', 'zh']) {
     blogCurrent: '',
     contributorsUrl: zh ? '/zh/contributors/' : '/contributors/',
     peopleCurrent: '',
-    docsUrl: zh ? '/docs/zh/' : '/docs/',
+    docsUrl,
+    macUrl: downloads + assetNames.mac,
+    windowsUrl: downloads + assetNames.windows,
+    androidUrl: downloads + assetNames.android,
     artDir: zh ? 'zh/' : '',
     homeUrl: zh ? '/zh/' : '/',
     icpNotice:

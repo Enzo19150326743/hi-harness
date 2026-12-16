@@ -62,7 +62,7 @@ You can use hi harness without registering an account.
 
 If you have Codex installed and signed in on this computer, hi harness will detect it. **Select Codex to use your existing sign-in.**
 
-You can also connect another supported harness that suits the way you work.
+You can also use Claude Code, OpenCode, OpenClaw, Pi, Antigravity, or DeepSeek Harness in 1.2.0. [Set up the one you already use](/docs/runtime-model.html).
 
 ![Available harnesses in the setup wizard](/assets/blog/user-guide/harness-setup-en.webp)
 
@@ -309,7 +309,7 @@ If a run failed, expand its entry to see the reason.
 
 If chat, scheduled tasks and event processing have all stopped working, open **Settings → Runtime** and check the harness connection.
 
-![Connection status for the available harnesses](/assets/blog/user-guide/runtime-en.webp)
+![Illustration of the seven harnesses in 1.2.0 with Codex selected as the current runtime.](/assets/runtime.webp)
 
 Closing the hi harness window allows the background service to keep working. If you quit the application and stop its built-in Runtime, or your computer goes to sleep, local tasks won't run on time.
 
@@ -333,4 +333,4 @@ hi harness is still at an early stage. We'd love to hear about your use cases an
 
 ---
 
-![hi harness and the harnesses it supports](/docs/assets/readme/hero-en.webp)
+![hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness.](/docs/assets/readme/hero-en.webp)

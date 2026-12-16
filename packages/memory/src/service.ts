@@ -591,6 +591,8 @@ export async function createMemoryService(
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };
@@ -632,6 +634,8 @@ export async function createMemoryService(
         ...(input.filter?.excludeSourceKinds
           ? { excludeSourceKinds: input.filter.excludeSourceKinds }
           : {}),
+        ...(input.filter?.sourceIds ? { sourceIds: input.filter.sourceIds } : {}),
+        ...(input.filter?.conversationIds ? { conversationIds: input.filter.conversationIds } : {}),
         ...(input.filter?.tags ? { tags: input.filter.tags } : {}),
         ...(input.goalId ? { goalId: input.goalId } : {}),
       };

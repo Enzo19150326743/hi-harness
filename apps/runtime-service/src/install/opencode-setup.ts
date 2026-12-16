@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { ApplicationError, type OpenCodeSetupStatus } from '@hi-harness/contracts';
 import { z } from 'zod';
 import { openCodeTransport, type createHarnessInstallations } from './harness-tools.js';
-import { installEnvironment } from './environment.js';
+import { installEnvironment, shellArgument as quote } from './environment.js';
 
 export function openCodePaths(root: string): Record<string, string> {
   return {
@@ -51,8 +51,6 @@ export async function openCodeLoginStatus(
   });
   const accounts = z.array(z.unknown()).parse(JSON.parse(stdout));
   const args = [tool.command, ...tool.args, 'auth', 'login', '--standalone'];
-  const quote = (value: string) =>
-    "'" + value.replaceAll("'", process.platform === 'win32' ? "''" : "'\\''") + "'";
   const entries = Object.entries(paths);
   const login = args.map(quote).join(' ');
   const command = !root

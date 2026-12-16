@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { createHarness, RunNotActiveError } from '@hi-harness/harness-adapter';
+import {
+  ActionUnavailableError,
+  createHarness,
+  RunNotActiveError,
+} from '@hi-harness/harness-adapter';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures/mock-acp.mjs');
 
@@ -61,11 +67,6 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
     ],
   });
 
-  await assert.rejects(
-    () => harness.createConversation({ permission: 'auto' }),
-    /Antigravity supports ask or full permission/,
-  );
-
   const session = await harness.createConversation({
     model: { id: 'claude-opus-5-5-high' },
     permission: 'full',
@@ -85,6 +86,182 @@ test('Antigravity driver discovers version, models, runs turns with systemPrompt
   assert.equal(res2.text, 'MCP={"echoed":"hello-mcp"}');
 
   await harness.closeSession(session.id);
+});
+
+test('Antigravity accepts edits but still asks about commands, and Full works without native Auto', async (t) => {
+  const harness = createScriptedHarness({ env: { MOCK_ACP_NO_AUTO: '1' } });
+  t.after(() => harness.dispose());
+  const edits = await harness.createConversation({ permission: 'auto' });
+  assert.match((await harness.run(edits.id, 'HELLO')).text, /mode=accept-edits/);
+  const command = harness.startRun(edits.id, 'NEED_PERMISSION');
+  const request = await waitForEvent(command, (e) => e.type === 'approval.requested');
+  await harness.respondApproval(command.id, request.request.id, 'deny');
+  assert.equal((await command.result).text, 'DENIED');
+  await harness.closeSession(edits.id);
+  const full = await harness.createConversation({ permission: 'full' });
+  assert.equal((await harness.run(full.id, 'NEED_PERMISSION')).text, 'APPROVED');
+  await harness.closeSession(full.id);
+  const resumed = await harness.resumeSession(full, { permission: 'full' });
+  assert.equal((await harness.run(resumed.id, 'NEED_PERMISSION')).text, 'APPROVED');
+  await harness.closeSession(resumed.id);
+  const unsupported = createScriptedHarness({ env: { MOCK_REJECT_MODE: 'accept-edits' } });
+  t.after(() => unsupported.dispose());
+  await assert.rejects(unsupported.createConversation({ permission: 'auto' }), /Mode unavailable/);
+});
+
+test('Antigravity authenticates new and resumed sessions in the host directory with a managed key', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'hh-agy-key-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const app = join(home, '.gemini', 'antigravity-cli');
+  mkdirSync(join(app, 'cache'), { recursive: true });
+  const state = join(app, 'cache', 'acp-auth-state.json');
+  const login = JSON.stringify({ methodId: 'oauth-personal' });
+  writeFileSync(state, login);
+  const settings = JSON.stringify({
+    modelProvider: 'google',
+    permissions: { deny: ['command(*)'], ask: ['write_file(*)'] },
+    sandbox: { enabled: true },
+  });
+  writeFileSync(join(app, 'settings.json'), settings);
+  const harness = createScriptedHarness({
+    useGeminiApiKey: true,
+    env: {
+      HOME: home,
+      USERPROFILE: home,
+      GEMINI_API_KEY: 'mock-credential',
+      MOCK_REQUIRE_GEMINI_AUTH: '1',
+    },
+  });
+  t.after(() => harness.dispose());
+  const session = await harness.createConversation();
+  await harness.closeSession(session.id);
+  const resumed = await harness.resumeSession(session);
+  assert.equal((await harness.run(resumed.id, 'HELLO')).status, 'completed');
+  await harness.closeSession(resumed.id);
+  assert.equal(readFileSync(state, 'utf8'), login);
+  assert.equal(readFileSync(join(app, 'settings.json'), 'utf8'), settings);
+  assert.deepEqual(readdirSync(app).sort(), ['cache', 'settings.json']);
+  writeFileSync(join(app, 'settings.json'), '{');
+  // The capability probe must fail closed if the host's rules cannot be read.
+  await assert.rejects(harness.createConversation(), ActionUnavailableError);
+  assert.equal(readFileSync(join(app, 'settings.json'), 'utf8'), '{');
+  assert.deepEqual(readdirSync(app).sort(), ['cache', 'settings.json']);
+});
+
+test('Antigravity reclaims settings after an interrupted Runtime without disturbing live sessions', async (t) => {
+  const home = mkdtempSync(join(tmpdir(), 'hh-agy-recovery-'));
+  const app = join(home, '.gemini', 'antigravity-cli');
+  const env = { HOME: home, USERPROFILE: home, GEMINI_API_KEY: 'mock-credential' };
+  const harness = createScriptedHarness({ useGeminiApiKey: true, env });
+  const next = createScriptedHarness({ useGeminiApiKey: true, env });
+  t.after(async () => {
+    await Promise.all([harness.dispose(), next.dispose()]);
+    rmSync(home, { recursive: true, force: true });
+  });
+  const live = await harness.createConversation();
+  const userDir = join(app, 'hh-agy-manual');
+  mkdirSync(userDir);
+  const before = readdirSync(app).sort();
+
+  // Leave a real session directory behind without running the Runtime's dispose hooks.
+  execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+    import {createHarness} from '@hi-harness/harness-adapter';
+    const h = createHarness('antigravity', {
+      command:process.execPath,commandArgs:[process.argv[1],'acp'],
+      cwd:process.env.HOME,useGeminiApiKey:true,
+    });
+    await h.createConversation();
+    process.exit(0);
+  `,
+      fixture,
+    ],
+    { cwd: dirname(fixture), env: { ...process.env, ...env }, timeout: 10000 },
+  );
+  assert.ok(readdirSync(app).length > before.length);
+  assert.equal((await next.describe()).availability, 'ready');
+  assert.deepEqual(readdirSync(app).sort(), before);
+  assert.equal((await harness.run(live.id, 'HELLO')).status, 'completed');
+});
+
+test('Antigravity never sends a key to a base URL configured only for Gemini CLI', async (t) => {
+  const origins = [];
+  t.mock.method(globalThis, 'fetch', async (url, { headers }) => {
+    origins.push([new URL(url).origin, headers['x-goog-api-key']]);
+    return Response.json({
+      models: [{ name: 'models/gemini-pro', supportedGenerationMethods: ['generateContent'] }],
+    });
+  });
+  const harness = createScriptedHarness({
+    requireAuthenticatedCatalog: true,
+    env: {
+      GEMINI_API_KEY: 'mock-credential',
+      GEMINI_API_BASE_URL: 'https://gemini-cli-only.invalid',
+      GOOGLE_GEMINI_BASE_URL: undefined,
+    },
+  });
+  t.after(() => harness.dispose());
+  assert.equal((await harness.listModels())[0]?.id, 'gemini-pro');
+  assert.deepEqual(origins, [['https://generativelanguage.googleapis.com', 'mock-credential']]);
+});
+
+test('Antigravity only offers extra API models accepted by the discovery session', async (t) => {
+  const keys = [];
+  const server = createServer((req, res) => {
+    keys.push(req.headers['x-goog-api-key']);
+    if (!req.url.startsWith('/v1beta/models?') || keys.length === 1)
+      return res.writeHead(503).end();
+    const secondPage =
+      new URL(req.url, 'http://localhost').searchParams.get('pageToken') === 'page 2';
+    if (secondPage && keys.length === 3) return res.writeHead(503).end();
+    const ids = secondPage
+      ? ['gemini-verified', 'gemini-refused', 'gemini-tts', 'imagen']
+      : ['gemini-4-neon', 'gemini-4-neon-high', 'gemini-page-one'];
+    const models = ids.map((id) => ({
+      name: 'models/' + id,
+      displayName: 'API ' + id,
+      description: 'Description ' + id,
+      supportedGenerationMethods: ['generateContent'],
+    }));
+    models.push({ name: 'models/gemini-nonchat', supportedGenerationMethods: ['embedContent'] });
+    res
+      .writeHead(200, { 'Content-Type': 'application/json' })
+      .end(JSON.stringify({ models, ...(!secondPage && { nextPageToken: 'page 2' }) }));
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const harness = createScriptedHarness({
+    env: {
+      MOCK_REJECT_MODEL: 'gemini-refused',
+      GEMINI_API_KEY: 'mock-credential',
+      GOOGLE_GEMINI_BASE_URL: 'http://127.0.0.1:' + server.address().port,
+    },
+  });
+  t.after(() => harness.dispose());
+  const chat = await harness.createConversation();
+  const native = await harness.listModels();
+  assert.equal(native.length, 2);
+  const partial = await harness.listModels();
+  assert.deepEqual(
+    partial.map((x) => x.id),
+    [...native.map((x) => x.id), 'gemini-page-one'],
+  );
+  const models = await harness.listModels();
+  assert.deepEqual(
+    models.map((x) => x.id),
+    [...partial.map((x) => x.id), 'gemini-verified'],
+  );
+  assert.equal(models[0].name, native[0].name);
+  assert.equal(models[0].description, 'Description gemini-4-neon-high');
+  assert.deepEqual(await harness.listModels(), models);
+  assert.deepEqual(keys, Array(5).fill('mock-credential'));
+  assert.match((await harness.run(chat.id, 'unchanged')).text, /model=gemini-4-neon-high/);
+  await harness.setSessionModel(chat.id, { id: 'gemini-verified' });
+  assert.match((await harness.run(chat.id, 'updated')).text, /model=gemini-verified/);
 });
 
 test('Antigravity driver routes ACP permission requests and supports cancellation & resume', async (t) => {

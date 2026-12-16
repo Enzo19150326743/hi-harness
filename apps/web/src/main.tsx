@@ -140,7 +140,6 @@ function Connect({
   return (
     <div className="entry">
       <header>
-        <Brand />
         <div className="row">
           <button onClick={toggleLanguage}>{t('English', '中文')}</button>
           <button aria-label={t('切换主题', 'Theme')} onClick={toggleTheme}>
@@ -149,9 +148,7 @@ function Connect({
         </div>
       </header>
       <main className="pair">
-        <div className="emblem">
-          <Icon name="link" size={28} />
-        </div>
+        <Brand welcomeSize={hosts.length ? 62 : 112} />
         <h1>{t('连接你的主机', 'Connect to a host')}</h1>
         <p>
           {t(
@@ -225,7 +222,6 @@ function Connect({
           </section>
         )}
         <button className="demo" disabled={busy} onClick={demo}>
-          <Icon name="spark" size={17} />
           {t('离线演示模式', 'Demo Mode')}
         </button>
       </main>

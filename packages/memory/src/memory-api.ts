@@ -72,6 +72,8 @@ export interface MemorySearchFilter {
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
+  sourceIds?: readonly string[];
+  conversationIds?: readonly string[];
   tags?: readonly string[];
   /** Caller-supplied document classification. Missing types includes unclassified documents. */
   types?: readonly string[];

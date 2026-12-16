@@ -99,6 +99,8 @@ export interface RuntimeProfileConfiguration extends RuntimeProfile {
   };
   resourceEndpoint?: string;
   managedEntry?: boolean;
+  /** This profile consumes Runtime-managed credentials even with an explicit command. */
+  managedCredentials?: boolean;
   artifactRoot?: string;
   /** Isolated one-shot transport using this profile's native sidechat credentials. */
   sidechatTitleInference?(
@@ -277,12 +279,13 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
     options?: { nativeSession?: boolean; parentThreadId?: string },
   ): Promise<import('@hi-harness/harness-adapter').RunResult | null>;
-  /** Register a trusted host-owned profile without restarting conversations. */
+  invalidateManagedCredentials(kind: RuntimeProfile['kind']): Promise<void>;
   invalidateManagedEntry(
     kind: RuntimeProfile['kind'],
     discoveredIdentity?: string | null,
   ): Promise<void>;
   defaultEntryPath(context: RequestContext, kind: RuntimeProfile['kind']): string | undefined;
+  /** Register a trusted host-owned profile without restarting conversations. */
   registerProfile(profile: RuntimeProfileConfiguration): void;
   list(context: RequestContext): RuntimeProfile[];
   /** Cached desktop status. Undefined means the profile follows ordinary readiness checks. */

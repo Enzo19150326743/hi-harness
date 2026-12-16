@@ -412,6 +412,66 @@
       .id:hover {
         text-decoration: underline;
       }
+      dialog {
+        width: min(460px, 92vw);
+        padding: 24px;
+        border-radius: 14px;
+        background: var(--paper);
+        border: 1px solid var(--line);
+        color: var(--text);
+      }
+      dialog::backdrop {
+        background: rgb(12 22 32 / 45%);
+      }
+      dialog form,
+      dialog label,
+      #issued {
+        display: grid;
+        gap: 14px;
+      }
+      dialog label {
+        gap: 5px;
+      }
+      dialog .controls {
+        justify-content: flex-end;
+      }
+      dialog input {
+        width: 100%;
+      }
+      #issued-token {
+        font: 13px monospace;
+      }
+      #issued {
+        margin-top: 14px;
+      }
+      #token-list td:first-child {
+        max-width: 215px;
+        white-space: normal;
+        overflow-wrap: anywhere;
+      }
+      #token-list small {
+        display: block;
+      }
+      #token-query {
+        width: min(100%, 280px);
+      }
+      #token-summary {
+        margin-top: 6px;
+      }
+      #bindings {
+        margin-top: 12px;
+      }
+      .binding {
+        padding: 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      .binding code {
+        overflow-wrap: anywhere;
+      }
+      .binding > div {
+        min-width: 0;
+        flex: 1;
+      }
       @media (max-width: 760px) {
         .wrap,
         main {
@@ -530,7 +590,10 @@
     <header>
       <div class="wrap">
         <div class="brand"><b>hh</b>Hub Relay</div>
-        <nav><a href="/admin">全局大盘</a><a href="/admin/analysis">查询分析</a></nav>
+        <nav>
+          <a href="/admin">全局大盘</a><a href="/admin/analysis">查询分析</a
+          ><a href="/admin/tokens">Host 令牌</a>
+        </nav>
         <span class="meta">端到端加密中继 · E2EE</span>
       </div>
     </header>
@@ -557,6 +620,98 @@
             <span class="muted" id="updated" role="status"></span><button id="refresh">刷新</button>
           </div>
         </div>
+        <section id="credentials" hidden>
+          <p class="muted">
+            每个令牌可分配给一位用户。首次接入会绑定 Host
+            ID，离线仍占用名额。原有的全局令牌继续有效，单独由服务器配置。
+          </p>
+          <p id="volatile" class="danger" hidden>
+            未配置 HUB_DATA_DIR，重启会清空这里的令牌和绑定。
+          </p>
+          <div class="panel">
+            <div class="row">
+              <input
+                id="token-query"
+                type="search"
+                placeholder="搜索备注、令牌前缀或 Host ID"
+                aria-label="搜索令牌"
+                autocomplete="off"
+              />
+              <button class="primary" id="new-token">生成 Host Token</button>
+            </div>
+            <p id="token-summary" class="muted" role="status"></p>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>备注 / 前缀</th>
+                    <th>状态</th>
+                    <th>绑定 / 上限</th>
+                    <th>到期时间</th>
+                    <th>最近接入</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="token-list"></tbody>
+              </table>
+            </div>
+          </div>
+          <dialog id="token-editor" aria-labelledby="editor-title">
+            <form id="token-form">
+              <h2 id="editor-title"></h2>
+              <label
+                >备注<input
+                  id="token-note"
+                  maxlength="100"
+                  placeholder="例如，内测用户小王"
+                  autocomplete="off"
+              /></label>
+              <label
+                >最多绑定的 Runtime 数量<input
+                  type="number"
+                  id="token-limit"
+                  min="1"
+                  max="1000"
+                  required
+                  value="1"
+              /></label>
+              <label
+                >到期时间（本地时间，留空长期有效）<input
+                  type="datetime-local"
+                  id="token-expiry"
+                  step="1"
+              /></label>
+              <div class="controls">
+                <button id="cancel-edit" type="button">取消</button
+                ><button class="primary" id="save-token">保存</button>
+              </div>
+            </form>
+            <div id="issued" hidden>
+              <h2>Host Token 已生成</h2>
+              <p>
+                完整令牌仅显示这一次，请立即复制。用户在桌面端「多端连接 → Hub 中继」填写以下两项。
+              </p>
+              <label>Hub 地址<input id="issued-url" readonly /></label>
+              <label
+                >Host Token<input id="issued-token" readonly autocomplete="off" spellcheck="false"
+              /></label>
+              <div class="controls">
+                <button id="close-issued">完成</button
+                ><button id="copy-issued" class="primary">复制令牌</button>
+              </div>
+            </div>
+            <p id="edit-error" role="alert" class="danger"></p>
+          </dialog>
+          <dialog id="binding-dialog" aria-labelledby="binding-title">
+            <div class="row">
+              <h2 id="binding-title">绑定的 Runtime</h2>
+              <button id="close-bindings">关闭</button>
+            </div>
+            <p id="binding-summary" class="muted"></p>
+            <div id="bindings"></div>
+            <p id="binding-error" role="alert" class="danger"></p>
+          </dialog>
+        </section>
         <section id="overview" hidden>
           <div class="live">
             <div class="metrics" id="live"></div>
@@ -694,6 +849,7 @@
       const $ = (id) => document.getElementById(id);
       const analysisPath = '/admin/analysis';
       const isAnalysis = () => location.pathname === analysisPath;
+      const isTokens = () => location.pathname === '/admin/tokens';
       const el = (tag, text, className) => {
         const element = document.createElement(tag);
         if (text !== undefined) element.textContent = text;
@@ -1001,18 +1157,238 @@
         if (stats) renderManagement(stats);
         $('results').hidden = false;
       }
+      const tokenApi = '/api/host-tokens';
+      const editor = $('token-editor');
+      const bindingDialog = $('binding-dialog');
+      let tokenRows = [];
+      let editing = null;
+      const prefix = (item) => 'hh_' + item.id.slice(0, 8);
+      const bound = (item) => item.hosts.filter((h) => !h.releasedAt);
+      const tokenErrors = {
+        invalid_expiry: '请选择未来的时间，或清空到期时间。',
+        invalid_limit: '请填写 1 到 1000 之间的整数。',
+        hosts_over_limit: '已有绑定超过新上限，请先解绑多余的 Host。',
+        not_bound: '这台 Runtime 已解绑，请刷新列表。',
+        revoked: '此令牌已吊销，请刷新列表。',
+      };
+      function action(text, handler, className) {
+        const button = el('button', text, className);
+        button.onclick = () => handler(button);
+        return button;
+      }
+      async function mutate(button, path, method, data, errorBox, success) {
+        button.disabled = true;
+        errorBox.textContent = '';
+        try {
+          const result = await request(tokenApi + path, { method, body: JSON.stringify(data) });
+          success?.(result);
+          await refresh();
+        } catch (error) {
+          if (error.message === 'unauthorized') showError(error);
+          else
+            errorBox.textContent =
+              tokenErrors[error.message] || '操作未确认，请刷新列表核对后重试。';
+        } finally {
+          button.disabled = false;
+        }
+      }
+      function showBindings(item) {
+        $('binding-summary').textContent =
+          prefix(item) + ' · ' + bound(item).length + ' / ' + item.maxHosts;
+        $('binding-error').textContent = '';
+        $('bindings').replaceChildren(
+          ...item.hosts.map((h) => {
+            const row = el('div', undefined, 'binding row');
+            const info = el('div');
+            info.append(
+              el('code', h.hostId),
+              el(
+                'p',
+                (h.releasedAt ? '已解绑' : h.online ? '在线' : '离线') +
+                  ' · 最近接入 ' +
+                  localTime(h.lastConnectedAt),
+                'muted',
+              ),
+            );
+            row.append(info);
+            if (!h.releasedAt)
+              row.append(
+                action(
+                  '解绑',
+                  (button) => {
+                    if (
+                      !confirm(
+                        '解绑 ' + h.hostId + '？当前连接将断开，该 Host ID 将无法再使用此令牌。',
+                      )
+                    )
+                      return;
+                    mutate(
+                      button,
+                      '/' + item.id + '/unbind',
+                      'POST',
+                      { hostId: h.hostId },
+                      $('binding-error'),
+                      () => bindingDialog.close(),
+                    );
+                  },
+                  'danger',
+                ),
+              );
+            return row;
+          }),
+        );
+        bindingDialog.showModal();
+      }
+      function editToken(item) {
+        editing = item;
+        $('editor-title').textContent = item ? '编辑令牌 · ' + prefix(item) : '生成 Host Token';
+        $('save-token').textContent = item ? '保存' : '生成令牌';
+        $('token-note').value = item?.note || '';
+        $('token-limit').value = item?.maxHosts ?? 1;
+        $('token-expiry').value = item?.expiresAt
+          ? localTime(item.expiresAt).replace(' ', 'T')
+          : '';
+        $('edit-error').textContent = '';
+        $('token-form').hidden = false;
+        $('issued').hidden = true;
+        editor.showModal();
+      }
+      $('new-token').onclick = () => editToken(null);
+      $('cancel-edit').onclick = $('close-issued').onclick = () => editor.close();
+      $('close-bindings').onclick = () => bindingDialog.close();
+      editor.onclose = () => {
+        $('issued-token').value = '';
+      };
+      editor.oncancel = (event) => {
+        if ($('save-token').disabled) event.preventDefault();
+      };
+      $('copy-issued').onclick = async () => {
+        try {
+          await navigator.clipboard.writeText($('issued-token').value);
+          $('copy-issued').textContent = '已复制';
+        } catch {
+          $('issued-token').select();
+          $('edit-error').textContent = '请手动复制选中的令牌。';
+        }
+      };
+      $('token-form').onsubmit = async (event) => {
+        event.preventDefault();
+        const expiry = $('token-expiry').value;
+        const data = {
+          note: $('token-note').value,
+          maxHosts: Number($('token-limit').value),
+          expiresAt: expiry ? new Date(expiry).getTime() : null,
+        };
+        $('cancel-edit').disabled = true;
+        await mutate(
+          $('save-token'),
+          editing ? '/' + editing.id : '',
+          editing ? 'PATCH' : 'POST',
+          data,
+          $('edit-error'),
+          (result) => {
+            if (editing) return editor.close();
+            $('issued-url').value = location.origin;
+            $('issued-token').value = result.token;
+            $('copy-issued').textContent = '复制令牌';
+            $('token-form').hidden = true;
+            $('issued').hidden = false;
+            $('copy-issued').focus();
+          },
+        );
+        $('cancel-edit').disabled = false;
+      };
+      function renderTokens() {
+        const q = $('token-query').value.trim().toLowerCase();
+        const visible = tokenRows.filter(
+          (item) =>
+            (item.note + ' ' + prefix(item)).toLowerCase().includes(q) ||
+            item.hosts.some((h) => h.hostId.toLowerCase().includes(q)),
+        );
+        $('token-summary').textContent =
+          '共 ' +
+          visible.length +
+          ' 个令牌 · ' +
+          visible.reduce((n, item) => n + item.hosts.filter((h) => h.online).length, 0) +
+          ' 台在线';
+        table(
+          'token-list',
+          visible.map((item) => {
+            const name = el('div', item.note || '未备注');
+            name.append(el('small', prefix(item)));
+            const status = item.revokedAt
+              ? '已吊销'
+              : item.disabled
+                ? '已禁用'
+                : item.expired
+                  ? '已过期'
+                  : '可用';
+            const usage = bound(item).length + ' / ' + item.maxHosts;
+            const buttons = el('div', undefined, 'controls');
+            if (!item.revokedAt) {
+              buttons.append(
+                action('编辑 / 续期', () => editToken(item)),
+                action(item.disabled ? '启用' : '禁用', (button) => {
+                  if (
+                    !item.disabled &&
+                    !confirm('禁用 ' + prefix(item) + ' 并断开它的所有连接？绑定会保留。')
+                  )
+                    return;
+                  mutate(button, '/' + item.id, 'PATCH', { disabled: !item.disabled }, $('error'));
+                }),
+                action(
+                  '吊销',
+                  (button) => {
+                    if (
+                      !confirm(
+                        '永久吊销 ' +
+                          prefix(item) +
+                          '？所有连接将断开，绑定将释放。此操作不可撤销。',
+                      )
+                    )
+                      return;
+                    mutate(button, '/' + item.id + '/revoke', 'POST', {}, $('error'));
+                  },
+                  'danger',
+                ),
+              );
+            }
+            const use = item.hosts.length
+              ? action(usage + ' · 查看', () => showBindings(item))
+              : usage;
+            return [
+              name,
+              el('span', status, status === '可用' ? 'online' : 'muted'),
+              use,
+              item.expiresAt ? localTime(item.expiresAt) : '长期有效',
+              item.hosts.length ? localTime(item.hosts[0].lastConnectedAt) : '尚未接入',
+              buttons,
+            ];
+          }),
+          q ? '没有匹配的令牌' : '还没有独立令牌。点击「生成 Host Token」开始分配。',
+        );
+      }
+      $('token-query').oninput = renderTokens;
       async function request(path, options) {
         const response = await fetch(path, {
           ...options,
-          headers: { authorization: 'Bearer ' + token },
+          headers: {
+            authorization: 'Bearer ' + token,
+            ...(options?.body ? { 'content-type': 'application/json' } : {}),
+          },
         });
         if (response.status === 401) throw new Error('unauthorized');
-        if (!response.ok) throw new Error('request failed');
+        if (!response.ok) throw new Error((await response.json()).error || 'request failed');
         return response.json();
       }
       function showError(error) {
         if (error.message === 'unauthorized') {
           token = '';
+          editor.close();
+          bindingDialog.close();
+          tokenRows = [];
+          $('token-list').replaceChildren();
+          $('bindings').replaceChildren();
           clearTimeout(timer);
           controller?.abort();
           $('console').hidden = true;
@@ -1034,7 +1410,13 @@
         const analysis = isAnalysis();
         const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
         try {
-          if (analysis) {
+          if (isTokens()) {
+            const data = await get(tokenApi);
+            if (signal.aborted) return;
+            $('volatile').hidden = data.persistent;
+            tokenRows = data.tokens;
+            renderTokens();
+          } else if (analysis) {
             const params = new URLSearchParams(filter);
             const api = '/api/analytics/';
             const reports = await Promise.all([
@@ -1056,21 +1438,26 @@
           $('error').textContent = '';
           $('login').hidden = true;
           $('console').hidden = false;
-          $('overview').hidden = analysis;
+          $('credentials').hidden = !isTokens();
+          $('overview').hidden = analysis || isTokens();
           $('analysis').hidden = !analysis;
           $('updated').textContent = '更新于 ' + localTime(Date.now()).slice(11) + ' · ' + timeZone;
         } catch (error) {
           if (!signal.aborted) showError(error);
         } finally {
-          if (token && !signal.aborted) timer = setTimeout(refresh, analysis ? 15000 : 5000);
+          if (token && !signal.aborted && !isTokens())
+            timer = setTimeout(refresh, analysis ? 15000 : 5000);
         }
       }
       function route() {
-        const title = isAnalysis() ? '查询分析' : '全局大盘';
+        editor.close();
+        bindingDialog.close();
+        $('credentials').hidden = true;
+        const title = isTokens() ? 'Host 令牌' : isAnalysis() ? '查询分析' : '全局大盘';
         document.title = title + ' · Hub Relay';
         $('title').textContent = title;
         for (const link of document.querySelectorAll('nav a')) {
-          if ((link.pathname === analysisPath) === isAnalysis())
+          if (link.pathname === (location.pathname === '/' ? '/admin' : location.pathname))
             link.setAttribute('aria-current', 'page');
           else link.removeAttribute('aria-current');
         }

@@ -115,20 +115,14 @@ export async function routeRuntime(
     const service = services.harnessInstallations;
     const kind = parts[2];
     const bearer = request.headers.authorization?.slice(7) ?? '';
-    if (parts.length === 2 && request.method === 'GET') {
-      send({ ...(await service.status()), canManage: await service.canManage(context, bearer) });
-      return true;
-    }
+    const statusKind = isInstallableHarnessKind(kind) ? kind : undefined;
     if (
-      parts.length === 4 &&
-      parts[3] === 'status' &&
       request.method === 'GET' &&
-      isInstallableHarnessKind(kind)
+      (parts.length === 2 || (parts.length === 4 && parts[3] === 'status' && statusKind))
     ) {
-      send({
-        ...(await service.status(kind)),
-        canManage: await service.canManage(context, bearer),
-      });
+      const canManage = await service.canManage(context, bearer);
+      const status = await service.status(statusKind, canManage);
+      send({ ...status, canManage });
       return true;
     }
     if (
@@ -166,11 +160,12 @@ export async function routeRuntime(
       send(await service.openCodeSetup(context));
       return true;
     }
+    const supportsGeminiKey = kind === 'gemini' || kind === 'antigravity';
     if (
       parts.length === 4 &&
-      parts[3] === 'setup' &&
       request.method === 'GET' &&
-      kind === 'gemini' &&
+      supportsGeminiKey &&
+      parts[3] === 'setup' &&
       service.setupStatus
     ) {
       send(await service.setupStatus(kind, true));
@@ -191,22 +186,27 @@ export async function routeRuntime(
         send(await service.startConfigure('dsh'));
         return true;
       }
-      if (kind === 'gemini' && parts[3] === 'configure' && service.configureGemini) {
+      if (supportsGeminiKey && parts[3] === 'configure' && service.configureGemini) {
         const value = await input();
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;
         if (
-          (!clear && (!apiKey || apiKey.length > 4096)) ||
+          (clear
+            ? value.apiKey !== undefined
+            : !apiKey?.trim() || apiKey.length > 4096 || /[\r\n\0]/.test(apiKey)) ||
           (value.apiKey !== undefined && typeof value.apiKey !== 'string') ||
           (value.clear !== undefined && typeof value.clear !== 'boolean')
         ) {
           throw new ChannelError('invalid_input');
         }
         send(
-          await service.configureGemini({
-            ...(apiKey ? { apiKey } : {}),
-            ...(clear ? { clear } : {}),
-          }),
+          await service.configureGemini(
+            {
+              ...(apiKey ? { apiKey } : {}),
+              ...(clear ? { clear } : {}),
+            },
+            kind,
+          ),
         );
         return true;
       }

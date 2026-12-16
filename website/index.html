@@ -263,13 +263,7 @@
             <h2 id="download-title">{{downloadTitle}}</h2>
             <p>{{downloadLead}}</p>
             <div class="download-actions">
-              <a
-                class="button download-cta"
-                data-windows="{{buildWindows}}"
-                href="https://github.com/hi-harness/hi-harness/releases/latest"
-                target="_blank"
-                rel="noopener"
-              >
+              <a class="button download-cta" href="{{macUrl}}">
                 <svg class="os-glyph" aria-hidden="true"><use href="#os-mac"></use></svg>
                 <span>{{download}}</span>
               </a>
@@ -285,43 +279,65 @@
                 </svg>
               </button>
               <div id="platforms" popover role="group" aria-label="{{platformList}}">
-                <a
-                  data-os="mac"
-                  href="https://github.com/hi-harness/hi-harness/releases/latest"
-                  target="_blank"
-                  rel="noopener"
-                >
+                <a data-os="mac" href="{{macUrl}}">
                   <svg class="os-glyph" aria-hidden="true"><use href="#os-mac"></use></svg>
-                  <strong>macOS</strong><span>{{downloadAction}}</span>
+                  <strong>macOS</strong><span>{{macDownload}}</span>
                   <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
                 </a>
                 <a
                   data-os="windows"
-                  href="{{docsUrl}}source-dev.html#build-the-standalone-desktop-client"
-                  target="_blank"
-                  rel="noopener"
+                  href="{{windowsUrl}}"
+                  data-label="{{windowsDownload}}"
+                  data-hint="{{windowsSystem}}"
                 >
                   <svg class="os-glyph" aria-hidden="true"><use href="#os-windows"></use></svg>
-                  <strong>Windows</strong><span>{{buildAction}}</span>
+                  <strong>Windows</strong><span>{{windowsTest}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+                </a>
+                <a
+                  data-os="android"
+                  href="{{androidUrl}}"
+                  data-label="{{apkDownload}}"
+                  data-hint="{{androidSystem}}"
+                >
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-android"></use></svg>
+                  <strong>Android</strong><span>{{apkDownload}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
+                </a>
+                <a data-os="ios" href="{{docsUrl}}install.html#ios" data-hint="{{iosStatus}}">
+                  <svg class="os-glyph" aria-hidden="true"><use href="#os-ios"></use></svg>
+                  <strong>iOS</strong><span>{{iosStatus}}</span>
                   <svg class="icon" aria-hidden="true"><use href="#os-open"></use></svg>
                 </a>
-                <div data-os="ios" aria-disabled="true">
-                  <svg class="os-glyph" aria-hidden="true"><use href="#os-ios"></use></svg>
-                  <strong>iOS</strong><span>{{upcoming}}</span>
-                </div>
-                <div data-os="android" aria-disabled="true">
-                  <svg class="os-glyph" aria-hidden="true"><use href="#os-android"></use></svg>
-                  <strong>Android</strong><span>{{upcoming}}</span>
-                </div>
+                <a data-os="web" href="https://web.hi-harness.com/">
+                  <svg class="icon os-glyph" aria-hidden="true">
+                    <use href="#icon-desktop"></use>
+                  </svg>
+                  <strong>Web</strong><span>{{openWeb}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#os-open"></use></svg>
+                </a>
+                <a
+                  data-os="runtime"
+                  href="{{docsUrl}}source-dev.html#build-and-start-the-runtime-service"
+                >
+                  <svg class="icon os-glyph" aria-hidden="true">
+                    <use href="#icon-terminal"></use>
+                  </svg>
+                  <strong>Runtime Service</strong><span>{{buildAction}}</span>
+                  <svg class="icon" aria-hidden="true"><use href="#os-open"></use></svg>
+                </a>
               </div>
             </div>
-            <small
-              class="download-requirements"
-              data-ios="{{iosStatus}}"
-              data-android="{{androidStatus}}"
-              data-default="{{macAvailability}}"
+            <small class="download-requirements" data-default="{{platformHint}}"
               >{{platform}}</small
             >
+            <div class="download-links">
+              <a href="{{docsUrl}}install.html">{{installGuide}}</a>
+              <a href="{{docsUrl}}multi-device.html">{{pairGuide}}</a>
+              <a href="https://github.com/hi-harness/hi-harness/releases/latest"
+                >{{releaseNotes}}</a
+              >
+            </div>
           </div>
         </div>
       </section>

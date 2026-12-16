@@ -1,5 +1,6 @@
 import { dirname, join } from 'node:path';
 import { z } from 'zod';
+import type { HarnessInstallationStatus } from '@hi-harness/contracts';
 import { createRuntimeSecretStore } from '@hi-harness/credentials';
 import { readLocalConfigText } from '@hi-harness/fs';
 import { configureLogging, createLogger } from '@hi-harness/observability';
@@ -48,7 +49,7 @@ async function main(
   const [command, directory, resources, nonce, port] = process.argv.slice(2);
   if (!directory || !resources) throw new Error('desktop_host_arguments_required');
   if (command === 'inspect-onboarding-harnesses') {
-    const { createHarnessInstallations, harnessKinds } = await import(
+    const { claudeCodeLoginCommand, createHarnessInstallations, harnessKinds } = await import(
       '@hi-harness/runtime-service/harness-installations'
     );
     const installations = createHarnessInstallations(directory, resources);
@@ -60,10 +61,16 @@ async function main(
         kind === 'dsh' ||
         kind === 'claude-code',
     );
-    const found = await Promise.all(
-      kinds.map(async (kind) => [kind, Boolean(await installations.discover(kind, true))] as const),
+    const status: HarnessInstallationStatus = {};
+    await Promise.all(
+      kinds.map(async (kind) => {
+        const entry = await installations.discover(kind, true);
+        status[kind] = Boolean(entry);
+        if (kind === 'claude-code' && entry)
+          status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+      }),
     );
-    process.stdout.write(JSON.stringify(Object.fromEntries(found)));
+    process.stdout.write(JSON.stringify(status));
     return;
   }
   if (command === 'inspect-onboarding-codex') {

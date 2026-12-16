@@ -13,10 +13,11 @@ export function usesRecallAgeWeight(type: string | null | undefined): boolean {
   return type === 'observation' || type === 'experience';
 }
 
-/** A seven-day grace period, then a 30-day half-life. */
+/** A 14-day grace period, then a 30-day half-life, bounded to [0.85, 1] (0.15 recency weight). */
 export function recallAgeWeight(timestamp: string, now: number): number {
   const age = (now - Date.parse(timestamp)) / DAY;
-  return Number.isFinite(age) ? 2 ** (-Math.max(0, age - 7) / 30) : 1;
+  if (!Number.isFinite(age)) return 1;
+  return 0.85 + 0.15 * 2 ** (-Math.max(0, age - 14) / 30);
 }
 
 const NUMERALS: Record<string, number> = {
@@ -249,6 +250,10 @@ const QUERY_TIME = new RegExp(
   ].join('|'),
   'iu',
 );
+const QUERY_RANGE_END = new RegExp(
+  String.raw`^\s*(?:至|到|~)\s*(?:${QUERY_TIME.source})(?!\d)`,
+  'iu',
+);
 const CURRENT = /现在|当前|目前|如今|最新|现行|now\b|current|latest/iu;
 const HISTORY = /之前|以前|原来|原先|历史|变更|改过|旧的|改成|previous|history|changed|used to/iu;
 const CAUSAL = /为什么|为何|为啥|原因|导致|怎么会|因为|\bwhy\b|\bcause/iu;
@@ -263,6 +268,24 @@ function chronoDate(comp: chrono.ParsedComponents): string | undefined {
   if (y == null || y < 1900 || y > 2199 || m == null || d == null) return undefined;
   const formatted = `${y}-${pad(m)}-${pad(d)}`;
   return utc(formatted) !== undefined ? formatted : undefined;
+}
+
+function resolveQueryTime(
+  text: string,
+  anchor: string,
+): { range: MemoryDateRange; literal: string } | undefined {
+  const match = QUERY_TIME.exec(text);
+  if (!match) return undefined;
+  const first = match[0];
+  // Extend only an adjacent, valid span. Unrelated or reversed dates keep the first window.
+  const end = QUERY_RANGE_END.exec(text.slice(match.index + first.length));
+  if (end) {
+    const literal = first + end[0];
+    const range = resolveTimeLiteral(literal, anchor);
+    if (range) return { range, literal };
+  }
+  const range = resolveTimeLiteral(first, anchor);
+  return range ? { range, literal: first } : undefined;
 }
 
 function resolveWithChrono(
@@ -318,16 +341,9 @@ export function analyzeQuery(
     analysis.timeWindow = { ...options.timeWindow, precision: 'range', source: 'request' };
     return analysis;
   }
-  const literal = QUERY_TIME.exec(text)?.[0];
   const anchor = localDate(options.now) ?? today();
-  const range = literal ? resolveTimeLiteral(literal, anchor) : undefined;
-  if (literal && range) {
-    analysis.timeWindow = { ...range, source: 'query', literal };
-    return analysis;
-  }
-  const fallback = resolveWithChrono(text, anchor);
-  if (fallback)
-    analysis.timeWindow = { ...fallback.range, source: 'query', literal: fallback.literal };
+  const hit = resolveQueryTime(text, anchor) ?? resolveWithChrono(text, anchor);
+  if (hit) analysis.timeWindow = { ...hit.range, source: 'query', literal: hit.literal };
   return analysis;
 }
 

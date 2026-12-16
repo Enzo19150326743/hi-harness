@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { analyzeQuery, resolveTimeLiteral } from '../dist/time.js';
+import { analyzeQuery, recallAgeWeight, resolveTimeLiteral } from '../dist/time.js';
 
 const range = (from, to, precision) => ({ from, to, precision });
 
@@ -77,6 +77,38 @@ test('query analysis finds the time window and intent flags deterministically', 
   assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
 });
 
+test('query ranges include both endpoints and keep the matched text', () => {
+  const now = '2026-11-11T09:00:00+08:00';
+  for (const [query, literal, from, to] of [
+    ['总结上周五到本周一的会议', '上周五到本周一', '2026-11-06', '2026-11-10'],
+    ['查 2026-11-05 至 2026-11-07 的记录', '2026-11-05 至 2026-11-07', '2026-11-05', '2026-11-08'],
+    ['11月6日～11月9日', '11月6日~11月9日', '2026-11-06', '2026-11-10'],
+  ]) {
+    assert.deepEqual(analyzeQuery(query, { now }).timeWindow, {
+      ...range(from, to, 'range'),
+      source: 'query',
+      literal,
+    });
+  }
+});
+
+test('separate dates and invalid ranges keep the first query date', () => {
+  const now = '2026-11-11T09:00:00+08:00';
+  for (const query of [
+    '昨天和今天',
+    '昨天到前天',
+    '昨天到2026-02-30',
+    '昨天到11月31',
+    '昨天到公司，今天回家',
+  ]) {
+    assert.deepEqual(analyzeQuery(query, { now }).timeWindow, {
+      ...range('2026-11-10', '2026-11-11', 'day'),
+      source: 'query',
+      literal: '昨天',
+    });
+  }
+});
+
 test('chrono-node fallback resolves English relative weekdays, months and backward spans', () => {
   assert.deepEqual(
     analyzeQuery('I received a piece of jewelry last Saturday from whom?', {
@@ -126,4 +158,14 @@ test('chrono-node fallback resolves English relative weekdays, months and backwa
       literal: 'two weeks ago',
     },
   );
+});
+
+test('recallAgeWeight uses 14-day grace, 30-day half-life, and stays bounded within [0.85, 1]', () => {
+  const now = Date.parse('2026-12-15T00:00:00Z');
+  assert.equal(recallAgeWeight('2026-12-15T00:00:00Z', now), 1);
+  assert.equal(recallAgeWeight('2026-12-01T00:00:00Z', now), 1, '14 days stays in grace period');
+  const at44Days = recallAgeWeight('2026-11-01T00:00:00Z', now);
+  assert.ok(Math.abs(at44Days - 0.925) < 1e-6, `expected ~0.925 at 44d, got ${at44Days}`);
+  const at365Days = recallAgeWeight('2025-12-15T00:00:00Z', now);
+  assert.ok(at365Days >= 0.85 && at365Days < 0.851, `expected floor near 0.85, got ${at365Days}`);
 });

@@ -782,6 +782,32 @@ export const promptManifest = [
     variables: [],
   },
   {
+    id: 'ideas.github-pr-review.en',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.en.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
+  },
+  {
+    id: 'ideas.github-pr-review',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/ideas/github-pr-review.v1.md',
+    variables: [
+      'repository',
+      'timezoneInstruction',
+      'schedule',
+      'reviewLanguage',
+      'notificationLanguage',
+    ],
+  },
+  {
     id: 'ideas.projects.en',
     version: '1.0.0',
     status: 'draft',
@@ -1100,9 +1126,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.system',
-    version: '1.27.0',
+    version: '1.28.0',
     status: 'draft',
-    templatePath: 'templates/conversation/system.v1.27.0.md',
+    templatePath: 'templates/conversation/system.v1.28.0.md',
     variables: [],
   },
   {

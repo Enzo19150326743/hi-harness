@@ -1,7 +1,7 @@
 {
   "description": {
-    "en": "Turn Codex, Pi, or OpenClaw into a personal agent that remembers decisions and follows up on your work.",
-    "zh": "让 Codex、Pi 或 OpenClaw 成为你的个人助手，记住已经定下的事，持续跟进工作。"
+    "en": "Turn the Harness you already use into a proactive personal assistant. It remembers your decisions and follows up on your work.",
+    "zh": "让你熟悉的 Harness 成为主动工作的个人助手。它会记住你做过的决定，持续跟进工作。"
   },
   "pageTitle": {
     "en": "hi harness — Your agent, already on it.",
@@ -80,12 +80,12 @@
     "zh": "把注意力留给创造！"
   },
   "heroLead": {
-    "en": "Turn Codex, Pi, or OpenClaw into a personal agent that",
-    "zh": "把 Codex、Pi 或 OpenClaw 变成你的个人助手，"
+    "en": "Turn the Harness you already use into a proactive personal assistant.",
+    "zh": "让你熟悉的 Harness 成为主动工作的个人助手。"
   },
   "heroFollow": {
-    "en": "remembers the plan and follows up for you.",
-    "zh": "记住计划，帮你跟进下一步。"
+    "en": "It remembers your plans and follows up for you.",
+    "zh": "它会记住计划，帮你跟进下一步。"
   },
   "tryDemo": {
     "en": "Try the demo",
@@ -168,20 +168,20 @@
     "zh": "交付有风险时马上提醒，日常更新汇总成一份摘要。"
   },
   "zoomRuntime": {
-    "en": "Enlarge image: Connect your harness",
-    "zh": "放大查看运行时设置"
+    "en": "Enlarge Harness settings",
+    "zh": "放大查看 Harness 设置"
   },
   "runtimeAlt": {
-    "en": "Harness settings list Codex, Pi, and OpenClaw, with Codex selected.",
-    "zh": "运行时设置列出了 Codex、Pi 和 OpenClaw，当前选中 Codex。"
+    "en": "The settings screen shows seven Harness options, including Codex and Claude Code.",
+    "zh": "设置页列出了 Codex、Claude Code 等七种可选的 Harness。"
   },
   "runtimeTitle": {
-    "en": "Connect your harness.",
-    "zh": "接入你常用的运行时"
+    "en": "Connect your Harness.",
+    "zh": "接入你常用的 Harness"
   },
   "runtimeBody": {
-    "en": "Keep the agent you use today and carry your progress across sessions.",
-    "zh": "继续用熟悉的助手，换个会话也能接着之前的进度。"
+    "en": "hi harness 1.2.0 supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity and DeepSeek Harness.",
+    "zh": "hi harness 1.2.0 支持 Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。"
   },
   "zoomCompanion": {
     "en": "Enlarge image: Your desktop companion",
@@ -224,8 +224,8 @@
     "zh": "需要先安装 Codex 吗？"
   },
   "faqInstallAnswer": {
-    "en": "If you choose Codex as your harness, install it on your Mac and sign in before connecting it to hi harness.",
-    "zh": "如果选择 Codex 作为运行时，请先在 Mac 上安装并登录 Codex，再连接 hi harness。"
+    "en": "Only if you choose Codex. Install it and sign in before connecting it to hi harness. You can also choose another supported Harness.",
+    "zh": "只有选用 Codex 时，才需要先安装并登录 Codex。你也可以直接接入其他受支持的 Harness。"
   },
   "faqStorage": {
     "en": "Where does hi harness store my data?",
@@ -264,8 +264,8 @@
     "zh": "可以关闭主窗口吗？"
   },
   "faqWindowAnswer": {
-    "en": "Yes. The desktop companion can stay active while the client service runs. Follow-up needs a network connection and access to the relevant sources. Quitting the app or putting your Mac to sleep can interrupt it.",
-    "zh": "可以。客户端服务运行时，桌面伙伴可以继续工作。跟进需要网络连接和相应来源的访问权限；退出应用或让 Mac 休眠可能会中断跟进。"
+    "en": "Yes. The desktop companion can stay active while the client service runs. Follow-up needs a network connection and access to the relevant sources. If you quit the app or put the host computer to sleep, follow-ups may pause.",
+    "zh": "可以。客户端服务运行时，桌面伙伴可以继续工作。跟进需要网络连接和相应来源的访问权限；退出应用或让主机休眠可能会中断跟进。"
   },
   "downloadTitle": {
     "en": "Give hi harness its first follow-up.",
@@ -291,37 +291,61 @@
     "en": "All platforms",
     "zh": "全部平台"
   },
-  "downloadAction": {
-    "en": "Download",
-    "zh": "下载"
+  "macDownload": {
+    "en": "Apple silicon DMG",
+    "zh": "Apple 芯片 DMG"
+  },
+  "windowsDownload": {
+    "en": "Download Windows test build",
+    "zh": "下载 Windows 测试版"
+  },
+  "windowsTest": {
+    "en": "Self-signed test EXE",
+    "zh": "自签名测试版 EXE"
+  },
+  "windowsSystem": {
+    "en": "Windows 11 x64. Self-signed. Use on test devices only.",
+    "zh": "Windows 11 x64，自签名安装包，仅限测试设备。"
+  },
+  "apkDownload": {
+    "en": "Download APK",
+    "zh": "下载 APK"
+  },
+  "androidSystem": {
+    "en": "Android 7.0+, ARM64 or ARMv7",
+    "zh": "Android 7.0 及以上，ARM64 或 ARMv7"
+  },
+  "iosStatus": {
+    "en": "TestFlight not open yet",
+    "zh": "TestFlight 筹备中"
+  },
+  "openWeb": {
+    "en": "Open Web app",
+    "zh": "打开网页版"
   },
   "buildAction": {
     "en": "Build from source",
     "zh": "从源码构建"
   },
-  "upcoming": {
-    "en": "Coming soon",
-    "zh": "敬请期待"
-  },
-  "buildWindows": {
-    "en": "Build for Windows",
-    "zh": "构建 Windows 版"
-  },
   "viewDownloads": {
     "en": "View downloads",
     "zh": "查看下载选项"
   },
-  "iosStatus": {
-    "en": "iOS app coming soon",
-    "zh": "iOS 版敬请期待"
+  "platformHint": {
+    "en": "Choose a platform to see downloads and setup guides.",
+    "zh": "选择平台，查看下载和安装方式。"
   },
-  "androidStatus": {
-    "en": "Android app coming soon",
-    "zh": "Android 版敬请期待"
+  "installGuide": {
+    "en": "Installation",
+    "zh": "安装指南"
   },
-  "macAvailability": {
-    "en": "Available for Mac with Apple silicon",
-    "zh": "适用于搭载 Apple 芯片的 Mac"
+  "pairGuide": {
+    "en": "Connect devices",
+    "zh": "多端连接"
+  },
+  "releaseNotes": {
+    "en": "Release notes",
+    "zh": "发行说明"
   },
   "footerMotto": {
     "en": "Make room for creative work.",

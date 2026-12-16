@@ -23,6 +23,7 @@ import { constants } from 'node:fs';
 import {
   fileRevision,
   localFileRevision,
+  isInvalidConfigContentError,
   readLocalConfigText,
   resolveCanonicalPath,
 } from './local.js';
@@ -163,12 +164,18 @@ export async function publishPrivateTextSnapshot(
 export async function updatePrivateTextFile(
   path: string,
   update: (current: string | undefined) => string | Promise<string>,
-  maxBytes?: number,
+  options: number | { maxBytes?: number; resetInvalidContent?: boolean } = {},
 ): Promise<void> {
+  const { maxBytes, resetInvalidContent } =
+    typeof options === 'number' ? { maxBytes: options } : options;
   await withPrivateFileLock(path, async () => {
     const current = await readLocalConfigText(path, {
       optional: true,
       ...(maxBytes === undefined ? {} : { maxBytes }),
+    }).catch((error: unknown) => {
+      // An explicit reset can replace invalid UTF-8 or an oversized regular file under this lock.
+      if (resetInvalidContent && isInvalidConfigContentError(error)) return undefined;
+      throw error;
     });
     const next = await update(current);
     if (next !== current) await writePrivateTextFile(path, next);

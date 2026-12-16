@@ -502,13 +502,16 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<import('@hi-harness/contracts').OpenCodeSetupStatus>(
         '/v1/harness-installations/opencode/setup',
       ),
-    harnessSetupStatus: (kind: 'dsh' | 'gemini') =>
+    harnessSetupStatus: (kind: 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
       ),
-    configureGemini: (input: { apiKey?: string; clear?: boolean }) =>
+    configureGemini: (
+      input: { apiKey?: string; clear?: boolean },
+      kind: 'gemini' | 'antigravity' = 'gemini',
+    ) =>
       request<import('@hi-harness/contracts').NativeCliActionResult>(
-        '/v1/harness-installations/gemini/configure',
+        '/v1/harness-installations/' + kind + '/configure',
         'POST',
         input,
       ),

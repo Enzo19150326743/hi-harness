@@ -1,0 +1,5 @@
+{
+  "mac": "hi-harness-macos-arm64.dmg",
+  "windows": "hi-harness-windows-x64-TEST.exe",
+  "android": "hi-harness-android.apk"
+}

@@ -151,13 +151,13 @@ export function PairingScanner({
   return (
     <>
       <button
-        className="scan-pair"
+        className="primary scan-pair"
         type="button"
         onClick={start}
         disabled={disabled}
         aria-haspopup="dialog"
       >
-        <Icon name="qr" size={20} />
+        <Icon name="scan" size={18} />
         {title}
       </button>
       <dialog ref={dialog} className="scanner" aria-labelledby="scanner-title" onCancel={stop}>

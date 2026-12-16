@@ -181,16 +181,15 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       | undefined,
   ): readonly import('@hi-harness/contracts').RuntimePermission[] {
     if (profile?.permissionModes) return profile.permissionModes;
-    if (profile?.kind === 'pi' || profile?.kind === 'antigravity') return ['ask', 'full'];
-    if (profile?.kind === 'codex' || profile?.kind === 'claude-code' || profile?.kind === 'gemini')
+    if (profile?.kind === 'pi') return ['ask', 'full'];
+    if (
+      profile?.kind === 'codex' ||
+      profile?.kind === 'claude-code' ||
+      profile?.kind === 'gemini' ||
+      profile?.kind === 'antigravity'
+    )
       return ['ask', 'auto', 'full'];
     return [];
-  }
-  function normalizePermission(
-    kind: ChatSnapshot['kind'] | undefined,
-    permission: ConversationView['runtimePermission'],
-  ) {
-    return kind === 'antigravity' && permission === 'auto' ? 'ask' : permission;
   }
   function replyDelivery(
     purpose: ConversationView['purpose'],
@@ -281,11 +280,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ? input.conversation.runtimePermission
         : undefined;
       if (input.conversation.purpose === 'history') {
-        const runtimePermission = normalizePermission(
-          selectedProfile?.kind,
+        const runtimePermission =
           userPermission ??
-            (selectedProfile?.kind === 'codex' ? undefined : selectedProfile?.defaultPermission),
-        );
+          (selectedProfile?.kind === 'codex' ? undefined : selectedProfile?.defaultPermission);
         pack.instruction = pack.nativeInstruction ?? input.trigger.text;
         pack.continuation = pack.instruction;
         pack.runtime = {
@@ -377,11 +374,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ));
 
       // 后台任务显式要求审批时，即使用户选了完全访问，也须保留该约束。
-      const requestedPermission =
+      const runtimePermission =
         pack.runtime?.permission === 'ask'
           ? 'ask'
           : (userPermission ?? pack.runtime?.permission ?? selectedProfile?.defaultPermission);
-      const runtimePermission = normalizePermission(selectedProfile?.kind, requestedPermission);
       if (runtimeModel || runtimePermission) {
         pack.runtime = {
           ...pack.runtime,
@@ -1563,11 +1559,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     const configuredProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
     const kind = configuredProfile?.kind ?? session?.kind ?? profile(context, profileId).kind;
     const codexSidechat = conversation.purpose === 'history' && kind === 'codex';
-    const selectedPermission = permissionModes(configuredProfile ?? { kind }).length
+    const permission = permissionModes(configuredProfile ?? { kind }).length
       ? (conversation.runtimePermission ??
         (codexSidechat ? undefined : configuredProfile?.defaultPermission))
       : undefined;
-    const permission = normalizePermission(kind, selectedPermission);
     const nativeSessionId =
       conversation.historySession?.nativeSessionId ?? session?.nativeSessionId ?? '';
     const fileRoots = conversation.historySession?.cwd

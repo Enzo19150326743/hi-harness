@@ -48,8 +48,8 @@
     "zh": "使用 hi harness"
   },
   "useIntro": {
-    "en": "Install the Mac app, choose a model, and start tracking your first goal.",
-    "zh": "安装 Mac 应用，选择模型，开始跟进第一个目标。"
+    "en": "Install the desktop app, choose a Harness and model, then connect your phone or browser.",
+    "zh": "安装桌面应用，选择常用的 Harness 和模型，再连接手机或浏览器。"
   },
   "dev": {
     "en": "Develop and integrate",
@@ -66,6 +66,14 @@
   "first": {
     "en": "Track your first goal",
     "zh": "跟进第一个目标"
+  },
+  "devices": {
+    "en": "Connect a phone or browser",
+    "zh": "连接手机或浏览器"
+  },
+  "install": {
+    "en": "Get the apps",
+    "zh": "下载和安装"
   },
   "plugin": {
     "en": "Build your first plugin",

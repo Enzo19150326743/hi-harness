@@ -197,6 +197,26 @@ test('Gemini driver returns empty model list instead of throwing when session/ne
   assert.deepEqual(models, []);
 });
 
+test('Gemini keeps partial catalog results and retries before caching', async (t) => {
+  const pages = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const page = new URL(url).searchParams.get('pageToken') || 'first';
+    pages.push(page);
+    if (pages.length === 2) return new Response(null, { status: 503 });
+    return Response.json({
+      models: [{ name: 'models/gemini-' + page, supportedGenerationMethods: ['generateContent'] }],
+      ...(page === 'first' && { nextPageToken: 'second' }),
+    });
+  });
+  const harness = createScriptedHarness({ env: { GEMINI_API_KEY: 'mock-credential' } });
+  t.after(() => harness.dispose());
+  assert.ok((await harness.listModels()).some((model) => model.id === 'gemini-first'));
+  const models = await harness.listModels();
+  assert.ok(models.some((model) => model.id === 'gemini-second'));
+  assert.deepEqual(await harness.listModels(), models);
+  assert.deepEqual(pages, ['first', 'second', 'first', 'second']);
+});
+
 test('Gemini driver merges /v1beta/models chat models ahead of legacy models and distinguishes 429 quota exhaustion from rate limits', async (t) => {
   const server = createServer((req, res) => {
     if (req.url?.startsWith('/v1beta/models') && req.headers['x-goog-api-key'] === 'AIza-test') {

@@ -230,6 +230,18 @@
 .settings-row-action:disabled {
   opacity: 0.55;
 }
+.runtime-settings-group + .runtime-settings-group {
+  margin-block-start: 16px;
+}
+.runtime-settings-group h3 {
+  margin: 0 14px 6px;
+  color: var(--muted);
+  font-size: var(--hh-font-size-sm);
+  font-weight: 600;
+}
+.runtime-settings-group .settings-list-status.current {
+  white-space: nowrap;
+}
 .harness-settings .runtime-help {
   margin: 6px 14px 0;
   color: var(--muted);

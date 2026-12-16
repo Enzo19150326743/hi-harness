@@ -248,7 +248,7 @@ export class AcpClient {
     { resolve(value: unknown): void; reject(error: Error): void }
   >();
   private readonly process: ChildProcessWithoutNullStreams;
-  private readonly closedPromise: Promise<void>;
+  private closedPromise: Promise<void>;
   private buffer = Buffer.alloc(0);
   private stopped = false;
   onNotification?: (method: string, params: unknown) => void;
@@ -277,6 +277,13 @@ export class AcpClient {
       this.process.signalCode === null &&
       !this.process.killed
     );
+  }
+
+  /** Keep per-process resources alive until the peer exits, including unexpected exits. */
+  disposeOnClose(cleanup: () => Promise<void>): void {
+    this.closedPromise = this.closedPromise.finally(cleanup);
+    // An unexpected exit may precede stop(), which awaits and reports cleanup failures.
+    void this.closedPromise.catch(() => {});
   }
 
   static async start(options: AcpStartOptions): Promise<{
@@ -883,6 +890,7 @@ export abstract class AcpSessionDriver implements DriverPort {
   protected async resolveDiscoveredModels(
     created: AcpSessionResult,
     _env: NodeJS.ProcessEnv,
+    _client: AcpClient,
   ): Promise<{ models: HarnessModel[]; cacheable: boolean }> {
     const models = extractAcpModels(created);
     return { models, cacheable: models.length > 0 };
@@ -898,11 +906,12 @@ export abstract class AcpSessionDriver implements DriverPort {
     modelId: string,
     modelConfigId?: string,
     preferConfigOption = false,
+    timeoutMs = 15_000,
   ): Promise<void> {
     const unsupported = (error: unknown) => error instanceof AcpRpcError && error.code === -32601;
     if (!preferConfigOption || !modelConfigId) {
       try {
-        await client.request('session/set_model', { sessionId: nativeId, modelId }, 15_000);
+        await client.request('session/set_model', { sessionId: nativeId, modelId }, timeoutMs);
         return;
       } catch (error) {
         if (!unsupported(error)) throw error;
@@ -913,7 +922,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         await client.request(
           'session/set_config_option',
           { sessionId: nativeId, configId: modelConfigId, value: modelId },
-          15_000,
+          timeoutMs,
         );
         return;
       } catch (error) {
@@ -935,6 +944,10 @@ export abstract class AcpSessionDriver implements DriverPort {
     await client.request('session/set_mode', { sessionId: nativeId, modeId }, 15_000);
   }
 
+  protected launchClient(options: AcpStartOptions) {
+    return AcpClient.start(options);
+  }
+
   protected async startClient(
     cwd: string,
     sessionEnv?: Snapshot['env'],
@@ -947,7 +960,7 @@ export abstract class AcpSessionDriver implements DriverPort {
       ...(startContext.modelId ? { modelId: startContext.modelId } : {}),
     });
     const env = await this.buildEnv(signal, sessionEnv, cwd);
-    const started = await AcpClient.start({
+    const started = await this.launchClient({
       command,
       args,
       cwd,
@@ -1084,7 +1097,7 @@ export abstract class AcpSessionDriver implements DriverPort {
             { cwd: this.options.cwd, mcpServers: [] },
             30_000,
           );
-          const { models, cacheable } = await this.resolveDiscoveredModels(created, env);
+          const { models, cacheable } = await this.resolveDiscoveredModels(created, env, client);
           if (cacheable && models.length) this.cachedModels = models;
           await client
             .request('session/close', { sessionId: created.sessionId }, 5_000)

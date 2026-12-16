@@ -193,6 +193,15 @@ const permissionLabels = {
     hint: 'desktop.chat.fullAccessHint',
   },
 } as const;
+const antigravityPermissionLabels = {
+  ask: { ...permissionLabels.ask, hint: 'desktop.chat.antigravityAskHint' },
+  auto: {
+    ...permissionLabels.auto,
+    name: 'desktop.chat.antigravityAcceptEdits',
+    hint: 'desktop.chat.antigravityAcceptEditsHint',
+  },
+  full: { ...permissionLabels.full, hint: 'desktop.chat.antigravityFullHint' },
+} as const;
 const labels = {
   queued: 'desktop.chat.waiting',
   starting: 'desktop.chat.preparing',
@@ -974,6 +983,7 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
+  const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setVisibleRunCount(30);
@@ -3691,20 +3701,20 @@ export function ChatView({
                     label={t('desktop.chat.permission', {
                       mode: String(
                         chat.permission
-                          ? t(permissionLabels[chat.permission].name)
+                          ? t(permissions[chat.permission].name)
                           : historyKind === 'codex'
                             ? t('desktop.chat.codexNativePermission')
                             : t('desktop.chat.runtimeConfiguration'),
                       ),
                     })}
-                    icon={chat.permission ? permissionLabels[chat.permission].icon : 'shield'}
+                    icon={chat.permission ? permissions[chat.permission].icon : 'shield'}
                     danger={chat.permission === 'full'}
                     busy={switchingPermission}
                     disabled={selectionLocked}
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'antigravity' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (
@@ -3721,11 +3731,11 @@ export function ChatView({
                             void open(profileId, setError, undefined, level);
                           }}
                         >
-                          <Icon name={permissionLabels[level].icon} />
+                          <Icon name={permissions[level].icon} />
                           <strong>
                             {level === 'full' && fullConfirm
                               ? t('desktop.chat.confirmEnable')
-                              : t(permissionLabels[level].name)}
+                              : t(permissions[level].name)}
                           </strong>
                           <span>
                             {level === 'full' && fullConfirm
@@ -3734,13 +3744,9 @@ export function ChatView({
                                     ? 'desktop.chat.antigravityFullConfirmHint'
                                     : 'desktop.chat.fullAccessEnabledHint',
                                 )
-                              : level === 'full' && chat.kind === 'antigravity'
-                                ? t('desktop.chat.antigravityFullHint')
-                                : level === 'ask' && chat.kind === 'antigravity'
-                                  ? t('desktop.chat.antigravityAskHint')
-                                  : level === 'ask' && chat.kind === 'pi'
-                                    ? t('desktop.chat.askForCommandsAndEdits')
-                                    : t(permissionLabels[level].hint)}
+                              : level === 'ask' && chat.kind === 'pi'
+                                ? t('desktop.chat.askForCommandsAndEdits')
+                                : t(permissions[level].hint)}
                           </span>
                         </button>
                       ))

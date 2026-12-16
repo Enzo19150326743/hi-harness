@@ -202,3 +202,67 @@ test('recallMemory forwards now, timeWindow and candidate timestamps to reranker
   assert.deepEqual(received.timeWindow, { from: '2026-11-30', to: '2026-12-07' });
   assert.equal(received.candidates[0].snippets[0].occurredAt, '2026-12-01T10:00:00+08:00');
 });
+
+test('recallMemory skips age decay when a model reranker is configured and applies bounded decay without one', async () => {
+  let trace;
+  const result = await recallMemory(
+    {
+      storage: storage(),
+      config,
+      graphProfile: 'graph-v1',
+      rerankEnabled: true,
+      onRecallTrace(event) {
+        trace = event;
+      },
+      reranker: {
+        profile: 'test-rerank',
+        async assess(_ctx, input) {
+          return input.candidates.map((c) => ({ id: c.id, confidence: 0.95 }));
+        },
+        async select(_ctx, input) {
+          return input.candidates.map((c) => c.id);
+        },
+        async close() {},
+      },
+    },
+    context,
+    {
+      query: 'Who owns Atlas?',
+      mode: 'hybrid',
+      includeGraph: 'stored',
+      now: '2027-06-01T10:00:00+08:00',
+    },
+  );
+  assert.equal(result.rerank.state, 'used');
+  assert.equal(
+    trace.candidatesBeforeTopK[0].ageWeight,
+    1,
+    'configured reranker disables heuristic age decay',
+  );
+
+  let noRerankTrace;
+  await recallMemory(
+    {
+      storage: storage(),
+      config,
+      graphProfile: 'graph-v1',
+      rerankEnabled: false,
+      onRecallTrace(event) {
+        noRerankTrace = event;
+      },
+    },
+    context,
+    {
+      query: 'Who owns Atlas?',
+      mode: 'hybrid',
+      includeGraph: 'stored',
+      rerank: false,
+      now: '2027-06-01T10:00:00+08:00',
+    },
+  );
+  const w = noRerankTrace.candidatesBeforeTopK[0].ageWeight;
+  assert.ok(
+    w >= 0.85 && w < 0.86,
+    `without reranker, ageWeight should stay bounded near 0.85, got ${w}`,
+  );
+});

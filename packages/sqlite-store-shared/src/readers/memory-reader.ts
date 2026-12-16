@@ -132,6 +132,18 @@ function filtersSql(filter: BackendMemorySearchFilter): { sql: string; values: S
     );
     values.push(...filter.excludeSourceKinds);
   }
+  if (filter.sourceIds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.id') IN (${filter.sourceIds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.sourceIds);
+  }
+  if (filter.conversationIds?.length) {
+    clauses.push(
+      `json_extract(d.document,'$.source.conversationId') IN (${filter.conversationIds.map(() => '?').join(',')})`,
+    );
+    values.push(...filter.conversationIds);
+  }
   if (filter.types?.length) {
     clauses.push(`json_extract(d.document,'$.type') IN (${filter.types.map(() => '?').join(',')})`);
     values.push(...filter.types);

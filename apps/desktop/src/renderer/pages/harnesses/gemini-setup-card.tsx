@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { NativeCliSetupStatus } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
+import type { MessageKey } from '../../i18n/locale-messages.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 
@@ -15,18 +16,22 @@ export function GeminiSetupCard({
   disabled,
   onRefreshed,
 }: {
-  kind: 'gemini';
+  kind: 'gemini' | 'antigravity';
   revision: number;
   canManage: boolean;
   disabled: boolean;
   onRefreshed(): void;
 }) {
-  const [setup, setSetup] = useState<NativeCliSetupStatus | null | undefined>(undefined);
+  const [setup, setSetup] = useState<NativeCliSetupStatus>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const readId = useRef(0);
+  const canRead = canManage && typeof client.harnessSetupStatus === 'function';
   const [apiKey, setApiKey] = useState('');
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState<'save' | 'clear' | null>(null);
-  const [error, setError] = useState<string | undefined>(undefined);
-  const [notice, setNotice] = useState<string | undefined>(undefined);
+  const [error, setError] = useState<MessageKey | undefined>(undefined);
+  const [notice, setNotice] = useState<MessageKey | undefined>(undefined);
   const mounted = useRef(true);
 
   useEffect(() => {
@@ -37,81 +42,86 @@ export function GeminiSetupCard({
   }, []);
 
   useEffect(() => {
-    let current = true;
-    if (!canManage) {
-      setSetup(null);
+    const id = ++readId.current;
+    setLoadFailed(false);
+    if (!canRead) {
+      setSetup(undefined);
       return;
     }
-    if (typeof client.harnessSetupStatus === 'function') {
-      void client.harnessSetupStatus(kind).then(
-        (value) => {
-          if (current) setSetup(value);
-        },
-        () => {
-          if (current) setSetup(null);
-        },
-      );
-    } else setSetup(null);
-    return () => {
-      current = false;
-    };
-  }, [kind, revision, canManage]);
+    void client.harnessSetupStatus(kind).then(
+      (value) => {
+        if (mounted.current && id === readId.current) setSetup(value);
+      },
+      () => {
+        if (mounted.current && id === readId.current) setLoadFailed(true);
+      },
+    );
+  }, [kind, revision, canRead, retry]);
 
-  async function saveApiKey() {
+  async function configure(action: 'save' | 'clear') {
     const trimmed = apiKey.trim();
-    if (!trimmed || busy || typeof client.configureGemini !== 'function') return;
-    setBusy('save');
+    if ((action === 'save' && !trimmed) || busy || typeof client.configureGemini !== 'function')
+      return;
+    setBusy(action);
     setError(undefined);
     setNotice(undefined);
     try {
-      const result = await client.configureGemini({ apiKey: trimmed });
+      const input = action === 'clear' ? { clear: true } : { apiKey: trimmed };
+      const result = await client.configureGemini(input, kind);
       if (!mounted.current) return;
+      // A status request started before the mutation may still be in flight.
+      readId.current++;
       setSetup(result.setup);
-      if (result.status === 'failed') {
+      setLoadFailed(false);
+      if (result.status === 'cancelled') {
+        setNotice('settings.harnessSettings.geminiUpdateSuperseded');
+        onRefreshed();
+      } else if (result.status === 'failed') {
         setError(
-          t(
-            result.setup.maskedCredential
-              ? 'settings.harnessSettings.geminiKeyPreserved'
-              : 'settings.harnessSettings.geminiConfigureFailed',
-          ),
+          result.setup.maskedCredential
+            ? 'settings.harnessSettings.geminiKeyPreserved'
+            : 'settings.harnessSettings.geminiConfigureFailed',
         );
       } else {
         setApiKey('');
-        setNotice(t('settings.harnessSettings.geminiConfigureSuccess'));
+        setRevealed(false);
+        setNotice(
+          action === 'clear'
+            ? 'settings.harnessSettings.geminiKeyCleared'
+            : 'settings.harnessSettings.geminiConfigureSuccess',
+        );
         onRefreshed();
       }
     } catch {
-      if (mounted.current) setError(t('settings.harnessSettings.geminiConfigureFailed'));
+      if (mounted.current) setError('settings.harnessSettings.geminiConfigureFailed');
     } finally {
       if (mounted.current) setBusy(null);
     }
   }
 
-  async function clearApiKey() {
-    if (busy || typeof client.configureGemini !== 'function') return;
-    setBusy('clear');
-    setError(undefined);
-    setNotice(undefined);
-    try {
-      const result = await client.configureGemini({ clear: true });
-      if (!mounted.current) return;
-      setSetup(result.setup);
-      setApiKey('');
-      setNotice(t('settings.harnessSettings.geminiKeyCleared'));
-      onRefreshed();
-    } catch {
-      if (mounted.current) setError(t('settings.harnessSettings.geminiConfigureFailed'));
-    } finally {
-      if (mounted.current) setBusy(null);
-    }
-  }
-
-  if (setup === undefined) return null;
-  if (setup === null) {
-    return <p>{t('settings.harnessSettings.geminiSignIn')}</p>;
-  }
+  const agy = kind === 'antigravity';
+  const signIn = agy
+    ? 'settings.harnessSettings.antigravitySignIn'
+    : 'settings.harnessSettings.geminiSignIn';
+  if (!canRead) return <p>{t(signIn)}</p>;
+  const retryPrompt = loadFailed && (
+    <div className="cr-row">
+      <p role="alert">{t('settings.harnessSettings.geminiSetupLoadFailed')}</p>
+      <Button
+        size="sm"
+        variant="secondary"
+        type="button"
+        isDisabled={disabled || busy !== null}
+        onPress={() => setRetry((count) => count + 1)}
+      >
+        {t('settings.connections.retry')}
+      </Button>
+    </div>
+  );
+  if (!setup) return retryPrompt || <p role="status">{t('settings.harnessSettings.loading2')}</p>;
 
   const canConfigure = canManage && setup.installed && setup.canManage;
+  const unreadable = setup.savedCredentialUnreadable === true;
 
   return (
     <div className="grouped-settings cr-groups">
@@ -120,12 +130,16 @@ export function GeminiSetupCard({
           <div className="cr-copy">
             <h3>{t('settings.harnessSettings.geminiSetupHeading')}</h3>
             <p role="status">
-              {t(
-                setup.installed
-                  ? 'settings.harnessSettings.geminiCliInstalled'
-                  : 'settings.harnessSettings.geminiCliMissing',
+              {!agy && (
+                <>
+                  {t(
+                    setup.installed
+                      ? 'settings.harnessSettings.geminiCliInstalled'
+                      : 'settings.harnessSettings.geminiCliMissing',
+                  )}
+                  {' · '}
+                </>
               )}
-              {' · '}
               {t(
                 setup.apiKeyVerified
                   ? 'settings.harnessSettings.geminiKeyVerified'
@@ -146,12 +160,30 @@ export function GeminiSetupCard({
           </div>
         </div>
 
-        {canConfigure && (
+        {retryPrompt}
+        {unreadable && (
+          <div className="cr-row">
+            <p role="alert">{t('settings.harnessSettings.geminiKeyUnreadable')}</p>
+            {setup.canManage && (
+              <Button
+                size="sm"
+                variant="secondary"
+                type="button"
+                isDisabled={disabled || busy !== null}
+                onPress={() => void configure('clear')}
+              >
+                {t('settings.harnessSettings.geminiResetKey')}
+              </Button>
+            )}
+          </div>
+        )}
+        {agy && !loadFailed && !unreadable && !setup.maskedCredential && <p>{t(signIn)}</p>}
+        {canConfigure && !unreadable && (
           <form
             className="settings-form-body cr-gemini-form"
             onSubmit={(event) => {
               event.preventDefault();
-              void saveApiKey();
+              void configure('save');
             }}
           >
             <label className="settings-form-field">
@@ -176,12 +208,17 @@ export function GeminiSetupCard({
                 value={apiKey}
                 onChange={(event) => {
                   setApiKey(event.target.value);
+                  setNotice(undefined);
                   setError(undefined);
                 }}
               />
             </label>
             <p className="cr-gemini-key-guide">
-              {t('settings.harnessSettings.geminiApiKeySourceHint')}
+              {t(
+                agy
+                  ? 'settings.harnessSettings.antigravityApiKeyHint'
+                  : 'settings.harnessSettings.geminiApiKeySourceHint',
+              )}
             </p>
             <div className="cr-actions">
               <Button
@@ -192,7 +229,11 @@ export function GeminiSetupCard({
               >
                 {busy === 'save'
                   ? t('settings.harnessSettings.geminiConfiguring')
-                  : t('settings.harnessSettings.geminiConfigureButton')}
+                  : t(
+                      agy
+                        ? 'settings.harnessSettings.antigravityVerifyKey'
+                        : 'settings.harnessSettings.geminiConfigureButton',
+                    )}
               </Button>
               <Button
                 size="sm"
@@ -213,7 +254,7 @@ export function GeminiSetupCard({
                   variant="secondary"
                   type="button"
                   isDisabled={disabled || busy !== null}
-                  onPress={() => void clearApiKey()}
+                  onPress={() => void configure('clear')}
                 >
                   {t('settings.harnessSettings.geminiClearKey')}
                 </Button>
@@ -233,10 +274,10 @@ export function GeminiSetupCard({
         {setup.installed && !canConfigure && setup.commandHint && (
           <CliCode>{setup.commandHint}</CliCode>
         )}
-        {notice && <p role="status">{notice}</p>}
+        {notice && <p role="status">{t(notice)}</p>}
         {error && (
           <FeedbackToast tone="danger" onDismiss={() => setError(undefined)}>
-            {error}
+            {t(error)}
           </FeedbackToast>
         )}
       </Card>

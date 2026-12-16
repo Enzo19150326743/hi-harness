@@ -187,6 +187,10 @@ export async function recallMemory(
     ...(input.filter?.excludeSourceKinds === undefined
       ? {}
       : { excludeSourceKinds: input.filter.excludeSourceKinds }),
+    ...(input.filter?.sourceIds === undefined ? {} : { sourceIds: input.filter.sourceIds }),
+    ...(input.filter?.conversationIds === undefined
+      ? {}
+      : { conversationIds: input.filter.conversationIds }),
     ...(input.filter?.tags === undefined ? {} : { tags: input.filter.tags }),
   };
   const candidateLimit = Math.min(
@@ -471,6 +475,8 @@ export async function recallMemory(
 
   // Model calls yield between the initial read and packing. Recheck current authority after them.
   const now = input.now ? Date.parse(input.now) : Date.now();
+  const rerankExpected = options.rerankEnabled === true && input.rerank !== false;
+  const rerankerConfigured = rerankExpected && Boolean(options.reranker);
   async function discardStale() {
     const weights = new Map<string, number | null>();
     for (const [key, rank] of ranked) {
@@ -482,7 +488,9 @@ export async function recallMemory(
         if (latest?.status === 'active' && latest.revision === rank.hit.revision) {
           const { type, source } = readStoredDocument(rank.hit.document);
           weight =
-            !options.config.retrieval.disableAgeWeight && usesRecallAgeWeight(type)
+            !rerankerConfigured &&
+            !options.config.retrieval.disableAgeWeight &&
+            usesRecallAgeWeight(type)
               ? recallAgeWeight(source.factOccurredAt ?? source.occurredAt ?? latest.createdAt, now)
               : 1;
         }
@@ -493,7 +501,9 @@ export async function recallMemory(
     }
   }
   await discardStale();
-  for (const rank of ranked.values()) rank.score *= rank.ageWeight;
+  if (!rerankerConfigured) {
+    for (const rank of ranked.values()) rank.score *= rank.ageWeight;
+  }
   // Vector-only callers skip hybrid window and term-coverage lifts.
   if (input.mode !== 'vector') {
     // Bounded time adjustments after fusion (Hindsight caps each at about ±10%): fresher sources
@@ -503,7 +513,11 @@ export async function recallMemory(
       const { type, source } = readStoredDocument(rank.hit.document);
       const occurred = localDate(source.factOccurredAt ?? source.occurredAt);
       if (!occurred) continue;
-      if (!options.config.retrieval.disableAgeWeight && !usesRecallAgeWeight(type)) {
+      if (
+        !rerankerConfigured &&
+        !options.config.retrieval.disableAgeWeight &&
+        !usesRecallAgeWeight(type)
+      ) {
         const age = Math.max(0, (Date.parse(anchor) - Date.parse(occurred)) / 86_400_000);
         rank.score *= 1 + (analysis.current ? 0.2 : 0.1) * (Math.max(0, 1 - age / 30) - 0.5);
       }
@@ -657,7 +671,6 @@ export async function recallMemory(
   }
   candidates.sort((a, b) => b.score - a.score || a.key.localeCompare(b.key));
   let selectedCandidates = candidates;
-  const rerankExpected = options.rerankEnabled === true && input.rerank !== false;
   let rerank: NonNullable<MemoryRecallResult['rerank']> = { state: 'not_requested' };
   if (input.rerank === true && !options.rerankEnabled)
     rerank = { state: 'disabled', reason: 'configured_off' };
@@ -738,7 +751,8 @@ export async function recallMemory(
         }
         if (new Set(ids).size !== ids.length || ids.some((id) => !byId.has(id)))
           throw new ApplicationError('unavailable', 'rerank_invalid_selection');
-        const selected = assessments.map(({ id, confidence }, index) => {
+        // Keep the reranker's selection, order, and confidence directly (reranker receives timestamps and handles recency).
+        selectedCandidates = assessments.map(({ id, confidence }) => {
           const candidate = byId.get(id)!;
           const hits = 'hit' in candidate ? [candidate.hit] : candidate.path.hits;
           for (const hit of hits) {
@@ -746,13 +760,8 @@ export async function recallMemory(
             if (rank && confidence !== undefined)
               rank.confidence = Math.max(rank.confidence ?? 0, confidence);
           }
-          // Keep the judge's selection and confidence. Apply age to its order as well as RRF.
-          const ageWeight = Math.min(...hits.map((hit) => ranked.get(hitKey(hit))!.ageWeight));
-          return { candidate, score: ageWeight / (RRF_K + index + 1) };
+          return candidate;
         });
-        selectedCandidates = selected
-          .sort((a, b) => b.score - a.score)
-          .map(({ candidate }) => candidate);
         rerank = { state: 'used', candidateCount: pool.length, selectedCount: ids.length };
       } catch (error) {
         rerank = {

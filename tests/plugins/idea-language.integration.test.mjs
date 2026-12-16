@@ -48,6 +48,7 @@ test('Ideas use the requesting desktop language through draft rendering and Main
     'connect-apps',
     'daily-plan',
     'deadlines',
+    'github-pr-review',
     'industry-watch',
     'intro-work',
     'meetings',
@@ -76,7 +77,38 @@ test('Ideas use the requesting desktop language through draft rendering and Main
   const main = await gateway.main();
   for (const locale of ['en', 'zh-CN']) {
     for (const idea of chatPresets) {
-      const { draft } = await client.startIdea(idea, randomUUID(), {}, locale);
+      const selection =
+        idea.id === 'github-pr-review'
+          ? { repository: 'https://github.com/example/another-repo', timezone: 'America/New_York' }
+          : {};
+      const { draft } = await client.startIdea(idea, randomUUID(), selection, locale);
+      if (idea.id === 'github-pr-review') {
+        assert.ok(draft.includes(selection.repository));
+        assert.ok(draft.includes('America/New_York'));
+        assert.doesNotMatch(draft, /保存前确认使用的时区|confirm the time zone before saving/);
+        const fallback = await client.startIdea(
+          idea,
+          randomUUID(),
+          { repository: selection.repository },
+          locale,
+        );
+        assert.match(
+          fallback.draft,
+          locale === 'en' ? /could not be determined/ : /无法获取本地时区/,
+        );
+        await assert.rejects(
+          client.startIdea(
+            idea,
+            randomUUID(),
+            { repository: selection.repository, timezone: 'Bad/Zone' },
+            locale,
+          ),
+        );
+        assert.ok(!draft.includes('https://github.com/hi-harness/hi-harness'));
+        await assert.rejects(
+          client.startIdea(idea, randomUUID(), { repository: 'https://evil.example/repo' }, locale),
+        );
+      }
       assert.ok(draft.length > 0);
       assert.equal(/\p{Script=Han}/u.test(draft), locale === 'zh-CN', idea.id);
       if (idea.id === 'meetings') {

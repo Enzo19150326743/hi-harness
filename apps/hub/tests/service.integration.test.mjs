@@ -8,14 +8,42 @@ const hostId = 'a'.repeat(24);
 const deviceId = 'b'.repeat(24);
 const auth = (token) => ({ authorization: 'Bearer ' + token });
 
-async function setup(t) {
-  const server = await startHubRelayServer({ host: '127.0.0.1', port: 0 });
+async function setup(t, maxRequestsPerMinute) {
+  const server = await startHubRelayServer({ host: '127.0.0.1', port: 0, maxRequestsPerMinute });
   t.after(() => server.close());
   return {
     ...server,
     hostUrl: server.url.replace('http:', 'ws:') + '/v1/relay/host?hostId=' + hostId,
   };
 }
+
+test('loopback proxy opt-in shares per-client limits across WebSocket and HTTP', async (t) => {
+  const previous = process.env.HUB_TRUST_LOOPBACK_PROXY;
+  t.after(() => {
+    if (previous === undefined) delete process.env.HUB_TRUST_LOOPBACK_PROXY;
+    else process.env.HUB_TRUST_LOOPBACK_PROXY = previous;
+  });
+  for (const enabled of [false, true]) {
+    if (enabled) process.env.HUB_TRUST_LOOPBACK_PROXY = '1';
+    else delete process.env.HUB_TRUST_LOOPBACK_PROXY;
+    const relay = await setup(t, 1);
+    const host = new WebSocket(relay.hostUrl, {
+      headers: { ...auth(relay.hostToken), 'x-real-ip': '192.0.2.1' },
+    });
+    await once(host, 'open');
+    assert.equal(relay.stats().hosts[0].ip, enabled ? '192.0.2.1' : '127.0.0.1');
+    const request = async (ip) => {
+      const headers = ip ? { 'x-real-ip': ip } : {};
+      const options = { method: 'POST', headers, body: '{}' };
+      return (await fetch(relay.url + '/v1/relay/rpc', options)).status;
+    };
+    assert.equal(await request('192.0.2.1'), 429);
+    assert.equal(await request('2001:db8::1'), enabled ? 400 : 429);
+    assert.equal(await request(), enabled ? 400 : 429);
+    assert.equal(await request('invalid'), 429);
+    assert.equal(await request('192.0.2.2, 192.0.2.3'), 429);
+  }
+});
 
 test('health, token-free admin shell and static web preflight', async (t) => {
   const { url, adminUrl, adminToken, hostToken } = await setup(t);
@@ -232,3 +260,146 @@ test('data directory restores recent events, UTC cohorts and single-device heatm
   assert.equal((await get('summary')).todayActiveDevices, 2);
   assert.equal((await get('recent')).events.length, 3);
 });
+
+test(
+  'managed tokens bind across restarts, release slots and isolate credentials',
+  { timeout: 15000 },
+  async (t) => {
+    const { mkdtemp, readFile, rm, stat } = await import('node:fs/promises');
+    const { tmpdir } = await import('node:os');
+    const dataDir = await mkdtemp(tmpdir() + '/relay-tokens-');
+    const options = {
+      host: '127.0.0.1',
+      port: 0,
+      dataDir,
+      hostToken: 'test-legacy',
+      adminToken: 'test-admin',
+    };
+    let server = await startHubRelayServer(options);
+    t.after(async () => {
+      await server.close();
+      await rm(dataDir, { recursive: true, force: true });
+    });
+    const call = async (
+      suffix = '',
+      method = 'GET',
+      body,
+      expected = 200,
+      credential = options.adminToken,
+    ) => {
+      const response = await fetch(server.url + '/api/host-tokens' + suffix, {
+        method,
+        headers: auth(credential),
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, expected);
+      return response.json();
+    };
+    const connect = async (credential, id, allowed = true) => {
+      const ws = new WebSocket(
+        server.url.replace('http:', 'ws:') + '/v1/relay/host?role=host&hostId=' + id,
+        { headers: auth(credential) },
+      );
+      if (allowed) {
+        await once(ws, 'open');
+        return ws;
+      }
+      const [, res] = await once(ws, 'unexpected-response');
+      assert.equal(res.statusCode, 401);
+      res.resume();
+    };
+    assert.equal((await fetch(server.adminUrl + '/tokens')).status, 200);
+    assert.equal((await fetch(server.url + '/api/host-tokens')).status, 401);
+    await call('', 'POST', {}, 401, options.hostToken);
+    await call('', 'POST', { maxHosts: 0 }, 400);
+    await call('', 'POST', { expiresAt: Date.now() - 1 }, 400);
+    const { id, token } = await call('', 'POST', { note: 'QA' }, 201);
+    const other = await call('', 'POST', {}, 201);
+    const path = '/' + id;
+    await call(path, 'PATCH', { disabled: true }, 401, token);
+    await call('', 'GET', undefined, 401, token);
+    await connect(options.adminToken, hostId, false);
+    const first = await connect(token, hostId);
+    await connect(other.token, hostId, false);
+    await connect(token, deviceId, false);
+    const row = (await call()).tokens.find((t) => t.id === id);
+    assert.equal(row.note, 'QA');
+    assert.equal(row.hosts.length, 1);
+    assert.equal(row.hosts[0].online, true);
+    assert.equal(row.maxHosts, 1);
+    assert.ok(!JSON.stringify(row).includes(token) && !('hash' in row));
+    assert.ok(!JSON.stringify(server.stats()).includes(token));
+    const closed = once(first, 'close');
+    first.close();
+    await closed;
+    await server.close();
+    const file = dataDir + '/host-tokens.sqlite';
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    assert.equal((await readFile(file)).includes(token), false);
+    server = await startHubRelayServer(options);
+    await connect(token, deviceId, false);
+    await connect(other.token, hostId, false);
+    const reconnected = await connect(token, hostId);
+    await call(path, 'PATCH', { maxHosts: 2 });
+    const second = await connect(token, deviceId);
+    await call(path, 'PATCH', { maxHosts: 1 }, 409);
+    const oldClosed = once(reconnected, 'close');
+    await call(path + '/unbind', 'POST', { hostId });
+    await oldClosed;
+    assert.equal(second.readyState, WebSocket.OPEN);
+    await connect(token, hostId, false);
+    const replaced = await connect(other.token, hostId);
+    const currentClosed = once(second, 'close');
+    await call(path + '/revoke', 'POST', {});
+    await currentClosed;
+    await connect(token, deviceId, false);
+    await call(path, 'PATCH', { disabled: false }, 409);
+    assert.equal(replaced.readyState, WebSocket.OPEN);
+    await connect(options.hostToken, 'e'.repeat(24));
+  },
+);
+
+test(
+  'disabling or expiring a token closes live streams, renewal permits the original host',
+  { timeout: 10000 },
+  async (t) => {
+    const { url, hostUrl, adminToken } = await setup(t);
+    const admin = async (suffix, body) => {
+      const res = await fetch(url + '/api/host-tokens' + suffix, {
+        method: suffix ? 'PATCH' : 'POST',
+        headers: auth(adminToken),
+        body: JSON.stringify(body),
+      });
+      assert.ok(res.ok);
+      return res.json();
+    };
+    const { id, token } = await admin('', {});
+    const connect = async (allowed = true) => {
+      const ws = new WebSocket(hostUrl, { headers: auth(token) });
+      if (allowed) {
+        await once(ws, 'open');
+        return ws;
+      }
+      const [, res] = await once(ws, 'unexpected-response');
+      assert.equal(res.statusCode, 401);
+      res.resume();
+    };
+    const host = await connect();
+    const stream = new WebSocket(
+      url.replace('http:', 'ws:') + '/v1/relay/stream?hostId=' + hostId + '&deviceId=' + deviceId,
+    );
+    await once(stream, 'open');
+    const closed = Promise.all([once(host, 'close'), once(stream, 'close')]);
+    await admin('/' + id, { disabled: true });
+    await closed;
+    await connect(false);
+    await admin('/' + id, { disabled: false });
+    const restored = await connect();
+    const expired = once(restored, 'close');
+    await admin('/' + id, { expiresAt: Date.now() + 600 });
+    await expired;
+    await connect(false);
+    await admin('/' + id, { expiresAt: Date.now() + 86400000 });
+    await connect();
+  },
+);

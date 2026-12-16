@@ -28,16 +28,16 @@ export function ApprovalCard({ request: r, decision, onDecision }: ApprovalCardP
     <View
       style={{
         borderWidth: 1,
-        borderColor: c.border,
+        borderColor: c.borderStrong,
         backgroundColor: c.surface,
-        borderRadius: radius.xl,
-        padding: 16,
-        gap: 12,
+        borderRadius: radius.lg,
+        padding: 12,
+        gap: 8,
       }}
     >
-      <Row>
-        <Icon name="shield" color={c.warning} />
-        <Label variant="bodyStrong" style={styles.fill}>
+      <Row style={{ gap: 6 }}>
+        <Icon name="shield-question" color={c.warning} size={18} />
+        <Label variant="subtext" style={[styles.fill, { fontWeight: '600', color: c.inkStrong }]}>
           {titles[r.type]}
         </Label>
         {decision && (

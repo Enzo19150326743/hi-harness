@@ -15,7 +15,7 @@ Hub 服务需要 Node.js 22 或更高版本，在已配对的客户端和 Runtim
 
 ## 1. 设置两个不同的令牌
 
-命令行启动需要同时提供两个环境变量。Runtime 的 `HH_HUB_RELAY_TOKEN` 使用与 `HUB_HOST_TOKEN` 相同的值。运维人员使用 `HUB_ADMIN_TOKEN` 登录 `/admin`。不要把这两个令牌写入配对链接或 Web 构建产物。
+命令行启动需要同时提供两个环境变量。Runtime 的 `HH_HUB_RELAY_TOKEN` 可填写单独签发的 Host Token 或原有的全局 `HUB_HOST_TOKEN`。运维人员使用 `HUB_ADMIN_TOKEN` 登录 `/admin`。不要把这两个令牌写入配对链接或 Web 构建产物。
 
 临时测试时，可以在装有 OpenSSL 的终端中执行一次以下命令，分别生成两个随机值。
 
@@ -25,6 +25,14 @@ export HUB_ADMIN_TOKEN="$(openssl rand -hex 32)"
 ```
 
 长期部署时，请通过服务的密钥管理配置保存并注入这两个值，重启时沿用。重复执行上面的命令会更换两个令牌。命令行也支持 `--host-token` 和 `--admin-token`，但参数值可能出现在进程列表中。
+
+### 分发独立的 Host Token
+
+用 Admin Token 登录 `/admin/tokens`，点击「生成 Host Token」，填写备注、Runtime 数量上限（1 至 1000，默认 1）和本地到期时间（留空长期有效）。完整令牌只显示一次。把 Hub 地址和这枚令牌发给用户，用户在 1.2.0 桌面端「多端连接 → Hub 中继」中填写即可。手机仍通过 Runtime 签发的一次性邀请配对。
+
+首次连接会绑定 Runtime 提交的 Host ID，离线仍占用名额。上限按不同 Host ID 计数，无法识别物理设备。禁用或到期会断开连接，保留绑定供重新启用或续期。解绑会释放名额，并阻止该 Host ID 用同一枚令牌自动重连。吊销会永久作废令牌并释放全部绑定。原有的全局令牌不受这些限制，请勿分发给用户。
+
+配置 `HUB_DATA_DIR` 后，私有文件 `host-tokens.sqlite` 保存令牌摘要、备注、上限、时间和 Host ID。未配置数据目录时，重启将清空独立令牌和绑定。
 
 ## 2A. Hub 直接提供 HTTPS 和 WSS
 
@@ -61,6 +69,8 @@ pnpm hub:start \
 
 代理上游填写 `http://127.0.0.1:8787`。转发时保留原始路径、查询参数和认证头。为 `/v1/relay/host` 和 `/v1/relay/stream` 启用 WebSocket 升级，允许 `/v1/relay/rpc` 的 POST 和 OPTIONS 请求通过。代理需允许 40 MiB 的请求体和 WebSocket 帧。避免记录查询参数、凭据和请求体。此时 Hub 启动日志应显示 `HTTP/WS`。
 
+Hub 默认忽略 `X-Real-IP`。如需按客户端 IP 限流，仅在代理从 `127.0.0.1` 连接，且用客户端地址覆盖 HTTP 和 WebSocket 请求的 `X-Real-IP` 时，设置 `HUB_TRUST_LOOPBACK_PROXY=1`（Nginx 使用 `proxy_set_header X-Real-IP $remote_addr;`）。
+
 ```sh
 curl -fsS http://127.0.0.1:8787/healthz
 curl -fsS https://hub.example.com/healthz
@@ -76,14 +86,14 @@ curl -fsS https://hub.example.com/healthz
 
 ## 命令行参数
 
-| 参数              | 环境变量            | 作用                                                                             |
-| ----------------- | ------------------- | -------------------------------------------------------------------------------- |
-| `--host`          | `HUB_HOST`          | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。                               |
-| `--port`          | `HUB_PORT`          | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。 |
-| `--data-dir`      | `HUB_DATA_DIR`      | 私有可写目录，用于保存 `hourly-analytics.json` 和 `recent-events.json`。         |
-| `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。  |
-| `--log-hours`     | `HUB_LOG_HOURS`     | 未指定保留时长时使用的小时数。                                                   |
-| `--stats-file`    | `HUB_STATS_FILE`    | 覆盖小时统计文件路径。未设置数据目录时，近期事件只保留在内存中。                 |
+| 参数              | 环境变量            | 作用                                                                                           |
+| ----------------- | ------------------- | ---------------------------------------------------------------------------------------------- |
+| `--host`          | `HUB_HOST`          | 本机监听地址。默认 `0.0.0.0`，监听所有 IPv4 接口。                                             |
+| `--port`          | `HUB_PORT`          | 本机监听端口，默认 `8787`。是否启用 TLS 取决于证书和私钥，单改端口不会切换协议。               |
+| `--data-dir`      | `HUB_DATA_DIR`      | 私有可写目录，用于保存 `hourly-analytics.json`、`recent-events.json` 和 `host-tokens.sqlite`。 |
+| `--log-retention` | `HUB_LOG_RETENTION` | 近期事件最多保留 5,000 条。时长用正整数加单位表示，例如 `6h`、`7d`，默认 `1d`。                |
+| `--log-hours`     | `HUB_LOG_HOURS`     | 未指定保留时长时使用的小时数。                                                                 |
+| `--stats-file`    | `HUB_STATS_FILE`    | 覆盖小时统计文件路径。未设置数据目录时，近期事件只保留在内存中。                               |
 
 UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，统计数据只保留在内存中。中继记录路由 ID、字节数及未经验证的设备提示，不持久化原始 IP 和 User-Agent 字符串。设备昵称和消息内容保持加密。
 
@@ -91,11 +101,13 @@ UTC 小时汇总不会自动过期。未指定数据目录或统计文件时，�
 
 在 `/admin` 查看实时连接、本次运行计数和全局趋势。大盘和查询分析跟随浏览器所在设备的系统时区。可选 6 或 12 个小时，默认 12 个，含尚未结束的当前小时。点击指标切换趋势图。时段内按 Host ID 和设备 ID 分别去重，Host 活动包括上下线。在线设备按有活跃流的有效设备 ID 去重。本次运行计数在重启后归零。
 
-在 `/admin/analysis`「查询分析」中输入完整的 Host ID、设备 ID 或同时输入两者。「查看全部」恢复全局分析、在线 Host 管理和最近活跃的 100 台设备。小时统计可查看 24 小时、7 天或 30 天，近期明细使用独立保留期。反向代理需保留两个管理页面路径。页面内导航共用内存中的管理令牌，刷新页面后需重新输入。
+在 `/admin/analysis`「查询分析」中输入完整的 Host ID、设备 ID 或同时输入两者。「查看全部」恢复全局分析、在线 Host 管理和最近活跃的 100 台设备。小时统计可查看 24 小时、7 天或 30 天，近期明细使用独立保留期。反向代理需保留三个管理页面及管理 API 的路径。页面内导航共用内存中的管理令牌，刷新页面后需重新输入。
 
 原统计文件可继续使用。新记录按 Host 汇总，并记录各设备在该 Host 上的使用量。旧版小时数据仍计入全局和设备统计。旧版主机集合无法确定设备与 Host 的对应关系，按 Host 拆分时仅统计有确切归属的部分，升级当小时也遵循此规则。页面会标出缺口，不根据设备最后关联的 Host 倒推。已有近期事件仍可按当时记录的路由查询。
 
 ## API 与库调用
+
+- 使用管理员 Bearer 令牌调用 `GET /api/host-tokens` 查看列表，`POST /api/host-tokens` 创建令牌并一次性获取明文。`PATCH /api/host-tokens/:id` 可修改 `note`、`maxHosts`、`expiresAt`（Unix 毫秒时间戳或 `null`）和 `disabled`。向 `POST /api/host-tokens/:id/unbind` 提交 `{"hostId":"…"}` 解绑，调用 `POST /api/host-tokens/:id/revoke` 吊销。
 
 - `GET /v1/relay/host-status?hostId=...` 向 Web 客户端返回主机 ID 和在线状态。
 - `GET /api/stats`、`POST /api/hosts/:id/disconnect` 和所有分析接口都需要管理员 Bearer 令牌。`/api/stats?view=summary` 省略主机和设备列表。

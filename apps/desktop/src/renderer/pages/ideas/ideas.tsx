@@ -3,7 +3,15 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { t, desktopLanguage } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { IdeaGroup, IdeaView, JsonValue } from '@hi-harness/contracts';
+import {
+  githubRepositorySchema,
+  ideaScheduleSchema,
+  type IdeaGroup,
+  type IdeaView,
+  type JsonValue,
+} from '@hi-harness/contracts';
+import { Input } from '@heroui/react/input';
+import { UiSelect } from '../../ui/ui-select.js';
 import { CreateGoalDialog } from '../goals/goal-page.js';
 import { client } from '../../host/chat-client.js';
 import { Drawer, Icon, IconButton, type IconName } from '../../ui/components.js';
@@ -46,7 +54,7 @@ export function ideaGroupTitle(group: IdeaGroupSection): string {
 export function ideaOpensDialog(
   idea: Pick<IdeaView, 'pluginId' | 'form' | 'action' | 'copy'>,
 ): boolean {
-  if (idea.form === 'goal') return true;
+  if (idea.form === 'goal' || idea.form === 'github-pr-review') return true;
   if (idea.action) return false;
   return idea.pluginId !== 'hh-ideas' && Boolean(idea.copy.includes?.length || idea.copy.how);
 }
@@ -156,6 +164,11 @@ export function IdeaDialog({
 }) {
   const [preparing, setPreparing] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [repository, setRepository] = useState('https://github.com/hi-harness/hi-harness');
+  const [repositoryTouched, setRepositoryTouched] = useState(false);
+  const [schedule, setSchedule] = useState(() => t('desktop.ideas.reviewScheduleDefault'));
+  const [reviewLanguage, setReviewLanguage] = useState('en');
+  const [notificationLanguage, setNotificationLanguage] = useState('zh-CN');
   const error = failed ? t('desktop.ideas.draftUnavailable') : '';
   const preparation = useRef(0);
   useEffect(
@@ -193,6 +206,102 @@ export function IdeaDialog({
         }
       />
     );
+  if (idea.form === 'github-pr-review') {
+    const repositoryValid = githubRepositorySchema.safeParse(repository).success;
+    const valid = repositoryValid && ideaScheduleSchema.safeParse(schedule).success;
+    const languages = [
+      { value: 'en', label: t('desktop.ideas.languageEnglish') },
+      { value: 'zh-CN', label: t('desktop.ideas.languageChinese') },
+      { value: 'preference', label: t('desktop.ideas.languagePreference') },
+    ];
+    return (
+      <Drawer
+        title={title}
+        className="prd-dialog goal-form-dialog"
+        onClose={onClose}
+        focusTitleOnOpen
+      >
+        <form
+          className="goal-create-form"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setRepositoryTouched(true);
+            if (valid) {
+              let timezone: string | undefined;
+              try {
+                timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || undefined;
+              } catch {
+                /* Ask when local time zone is unavailable. */
+              }
+              void start({
+                repository: repository.trim(),
+                schedule: schedule.trim(),
+                reviewLanguage,
+                notificationLanguage,
+                ...(timezone ? { timezone } : {}),
+              });
+            }
+          }}
+        >
+          <p>{description}</p>
+          <label>
+            {t('desktop.ideas.repository')}
+            <Input
+              variant="secondary"
+              fullWidth
+              value={repository}
+              onChange={(event) => setRepository(event.target.value)}
+              onBlur={() => setRepositoryTouched(true)}
+              maxLength={256}
+              required
+              aria-invalid={repositoryTouched && !repositoryValid}
+              aria-describedby={
+                repositoryTouched && !repositoryValid ? 'idea-repository-error' : undefined
+              }
+            />
+          </label>
+          {repositoryTouched && !repositoryValid && (
+            <p id="idea-repository-error" role="alert">
+              {t('desktop.ideas.repositoryInvalid')}
+            </p>
+          )}
+          <label>
+            {t('desktop.ideas.reviewSchedule')}
+            <Input
+              variant="secondary"
+              fullWidth
+              value={schedule}
+              onChange={(event) => setSchedule(event.target.value)}
+              maxLength={100}
+              required
+            />
+          </label>
+          <UiSelect
+            label={t('desktop.ideas.reviewLanguage')}
+            value={reviewLanguage}
+            options={languages}
+            onChange={setReviewLanguage}
+          />
+          <UiSelect
+            label={t('desktop.ideas.notificationLanguage')}
+            value={notificationLanguage}
+            options={languages}
+            onChange={setNotificationLanguage}
+          />
+          {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+          <footer>
+            <button type="submit" className="pill primary" disabled={preparing || !valid}>
+              {preparing ? (
+                <LoadingLabel>{t('desktop.ideas.preparingDraft')}</LoadingLabel>
+              ) : (
+                t('desktop.goal.reviewInMainChat')
+              )}
+            </button>
+          </footer>
+        </form>
+      </Drawer>
+    );
+  }
   return (
     <Drawer
       title={title}

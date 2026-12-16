@@ -340,7 +340,7 @@ Thanks for reading. If you found this useful, we’d love a star on [GitHub](htt
 
 [Visit hi harness](https://hi-harness.com/) · [Explore the source code](https://github.com/hi-harness/hi-harness)
 
-<figure style="margin:2em 0"><a href="/assets/blog/personal-agent-year-one/25-hi-harness-en.png"><img src="/assets/blog/personal-agent-year-one/25-hi-harness-en.png" alt="Turn the harness you already use into a proactive personal assistant." width="1800" height="640" loading="lazy" decoding="async" style="width:auto;height:auto;margin:0 auto;max-height:46rem" /></a></figure>
+![hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness.](/docs/assets/readme/hero-en.webp)
 
 ## References
 

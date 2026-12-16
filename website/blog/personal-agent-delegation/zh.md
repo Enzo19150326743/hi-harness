@@ -101,7 +101,7 @@ Linger 把“多 Agent + 本地电脑”做成了完全跑在本地的开源版�
 
 ### 1.4 Goal 会话型：hi harness
 
-第四种做法把 Goal 和它的会话绑成一对一。hi harness 是 GitHub 上的一个开源项目<sup><a href="https://github.com/hi-harness/hi-harness">[17]</a></sup>，定位是“让你熟悉的 Harness 成为主动工作的个人助手”。它不替换执行引擎，而是装在 Codex、Pi、OpenClaw、OpenCode 这些 Harness 之上，补上目标、记忆、事件决策和调度。项目提供 macOS 安装包，Windows 版可以从源码构建。
+第四种做法把 Goal 和它的会话绑成一对一。hi harness 是 GitHub 上的一个开源项目<sup><a href="https://github.com/hi-harness/hi-harness">[17]</a></sup>，定位是“让你熟悉的 Harness 成为主动工作的个人助手”。hi harness 负责目标、记忆、事件决策和调度，具体工作交给你选的 Harness 执行。1.2.0 [支持七种 Harness](/docs/zh/runtimes.html)，包括 Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。项目提供 macOS 安装包，Windows 版可以从源码构建。
 
 用户在主聊里交代事情，每件长期的事是一个独立的 Goal，有自己的会话、任务、约束和进展记录。
 
