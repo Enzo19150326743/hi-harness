@@ -204,7 +204,6 @@ test('ACP delivers only owned child events, records turn usage and honors ask an
     outputTokens: 4,
     totalTokens: 12,
   });
-  stop();
   const write = h.startRun(parent.id, 'cache-write');
   const written = await Array.fromAsync(write.events());
   assert.equal((await write.result).status, 'completed');
@@ -227,6 +226,12 @@ test('ACP delivers only owned child events, records turn usage and honors ask an
     reasoningOutputTokens: 6,
     totalTokens: 19,
   });
+  assert.equal((await h.run(parent.id, 'child-session')).status, 'completed');
+  stop();
+  const terminal = children.filter((child) => child.kind === 'completed');
+  assert.equal(terminal.length, 2);
+  assert.equal(terminal[0].childThreadId, terminal[1].childThreadId);
+  assert.notEqual(terminal[0].activityId, terminal[1].activityId);
   const full = h.startRun(parent.id, 'read');
   const fullEvents = await Array.fromAsync(full.events());
   assert.ok(!fullEvents.some((e) => e.type === 'approval.requested'));
