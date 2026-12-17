@@ -348,6 +348,7 @@ export interface DriverPort {
   }>;
   /** Read the visible text of a listed thread without acquiring a native session writer. */
   readHistoryReference?(nativeId: string): Promise<Omit<HistoryReferenceContent, 'content'>>;
+  /** Messages are chronological within a page. nextCursor leads to older messages. */
   readHistorySession?(
     nativeId: string,
     cursor?: string,
