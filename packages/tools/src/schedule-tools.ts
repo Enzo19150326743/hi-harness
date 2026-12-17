@@ -1,3 +1,4 @@
+import { retryKey, retryOperation } from './retry-key.js';
 import { z } from 'zod';
 import {
   ApplicationError,
@@ -16,7 +17,7 @@ import type { ToolService } from './api.js';
 const id = z.string().min(1);
 const mutation = { scheduleId: id, expectedVersion: z.int().min(1).max(Number.MAX_SAFE_INTEGER) };
 export const scheduleToolInputs = {
-  schedules_create: ScheduleFieldsSchema,
+  schedules_create: ScheduleFieldsSchema.extend({ retryKey }),
   schedules_list: z.strictObject({
     state: z.enum([...ScheduleStateSchema.options, 'all']).default('active'),
     goalId: id.optional(),
@@ -81,10 +82,15 @@ export function createScheduleToolService(
         switch (call.name) {
           case 'schedules_create': {
             if (!call.origin) return result({ error: 'managed_run_required' }, true);
+            const { retryKey, ...fields } = data as z.output<
+              typeof scheduleToolInputs.schedules_create
+            >;
             return result(
               await scheduler.create(context, {
-                ...(data as z.output<typeof scheduleToolInputs.schedules_create>),
-                operationId: JSON.stringify([call.origin.runId, call.callId, call.name]),
+                ...fields,
+                operationId: retryKey
+                  ? retryOperation(context, call.origin, call.name, retryKey)
+                  : JSON.stringify([call.origin.runId, call.callId, call.name]),
                 source: await resolveSource(context, call.origin),
               }),
             );

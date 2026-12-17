@@ -111,3 +111,94 @@ test('schedule tools manage persisted plans, enforce origin/ownership, and cance
   assert.equal((await scheduler.list(context, { state: 'all', limit: 20 })).items.length, 0);
   assert.equal((await tools.invoke(context, call)).output.error, 'conflict');
 });
+
+test('explicit schedule retries survive new runs and restart without overwriting edits', async (t) => {
+  const dataRoot = await mkdtemp(join(tmpdir(), 'hh-retry-'));
+  const open = async () => {
+    const storage = await openSqliteStorage({ dataRoot });
+    const scheduler = createSchedulerService({
+      storage,
+      ingest: createEventService({ storage }).ingest,
+    });
+    const tools = createScheduleToolService(scheduler, async (_, origin) => ({
+      conversationId: origin.conversationId,
+    }));
+    return {
+      scheduler,
+      tools,
+      close: async () => {
+        await scheduler.close();
+        await storage.close();
+      },
+    };
+  };
+  let first = await open();
+  t.after(async () => {
+    await first.close();
+    await rm(dataRoot, { recursive: true, force: true });
+  });
+  const input = {
+    retryKey: 'release-check/2026-12-18',
+    rule: { kind: 'interval', seconds: 86400 },
+    timezone: 'UTC',
+    instruction: 'Check the release',
+  };
+  const call = (runId, patch = {}, conversationId = 'main', client = first, ctx = context) =>
+    client.tools.invoke(ctx, {
+      name: 'schedules_create',
+      runId,
+      callId: 'call-' + runId,
+      origin: { conversationId, runId },
+      input: { ...input, ...patch },
+    });
+  const initial = await call('one');
+  assert.equal(initial.isError, false);
+  const id = initial.output.scheduleId;
+  assert.ok(id);
+  assert.equal(Object.hasOwn(initial.output, 'retryKey'), false);
+  await first.scheduler.update(context, id, 1, { instruction: 'User edit' });
+  await first.close();
+  first = await open();
+  const retried = await call('two');
+  assert.equal(retried.output.scheduleId, id);
+  assert.equal(retried.output.instruction, 'User edit');
+  assert.equal(retried.output.version, 2);
+  for (const change of [
+    { instruction: 'Changed' },
+    { rule: { kind: 'interval', seconds: 33 } },
+    { target: { type: 'decision' } },
+  ]) {
+    assert.equal((await call('three', change)).output.error, 'conflict');
+  }
+  assert.equal((await call('bad', { retryKey: '  ' })).output.error, 'invalid_input');
+  assert.equal((await call('bad', { retryKey: 'a'.repeat(129) })).output.error, 'invalid_input');
+  const ids = [
+    id,
+    (await call('four', {}, 'other')).output.scheduleId,
+    (await call('five', { retryKey: 'new' })).output.scheduleId,
+    (await call('six', {}, 'main', first, { ...context, principalId: 'other' })).output.scheduleId,
+    (await call('seven', { retryKey: undefined })).output.scheduleId,
+    (await call('eight', { retryKey: undefined })).output.scheduleId,
+  ];
+  assert.ok(ids.every(Boolean));
+  assert.equal(new Set(ids).size, ids.length);
+  const cancelled = await first.scheduler.cancel(context, id, 2);
+  assert.equal((await call('late')).output.state, 'cancelled');
+  await first.scheduler.delete(context, id, cancelled.version);
+  assert.equal((await call('later')).output.error, 'conflict');
+  const other = await open();
+  try {
+    const race = await Promise.all(
+      Array.from({ length: 12 }, (_, i) =>
+        call('race-' + i, { retryKey: 'race' }, 'main', i % 2 ? first : other),
+      ),
+    );
+    assert.ok(
+      race.every((r) => !r.isError),
+      JSON.stringify(race.map((r) => r.output.error)),
+    );
+    assert.equal(new Set(race.map((r) => r.output.scheduleId)).size, 1);
+  } finally {
+    await other.close();
+  }
+});

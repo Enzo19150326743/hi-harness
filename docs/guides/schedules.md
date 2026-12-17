@@ -2,6 +2,8 @@
 
 Ask the assistant to return to a particular goal at a particular time. Use the goal conversation so the check-in has the right destination.
 
+If a reply is lost, the assistant can retry creating the schedule or publishing a goal update in the original conversation. For example, use the same `retryKey` of `release-2026-12-18` from the first call with unchanged details. A new request needs a new key. Without a key, retries only share an identity within the original tool call.
+
 ## Describe the work and the time
 
 For example, in **Friday release**, ask: “This Friday at 4 pm London time, review this goal’s open tasks and publish what still blocks the release.” Use an explicit date if “Friday” could mean two dates. Name the timezone and the result you want.

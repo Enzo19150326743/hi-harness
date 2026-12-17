@@ -306,6 +306,17 @@ export function createSchedulerService(deps: {
         };
         await tx.put(collection, { id: scheduleId, expectedRevision: null, value: schedule });
         return schedule;
+      }).catch(async (error: unknown) => {
+        // A second connection may win the conditional insert after both readers
+        // saw an empty slot. Apply the same payload and deletion checks on replay.
+        if (!(error instanceof ApplicationError) || error.code !== 'conflict') throw error;
+        const winner = await deps.storage.transaction(context, (tx) =>
+          tx.get<Record>(collection, scheduleId),
+        );
+        if (!winner) throw error;
+        const record = replay(winner.value);
+        remember(context, record);
+        return view(record);
       });
     },
     get: (context, id) =>

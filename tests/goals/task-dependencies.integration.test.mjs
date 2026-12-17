@@ -141,6 +141,66 @@ test('Progress is durable, scoped and deduplicated across connections; paging lo
 
 const testScope = { tenantId: 'default', accountId: 'default', agentId: 'default' };
 
+test('a progress retry across runs reuses the original publication before media and quota', async (t) => {
+  const { storage, root } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const context = {
+    scope: testScope,
+    principalId: goalInput.ownerPrincipalId,
+    requestId: 'request',
+    traceId: 'trace',
+  };
+  let resolved = 0;
+  const invoke = (db, runId, patch = {}, conversationId = 'main') =>
+    createGoalToolService(db, {
+      resolveProgressMedia: async () => {
+        resolved++;
+        return {};
+      },
+    }).invoke(context, {
+      name: 'goals_publish_progress',
+      runId,
+      callId: 'call-' + runId,
+      origin: conversationId ? { conversationId, runId } : undefined,
+      input: {
+        goalId: goal.goalId,
+        retryKey: 'release/approval',
+        summary: 'Package verified',
+        kind: 'update',
+        attachments: [{ path: 'release.md' }],
+        ...patch,
+      },
+    });
+  const first = await invoke(storage, 'first');
+  assert.equal(first.output.status, 'created');
+  await storage.close();
+  const db = await openSqliteStorage({ dataRoot: root });
+  t.after(() => db.close());
+  const replay = await invoke(db, 'next');
+  assert.equal(replay.output.status, 'duplicate');
+  assert.equal(replay.output.progress.progressId, first.output.progress.progressId);
+  assert.equal(replay.output.progress.runId, 'first');
+  assert.equal((await invoke(db, 'changed', { summary: 'Different' })).output.error, 'conflict');
+  assert.equal(
+    (await invoke(db, 'changed', { attachments: [{ path: 'other.md' }] })).output.error,
+    'conflict',
+  );
+  assert.equal(
+    (await invoke(db, 'invalid', { dedupeEvidence: ['1', '2'] })).output.error,
+    'invalid_input',
+  );
+  assert.equal((await invoke(db, 'missing', {}, null)).output.error, 'managed_run_required');
+  assert.equal(resolved, 1);
+  assert.equal((await invoke(db, 'other', {}, 'other')).output.status, 'created');
+  assert.equal((await invoke(db, 'full')).output.status, 'duplicate');
+  assert.equal(resolved, 2);
+  assert.equal(
+    (await db.goalProgress.list(testScope, { type: 'goal', id: goal.goalId }, { limit: 20 })).items
+      .length,
+    2,
+  );
+});
+
 test('Memory insight evidence deduplicates across triggers and storage reopen within the owning Goal', async (t) => {
   const { root, storage } = await fixture(t);
   const goal = await storage.goals.create(testScope, goalInput);

@@ -1,3 +1,4 @@
+import { retryOperation } from './retry-key.js';
 import {
   creationEffects,
   changeWarnings,
@@ -371,6 +372,7 @@ async function run(
       const rawInput = data as GoalToolInput<'goals_publish_progress'>;
       const {
         goalId,
+        retryKey,
         force,
         dedupeEvidence,
         kind: rawKind,
@@ -405,6 +407,12 @@ async function run(
       const content = rawContent && rawContent.trim().length > 0 ? rawContent : restInput.summary;
       const subject = { type: 'goal', id: goalId } as const;
       let operationId = `${invocation.runId}:${invocation.callId}`;
+      if (retryKey) {
+        if (!invocation.origin) return fail('managed_run_required');
+        if (dedupeEvidence)
+          return fail('invalid_input', 'Use one retry identity for this publication.');
+        operationId = retryOperation(context, invocation.origin, name, retryKey);
+      }
       if (dedupeEvidence) {
         if (!invocation.origin || !originOwner) return fail('managed_run_required');
         if (!('goalId' in originOwner) || originOwner.goalId !== goalId) return fail('not_found');
