@@ -580,7 +580,19 @@ test('child recovery keeps complete idle-delimited replies across pages and refu
     })),
   );
   assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), []);
-  assert.equal(await driver.readSubagentResultsSince(id, 'missing'), null);
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'missing'), {
+    status: 'gap',
+    latestNativeId: 'second',
+  });
+  for (let i = 0; i < 256; i++) {
+    add('user', { text: 'input' });
+    add('idle', { outcome: 'succeeded', id: 'extra-' + i });
+  }
+  await save();
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), {
+    status: 'gap',
+    latestNativeId: 'extra-255',
+  });
   add('user', { text: 'running' });
   await save();
   assert.equal(await driver.readSubagentResultsSince(id, 'first'), null);

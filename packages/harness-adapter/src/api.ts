@@ -206,6 +206,11 @@ export interface RunResult {
   /** 原生失败摘要，仅供诊断；宿主持久化或上报前必须脱敏。 */
   failureDetails?: string;
 }
+/**
+ * A verified chronological suffix, an exhausted search with a known terminal tip,
+ * or null while the history cannot be verified. A gap never contains replayable turns.
+ */
+export type SubagentResultRange = RunResult[] | { status: 'gap'; latestNativeId: string } | null;
 export interface Diagnostic {
   operation: string;
   outcome: 'started' | RunResult['status'];
@@ -396,11 +401,11 @@ export interface DriverPort {
   readRateLimits?(): Promise<readonly HarnessRateLimit[]>;
   subscribeSubagents?(listener: (activity: SubagentActivity) => void): () => void;
   readSubagentResult?(nativeThreadId: string): Promise<RunResult | null>;
-  /** Complete terminal range after an exact native turn, oldest first. Null if unverified. */
+  /** Read terminal results after an exact native turn, oldest first. */
   readSubagentResultsSince?(
     nativeThreadId: string,
     afterNativeId: string,
-  ): Promise<RunResult[] | null>;
+  ): Promise<SubagentResultRange>;
   describe?(): Promise<HarnessInfo>;
   /** 重新建立此驱动的连接，返回本次尝试的就绪状态。 */
   reconnect?(): Promise<HarnessInfo>;

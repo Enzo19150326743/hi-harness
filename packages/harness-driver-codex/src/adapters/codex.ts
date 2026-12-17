@@ -20,6 +20,7 @@ import type {
   HarnessInfo,
   Json,
   RunResult,
+  SubagentResultRange,
   RunFailureReason,
   Snapshot,
   CustomModel,
@@ -1920,7 +1921,7 @@ export class CodexDriver implements DriverPort {
   async readSubagentResultsSince(
     nativeThreadId: string,
     afterNativeId: string,
-  ): Promise<RunResult[] | null> {
+  ): Promise<SubagentResultRange> {
     const rpc = await this.childHistory(nativeThreadId);
     const turns: RunResult[] = [];
     const ids = new Set<string>();
@@ -1945,11 +1946,13 @@ export class CodexDriver implements DriverPort {
         ids.add(result.nativeId);
         turns.push(result);
       }
-      if (!page.data.length || !page.nextCursor || cursors.has(page.nextCursor)) return null;
+      if (!page.data.length) return null;
+      if (page.nextCursor == null) break;
+      if (!page.nextCursor || cursors.has(page.nextCursor)) return null;
       cursor = page.nextCursor;
       cursors.add(cursor);
     }
-    return null;
+    return turns[0] ? { status: 'gap', latestNativeId: turns[0].nativeId } : null;
   }
 
   async dispose(): Promise<void> {

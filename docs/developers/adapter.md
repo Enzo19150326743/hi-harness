@@ -42,7 +42,9 @@ A lost connection can leave the caller uncertain whether a tool produced a side 
 
 After recording a child result, keep its native ID with that child thread. Call `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)` to read later terminal turns, oldest first. This read does not resume the child or send a prompt. Codex uses turn IDs and OpenCode 2 uses idle record IDs.
 
-An empty array confirms the anchor is current. A null result means the driver cannot verify a complete range, for example because the anchor is missing or the bounded scan ended. Keep the checkpoint and reconcile before advancing. The caller must check ownership and persist the results before moving the checkpoint.
+An empty array confirms the anchor is current. `undefined` means the driver lacks range reads. Use `readSubagentResult` for the latest result. For `null`, keep the checkpoint and retry later because the history is active or unverified.
+
+If the search ends without the anchor (up to 16 Codex pages or 512 OpenCode records), a verified terminal tip yields `{ status: 'gap', latestNativeId }`. Record the gap. Only accept the latest result if an independent read confirms the same native ID. Earlier missing turns cannot be inferred. Check ownership and persist results before advancing the checkpoint.
 
 ## Read subscription limits
 

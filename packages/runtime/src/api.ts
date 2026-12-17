@@ -285,7 +285,7 @@ export interface ConfiguredRuntimeHost extends RuntimeHost {
     childThreadId: string,
     afterNativeId: string,
     options?: { nativeSession?: boolean; parentThreadId?: string },
-  ): Promise<import('@hi-harness/harness-adapter').RunResult[] | null>;
+  ): Promise<import('@hi-harness/harness-adapter').SubagentResultRange | undefined>;
   invalidateManagedCredentials(kind: RuntimeProfile['kind']): Promise<void>;
   invalidateManagedEntry(
     kind: RuntimeProfile['kind'],

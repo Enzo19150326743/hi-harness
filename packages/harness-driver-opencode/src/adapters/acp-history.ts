@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { recordedInstructions } from '@hi-harness/harness-adapter/driver-acp';
-import { WorkspaceError, type RunResult } from '@hi-harness/harness-adapter/driver';
+import {
+  WorkspaceError,
+  type RunResult,
+  type SubagentResultRange,
+} from '@hi-harness/harness-adapter/driver';
 import type { OpenCodeAcpOptions } from '../contract.js';
 import {
   nativeMessages,
@@ -219,7 +223,7 @@ export async function childResultsSince(
   options: OpenCodeAcpOptions,
   id: string,
   afterNativeId: string,
-): Promise<RunResult[] | null> {
+): Promise<SubagentResultRange> {
   const before = await sessionInfo(options, id);
   const results: RunResult[] = [];
   const ids = new Set<string>();
@@ -235,13 +239,13 @@ export async function childResultsSince(
     terminal = undefined;
     replies = [];
   };
-  let count = 0;
-  for await (const { row } of nativeMessages(options, id, 'desc', {
+  let latestNativeId: string | undefined;
+  for await (const { row, after } of nativeMessages(options, id, 'desc', {
     token: null,
     skip: 0,
     size: 32,
   })) {
-    if (++count > 512 || !row.id || ids.has(row.id)) return null;
+    if (!row.id || ids.has(row.id)) return null;
     ids.add(row.id);
     if (row.type === 'idle') {
       finish();
@@ -250,13 +254,19 @@ export async function childResultsSince(
         if ((await sessionInfo(options, id)).time.updated !== before.time.updated) return null;
         return results.reverse();
       }
+      latestNativeId ??= row.id;
       terminal = row;
     } else if (!terminal) {
-      if (count === 1 || row.type === 'user' || row.type === 'assistant') return null;
+      if (!latestNativeId || row.type === 'user' || row.type === 'assistant') return null;
     } else if (row.type === 'user') finish();
     else {
       const reply = visibleMessage(row);
       if (reply) replies.push(reply.text);
+    }
+    if (!after || ids.size === 512) {
+      if (!latestNativeId || (await sessionInfo(options, id)).time.updated !== before.time.updated)
+        return null;
+      return { status: 'gap', latestNativeId };
     }
   }
   return null;

@@ -22,6 +22,12 @@ test('child recovery pages backwards to an exact turn without resuming or starti
       else if(method==='thread/read')reply({thread:{id:params.threadId}});
       else if(method==='thread/turns/list'&&params.sortDirection==='desc'){
         if(params.threadId==='active')reply({data:[turn('c','inProgress'),turn('a')]});
+        else if(params.threadId==='large'){
+          const start=Number(params.cursor??0);
+          if(start>=256)throw Error('read past scan bound');
+          reply({data:Array.from({length:16},(_,i)=>turn('t'+(start+i))),nextCursor:String(start+16)});
+        }
+        else if(params.threadId==='empty')reply({data:[]});
         else if(params.threadId==='cycle')reply({data:[turn(params.cursor?'b':'c')],nextCursor:'repeat'});
         else if(params.threadId==='duplicate')reply({data:[turn('b'),turn('b'),turn('a')]});
         else if(params.cursor==='older')reply({data:[turn('b','failed'),turn('a')],nextCursor:null});
@@ -40,7 +46,15 @@ test('child recovery pages backwards to an exact turn without resuming or starti
     { nativeId: 'd', status: 'completed', text: 'd' },
   ]);
   assert.deepEqual(await h.readSubagentResultsSince('child', 'd'), []);
-  assert.equal(await h.readSubagentResultsSince('child', 'missing'), null);
-  for (const id of ['active', 'cycle', 'duplicate'])
+  assert.deepEqual(await h.readSubagentResultsSince('child', 'missing'), {
+    status: 'gap',
+    latestNativeId: 'd',
+  });
+  assert.equal((await h.readSubagentResultsSince('large', 't255')).length, 255);
+  assert.deepEqual(await h.readSubagentResultsSince('large', 't256'), {
+    status: 'gap',
+    latestNativeId: 't0',
+  });
+  for (const id of ['active', 'cycle', 'duplicate', 'empty'])
     assert.equal(await h.readSubagentResultsSince(id, 'a'), null);
 });
