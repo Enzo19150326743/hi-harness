@@ -749,6 +749,19 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           blockedBy = computeBlockedBy(tasksById, dependsOnList);
         }
 
+        // Reopening an ancestor does not undo already delivered work. Check the
+        // whole reachable chain before completing another step through that work.
+        if (state === 'done' && (current.state !== 'done' || patch.dependsOn !== undefined)) {
+          if (blockedBy.length) return { status: 'invalid_transition' };
+          const pending = new Set(dependsOnList);
+          for (const id of pending) {
+            const prerequisite = await reader.getTask(scope, id);
+            if (prerequisite?.goalId !== current.goalId || prerequisite?.state !== 'done')
+              return { status: 'invalid_transition' };
+            for (const parent of prerequisite.dependsOn) pending.add(parent);
+          }
+        }
+
         const updatedTask: Task = {
           ...current,
           worker,

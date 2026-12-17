@@ -782,6 +782,52 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
+  it('rechecks the prerequisite chain when another writer reopens an ancestor before commit', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary);
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Launch',
+        description: 'Release',
+        kind: 'outcome',
+      });
+      const create = async (title, dependsOn = []) =>
+        (
+          await manager.tasks.create(scopeA, {
+            title,
+            description: 'Check',
+            owner: { goalId: goal.goalId },
+            dependsOn,
+          })
+        ).task;
+      const finish = (task) =>
+        manager.tasks.update(scopeA, {
+          taskId: task.taskId,
+          expectedRevision: task.revision,
+          patch: { state: 'done' },
+        });
+      const check = await create('Check');
+      const ship = await create('Ship', [check.taskId]);
+      const announce = await create('Announce', [ship.taskId]);
+      assert.equal((await finish(check)).status, 'updated');
+      assert.equal((await finish(ship)).status, 'updated');
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        primary.paDbs
+          .get(paKey(scopeA))
+          .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
+          .run(check.taskId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(announce), { code: 'conflict' });
+      assert.equal((await manager.tasks.get(scopeA, announce.taskId)).state, 'open');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('only returns the closest original messages in the same account, agent and thread', async () => {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const manager = createManagerWithBackends(primary, []);

@@ -61,6 +61,53 @@ test('Dependency edits reject transitive cycles and invalid links; reopening blo
   assert.deepEqual([cleared.task.dependsOn, cleared.task.blockedBy], [[], []]);
 });
 
+test('completion checks the proposed dependencies and leaves blocked tasks unchanged', async (t) => {
+  const { storage } = await fixture(t);
+  const goal = await storage.goals.create(testScope, goalInput);
+  const create = async (title, dependsOn = []) =>
+    (
+      await storage.tasks.create(testScope, {
+        title,
+        description: 'Release check',
+        owner: { goalId: goal.goalId },
+        dependsOn,
+      })
+    ).task;
+  const get = (id) => storage.tasks.get(testScope, id);
+  const edit = async (task, patch) =>
+    storage.tasks.update(testScope, {
+      taskId: task.taskId,
+      expectedRevision: (await get(task.taskId)).revision,
+      patch,
+    });
+  const verify = await create('Verify'),
+    review = await create('Review'),
+    ship = await create('Ship', [verify.taskId, review.taskId]),
+    announce = await create('Announce', [ship.taskId]);
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  for (const state of ['open', 'in_progress', 'closed']) {
+    await edit(review, { state });
+    const before = await get(ship.taskId);
+    assert.deepEqual(await edit(ship, { state: 'done', title: 'Moved' }), {
+      status: 'invalid_transition',
+    });
+    assert.deepEqual(await get(ship.taskId), before);
+    assert.deepEqual((await get(announce.taskId)).blockedBy, [ship.taskId]);
+  }
+  const ready = await create('Other');
+  assert.equal(
+    (await edit(ready, { state: 'done', dependsOn: [review.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.equal((await edit(ship, { state: 'done', dependsOn: [verify.taskId] })).status, 'updated');
+  assert.equal((await edit(ship, { dependsOn: [review.taskId] })).status, 'invalid_transition');
+  assert.equal((await edit(verify, { state: 'open' })).status, 'updated');
+  assert.equal((await get(ship.taskId)).state, 'done');
+  assert.equal((await edit(announce, { state: 'done' })).status, 'invalid_transition');
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(announce, { state: 'done' })).status, 'updated');
+});
+
 test('Progress is durable, scoped and deduplicated across connections; paging loses no records', async (t) => {
   const { root, storage } = await fixture(t);
   const other = await openSqliteStorage({ dataRoot: root });

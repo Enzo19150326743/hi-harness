@@ -433,6 +433,48 @@ function applyEntityPut(
     case 'task': {
       const [tenantId, accountId, agentId] = requireDataScope(m.scope, 'task');
       const taskId = typeof s['taskId'] === 'string' ? s['taskId'] : keyString(m.key);
+      // Another connection can reopen a prerequisite after the planner reads it.
+      // Recheck inside the primary write transaction. Peers replay the committed state.
+      if (enforceExpectedRevision && s['state'] === 'done' && typeof s['goalId'] === 'string') {
+        const previous = prepareCached(
+          db,
+          'SELECT state, revision, depends_on FROM tasks WHERE task_id = ? AND goal_id = ? AND tenant_id = ? AND account_id = ? AND agent_id = ?',
+        ).get(taskId, s['goalId'], tenantId, accountId, agentId);
+        const dependencies = JSON.stringify(s['dependsOn'] ?? []);
+        if (!previous || previous['revision'] !== Number(s['revision']) - 1)
+          throw new ApplicationError('conflict', 'revision_conflict');
+        if (
+          dependencies !== '[]' &&
+          (previous['state'] !== 'done' || previous['depends_on'] !== dependencies)
+        ) {
+          const blocked = prepareCached(
+            db,
+            `
+            WITH RECURSIVE required(id) AS (
+              SELECT value FROM json_each(?)
+              UNION
+              SELECT d.value FROM required r JOIN tasks t ON t.task_id = r.id
+                JOIN json_each(t.depends_on) d
+              WHERE t.goal_id = ? AND t.tenant_id = ? AND t.account_id = ? AND t.agent_id = ?
+            )
+            SELECT 1 FROM required r LEFT JOIN tasks t ON t.task_id = r.id
+              AND t.goal_id = ? AND t.tenant_id = ? AND t.account_id = ? AND t.agent_id = ?
+            WHERE t.task_id IS NULL OR t.state <> 'done' LIMIT 1
+          `,
+          ).get(
+            dependencies,
+            s['goalId'],
+            tenantId,
+            accountId,
+            agentId,
+            s['goalId'],
+            tenantId,
+            accountId,
+            agentId,
+          );
+          if (blocked) throw new ApplicationError('conflict', 'task_dependency_changed');
+        }
+      }
       prepareCached(
         db,
         `INSERT INTO tasks (
