@@ -41,15 +41,22 @@ const queueKey = (context: RequestContext) =>
   JSON.stringify([dataScopeKey(context.scope), context.principalId]);
 const digest = (value: string) => createHash('sha256').update(value).digest('hex');
 
-async function appendReceipt(tx: StorageTransaction, current: RecordValue, receipt: Receipt) {
+type Entry = { id: string; value: Receipt };
+async function appendReceipt(
+  tx: StorageTransaction,
+  current: RecordValue,
+  receipt: Receipt,
+  batch?: Entry[],
+) {
   if (receipt.result.nativeId === (current.capturedTurn ?? current.lastDeliveredRunId))
     return current;
   const sequence = (current.sequence ?? 0) + 1;
-  await tx.put<Receipt>(outbox, {
+  const entry = await tx.put<Receipt>(outbox, {
     id: receipt.thread + '-' + String(sequence).padStart(16, '0'),
     expectedRevision: null,
     value: receipt,
   });
+  batch?.push(entry);
   return {
     ...current,
     pending: true,
@@ -124,9 +131,10 @@ export function createSubagentResults(options: {
       }
       results = history;
     }
-    await storage.transaction(origin, async (tx) => {
+    return storage.transaction(origin, async (tx) => {
+      const batch: Entry[] = [];
       const current = await tx.get<RecordValue>(collection, thread);
-      if (!current) return;
+      if (!current) return batch;
       let value = current.value;
       for (const result of results) {
         const path =
@@ -135,140 +143,152 @@ export function createSubagentResults(options: {
             subagentResultDirectory(options.directory, origin),
             digest(thread + result.nativeId) + '.md',
           );
-        value = await appendReceipt(tx, value, { thread, activity, context: origin, result, path });
+        value = await appendReceipt(
+          tx,
+          value,
+          { thread, activity, context: origin, result, path },
+          batch,
+        );
       }
       await tx.put(collection, { id: thread, expectedRevision: current.revision, value });
+      return batch;
     });
   }
 
-  async function flush(context: RequestContext) {
-    const blocked = new Set<string>();
+  async function deliver(context: RequestContext, blocked: Set<string>, entries: readonly Entry[]) {
+    for (const item of entries) {
+      if (closed) return;
+      const { thread, activity, context: origin, result, path } = item.value;
+      if (origin.principalId !== context.principalId || blocked.has(thread)) continue;
+      const retryKey = JSON.stringify([queueKey(context), item.id]);
+      const retry = deliveryRetries.get(retryKey);
+      if (retry && retry.next > Date.now()) {
+        blocked.add(thread);
+        continue;
+      }
+      try {
+        const parent = await conversations
+          .get(origin, activity.conversationId)
+          .catch((error: unknown) => {
+            if (error instanceof ApplicationError && error.code === 'not_found') return null;
+            throw error;
+          });
+        if (!parent) {
+          deliveryRetries.delete(retryKey);
+          continue;
+        }
+
+        const goal = parent.goalId ? await storage.goals.get(origin.scope, parent.goalId) : null;
+        if (goal?.state === 'paused') {
+          blocked.add(thread);
+          continue;
+        }
+        let suppressed = goal && goal.state !== 'active' ? 'goal_inactive' : undefined;
+        if (
+          activity.parentRunId &&
+          (await conversations.getRun(origin, activity.parentRunId)).state === 'cancelled'
+        )
+          suppressed = 'parent_cancelled';
+        // The receipt is the source of truth if a result file was lost during shutdown.
+        await writePrivateTextFile(
+          path,
+          result.text || `Subagent ${result.status}; no final text.\n`,
+        );
+        // Native history confirms the child turn but does not report its usage.
+        await options.modelUsage?.record(origin, {
+          id: 'subagent:' + digest(JSON.stringify([activity.childThreadId, result.nativeId])),
+          scenario:
+            parent.purpose === 'goal'
+              ? 'goal_chat'
+              : parent.purpose === 'history'
+                ? 'side_chat'
+                : 'main_chat',
+          sessionId: parent.conversationId,
+          title: parent.title,
+          sequence: 1,
+        });
+        const id = 'subagent-' + digest(thread + result.nativeId);
+        if (!suppressed)
+          await conversations.deliver(origin, {
+            conversationId: parent.conversationId,
+            clientMessageId: id,
+            wake: 'now',
+            displayText: '',
+            sourceRef: `subagent:${activity.childThreadId}:${result.nativeId}`,
+            trigger: {
+              kind: 'platform',
+              sourceId: id,
+              summary: 'Background subagent returned a result',
+            },
+            text: (
+              await createPromptService().render({
+                id: 'runtime.subagent-result',
+                version: '1.6.0',
+                variables: {
+                  status: result.status,
+                  resultPath: path,
+                  origin: activity.userRequested
+                    ? 'Continuation of a direct user delegation'
+                    : 'Background work result',
+                },
+              })
+            ).text,
+          });
+
+        await storage.transaction(origin, async (tx) => {
+          const current = await tx.get<RecordValue>(collection, thread);
+          if (!current) throw new Error('Missing result owner');
+          const latest =
+            current.value.capturedTurn === result.nativeId &&
+            current.value.activity.activityId === activity.activityId;
+          await tx.put(collection, {
+            id: thread,
+            expectedRevision: current.revision,
+            value: {
+              ...current.value,
+              lastDeliveredRunId: result.nativeId,
+              ...(latest
+                ? {
+                    pending: false,
+                    result,
+                    resultPath: path,
+                    ...(suppressed ? { suppressed } : {}),
+                  }
+                : {}),
+            },
+          });
+          await tx.delete(outbox, item.id);
+        });
+        deliveryRetries.delete(retryKey);
+      } catch (error) {
+        const attempts = (retry?.attempts ?? 0) + 1;
+        deliveryRetries.set(retryKey, { attempts, next: retryAt(attempts) });
+        blocked.add(thread);
+        options.onError(error);
+      }
+    }
+  }
+
+  async function replay(context: RequestContext, blocked: Set<string>) {
     let cursor: string | undefined;
     do {
       const page = await storage.transaction(context, (tx) =>
         tx.list<Receipt>(outbox, { limit: 100, ...(cursor ? { cursor } : {}) }),
       );
-      for (const item of page.items) {
-        if (closed) return true;
-        const { thread, activity, context: origin, result, path } = item.value;
-        if (origin.principalId !== context.principalId || blocked.has(thread)) continue;
-        const retryKey = JSON.stringify([queueKey(context), item.id]);
-        const retry = deliveryRetries.get(retryKey);
-        if (retry && retry.next > Date.now()) {
-          blocked.add(thread);
-          continue;
-        }
-        try {
-          const parent = await conversations
-            .get(origin, activity.conversationId)
-            .catch((error: unknown) => {
-              if (error instanceof ApplicationError && error.code === 'not_found') return null;
-              throw error;
-            });
-          if (!parent) {
-            deliveryRetries.delete(retryKey);
-            continue;
-          }
-
-          const goal = parent.goalId ? await storage.goals.get(origin.scope, parent.goalId) : null;
-          if (goal?.state === 'paused') {
-            blocked.add(thread);
-            continue;
-          }
-          let suppressed = goal && goal.state !== 'active' ? 'goal_inactive' : undefined;
-          if (
-            activity.parentRunId &&
-            (await conversations.getRun(origin, activity.parentRunId)).state === 'cancelled'
-          )
-            suppressed = 'parent_cancelled';
-          // The receipt is the source of truth if a result file was lost during shutdown.
-          await writePrivateTextFile(
-            path,
-            result.text || `Subagent ${result.status}; no final text.\n`,
-          );
-          // Native history confirms the child turn but does not report its usage.
-          await options.modelUsage?.record(origin, {
-            id: 'subagent:' + digest(JSON.stringify([activity.childThreadId, result.nativeId])),
-            scenario:
-              parent.purpose === 'goal'
-                ? 'goal_chat'
-                : parent.purpose === 'history'
-                  ? 'side_chat'
-                  : 'main_chat',
-            sessionId: parent.conversationId,
-            title: parent.title,
-            sequence: 1,
-          });
-          const id = 'subagent-' + digest(thread + result.nativeId);
-          if (!suppressed)
-            await conversations.deliver(origin, {
-              conversationId: parent.conversationId,
-              clientMessageId: id,
-              wake: 'now',
-              displayText: '',
-              sourceRef: `subagent:${activity.childThreadId}:${result.nativeId}`,
-              trigger: {
-                kind: 'platform',
-                sourceId: id,
-                summary: 'Background subagent returned a result',
-              },
-              text: (
-                await createPromptService().render({
-                  id: 'runtime.subagent-result',
-                  version: '1.6.0',
-                  variables: {
-                    status: result.status,
-                    resultPath: path,
-                    origin: activity.userRequested
-                      ? 'Continuation of a direct user delegation'
-                      : 'Background work result',
-                  },
-                })
-              ).text,
-            });
-
-          await storage.transaction(origin, async (tx) => {
-            const current = await tx.get<RecordValue>(collection, thread);
-            if (!current) throw new Error('Missing result owner');
-            const latest =
-              current.value.capturedTurn === result.nativeId &&
-              current.value.activity.activityId === activity.activityId;
-            await tx.put(collection, {
-              id: thread,
-              expectedRevision: current.revision,
-              value: {
-                ...current.value,
-                lastDeliveredRunId: result.nativeId,
-                ...(latest
-                  ? {
-                      pending: false,
-                      result,
-                      resultPath: path,
-                      ...(suppressed ? { suppressed } : {}),
-                    }
-                  : {}),
-              },
-            });
-            await tx.delete(outbox, item.id);
-          });
-          deliveryRetries.delete(retryKey);
-        } catch (error) {
-          const attempts = (retry?.attempts ?? 0) + 1;
-          deliveryRetries.set(retryKey, { attempts, next: retryAt(attempts) });
-          blocked.add(thread);
-          options.onError(error);
-        }
-      }
+      await deliver(context, blocked, page.items);
       cursor = page.nextCursor;
     } while (cursor && !closed);
-    return blocked.size > 0;
   }
   async function drain(context: RequestContext) {
     const key = queueKey(context);
     const generation = contexts.get(key);
     const existing = draining.get(key);
     if (existing) return existing;
+    // A slow history read must not hold up already committed receipts. Keep the
+    // failed heads for this pass so fresh results cannot overtake a blocked sibling turn.
+    const blocked = new Set<string>();
     const work = (async () => {
+      await replay(context, blocked);
       let cursor: string | undefined;
       let outstanding = false;
       do {
@@ -388,7 +408,8 @@ export function createSubagentResults(options: {
               continue;
             }
             // Freeze ownership and payload before trying the conversation queue.
-            await capture(row.id, record, result, nativeSession);
+            const entries = await capture(row.id, record, result, nativeSession);
+            await deliver(context, blocked, entries);
             retries.delete(row.id);
           } catch (error) {
             // One inaccessible child must not prevent other completed tasks from returning.
@@ -405,7 +426,7 @@ export function createSubagentResults(options: {
         }
         cursor = page.nextCursor;
       } while (cursor && !closed);
-      if (!closed && (await flush(context))) outstanding = true;
+      if (blocked.size) outstanding = true;
       if (!outstanding && contexts.get(key) === generation) contexts.delete(key);
     })();
     draining.set(key, work);

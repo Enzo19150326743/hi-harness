@@ -528,3 +528,47 @@ test('native catch-up must prove the whole range before advancing a child checkp
   );
   assert.equal(f.bridge.isIdle(), true);
 });
+
+test('recovery admits committed receipts before waiting for unrelated history', async (t) => {
+  const f = await fixture(t);
+  const gate = Promise.withResolvers();
+  const reading = Promise.withResolvers();
+  const original = f.queue.deliver.bind(f.queue);
+  const attempts = [];
+  t.mock.method(f.queue, 'deliver', async (ctx, input) => {
+    attempts.push(input.sourceRef);
+    if (attempts.length === 1) throw Error('offline');
+    return original(ctx, input);
+  });
+  f.setResult(childAnswer('saved'));
+  await f.bridge.observe(context, completed(f, 'first'));
+  await f.bridge.observe(context, { ...f.activity, childThreadId: 'slow' });
+  await f.restart();
+  f.options.runtimes.readSubagentResult = async () => {
+    reading.resolve();
+    return gate.promise;
+  };
+  const work = f.bridge.resume(context);
+  try {
+    await reading.promise;
+    assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+    assert.deepEqual(attempts, ['subagent:child:saved', 'subagent:child:saved']);
+  } finally {
+    gate.resolve(childAnswer('next'));
+    await work;
+  }
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('new notifications for one native idle record do not enqueue it again', async (t) => {
+  const f = await fixture(t);
+  f.setResult(childAnswer('one'));
+  await f.bridge.observe(context, completed(f, 'first'));
+  await f.restart();
+  await f.bridge.observe(context, completed(f, 'again'));
+  assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+  f.setResult(childAnswer('two'));
+  await f.bridge.observe(context, completed(f, 'next'));
+  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+});
