@@ -12,12 +12,6 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 | `run`                                   | Session ID, input text and optional run options.                               | A `RunResult`. Handle `completed`, `failed`, `cancelled` and `unknown`.                     |
 | `getSession`, `closeSession`, `dispose` | The session or harness owned by the caller.                                    | Inspect an uncertain outcome before closing the session. Release the harness when finished. |
 
-## Recover child results
-
-After recording a child result, keep its native ID with that child thread. Call `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)` to read later terminal turns, oldest first. This read does not resume the child or send a prompt. Codex uses turn IDs and OpenCode 2 uses idle record IDs.
-
-An empty array confirms the anchor is current. A null result means the driver cannot verify a complete range, for example because the anchor is missing or the bounded scan ended. Keep the checkpoint and reconcile before advancing. The caller must check ownership and persist the results before moving the checkpoint.
-
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
@@ -43,6 +37,12 @@ DSH can receive a file as an ACP resource link. For a PNG added or dropped into 
 ## Interpret the result
 
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
+
+## Recover child results
+
+After recording a child result, keep its native ID with that child thread. Call `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)` to read later terminal turns, oldest first. This read does not resume the child or send a prompt. Codex uses turn IDs and OpenCode 2 uses idle record IDs.
+
+An empty array confirms the anchor is current. A null result means the driver cannot verify a complete range, for example because the anchor is missing or the bounded scan ended. Keep the checkpoint and reconcile before advancing. The caller must check ownership and persist the results before moving the checkpoint.
 
 ## Read subscription limits
 
