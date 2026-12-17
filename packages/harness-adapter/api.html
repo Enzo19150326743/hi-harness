@@ -1413,17 +1413,20 @@ await adapter.reconcilePersisted(nativeId, runId) → RunResult | undefined</cod
           <div class="method">
             <pre><code>adapter.subscribeSubagents(listener) → (() =&gt; void) | undefined
 await adapter.readSubagentResult(nativeId) → RunResult | null
-await adapter.readSubagentResultsSince(nativeId, afterNativeId) → RunResult[] | null</code></pre>
+await adapter.readSubagentResultsSince(nativeId, afterNativeId) → SubagentResultRange | undefined</code></pre>
             <p data-lang="zh">
-              订阅原生子 Agent 活动或只读查询其结果；缺少能力返回 undefined / null。Runtime
-              负责父子产品归属和持久回投。按位置补读时，结果从早到晚排列，不含指定轮次。空数组表示没有更新，null
-              表示无法确认完整范围。
+              Runtime
+              负责父子归属和持久回投。按位置补读返回指定轮次之后的终态结果，按时间从早到晚排列。
+              空数组表示没有更新，undefined 表示驱动不支持补读，null 表示尚无法核实。
+              有限搜索未找到原位置时，{ status: 'gap', latestNativeId } 只标识最新终态。
+              单独读取并比对该 ID，记录缺口，不推断中间轮次。
             </p>
             <p data-lang="en">
-              Subscribes to native subagent activity or reads a result; absent support returns
-              undefined / null. Runtime owns product ancestry and durable delivery. Range reads
-              return terminal turns after the given ID in chronological order. An empty array
-              confirms no newer results. Null means coverage is unverified.
+              Runtime owns child attribution and durable delivery. Range reads return terminal turns
+              after the given ID in chronological order. An empty array confirms no newer results.
+              Undefined means unsupported. Null means unverified. If the bounded search misses the
+              anchor, { status: 'gap', latestNativeId } identifies only the latest terminal turn.
+              Check that ID independently and record the gap.
             </p>
           </div>
           <div class="method">

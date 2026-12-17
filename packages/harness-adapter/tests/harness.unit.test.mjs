@@ -52,6 +52,15 @@ const extension = (execute = async (input) => input) => ({
   ],
 });
 
+test('a latest-only driver is distinct from an unconfirmed child history', async (t) => {
+  const { h } = setup();
+  const changing = setup({ readSubagentResultsSince: async () => null });
+  t.after(() => Promise.all([h.dispose(), changing.h.dispose()]));
+  assert.equal(await h.readSubagentResultsSince('child', 'turn'), undefined);
+  assert.equal(await changing.h.readSubagentResultsSince('child', 'turn'), null);
+  assert.equal(await h.readSubagentResultsSince('child', ''), null);
+});
+
 test('session environments are validated, copied, and checked when resuming', async (t) => {
   const unsupported = setup();
   t.after(() => unsupported.h.dispose());
@@ -587,13 +596,4 @@ test('readReference enforces capability gate and observation on driver.readHisto
   assert.equal(driverCalls, 1);
   assert.equal(ref.content, '用户：\nHello');
   assert.deepEqual(spans, [{ name: 'harness.api.history.readReference', outcome: 'completed' }]);
-});
-
-test('a latest-only driver is distinct from an unconfirmed child history', async (t) => {
-  const { h } = setup();
-  const changing = setup({ readSubagentResultsSince: async () => null });
-  t.after(() => Promise.all([h.dispose(), changing.h.dispose()]));
-  assert.equal(await h.readSubagentResultsSince('child', 'turn'), undefined);
-  assert.equal(await changing.h.readSubagentResultsSince('child', 'turn'), null);
-  assert.equal(await h.readSubagentResultsSince('child', ''), null);
 });
