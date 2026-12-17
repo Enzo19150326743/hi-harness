@@ -531,3 +531,52 @@ test('ACP refuses a fork when the parent starts a prompt during setup', async (t
     assert.equal((await busy).status, 'cancelled');
   }
 });
+
+test('child recovery keeps complete idle-delimited replies across pages and refuses unverified suffixes', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'hh-child-'));
+  const id = 'ses_history';
+  const driver = createDriver({
+    transport: 'acp',
+    directory,
+    command: process.execPath,
+    commandArgs: [fileURLToPath(new URL('./fixtures/history-api.mjs', import.meta.url))],
+  });
+  t.after(async () => {
+    await driver.dispose();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const messages = [];
+  const add = (type, fields) =>
+    messages.push({ id: randomUUID(), time: { created: 1, completed: 2 }, type, ...fields });
+  const save = () =>
+    writeFile(
+      join(directory, 'session.json'),
+      JSON.stringify({ info: { id, time: { updated: 1 } }, messages }),
+    );
+  add('idle', { id: 'anchor', outcome: 'succeeded' });
+  for (const turn of ['first', 'second']) {
+    add('user', { text: 'input' });
+    for (let i = 0; i < 18; i++)
+      add('assistant', {
+        content: [
+          { type: 'reasoning', text: 'hidden' },
+          { type: 'text', text: turn + i },
+        ],
+      });
+    add('idle', { id: turn, outcome: 'succeeded' });
+  }
+  await save();
+  assert.deepEqual(
+    await driver.readSubagentResultsSince(id, 'anchor'),
+    ['first', 'second'].map((turn) => ({
+      nativeId: turn,
+      status: 'completed',
+      text: Array.from({ length: 18 }, (_, i) => turn + i).join('\n'),
+    })),
+  );
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), []);
+  assert.equal(await driver.readSubagentResultsSince(id, 'missing'), null);
+  add('user', { text: 'running' });
+  await save();
+  assert.equal(await driver.readSubagentResultsSince(id, 'first'), null);
+});

@@ -12,6 +12,12 @@
 | `run`                                   | 会话 ID、输入文本和可选执行参数。          | 返回 `RunResult`，处理 `completed`、`failed`、`cancelled` 和 `unknown`。 |
 | `getSession`、`closeSession`、`dispose` | 调用方持有的会话或实例。                   | 结果不确定时先查询会话，使用完毕后释放实例。                             |
 
+## 补读子任务结果
+
+保存子任务结果时，将结果的原生 ID 与对应子线程一起记录。调用 `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)`，按时间从早到晚读取该位置之后的终态结果。读取不会恢复子任务或发起推理。Codex 使用轮次 ID，OpenCode 2 使用 idle 记录 ID。
+
+空数组表示该位置已是最新。返回 null 表示无法核实完整范围，例如找不到上次记录或已达扫描上限。此时应保留原位置，待核对后再推进。调用方负责核实归属，先持久化结果，再更新位置。
+
 ## OpenCode 2.x 和 DeepSeek Harness 的运行时指令
 
 这两个 ACP 驱动会将 `systemPrompt` 随原生用户消息发送。确认投递后，后续回合和 OpenCode 分支会沿用这份指令。检测到上下文压缩成功后，驱动会在下一轮请求中重新发送当前指令。

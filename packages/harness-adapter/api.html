@@ -1412,14 +1412,18 @@ await adapter.reconcilePersisted(nativeId, runId) → RunResult | undefined</cod
           </div>
           <div class="method">
             <pre><code>adapter.subscribeSubagents(listener) → (() =&gt; void) | undefined
-await adapter.readSubagentResult(nativeId) → RunResult | null</code></pre>
+await adapter.readSubagentResult(nativeId) → RunResult | null
+await adapter.readSubagentResultsSince(nativeId, afterNativeId) → RunResult[] | null</code></pre>
             <p data-lang="zh">
               订阅原生子 Agent 活动或只读查询其结果；缺少能力返回 undefined / null。Runtime
-              负责父子产品归属和持久回投。
+              负责父子产品归属和持久回投。按位置补读时，结果从早到晚排列，不含指定轮次。空数组表示没有更新，null
+              表示无法确认完整范围。
             </p>
             <p data-lang="en">
               Subscribes to native subagent activity or reads a result; absent support returns
-              undefined / null. Runtime owns product ancestry and durable delivery.
+              undefined / null. Runtime owns product ancestry and durable delivery. Range reads
+              return terminal turns after the given ID in chronological order. An empty array
+              confirms no newer results. Null means coverage is unverified.
             </p>
           </div>
           <div class="method">

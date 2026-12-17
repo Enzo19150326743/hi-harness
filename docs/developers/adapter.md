@@ -12,6 +12,12 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 | `run`                                   | Session ID, input text and optional run options.                               | A `RunResult`. Handle `completed`, `failed`, `cancelled` and `unknown`.                     |
 | `getSession`, `closeSession`, `dispose` | The session or harness owned by the caller.                                    | Inspect an uncertain outcome before closing the session. Release the harness when finished. |
 
+## Recover child results
+
+After recording a child result, keep its native ID with that child thread. Call `await harness.readSubagentResultsSince(childThreadId, lastResult.nativeId)` to read later terminal turns, oldest first. This read does not resume the child or send a prompt. Codex uses turn IDs and OpenCode 2 uses idle record IDs.
+
+An empty array confirms the anchor is current. A null result means the driver cannot verify a complete range, for example because the anchor is missing or the bounded scan ended. Keep the checkpoint and reconcile before advancing. The caller must check ownership and persist the results before moving the checkpoint.
+
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.

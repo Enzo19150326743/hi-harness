@@ -857,6 +857,45 @@ export function createRuntimeHost(
         );
     await Promise.all(cleanup);
   }
+  async function readChild<T>(
+    context: RequestContext,
+    profileId: string,
+    readOptions: Parameters<ConfiguredRuntimeHost['readSubagentResult']>[3],
+    read: (h: Harness) => Promise<T>,
+  ) {
+    const profile = authorized(context, profileId);
+    const translate = async (harness: Harness) => {
+      try {
+        return await read(harness);
+      } catch (error) {
+        if (error instanceof WorkspaceError && error.code === 'unavailable')
+          throw new ApplicationError('not_found', 'Subagent thread not found');
+        throw error;
+      }
+    };
+    if (!readOptions?.nativeSession)
+      return translate((await connectionFor(context, profile)).harness);
+    const key = readOptions.parentThreadId
+      ? cachePrefix(context, profileId) + 'sidechat:' + readOptions.parentThreadId
+      : undefined;
+    const writer = key ? connections.get(key) : undefined;
+    const prepared = await writer;
+    if (prepared?.closing) await prepared.closing;
+    const connection =
+      prepared && !prepared.closing ? prepared : await historyConnection(context, profile);
+    try {
+      return await translate(connection.harness);
+    } catch (error) {
+      if (
+        connection !== prepared ||
+        (!connection.closing && (!key || connections.get(key) === writer))
+      )
+        throw error;
+      await connection.closing;
+      return translate((await historyConnection(context, profile)).harness);
+    }
+  }
+
   return {
     async runEventDispatch(context, input) {
       const profile = authorized(context, input.profileId);
@@ -1169,38 +1208,13 @@ export function createRuntimeHost(
       }
     },
     registerProfile,
-    async readSubagentResult(context, profileId, childThreadId, readOptions) {
-      const profile = authorized(context, profileId);
-      const translate = async (harness: Harness) => {
-        try {
-          return await harness.readSubagentResult(childThreadId);
-        } catch (error) {
-          if (error instanceof WorkspaceError && error.code === 'unavailable')
-            throw new ApplicationError('not_found', 'Subagent thread not found');
-          throw error;
-        }
-      };
-      if (!readOptions?.nativeSession)
-        return translate((await connectionFor(context, profile)).harness);
-      const key = readOptions.parentThreadId
-        ? cachePrefix(context, profileId) + 'sidechat:' + readOptions.parentThreadId
-        : undefined;
-      const writer = key ? connections.get(key) : undefined;
-      const prepared = await writer;
-      if (prepared?.closing) await prepared.closing;
-      const connection =
-        prepared && !prepared.closing ? prepared : await historyConnection(context, profile);
-      try {
-        return await translate(connection.harness);
-      } catch (error) {
-        if (
-          connection !== prepared ||
-          (!connection.closing && (!key || connections.get(key) === writer))
-        )
-          throw error;
-        await connection.closing;
-        return translate((await historyConnection(context, profile)).harness);
-      }
+    readSubagentResult(context, profileId, childThreadId, readOptions) {
+      return readChild(context, profileId, readOptions, (h) => h.readSubagentResult(childThreadId));
+    },
+    readSubagentResultsSince(context, profileId, childThreadId, afterNativeId, readOptions) {
+      return readChild(context, profileId, readOptions, (h) =>
+        h.readSubagentResultsSince(childThreadId, afterNativeId),
+      );
     },
     list(context) {
       assertDataScope(context.scope);

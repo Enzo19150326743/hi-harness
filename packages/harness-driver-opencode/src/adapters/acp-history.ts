@@ -214,6 +214,54 @@ export async function childResult(
   return { nativeId: terminal.id, status: terminalStatus(terminal.outcome), text };
 }
 
+// OpenCode identifies a completed child turn by its idle record, not a user-message ID.
+export async function childResultsSince(
+  options: OpenCodeAcpOptions,
+  id: string,
+  afterNativeId: string,
+): Promise<RunResult[] | null> {
+  const before = await sessionInfo(options, id);
+  const results: RunResult[] = [];
+  const ids = new Set<string>();
+  let terminal: Message | undefined;
+  let replies: string[] = [];
+  const finish = () => {
+    if (!terminal) return;
+    results.push({
+      nativeId: terminal.id,
+      status: terminalStatus(terminal.outcome),
+      text: replies.reverse().join('\n'),
+    });
+    terminal = undefined;
+    replies = [];
+  };
+  let count = 0;
+  for await (const { row } of nativeMessages(options, id, 'desc', {
+    token: null,
+    skip: 0,
+    size: 32,
+  })) {
+    if (++count > 512 || !row.id || ids.has(row.id)) return null;
+    ids.add(row.id);
+    if (row.type === 'idle') {
+      finish();
+      if (terminalStatus(row.outcome) === 'unknown') return null;
+      if (row.id === afterNativeId) {
+        if ((await sessionInfo(options, id)).time.updated !== before.time.updated) return null;
+        return results.reverse();
+      }
+      terminal = row;
+    } else if (!terminal) {
+      if (count === 1 || row.type === 'user' || row.type === 'assistant') return null;
+    } else if (row.type === 'user') finish();
+    else {
+      const reply = visibleMessage(row);
+      if (reply) replies.push(reply.text);
+    }
+  }
+  return null;
+}
+
 export interface TurnReceipt {
   result: RunResult;
   compactedAfterTurn: boolean;

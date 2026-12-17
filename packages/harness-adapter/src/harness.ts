@@ -398,6 +398,14 @@ export class Harness {
     this.active();
     return this.driver.subscribeSubagents?.(listener);
   }
+  async readSubagentResultsSince(
+    nativeId: string,
+    afterNativeId: string,
+  ): Promise<RunResult[] | null> {
+    this.active();
+    if (!afterNativeId) return null;
+    return (await this.driver.readSubagentResultsSince?.(nativeId, afterNativeId)) ?? null;
+  }
   async readSubagentResult(nativeId: string): Promise<RunResult | null> {
     this.active();
     return (await this.driver.readSubagentResult?.(nativeId)) ?? null;

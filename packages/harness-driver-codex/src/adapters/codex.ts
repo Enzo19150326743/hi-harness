@@ -1893,7 +1893,7 @@ export class CodexDriver implements DriverPort {
     };
   }
 
-  async readSubagentResult(nativeThreadId: string): Promise<RunResult | null> {
+  private async childHistory(nativeThreadId: string) {
     const rpc = await this.connected();
     // Read persisted history without resuming the child or generating a model turn.
     try {
@@ -1903,26 +1903,53 @@ export class CodexDriver implements DriverPort {
         throw new WorkspaceError('unavailable', 'Subagent thread is unavailable');
       throw error;
     }
-    const page = await rpc.request<{
-      data: { id: string; status: string; items: { type: string; text?: string }[] }[];
-    }>('thread/turns/list', {
+    return rpc;
+  }
+
+  async readSubagentResult(nativeThreadId: string): Promise<RunResult | null> {
+    const rpc = await this.childHistory(nativeThreadId);
+    const page = await rpc.request<{ data: ChildTurn[] }>('thread/turns/list', {
       threadId: nativeThreadId,
       limit: 1,
       sortDirection: 'desc',
       itemsView: 'full',
     });
-    const turn = page.data[0];
-    if (!turn || !['completed', 'failed', 'interrupted'].includes(turn.status)) return null;
-    return {
-      nativeId: turn.id,
-      status:
-        turn.status === 'completed'
-          ? 'completed'
-          : turn.status === 'interrupted'
-            ? 'cancelled'
-            : 'failed',
-      text: turn.items.filter((item) => item.type === 'agentMessage').at(-1)?.text ?? '',
-    };
+    return childResult(page.data[0]);
+  }
+
+  async readSubagentResultsSince(
+    nativeThreadId: string,
+    afterNativeId: string,
+  ): Promise<RunResult[] | null> {
+    const rpc = await this.childHistory(nativeThreadId);
+    const turns: RunResult[] = [];
+    const ids = new Set<string>();
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    // Cap a cold recovery. A missing anchor never authorizes replay of the whole archive.
+    for (let index = 0; index < 16; index++) {
+      const page = await rpc.request<{ data: ChildTurn[]; nextCursor?: string | null }>(
+        'thread/turns/list',
+        {
+          threadId: nativeThreadId,
+          limit: 16,
+          sortDirection: 'desc',
+          itemsView: 'full',
+          ...(cursor ? { cursor } : {}),
+        },
+      );
+      for (const turn of page.data) {
+        const result = childResult(turn);
+        if (!result || !result.nativeId || ids.has(result.nativeId)) return null;
+        if (result.nativeId === afterNativeId) return turns.reverse();
+        ids.add(result.nativeId);
+        turns.push(result);
+      }
+      if (!page.data.length || !page.nextCursor || cursors.has(page.nextCursor)) return null;
+      cursor = page.nextCursor;
+      cursors.add(cursor);
+    }
+    return null;
   }
 
   async dispose(): Promise<void> {
@@ -1942,4 +1969,19 @@ function startupFailure(error: unknown): NonNullable<CodexStartupEvent['outcome'
   if (error instanceof NativeRpcDeadlineError) return 'deadline';
   if (error instanceof NativeRpcError) return 'rejected';
   return 'failed';
+}
+
+type ChildTurn = { id: string; status: string; items: { type: string; text?: string }[] };
+function childResult(turn: ChildTurn | undefined): RunResult | null {
+  if (!turn || !['completed', 'failed', 'interrupted'].includes(turn.status)) return null;
+  return {
+    nativeId: turn.id,
+    status:
+      turn.status === 'completed'
+        ? 'completed'
+        : turn.status === 'interrupted'
+          ? 'cancelled'
+          : 'failed',
+    text: turn.items.filter((item) => item.type === 'agentMessage').at(-1)?.text ?? '',
+  };
 }

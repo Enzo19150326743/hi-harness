@@ -396,6 +396,11 @@ export interface DriverPort {
   readRateLimits?(): Promise<readonly HarnessRateLimit[]>;
   subscribeSubagents?(listener: (activity: SubagentActivity) => void): () => void;
   readSubagentResult?(nativeThreadId: string): Promise<RunResult | null>;
+  /** Complete terminal range after an exact native turn, oldest first. Null if unverified. */
+  readSubagentResultsSince?(
+    nativeThreadId: string,
+    afterNativeId: string,
+  ): Promise<RunResult[] | null>;
   describe?(): Promise<HarnessInfo>;
   /** 重新建立此驱动的连接，返回本次尝试的就绪状态。 */
   reconnect?(): Promise<HarnessInfo>;

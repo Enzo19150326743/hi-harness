@@ -19,6 +19,7 @@ import type { OpenCodeAcpOptions } from '../contract.js';
 
 import {
   childResult,
+  childResultsSince,
   historyReference,
   historyPage as readPage,
   turnReceipt,
@@ -111,6 +112,9 @@ export class OpenCodeAcpDriver extends AcpDriver {
     return () => {
       this.childListeners.delete(listener);
     };
+  }
+  readSubagentResultsSince(id: string, afterNativeId: string) {
+    return childResultsSince(this.nativeOptions, id, afterNativeId);
   }
   readSubagentResult(id: string): Promise<RunResult | null> {
     return childResult(this.nativeOptions, id);
