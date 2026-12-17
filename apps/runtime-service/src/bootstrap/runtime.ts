@@ -8,7 +8,12 @@ import { renderDeviceEnvironment } from './device-environment.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
-import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import {
+  artifactItems,
+  previewArtifactFile,
+  resolveProgressMediaForOrigin,
+  verifyProgressMedia,
+} from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
 import { prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
@@ -606,6 +611,8 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          verifyProgressMedia: (request, meta) =>
+            verifyProgressMedia(request, meta, bundle.conversations),
           resolveProgressMedia: (request, origin, callId, mediaInput) =>
             resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
               conversations: bundle.conversations,

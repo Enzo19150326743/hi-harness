@@ -210,6 +210,20 @@ function applyEntityPut(
 ): void {
   const s = m.state;
 
+  if (enforceExpectedRevision && m.entityType === 'goal' && m.checkedReport !== undefined) {
+    const scope = requireDataScope(m.scope, 'goal');
+    const latest = prepareCached(
+      db,
+      `
+      SELECT progress_id FROM progress
+      WHERE tenant_id=? AND account_id=? AND agent_id=? AND subject_type='goal' AND subject_id=?
+      ORDER BY seq DESC LIMIT 1
+    `,
+    ).get(...scope, keyString(m.key));
+    if ((latest?.['progress_id'] ?? null) !== m.checkedReport)
+      throw new ApplicationError('conflict', 'verified_report_changed');
+  }
+
   switch (m.entityType) {
     case 'outbox': {
       const tenantId = asString(m.scope.tenantId, 'outbox.scope.tenantId');

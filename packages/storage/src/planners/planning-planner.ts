@@ -378,6 +378,16 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           throw new Error('Goal patch must not be empty');
         }
 
+        if (input.checkedReport !== undefined) {
+          const [latest] = (
+            await readGateway.reader.planning.listProgress(
+              scope,
+              { type: 'goal', id: current.goalId },
+              { limit: 1 },
+            )
+          ).items;
+          if ((latest?.progressId ?? null) !== input.checkedReport) return { status: 'conflict' };
+        }
         const title = patch.title ?? current.title;
         const description = patch.description ?? current.description;
         const doneWhen = patch.doneWhen
@@ -424,6 +434,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             {
               op: 'entity.put',
               entityType: 'goal',
+              ...(input.checkedReport !== undefined && { checkedReport: input.checkedReport }),
               scope,
               key: updatedGoal.goalId,
               state: toGoalState(updatedGoal),

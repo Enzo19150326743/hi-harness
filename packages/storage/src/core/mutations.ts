@@ -116,6 +116,8 @@ export interface RecordDeleteMutation {
 }
 
 export interface EntityPutMutation {
+  /** Primary-only compare for a goal whose latest report was verified outside the write lock. */
+  readonly checkedReport?: string | null;
   readonly op: 'entity.put';
   readonly entityType: LogicalEntityType;
   readonly scope: EntityScope;
@@ -392,6 +394,7 @@ function cloneMutation(mutation: LogicalMutation): LogicalMutation {
         scope: { ...mutation.scope },
         key: cloneEntityKey(mutation.key),
         state: clonePlainValue(mutation.state),
+        ...(mutation.checkedReport !== undefined && { checkedReport: mutation.checkedReport }),
         ...(mutation.blobs !== undefined ? { blobs: cloneBlobs(mutation.blobs) } : {}),
       };
     case 'entity.delete':
