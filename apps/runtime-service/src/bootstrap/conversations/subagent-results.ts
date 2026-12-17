@@ -77,14 +77,14 @@ export function createSubagentResults(options: {
   storage: SqliteStorageHandle;
   runtimes: Pick<ConfiguredRuntimeHost, 'readSubagentResult'> &
     Partial<Pick<ConfiguredRuntimeHost, 'historyRoute'>> & {
-      /** Chronological terminal results strictly after the anchor. Null means unverified history. */
+      /** Undefined for latest-only drivers, null while history is unverified. */
       readSubagentResultsSince?(
         context: RequestContext,
         profileId: string,
         childThreadId: string,
         afterNativeId: string,
         options?: { nativeSession?: boolean; parentThreadId?: string },
-      ): Promise<RunResult[] | null>;
+      ): Promise<RunResult[] | { status: 'gap'; latestNativeId: string } | null | undefined>;
     };
   conversations: ConversationService;
   directory: string;
@@ -121,15 +121,24 @@ export function createSubagentResults(options: {
           ? { nativeSession: true, parentThreadId: activity.parentThreadId }
           : undefined,
       );
-      const seen = new Set([capturedTurn]);
-      if (!history || history.at(-1)?.nativeId !== latest.nativeId)
-        throw new Error('Unconfirmed subagent history');
-      for (const item of history) {
-        if (!item.nativeId || seen.has(item.nativeId) || item.status === 'unknown')
-          throw new Error('Ambiguous subagent history');
-        seen.add(item.nativeId);
+      // The runtime can expose this method even for a latest-only driver.
+      if (history === null) throw new Error('Unconfirmed subagent history');
+      if (Array.isArray(history)) {
+        if (history.at(-1)?.nativeId !== latest.nativeId)
+          throw new Error('Unconfirmed subagent history');
+        const seen = new Set([capturedTurn]);
+        for (const item of history) {
+          if (!item.nativeId || seen.has(item.nativeId) || item.status === 'unknown')
+            throw new Error('Ambiguous subagent history');
+          seen.add(item.nativeId);
+        }
+        results = history;
+      } else if (history !== undefined) {
+        // Never replay an unanchored suffix. Require the same terminal ID on both reads.
+        if (history.status !== 'gap' || history.latestNativeId !== latest.nativeId)
+          throw new Error('Unconfirmed subagent history');
+        options.onError(new Error('Subagent history gap: capturing only the latest result'));
       }
-      results = history;
     }
     return storage.transaction(origin, async (tx) => {
       const batch: Entry[] = [];

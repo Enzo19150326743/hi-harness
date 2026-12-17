@@ -572,3 +572,59 @@ test('new notifications for one native idle record do not enqueue it again', asy
   await f.bridge.observe(context, completed(f, 'next'));
   assert.equal((await f.queue.snapshot(context)).turns.length, 2);
 });
+
+test('a latest-only driver behind a range-capable host delivers subsequent completions', async (t) => {
+  const f = await fixture(t);
+  const deliver = t.mock.method(f.queue, 'deliver');
+  const anchors = [];
+  f.options.runtimes.readSubagentResultsSince = async (_ctx, _profile, _child, anchor) => {
+    anchors.push(anchor);
+    return undefined;
+  };
+  for (const id of ['one', 'two', 'three']) {
+    f.setResult(childAnswer(id));
+    await f.bridge.observe(context, completed(f, id));
+    await recoverChild(f);
+  }
+  assert.deepEqual(anchors, ['one', 'two']);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:one', 'subagent:child:two', 'subagent:child:three'],
+  );
+  assert.equal(f.bridge.isIdle(), true);
+});
+
+test('only a stable gap at the observed tip permits a fresh child checkpoint', async (t) => {
+  const f = await fixture(t);
+  t.mock.method(f.queue, 'getRun', async () => ({ state: 'running' }));
+  const errors = t.mock.method(f.options, 'onError');
+  const deliver = t.mock.method(f.queue, 'deliver');
+  const anchors = [];
+  f.options.runtimes.readSubagentResultsSince = async (_ctx, _profile, _child, anchor) => {
+    anchors.push(anchor);
+    if (anchors.length === 1) return null;
+    if (anchors.length === 2) return { status: 'gap', latestNativeId: 'other' };
+    if (anchors.length === 3) return { status: 'gap', latestNativeId: 'three' };
+    return [childAnswer('four'), childAnswer('five')];
+  };
+  const observe = async (id) => {
+    f.setResult(childAnswer(id));
+    await f.bridge.observe(context, { ...completed(f, id), parentRunId: 'same-parent' });
+  };
+  await observe('one');
+  await observe('three');
+  await recoverChild(f);
+  assert.equal(deliver.mock.callCount(), 1);
+  assert.equal(f.bridge.isIdle(), false);
+  await recoverChild(f);
+  assert.equal(deliver.mock.callCount(), 2);
+  assert.match(errors.mock.calls.at(-1).arguments[0].message, /history gap/);
+  await observe('five');
+  await recoverChild(f);
+  assert.deepEqual(anchors, ['one', 'one', 'one', 'three']);
+  assert.deepEqual(
+    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+    ['subagent:child:one', 'subagent:child:three', 'subagent:child:four', 'subagent:child:five'],
+  );
+  assert.equal(f.bridge.isIdle(), true);
+});
