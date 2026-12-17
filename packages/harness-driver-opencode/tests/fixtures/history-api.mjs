@@ -9,7 +9,7 @@ if (command === 'acp') {
 }
 if (command !== 'api' || standalone !== '--standalone' || method !== 'GET') process.exit(1);
 const { pathname, searchParams } = new URL(path, 'http://localhost');
-const { info, messages } = JSON.parse(readFileSync('session.json', 'utf8'));
+const { info, messages, trailingEmptyPage } = JSON.parse(readFileSync('session.json', 'utf8'));
 if (pathname === '/api/session/' + info.id) {
   process.stdout.write(JSON.stringify({ data: info }));
 } else if (pathname === '/api/session/' + info.id + '/message') {
@@ -36,7 +36,9 @@ if (pathname === '/api/session/' + info.id) {
   });
   const output = JSON.stringify({
     data,
-    cursor: { next: end < rows.length ? order + ':' + end : null },
+    cursor: {
+      next: end < rows.length || (trailingEmptyPage && data.length) ? order + ':' + end : null,
+    },
   });
   appendFileSync(
     'pages.jsonl',

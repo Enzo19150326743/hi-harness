@@ -240,7 +240,7 @@ export async function childResultsSince(
     replies = [];
   };
   let latestNativeId: string | undefined;
-  for await (const { row, after } of nativeMessages(options, id, 'desc', {
+  for await (const { row } of nativeMessages(options, id, 'desc', {
     token: null,
     skip: 0,
     size: 32,
@@ -263,13 +263,12 @@ export async function childResultsSince(
       const reply = visibleMessage(row);
       if (reply) replies.push(reply.text);
     }
-    if (!after || ids.size === 512) {
-      if (!latestNativeId || (await sessionInfo(options, id)).time.updated !== before.time.updated)
-        return null;
-      return { status: 'gap', latestNativeId };
-    }
+    if (ids.size === 512) break;
   }
-  return null;
+  // A cursor can lead to an empty final page. Check the stamp after iteration ends.
+  if (!latestNativeId || (await sessionInfo(options, id)).time.updated !== before.time.updated)
+    return null;
+  return { status: 'gap', latestNativeId };
 }
 
 export interface TurnReceipt {

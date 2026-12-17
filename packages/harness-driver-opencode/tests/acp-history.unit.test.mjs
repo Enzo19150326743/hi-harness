@@ -553,10 +553,10 @@ test('child recovery keeps complete idle-delimited replies across pages and refu
   const messages = [];
   const add = (type, fields) =>
     messages.push({ id: randomUUID(), time: { created: 1, completed: 2 }, type, ...fields });
-  const save = () =>
+  const save = (trailingEmptyPage = false) =>
     writeFile(
       join(directory, 'session.json'),
-      JSON.stringify({ info: { id, time: { updated: 1 } }, messages }),
+      JSON.stringify({ info: { id, time: { updated: 1 } }, messages, trailingEmptyPage }),
     );
   add('idle', { id: 'anchor', outcome: 'succeeded' });
   for (const turn of ['first', 'second']) {
@@ -580,6 +580,12 @@ test('child recovery keeps complete idle-delimited replies across pages and refu
     })),
   );
   assert.deepEqual(await driver.readSubagentResultsSince(id, 'second'), []);
+  assert.deepEqual(await driver.readSubagentResultsSince(id, 'missing'), {
+    status: 'gap',
+    latestNativeId: 'second',
+  });
+  // OpenCode 2.5 may return a cursor on its last nonempty page.
+  await save(true);
   assert.deepEqual(await driver.readSubagentResultsSince(id, 'missing'), {
     status: 'gap',
     latestNativeId: 'second',
