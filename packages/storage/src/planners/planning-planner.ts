@@ -452,6 +452,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
       return readGateway.reader.planning.countOpenTasks(scope, principalId, worker, owner);
     },
 
+    getConfirmationReceipt(scope, confirmationId, principalId) {
+      assertDataScope(scope);
+      return readGateway.reader.planning.getConfirmationReceipt(scope, confirmationId, principalId);
+    },
+
     pendingConfirmations(scope, principalId) {
       assertDataScope(scope);
       return readGateway.reader.planning.pendingConfirmations(scope, principalId);

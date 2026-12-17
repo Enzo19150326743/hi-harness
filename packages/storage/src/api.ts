@@ -530,6 +530,11 @@ export interface TaskStore {
     | { status: 'saved'; receipt: import('@hi-harness/contracts').TaskConfirmationReceipt }
     | { status: 'not_found' | 'conflict' | 'invalid_transition' | 'invalid_input' }
   >;
+  getConfirmationReceipt(
+    scope: GoalStorageScope,
+    confirmationId: string,
+    principalId: string,
+  ): Promise<import('@hi-harness/contracts').TaskConfirmationReceipt | null>;
   pendingConfirmations(
     scope: GoalStorageScope,
     principalId: string,

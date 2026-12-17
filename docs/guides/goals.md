@@ -12,6 +12,8 @@ An in-progress assistant task shows its current step below the title. For exampl
 
 _Expand the row to inspect the work. Use Add task for a separate action._
 
+If you confirmed work before a restart, the assistant can pick up the saved decision in the original conversation. For example, one stalled goal no longer holds up all the other goals waiting for their decisions.
+
 ## Give the assistant an update
 
 In the goal conversation, say what changed and what you want recorded. For example: “I verified the checksum against the release record. Mark that task complete and publish an update listing any remaining checks.” Read the task state and the update separately. Completing one task can still leave the goal open.
