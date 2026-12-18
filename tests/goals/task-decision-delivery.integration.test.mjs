@@ -8,6 +8,9 @@ import { createConversationService } from '../../packages/conversations/dist/ind
 import { createTaskConfirmationService } from '../../packages/goals/dist/index.js';
 import { createGoalToolService } from '../../packages/tools/dist/index.js';
 import { TaskConfirmationReplySchema } from '../../packages/contracts/dist/index.js';
+import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
+import { startRuntimeService, readConfig } from '../../apps/runtime-service/dist/index.js';
+import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
 
 const context = {
   scope: { tenantId: 't', accountId: 'a', agentId: 'pa' },
@@ -308,7 +311,7 @@ test('recovery preserves order in one conversation and does not dispatch under a
   assert.equal(peak, 1);
 });
 
-test('an overlapping recovery joins the original decision delivery', async (t) => {
+test('an overlapping recovery does not repeat the original decision delivery', async (t) => {
   const f = await fixture(t);
   const start = Promise.withResolvers(),
     release = Promise.withResolvers();
@@ -330,3 +333,132 @@ test('an overlapping recovery joins the original decision delivery', async (t) =
   assert.equal((await work).delivery, 'delivered');
   assert.equal(calls, 1);
 });
+
+for (const direct of [false, true]) {
+  test(
+    'a pending native steer does not block ' +
+      (direct ? 'another confirmation request' : 'another saved decision'),
+    { timeout: 20000 },
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'hh-confirmation-steer-'));
+      const storage = await openSqliteStorage({ dataRoot: root });
+      const gate = Promise.withResolvers();
+      let steering = 0;
+      const token = 'synthetic-confirmation-fixture-token';
+      const scope = { tenantId: 'test', accountId: 'owner', agentId: 'default' };
+      const service = await startRuntimeService(
+        readConfig(
+          {},
+          {
+            version: 1,
+            logLevel: 'silent',
+            gateway: { port: 0 },
+            storage: { dataRoot: root },
+            accounts: [{ tenantId: scope.tenantId, accountId: scope.accountId, token }],
+            agent: { config: { workspaceRoot: join(root, 'agents') } },
+          },
+        ),
+        {
+          storage,
+          context: debugContext,
+          execution: {
+            ...createDebugExecution(storage, 60000),
+            canSteerCurrent: async () => true,
+            async steer() {
+              steering++;
+              await gate.promise;
+              return { status: 'accepted' };
+            },
+          },
+        },
+      );
+      t.after(async () => {
+        gate.resolve();
+        await service.stop();
+        await rm(root, { recursive: true, force: true, maxRetries: 3 });
+      });
+      const gateway = createGatewayClient({ baseUrl: service.url, token });
+      const client = createChatClient({
+        request: (path, method = 'GET', body) => gateway.request(method, path, body),
+      });
+      const a = await client.followGoal({ title: 'A', description: 'Running' });
+      const b = await client.followGoal({ title: 'B', description: 'Idle' });
+      const decision = async (goal, title) => {
+        const { task } = await storage.tasks.create(scope, {
+          owner: { goalId: goal.goalId },
+          worker: 'agent',
+          title,
+          description: 'Verify',
+        });
+        const { task: waiting } = await storage.tasks.update(scope, {
+          taskId: task.taskId,
+          expectedRevision: task.revision,
+          patch: { confirmation: material },
+        });
+        return {
+          taskId: task.taskId,
+          reply: {
+            confirmationId: waiting.confirmation.confirmationId,
+            expectedRevision: waiting.revision,
+            decision: 'approve',
+            feedback: '',
+          },
+        };
+      };
+      const first = await decision(a, 'start');
+      const next = await decision(a, 'steer');
+      const other = await decision(b, 'independent');
+      const later = direct ? undefined : await decision(a, 'saved during recovery');
+      const confirm = ({ taskId, reply }) => client.confirmTask(taskId, reply);
+      const principalId = scope.accountId;
+      const pending = async () =>
+        (await storage.tasks.pendingConfirmations(scope, principalId)).map((x) => x.taskId);
+      await confirm(first);
+      const running = () =>
+        storage.transaction({ ...context, scope, principalId }, async (tx) => {
+          const rows = await tx.list('conversation-work', { limit: 20 });
+          return rows.items.some(
+            ({ value }) =>
+              value.clientMessageId === 'task-confirmation:' + first.reply.confirmationId &&
+              value.phase === 'submitted' &&
+              value.view.state === 'running',
+          );
+        });
+      await t.waitFor(async () => assert.equal(await running(), true), { timeout: 5000 });
+      if (!direct) {
+        // Two durable decisions awaiting the normal recovery scan during authentication.
+        for (const { taskId, reply } of [next, other])
+          await storage.tasks.respondConfirmation(scope, { taskId, principalId, ...reply });
+        assert.deepEqual(await pending(), [next.taskId, other.taskId]);
+      }
+      const work = direct ? confirm(next) : client.goals();
+      let second;
+      try {
+        await t.waitFor(() => assert.equal(steering, 1), { timeout: 5000 });
+        if (direct) second = confirm(other);
+        await t.waitFor(
+          async () => {
+            assert.equal((await storage.tasks.get(scope, other.taskId)).state, 'in_progress');
+            assert.deepEqual(await pending(), [next.taskId]);
+          },
+          { timeout: 5000 },
+        );
+        if (later) {
+          // A second authenticated request must return and request another pass.
+          const { taskId, reply } = later;
+          await storage.tasks.respondConfirmation(scope, { taskId, principalId, ...reply });
+          let returned = false;
+          second = client.goals().then(() => {
+            returned = true;
+          });
+          await t.waitFor(() => assert.equal(returned, true), { timeout: 5000 });
+        }
+      } finally {
+        gate.resolve();
+        await Promise.all([work, second]);
+      }
+      assert.equal(steering, direct ? 1 : 2);
+      assert.deepEqual(await pending(), []);
+    },
+  );
+}
