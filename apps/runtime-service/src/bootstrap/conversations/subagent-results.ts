@@ -63,7 +63,6 @@ async function appendReceipt(
     ...current,
     pending: true,
     sequence,
-    capturedActivity: receipt.activity.activityId,
     capturedTurn: receipt.result.nativeId,
     ...(receipt.activity.parentRunId ? { capturedParent: receipt.activity.parentRunId } : {}),
   };
@@ -97,7 +96,7 @@ export function createSubagentResults(options: {
   const contexts = new Map<string, RequestContext>();
   const observations = new Set<Promise<void>>();
   const draining = new Map<string, Promise<void>>();
-  type Retry = { activityId: string; attempts: number; nextRetryAt: number };
+  type Retry = { revision: number; attempts: number; nextRetryAt: number };
   const retryScopes = new Map<string, Map<string, Retry>>();
   function retriesFor(key: string) {
     let retries = retryScopes.get(key);
@@ -113,11 +112,11 @@ export function createSubagentResults(options: {
   // Store each observed terminal turn before attempting conversation admission.
   // A sequence key gives FIFO order inside one thread, independent of native ID order.
   async function capture(
-    thread: string,
-    record: RecordValue,
+    row: StoredRecord<RecordValue>,
     latest: RunResult,
     nativeSession: boolean,
   ) {
+    const { id: thread, value: record } = row;
     const { context: origin, activity, capturedTurn } = record;
     let results = [latest];
     if (
@@ -172,6 +171,10 @@ export function createSubagentResults(options: {
           batch,
         );
       }
+      // OpenCode can reuse a completion ID after a new running notification.
+      // Keep the older receipt, but only mark the observation we actually read as captured.
+      if (current.revision === row.revision)
+        value = { ...value, capturedActivity: activity.activityId };
       await tx.put(collection, { id: thread, expectedRevision: current.revision, value });
       return batch;
     });
@@ -262,7 +265,7 @@ export function createSubagentResults(options: {
           if (!current) throw new Error('Missing result owner');
           const latest =
             current.value.capturedTurn === result.nativeId &&
-            current.value.activity.activityId === activity.activityId;
+            current.value.capturedActivity === activity.activityId;
           await tx.put(collection, {
             id: thread,
             expectedRevision: current.revision,
@@ -322,11 +325,7 @@ export function createSubagentResults(options: {
           if (!record.pending || record.context.principalId !== context.principalId) continue;
           if (record.capturedActivity === record.activity.activityId) continue;
           const backoff = retries.get(row.id);
-          if (
-            backoff &&
-            backoff.activityId === record.activity.activityId &&
-            Date.now() < backoff.nextRetryAt
-          ) {
+          if (backoff && backoff.revision === row.revision && Date.now() < backoff.nextRetryAt) {
             outstanding = true;
             continue;
           }
@@ -392,7 +391,7 @@ export function createSubagentResults(options: {
                 retries.delete(row.id);
                 await storage.transaction(origin, async (tx) => {
                   const current = await tx.get<RecordValue>(collection, row.id);
-                  if (current?.value.activity.activityId === record.activity.activityId)
+                  if (current?.revision === row.revision)
                     await tx.put(collection, {
                       id: row.id,
                       expectedRevision: current.revision,
@@ -418,7 +417,7 @@ export function createSubagentResults(options: {
               if (record.activity.kind === 'completed' || record.activity.kind === 'interrupted')
                 await storage.transaction(origin, async (tx) => {
                   const current = await tx.get<RecordValue>(collection, row.id);
-                  if (current?.value.activity.activityId === record.activity.activityId)
+                  if (current?.revision === row.revision)
                     await tx.put(collection, {
                       id: row.id,
                       expectedRevision: current.revision,
@@ -430,15 +429,14 @@ export function createSubagentResults(options: {
               continue;
             }
             // Freeze ownership and payload before trying the conversation queue.
-            const entries = await capture(row.id, record, result, nativeSession);
+            const entries = await capture(row, result, nativeSession);
             await deliver(context, blocked, entries);
             retries.delete(row.id);
           } catch (error) {
             // One inaccessible child must not prevent other completed tasks from returning.
-            const attempts =
-              (backoff?.activityId === record.activity.activityId ? backoff.attempts : 0) + 1;
+            const attempts = (backoff?.revision === row.revision ? backoff.attempts : 0) + 1;
             retries.set(row.id, {
-              activityId: record.activity.activityId,
+              revision: row.revision,
               attempts,
               nextRetryAt: retryAt(attempts),
             });

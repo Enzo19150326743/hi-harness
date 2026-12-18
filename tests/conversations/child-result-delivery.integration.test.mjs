@@ -558,42 +558,69 @@ async function recoverChild(f) {
   await f.bridge.resume(context);
 }
 
-test('a newer completion during an earlier native read survives recovery', async (t) => {
-  const f = await fixture(t);
-  const read = Promise.withResolvers();
-  const started = Promise.withResolvers();
-  const deliver = t.mock.method(f.queue, 'deliver');
-  t.mock.method(
-    f.options.runtimes,
-    'readSubagentResult',
-    async () => {
-      started.resolve();
-      return read.promise;
-    },
-    { times: 1 },
-  );
-  const first = f.bridge.observe(context, completed(f, 'activity-1'));
-  await started.promise;
-  await f.bridge.observe(context, { ...f.activity, kind: 'interacted', activityId: 'follow-up' });
-  f.setResult(childAnswer('two'));
-  const second = f.bridge.observe(context, completed(f, 'activity-2'));
-  // observe persists before joining the in-flight drain. Wait for that write.
-  await t.waitFor(async () => {
-    const rows = await f.storage.transaction(context, (tx) =>
-      tx.list('runtime-subagent-results', { limit: 1 }),
+for (const [name, reuseId] of [
+  ['a newer completion during an earlier native read survives recovery', false],
+  ['a late read cannot retire a second turn when OpenCode reuses a completion ID', true],
+]) {
+  test(name, async (t) => {
+    const f = await fixture(t);
+    const read = Promise.withResolvers();
+    const started = Promise.withResolvers();
+    const deliver = t.mock.method(f.queue, 'deliver');
+    t.mock.method(
+      f.options.runtimes,
+      'readSubagentResult',
+      async () => {
+        started.resolve();
+        return read.promise;
+      },
+      { times: 1 },
     );
-    assert.equal(rows.items[0].value.activity.activityId, 'activity-2');
+    // OpenCode identifies a status notification by parent, child and status, not turn.
+    const terminal = (id) =>
+      reuseId
+        ? {
+            ...completed(f, JSON.stringify(['parent', 'child', 'completed'])),
+            profileId: 'opencode',
+          }
+        : completed(f, id);
+    const first = f.bridge.observe(context, terminal('activity-1'));
+    await started.promise;
+    await f.bridge.observe(
+      context,
+      reuseId
+        ? {
+            ...f.activity,
+            profileId: 'opencode',
+            kind: 'started',
+            activityId: JSON.stringify(['parent', 'child', 'running']),
+          }
+        : { ...f.activity, kind: 'interacted', activityId: 'follow-up' },
+    );
+    f.setResult(childAnswer('two'));
+    const next = terminal('activity-2');
+    const second = f.bridge.observe(context, next);
+    try {
+      // observe persists before joining the in-flight drain. Wait for that write.
+      await t.waitFor(async () => {
+        const rows = await f.storage.transaction(context, (tx) =>
+          tx.list('runtime-subagent-results', { limit: 1 }),
+        );
+        assert.equal(rows.items[0].value.activity.activityId, next.activityId);
+      });
+    } finally {
+      read.resolve(childAnswer('one'));
+      await Promise.all([first, second]);
+    }
+    await recoverChild(f);
+    assert.deepEqual(
+      deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
+      ['subagent:child:one', 'subagent:child:two'],
+    );
+    assert.equal((await f.queue.snapshot(context)).turns.length, 2);
+    assert.equal(f.bridge.isIdle(), true);
   });
-  read.resolve(childAnswer('one'));
-  await Promise.all([first, second]);
-  await recoverChild(f);
-  assert.deepEqual(
-    deliver.mock.calls.map((c) => c.arguments[1].sourceRef),
-    ['subagent:child:one', 'subagent:child:two'],
-  );
-  assert.equal((await f.queue.snapshot(context)).turns.length, 2);
-  assert.equal(f.bridge.isIdle(), true);
-});
+}
 
 test('a newer completion cannot evict an older persisted result awaiting admission', async (t) => {
   const f = await fixture(t);
