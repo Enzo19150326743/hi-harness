@@ -219,6 +219,8 @@ export type ConversationRowQuery =
       conversationId?: string;
       unfinished?: boolean;
       nonterminal?: boolean;
+      /** Unknown executions, including settled turns with an unconfirmed run. */
+      unresolvedOutcome?: boolean;
       /** Work that can exclude triggers or runs from the current turn's reconstructed history. */
       historyExceptionsAfter?: string;
       latest?: boolean;
@@ -432,6 +434,8 @@ export interface GoalStore {
 }
 
 export interface CreateStoredTaskInput {
+  /** Trusted tool invocation identity. Omit for independent manual creates. */
+  operationId?: string;
   /** 归属二选一，由宿主按调用来源绑定；Agent 不指定。 */
   owner: TaskOwner;
   /** 省略时按 agent 处理：已有调用都是 Agent 推进的待办。 */
@@ -469,7 +473,8 @@ type InvalidItemNumber = { status: 'invalid_item_number' };
 /** 依赖须是同一 Goal 内的其他任务，且不能成环。 */
 type InvalidDependency = { status: 'invalid_dependency' };
 export type TaskCreateResult =
-  | { status: 'created'; task: Task }
+  | { status: 'created'; task: Task; replayed?: true }
+  | { status: 'conflict' }
   | { status: 'not_found' }
   | InvalidDependency;
 export type TaskEditResult =

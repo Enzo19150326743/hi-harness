@@ -367,6 +367,105 @@ test('action windows reserve default cooldown early but honor an explicit interv
   );
 });
 
+for (const { label, timezone, now, endHour, endMinute, expected, claim = false } of [
+  {
+    label: 'the first occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T05:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T05:45:00.000Z',
+  },
+  {
+    label: 'the second occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T06:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T06:45:00.000Z',
+  },
+  {
+    label: 'a desktop claim in the second occurrence of a repeated hour',
+    timezone: 'America/New_York',
+    now: '2026-11-01T06:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-01T06:45:00.000Z',
+    claim: true,
+  },
+  {
+    label: 'a repeated half hour',
+    timezone: 'Australia/Lord_Howe',
+    now: '2026-04-04T15:10:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-04-04T15:15:00.000Z',
+  },
+  {
+    label: 'an ordinary overnight quiet period',
+    timezone: 'America/New_York',
+    now: '2026-11-02T04:30:00Z',
+    endHour: 1,
+    endMinute: 45,
+    expected: '2026-11-02T06:45:00.000Z',
+  },
+  {
+    label: 'an end time in a spring-forward gap',
+    timezone: 'America/New_York',
+    now: '2026-03-08T06:30:00Z',
+    endHour: 2,
+    endMinute: 30,
+    expected: '2026-03-08T07:30:00.000Z',
+  },
+]) {
+  test(`quiet hours recover at their local end during ${label}`, async (t) => {
+    const previousTimezone = process.env.TZ;
+    process.env.TZ = timezone;
+    t.after(() => {
+      if (previousTimezone === undefined) delete process.env.TZ;
+      else process.env.TZ = previousTimezone;
+    });
+    const f = await fixture(t);
+    f.state.time = new Date(now);
+    await f.service.settings(context, {
+      quietEnabled: !claim,
+      quietStart: 22,
+      quietStartMinute: 0,
+      quietEnd: endHour,
+      quietEndMinute: endMinute,
+      cooldownMinutes: 0,
+    });
+    let deferred = await settled(f.service, (await f.request()).requestId);
+    if (claim) {
+      assert.equal(deferred.status, 'written');
+      await f.service.settings(context, { quietEnabled: true });
+      assert.deepEqual(
+        await f.service.claim(context, deferred.requestId, 'desktop_notification'),
+        {},
+      );
+      deferred = await f.service.get(context, deferred.requestId);
+    }
+    assert.equal(deferred.status, 'deferred');
+    assert.equal(deferred.deferReason, 'quiet_hours');
+    assert.equal(deferred.nextReviewAt, expected);
+    assert.deepEqual(
+      await f.service.claim(context, deferred.requestId, 'desktop_notification'),
+      {},
+    );
+
+    await f.service.close();
+    f.state.time = new Date(expected);
+    const restarted = f.create();
+    await restarted.resume(context);
+    const awake = await settled(restarted, deferred.requestId);
+    assert.equal(awake.status, 'written');
+    assert.equal(f.state.delivered.length, 1, 'recovery must not duplicate the conversation copy');
+    assert.ok(
+      (await restarted.claim(context, deferred.requestId, 'desktop_notification')).deliveryId,
+    );
+  });
+}
+
 test('source-based urgency is bounded by explicit preferences, quiet hours and daily quota', async (t) => {
   const f = await fixture(t);
   f.deps.verifyCooldownException = async () => true;
@@ -529,7 +628,7 @@ test('each deadline expires independently while desktop delivery is deferred', a
   const waiting = await settled(f.service, r.requestId);
   assert.equal(waiting.nextReviewAt, actions[0].latestUsefulAt);
   for (let i = 0; i < 2; i++) {
-    const job = [...f.state.scheduled.values()][0];
+    const [, job] = [...f.state.scheduled].find(([k]) => !k.endsWith(':engagement'));
     f.state.time = new Date(job.at);
     await job.callback();
   }
@@ -753,4 +852,137 @@ test('reconcile a real conversation write by its stable key', async (t) => {
   } finally {
     await conversations.close();
   }
+});
+
+const day = 86_400_000;
+function engagementFixture(f) {
+  const events = [];
+  f.deps.onOutputGate = (_ctx, event) => {
+    if (event.phase === 'engagement') events.push(event);
+  };
+  f.state.decision = 'inapp';
+  const windows = () => [...f.state.scheduled].filter(([k]) => k.endsWith(':engagement'));
+  const outcomes = () =>
+    events.map((e) => [
+      e.request_id,
+      e.reason_code,
+      e.conversation_viewed_at,
+      e.conversation_message_at,
+    ]);
+  const view = (conversationId) =>
+    f.service.observePresence(context, {
+      deviceId: 'mac',
+      observedAt: +f.state.time,
+      foreground: true,
+      active: true,
+      conversationId,
+    });
+  const later = (ms) => (f.state.time = new Date(+f.state.time + ms));
+  async function closeWindows() {
+    for (const [, w] of e.windows()) {
+      f.state.time = new Date(Math.max(+f.state.time, Date.parse(w.at)));
+      await w.callback();
+    }
+  }
+  const e = { events, windows, outcomes, view, later, closeWindows };
+  return e;
+}
+
+test('a background output records conversation views for a day; direct replies are not observed', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const r = await settled(f.service, (await f.request('Background', 'background')).requestId);
+  assert.equal(r.status, 'written');
+  assert.equal('engagement' in r, false);
+  const human = {
+    ...origin,
+    runId: 'human',
+    trigger: { kind: 'human', sourceId: 'u', summary: 'u' },
+  };
+  await settled(
+    f.service,
+    (await f.service.request(context, input('Direct'), { origin: human, callId: 'direct' }))
+      .requestId,
+  );
+  assert.deepEqual(
+    e.windows().map(([, w]) => w.at),
+    [new Date(Date.parse(r.writtenAt) + day).toISOString()],
+  );
+  e.later(60_000);
+  e.view('other');
+  e.later(60_000);
+  e.view('main');
+  const viewedAt = f.state.time.toISOString();
+  e.later(60_000);
+  e.view('main');
+  await settled(f.service, r.requestId);
+  assert.deepEqual(e.outcomes(), []);
+  await e.closeWindows();
+  assert.deepEqual(e.outcomes(), [[r.requestId, 'conversation_viewed', viewedAt, undefined]]);
+  assert.equal(e.events[0].decision, 'inapp');
+  assert.equal(e.events[0].written_at, r.writtenAt);
+});
+
+test('an unrelated message is conversation activity, never a view or reply of a specific output', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  // The user keeps Main open but scrolled up: presence names the conversation, not a message.
+  e.view('main');
+  const a = await settled(f.service, (await f.request('A', 'a')).requestId);
+  e.later(3_600_000);
+  e.view('main');
+  const b = await settled(f.service, (await f.request('B', 'b')).requestId);
+  e.later(60_000);
+  const messagedAt = f.state.time.toISOString();
+  f.service.observeUserMessage(context, 'elsewhere');
+  f.service.observeUserMessage(context, 'main');
+  await settled(f.service, b.requestId);
+  assert.deepEqual(e.outcomes(), [], 'a message does not end either window');
+  await e.closeWindows();
+  assert.deepEqual(e.outcomes(), [
+    [a.requestId, 'conversation_message', a.writtenAt, messagedAt],
+    [b.requestId, 'conversation_message', b.writtenAt, messagedAt],
+  ]);
+  for (const event of e.events)
+    assert.deepEqual(
+      Object.keys(event).filter((k) => /seen|repl|engaged|exposure/.test(k)),
+      [],
+    );
+});
+
+test('a restart closes overdue engagement windows and resumes the open ones', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  const old = await settled(f.service, (await f.request('Old', 'old')).requestId);
+  e.later(23 * 3_600_000);
+  const recent = await settled(f.service, (await f.request('Recent', 'recent')).requestId);
+  await f.service.close();
+  f.state.scheduled.clear();
+  e.later(2 * 3_600_000);
+  const restarted = f.create();
+  await restarted.resume(context);
+  assert.deepEqual(e.outcomes(), [
+    [old.requestId, 'no_conversation_activity', undefined, undefined],
+  ]);
+  assert.deepEqual(
+    e.windows().map(([, w]) => w.at),
+    [new Date(Date.parse(recent.writtenAt) + day).toISOString()],
+  );
+});
+
+test('an unavailable scheduler does not hold up delivery; the window closes on the next resume', async (t) => {
+  const f = await fixture(t);
+  const e = engagementFixture(f);
+  f.deps.schedule = (_ctx, key, at, callback) => {
+    if (key.endsWith(':engagement')) throw new Error('Output scheduling unavailable');
+    f.state.scheduled.set(key, { at, callback });
+  };
+  const r = await settled(f.service, (await f.request('Background', 'background')).requestId);
+  assert.equal(r.status, 'written');
+  assert.equal(f.state.feedback.at(-1).status, 'written');
+  assert.ok(f.state.errors.some((error) => /scheduling unavailable/.test(error.message)));
+  await f.service.close();
+  e.later(day);
+  await f.create().resume(context);
+  assert.deepEqual(e.outcomes(), [[r.requestId, 'no_conversation_activity', undefined, undefined]]);
 });

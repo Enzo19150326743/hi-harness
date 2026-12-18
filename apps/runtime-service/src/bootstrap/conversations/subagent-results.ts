@@ -7,6 +7,8 @@ import type { SqliteStorageHandle, StorageTransaction } from '@hi-harness/storag
 type RunResult = NonNullable<Awaited<ReturnType<ConfiguredRuntimeHost['readSubagentResult']>>>;
 import { writePrivateTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
+import { pendingChildren } from './subagent-pending.js';
+import type { StoredRecord } from '@hi-harness/storage';
 
 type RecordValue = {
   activity: RuntimeSubagentActivity;
@@ -93,8 +95,19 @@ export function createSubagentResults(options: {
 }) {
   const deliveryRetries = new Map<string, { attempts: number; next: number }>();
   const contexts = new Map<string, RequestContext>();
+  const observations = new Set<Promise<void>>();
   const draining = new Map<string, Promise<void>>();
-  const retries = new Map<string, { activityId: string; attempts: number; nextRetryAt: number }>();
+  type Retry = { activityId: string; attempts: number; nextRetryAt: number };
+  const retryScopes = new Map<string, Map<string, Retry>>();
+  function retriesFor(key: string) {
+    let retries = retryScopes.get(key);
+    if (!retries) {
+      retries = new Map();
+      retryScopes.set(key, retries);
+    }
+    return retries;
+  }
+  const pending = pendingChildren<RecordValue>(options.storage, collection);
   let closed = false;
   const { storage, runtimes, conversations } = options;
   // Store each observed terminal turn before attempting conversation admission.
@@ -289,8 +302,10 @@ export function createSubagentResults(options: {
     } while (cursor && !closed);
   }
   async function drain(context: RequestContext) {
+    if (closed) return;
     const key = queueKey(context);
     const generation = contexts.get(key);
+    const retries = retriesFor(key);
     const existing = draining.get(key);
     if (existing) return existing;
     // A slow history read must not hold up already committed receipts. Keep the
@@ -300,11 +315,9 @@ export function createSubagentResults(options: {
       await replay(context, blocked);
       let cursor: string | undefined;
       let outstanding = false;
-      do {
-        const page = await storage.transaction(context, (tx) =>
-          tx.list<RecordValue>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
-        );
-        for (const row of page.items) {
+      const consume = async (rows: IterableIterator<StoredRecord<RecordValue>>) => {
+        for (const row of rows) {
+          if (closed) return;
           const record = row.value;
           if (!record.pending || record.context.principalId !== context.principalId) continue;
           if (record.capturedActivity === record.activity.activityId) continue;
@@ -433,16 +446,25 @@ export function createSubagentResults(options: {
             options.onError(error);
           }
         }
+      };
+      const nextPage = pending.scan(context, key);
+      do {
+        const page = await nextPage(cursor);
+        await pending.consume(page.items, consume);
         cursor = page.nextCursor;
       } while (cursor && !closed);
       if (blocked.size) outstanding = true;
-      if (!outstanding && contexts.get(key) === generation) contexts.delete(key);
+      if (!outstanding && contexts.get(key) === generation) {
+        contexts.delete(key);
+        pending.idle(key);
+      }
     })();
     draining.set(key, work);
     try {
       await work;
     } finally {
       draining.delete(key);
+      if (!retries.size || !contexts.has(key)) retryScopes.delete(key);
     }
   }
   const timer = setInterval(() => {
@@ -452,14 +474,15 @@ export function createSubagentResults(options: {
   return {
     async observe(context: RequestContext, activity: RuntimeSubagentActivity) {
       if (closed) return;
-      contexts.set(queueKey(context), structuredClone(context));
+      const key = queueKey(context);
       const id = digest(
         activity.profileId + ':' + activity.parentThreadId + ':' + activity.childThreadId,
       );
-      await storage.transaction(context, async (tx) => {
+      const write = storage.transaction(context, async (tx) => {
         const existing = await tx.get<RecordValue>(collection, id);
+        if (existing && existing.value.context.principalId !== context.principalId)
+          throw new ApplicationError('forbidden', 'Subagent owner mismatch');
         if (existing?.value.activity.activityId === activity.activityId) return;
-        retries.delete(id);
         // Upgrade a pending receipt from the previous single-slot format before replacing it.
         let prior = existing?.value;
         if (prior?.pending && prior.result && prior.resultPath && !prior.capturedTurn) {
@@ -501,7 +524,19 @@ export function createSubagentResults(options: {
           },
         });
       });
-      if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
+      const work = write.then(async () => {
+        // A closing bridge leaves the committed row for the next cold scan.
+        if (closed) return;
+        contexts.set(key, structuredClone(context));
+        pending.observe(key, id);
+        if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
+      });
+      observations.add(work);
+      try {
+        await work;
+      } finally {
+        observations.delete(work);
+      }
     },
     async resume(context: RequestContext) {
       if (closed) return;
@@ -509,12 +544,15 @@ export function createSubagentResults(options: {
       await drain(context);
     },
     isIdle() {
-      return contexts.size === 0 && draining.size === 0;
+      return observations.size === 0 && contexts.size === 0 && draining.size === 0;
     },
     async close() {
       closed = true;
       clearInterval(timer);
-      await Promise.allSettled(draining.values());
+      await Promise.allSettled([...observations, ...draining.values()]);
+      pending.close();
+      retryScopes.clear();
+      contexts.clear();
     },
   };
 }

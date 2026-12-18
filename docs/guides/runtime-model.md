@@ -30,6 +30,8 @@ Open model settings and choose **Add model**. Enter the provider’s base URL, p
 
 _Check the model ID and protocol on the saved row. A saved row alone does not test connectivity._
 
+Optionally set **Max output tokens** to cap how many tokens each request may generate. Responses API models receive the limit as `max_output_tokens` on every request; leave it empty to use the provider default. Chat Completions providers cannot honor this limit, so the field is disabled for that protocol. The saved limit appears on the model row.
+
 ## Change the next run
 
 Click the model name beside Send. Choose an installed runtime on the left rail to browse its models, then select a model or a thinking level to apply it. Star a model to find it under Favorites. Codex and Pi keep their standalone approval/permission shield beside `+` on the left of the composer; enabling Full access requires a second click.

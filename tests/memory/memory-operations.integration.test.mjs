@@ -242,7 +242,7 @@ test('false and null on observations and experiences produce the same unpinned r
   assert.equal(indexes.length, 0);
   assert.equal(await user(), '# 人工维护内容\n');
 });
-test('invalid items are gracefully degraded or dropped per-item while unauthorized global write still fails', async (t) => {
+test('invalid items and untrusted global flags are gracefully degraded per-item without failing the batch', async (t) => {
   const { send, list, user } = await setup(t);
   assert.equal(
     (await send('a', '凭证', [{ global: true, evidence: [{ sourceId: 'a', quote: '伪造' }] }]))
@@ -268,11 +268,21 @@ test('invalid items are gracefully degraded or dropped per-item while unauthoriz
   assert.equal(saved.title.length, 20);
   assert.equal(saved.confidence, 0.95);
   assert.equal(saved.occurredAt, null);
-  await assert.rejects(
-    send('c', '凭证', [{ global: true }], { preferenceEligible: false }),
-    /untrusted_global/,
+  const untrusted = await send(
+    'c',
+    '凭证',
+    [{ global: true, confidence: 0.92, title: '非可信偏好' }],
+    { preferenceEligible: false },
   );
-  assert.equal((await list()).length, 1);
+  assert.equal(untrusted.created, 1);
+  const items = await list();
+  assert.equal(items.length, 2);
+  const degradedUntrusted = items.find((m) => m.title === '非可信偏好');
+  assert.equal(degradedUntrusted.global, false);
+  assert.equal(degradedUntrusted.preferenceScope, 'situational');
+  assert.equal(degradedUntrusted.confidence, 0.75);
+  assert.equal(degradedUntrusted.certainty, 'inferred');
+  assert.doesNotMatch(await user(), /非可信偏好/);
   assert.deepEqual(parseMemoryGenerationOutput('[]'), []);
 });
 
@@ -614,25 +624,29 @@ test('an oversized old managed block is repaired on a sweep without new messages
   assert.equal(await user(), original);
 });
 
-test('global observation persists user responsibilities and multi-account disambiguation to USER.md while blocking untrusted events', async (t) => {
+test('global observation persists user responsibilities and multi-account disambiguation to USER.md while degrading untrusted events', async (t) => {
   const { send, list, user } = await setup(t);
-  await assert.rejects(
-    send(
-      'monitor-alert',
-      '用户 yangfan19@xiaohongshu.net 的 pi runtime 出现 runtime_preparation_failed',
-      [
-        {
-          memory_type: 'observation',
-          global: true,
-          title: '第三方邮箱',
-          description: '监控告警中的邮箱',
-          content: 'yangfan19@xiaohongshu.net 出现异常',
-        },
-      ],
-      { role: 'event', origin: 'event', preferenceEligible: false },
-    ),
-    /untrusted_global/,
+  const alertResult = await send(
+    'monitor-alert',
+    '用户 yangfan19@xiaohongshu.net 的 pi runtime 出现 runtime_preparation_failed',
+    [
+      {
+        memory_type: 'observation',
+        global: true,
+        confidence: 0.9,
+        title: '第三方邮箱',
+        description: '监控告警中的邮箱',
+        content: 'yangfan19@xiaohongshu.net 出现异常',
+      },
+    ],
+    { role: 'event', origin: 'event', preferenceEligible: false },
   );
+  assert.equal(alertResult.created, 1);
+  assert.doesNotMatch(await user(), /第三方邮箱|yangfan19/);
+  const [alertDoc] = await list();
+  assert.equal(alertDoc.global, undefined);
+  assert.equal(alertDoc.confidence, 0.75);
+  assert.equal(alertDoc.certainty, 'reported');
   await send(
     'identity-1',
     '我关注 hi-harness 仓库的 PR，负责 memory 和 harness-adapter；工作用 jiangshuo@xiaohongshu.com，GitHub 开源用 tangmeng.dev@gmail.com。',
@@ -650,12 +664,77 @@ test('global observation persists user responsibilities and multi-account disamb
     ],
   );
   const docs = await list();
-  assert.equal(docs.length, 1);
-  assert.equal(docs[0].type, 'observation');
-  assert.equal(docs[0].global, true);
+  assert.equal(docs.length, 2);
+  const identityDoc = docs.find((d) => d.title === '职责与邮箱映射');
+  assert.equal(identityDoc.type, 'observation');
+  assert.equal(identityDoc.global, true);
+  assert.equal(identityDoc.confidence, 0.92);
   assert.match(await user(), /职责与邮箱映射/);
   assert.match(await user(), /harness-adapter/);
   assert.match(await user(), /tangmeng\.dev@gmail\.com/);
+});
+
+test('untrusted events targeting user or promoted memories preserve protected targets, cap confidence, and commit the batch', async (t) => {
+  const { send, list, svc, user } = await setup(t);
+  await send('u1', '我平时从工单逐晚回溯发布日志。', [
+    {
+      memory_type: 'user',
+      global: true,
+      title: '回溯习惯',
+      content: '用户习惯从工单逐晚回溯发布日志。',
+      confidence: 0.9,
+    },
+  ]);
+  const [userMem] = await list();
+  const userPath = userMem.memoryId.replaceAll(':', '-') + '.md';
+
+  // Untrusted event emits conflict + edit against protected user memory alongside a sibling fact.
+  const res = await send(
+    'ev1',
+    '工单仅保留最后一次输出，旧日志会被覆盖；请改查发布归档目录。',
+    [
+      {
+        type: 'add',
+        memory_type: 'observation',
+        global: true,
+        title: '工单日志覆盖',
+        content: '值班确认工单仅保留最后一次输出，旧日志会被覆盖。',
+        confidence: 0.9,
+        target: [{ memory_path: userPath, type: 'conflict', global: true }],
+      },
+      {
+        type: 'edit',
+        memory_type: 'observation',
+        edit_target: userPath,
+        global: false,
+        title: '改查发布归档',
+        content: '历史日志需改查发布归档目录。',
+        confidence: 0.85,
+        target: [{ memory_path: userPath, type: 'merge', global: true }],
+      },
+    ],
+    { role: 'event', origin: 'event', preferenceEligible: false },
+  );
+
+  assert.equal(res.created, 2);
+  // Protected user memory remains untouched and still promoted in USER.md.
+  const unchangedUser = await svc.get(ctx, userMem.memoryId);
+  assert.equal(unchangedUser.confidence, 0.9);
+  assert.equal(unchangedUser.global, true);
+  assert.equal(unchangedUser.content, '用户习惯从工单逐晚回溯发布日志。');
+  assert.match(await user(), /回溯习惯/);
+  assert.doesNotMatch(await user(), /工单日志覆盖|改查发布归档/);
+
+  const allDocs = await list();
+  const conflictFact = allDocs.find((d) => d.title === '工单日志覆盖');
+  const editFallbackFact = allDocs.find((d) => d.title === '改查发布归档');
+  assert.ok(conflictFact);
+  assert.equal(conflictFact.confidence, 0.75);
+  assert.equal(conflictFact.global, undefined);
+  assert.equal(conflictFact.certainty, 'reported');
+  assert.ok(editFallbackFact);
+  assert.equal(editFallbackFact.confidence, 0.75);
+  assert.equal(editFallbackFact.global, undefined);
 });
 
 test('edit targeting a conflicted entry replaces the stale memory without losing the new fact', async (t) => {

@@ -114,6 +114,10 @@ function toGoalSessionState(
   };
 }
 
+const taskOperations = 'task-create-operations';
+const taskDigest = (parts: readonly unknown[]) =>
+  createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+
 function toTaskState(
   scope: DataScope,
   task: Task,
@@ -616,6 +620,41 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         const ownerPrincipalId =
           goalId !== null ? (callingPrincipal ?? goal?.ownerPrincipalId) : undefined;
 
+        // Store only the original request digest and ID. Edits do not invalidate a
+        // retry, and deleting a task must not let an old request recreate it.
+        const operation = input.operationId && {
+          id: taskDigest([callingPrincipal ?? ownerPrincipalId, input.operationId]),
+          digest: taskDigest([
+            goalId,
+            conversationId,
+            input.worker ?? 'agent',
+            input.title,
+            input.description,
+            input.doneWhen ?? [],
+            input.dependsOn ?? [],
+            input.checkAt ?? null,
+            input.dueAt ?? null,
+          ]),
+        };
+        const replay = async (): Promise<TaskCreateResult | null> => {
+          if (!operation) return null;
+          const row = await readGateway.reader.records.get<{ taskId: string; digest: string }>(
+            scope,
+            taskOperations,
+            operation.id,
+          );
+          if (!row) return null;
+          if (row.value.digest !== operation.digest) return { status: 'conflict' };
+          const saved = await reader.getTask(scope, row.value.taskId);
+          if (!saved || saved.goalId !== goalId || saved.conversationId !== conversationId)
+            return { status: 'conflict' };
+          return { status: 'created', task: saved, replayed: true };
+        };
+        if (operation) {
+          const existing = await replay();
+          if (existing) return existing;
+        }
+
         const dependsOn = [...(input.dependsOn ?? [])];
         let blockedBy: string[] = [];
         if (goalId === null) {
@@ -649,19 +688,33 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           updatedAt: now,
         };
 
-        await commitMain(
+        const mutations: LogicalMutation[] = [];
+        if (operation)
+          mutations.push({
+            op: 'record.put',
+            scope,
+            streamDomain: 'main',
+            collection: taskOperations,
+            id: operation.id,
+            revision: 1,
+            expectedRevision: null,
+            value: { taskId: task.taskId, digest: operation.digest },
+          });
+        mutations.push({
+          op: 'entity.put',
+          entityType: 'task',
           scope,
-          [
-            {
-              op: 'entity.put',
-              entityType: 'task',
-              scope,
-              key: task.taskId,
-              state: toTaskState(scope, task, ownerPrincipalId),
-            },
-          ],
-          now,
-        );
+          key: task.taskId,
+          state: toTaskState(scope, task, ownerPrincipalId),
+        });
+        try {
+          await commitMain(scope, mutations, now);
+        } catch (error) {
+          // Another storage connection can commit between the lookup and the insert.
+          const winner = await replay();
+          if (winner) return winner;
+          throw error;
+        }
         return { status: 'created', task };
       });
     },

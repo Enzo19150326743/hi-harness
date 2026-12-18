@@ -667,7 +667,16 @@ async function run(
       const owner = await taskOwner();
       if (!owner) return fail('task_owner_required');
       const input = data as GoalToolInput<'tasks_create'>;
-      const created = await operations.createTask(context, { ...withoutUndefined(input), owner });
+      const created = await operations.createTask(context, {
+        ...withoutUndefined(input),
+        owner,
+        ...(!invocation.userTaskAction && {
+          operationId: JSON.stringify([
+            invocation.origin?.runId ?? invocation.runId,
+            invocation.callId,
+          ]),
+        }),
+      });
       if (created.status !== 'created') return fail(created.status);
       const task = created.task;
       const receipt = invocation.origin
@@ -690,7 +699,7 @@ async function run(
             ? { note: humanTaskConsentNote }
             : {}),
         },
-        options.onTaskChanged,
+        created.replayed ? undefined : options.onTaskChanged,
         context,
         task.taskId,
         summary.warnings,

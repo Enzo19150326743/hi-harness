@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { Harness } from '@hi-harness/harness-adapter';
+import { PiRpc } from '../dist/adapters/pi-rpc.js';
 import { PiDriver } from '@hi-harness/harness-driver-pi';
 import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 test('Pi passes exact host context and tools, and blocks an unapproved file write', async (t) => {
@@ -94,6 +95,9 @@ test('Pi passes exact host context and tools, and blocks an unapproved file writ
     model: { id: model.id, provider: model.provider },
     permission: 'ask',
   });
+  const ephemeral = await sdk.describeActions({ nativeSessionId: session.nativeId });
+  assert.equal(ephemeral.actions.forkConversation.available, false);
+  assert.equal(ephemeral.actions.forkConversation.reasons[0].kind, 'unsupported');
   const controller = new AbortController();
   const cancelled = sdk.startRun(session.id, 'Cancel before inference.', {
     signal: controller.signal,
@@ -134,7 +138,7 @@ test('Pi passes exact host context and tools, and blocks an unapproved file writ
   await sdk.closeSession(session.id);
 });
 
-test('Pi native history persists run identities and resumes through a fresh SDK instance', async (t) => {
+test('Pi preserves run identities across resume, native fork and restart', async (t) => {
   const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-history-'));
   const sessionDir = join(cwd, 'sessions');
   const requests = [];
@@ -200,9 +204,7 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
   );
   assert.equal(requests.length, 1, 'search and read never start another Pi run');
   const actions = await sdk.describeActions({ nativeSessionId: session.nativeId });
-  assert.equal(actions.actions.forkConversation.available, false);
-  assert.equal(actions.actions.forkConversation.reasons[0].capability, 'session.fork');
-  assert.equal(actions.actions.forkConversation.reasons[0].kind, 'unsupported');
+  assert.equal(actions.actions.forkConversation.available, true);
   const entryIds = page.messages.map((message) => message.id);
   await sdk.dispose();
 
@@ -218,6 +220,8 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
     () => driver.expectSessionVersion(session.nativeId, 'different'),
     /identity changed/,
   );
+  let beforeRun;
+  sdk.mount({ id: 'race', version: '1', hooks: { 'run.before': async () => beforeRun?.() } });
   const resumed = await sdk.continueConversation(session.nativeId, {
     model: selection,
     purpose: 'sidechat',
@@ -252,7 +256,94 @@ test('Pi native history persists run identities and resumes through a fresh SDK 
     sdk.continueConversation('missing-session', { model: selection }),
     /not found/,
   );
-  assert.equal((await readdir(sessionDir)).filter((file) => file.endsWith('.jsonl')).length, 1);
+  const files = async () => (await readdir(sessionDir)).filter((file) => file.endsWith('.jsonl'));
+  const [sourceFile] = await files();
+  const original = await readFile(join(sessionDir, sourceFile));
+  const options = {
+    model: selection,
+    purpose: 'sidechat',
+    expectedNativeSessionVersion: session.nativeId,
+  };
+  await assert.rejects(
+    sdk.forkConversation(session.nativeId, { ...options, expectedNativeSessionVersion: 'stale' }),
+    /identity changed/,
+  );
+  await assert.rejects(
+    sdk.forkConversation(session.nativeId, { ...options, cwd: sessionDir }),
+    /working directory changed/,
+  );
+  await assert.rejects(sdk.forkConversation('missing-session', { model: selection }), /not found/);
+  assert.deepEqual(await files(), [sourceFile]);
+
+  // Hold a real fork at the history RPC and interleave both sides of the capability check.
+  const checked = Promise.withResolvers();
+  const opening = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const start = PiRpc.start.bind(PiRpc);
+  const gate = t.mock.method(
+    PiRpc,
+    'start',
+    async (...args) => {
+      opening.resolve();
+      await release.promise;
+      return start(...args);
+    },
+    { times: 1 },
+  );
+  beforeRun = async () => {
+    checked.resolve();
+    await opening.promise;
+  };
+  const racing = sdk.run(resumed.id, 'Passed the capability check before fork');
+  await checked.promise;
+  beforeRun = undefined;
+  const pendingBranch = sdk.forkConversation(session.nativeId, {
+    ...options,
+    systemPrompt: 'Fork only',
+  });
+  let branch;
+  try {
+    const rejected = await racing;
+    assert.equal(rejected.status, 'failed');
+    assert.equal(rejected.failureReason, 'runtime_rejected');
+    assert.equal(sdk.getSession(resumed.id).outcomeUnknown, false);
+    await assert.rejects(sdk.run(resumed.id, 'Started during fork'), {
+      name: 'ActionUnavailableError',
+    });
+    assert.equal(sdk.getSession(resumed.id).outcomeUnknown, false);
+  } finally {
+    release.resolve();
+    gate.mock.restore();
+    branch = await pendingBranch;
+  }
+  assert.notEqual(branch.nativeId, session.nativeId);
+  assert.equal(requests.length, 2, 'fork must not call the provider');
+  assert.deepEqual((await sdk.readConversation(branch.nativeId)).messages, continued.messages);
+  assert.equal((await sdk.run(branch.id, 'Explore release 43.')).status, 'completed');
+  assert.equal(requests[2].messages[0].content, 'Fork only');
+  assert.equal(
+    requests[2].messages.filter((m) => JSON.stringify(m.content).includes('Remember release 42.'))
+      .length,
+    1,
+  );
+  assert.deepEqual(await readFile(join(sessionDir, sourceFile)), original);
+  assert.equal((await sdk.run(resumed.id, 'Stay on release 42.')).status, 'completed');
+  assert.doesNotMatch(JSON.stringify(requests[3].messages), /Explore release 43|Fork only/);
+  await sdk.dispose();
+  sdk = new Harness(new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] }));
+  assert.equal((await sdk.searchHistory()).items.length, 2);
+  assert.equal(
+    (await sdk.readConversation(session.nativeId)).messages.at(-2).text,
+    'Stay on release 42.',
+  );
+  const reopened = await sdk.continueConversation(branch.nativeId, {
+    model: selection,
+    purpose: 'sidechat',
+  });
+  assert.equal((await sdk.run(reopened.id, 'Continue the branch.')).status, 'completed');
+  assert.equal(requests.length, 5);
+  assert.match(JSON.stringify(requests[4].messages), /Explore release 43/);
+  assert.doesNotMatch(JSON.stringify(requests[4].messages), /Stay on release 42/);
 });
 
 test('Pi continues a session written by the former embedded SDK', async (t) => {
@@ -287,6 +378,9 @@ test('Pi continues a session written by the former embedded SDK', async (t) => {
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     },
   });
+  old.appendMessage({ role: 'user', content: 'Abandoned path', timestamp: 3 });
+  old.branch(second);
+  old.appendCustomEntry('branch-marker', 'active');
   const id = old.getSessionId();
   const driver = new PiDriver({ ...cli, cwd, sessionDir, customModels: [model] });
   t.after(() => driver.dispose());
@@ -302,7 +396,23 @@ test('Pi continues a session written by the former embedded SDK', async (t) => {
   );
   await driver.resume(id, { model, tools: [], fingerprint: 'upgrade', systemPrompt: 'Continue' });
   assert.equal(driver.sessionVersion(id), id);
-  assert.equal((await readdir(sessionDir)).filter((name) => name.endsWith('.jsonl')).length, 1);
+  const branch = await driver.fork(id, {
+    model,
+    tools: [],
+    fingerprint: 'branch',
+    systemPrompt: 'Continue',
+  });
+  const file = SessionManager.findById(cwd, branch, sessionDir);
+  const manager = SessionManager.open(file, sessionDir);
+  assert.equal(manager.getHeader().parentSession, old.getSessionFile());
+  assert.equal(
+    manager
+      .getEntries()
+      .some((entry) => entry.type === 'message' && entry.message.content === 'Abandoned path'),
+    false,
+  );
+  assert.deepEqual((await driver.readHistorySession(branch)).messages, page.messages);
+  assert.equal((await readdir(sessionDir)).filter((name) => name.endsWith('.jsonl')).length, 2);
 });
 
 test('Pi sends one provider request when the model service returns 429', async (t) => {

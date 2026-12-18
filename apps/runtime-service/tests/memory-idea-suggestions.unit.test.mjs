@@ -47,6 +47,7 @@ const recent = (id, title, daysAgo, now) => ({
 function fixture({ memories, output, now = new Date('2026-12-04T09:00:00+08:00') }) {
   const calls = [];
   let started = 0;
+  let memoryReads = 0;
   const host = {
     ui: async () => ({ revision: 'r1', items: [], ideas: [builtIn] }),
     startIdea: async () => {
@@ -58,7 +59,10 @@ function fixture({ memories, output, now = new Date('2026-12-04T09:00:00+08:00')
   const suggestions = withMemoryIdeaSuggestions(host, {
     storage: memoryStorage(),
     prompts: createPromptService(),
-    memories: async () => memories(clock),
+    memories: async () => {
+      memoryReads += 1;
+      return memories(clock);
+    },
     activeGoals: async () => [{ title: 'Weekly report', description: 'Every Friday' }],
     locale: async () => 'zh-CN',
     complete: async (_context, prompt) => {
@@ -71,6 +75,7 @@ function fixture({ memories, output, now = new Date('2026-12-04T09:00:00+08:00')
     suggestions,
     calls,
     started: () => started,
+    memoryReads: () => memoryReads,
     setNow: (value) => {
       clock = value;
     },
@@ -193,13 +198,75 @@ test('too little recent memory skips the model, and the next day passes earlier 
   assert.equal(f.calls.length, 1);
 
   f.setNow(new Date('2026-12-06T09:00:00+08:00'));
-  await f.suggestions.ui(context, 'desktop');
+  const nextSnapshot = await f.suggestions.ui(context, 'desktop');
+  assert.deepEqual(nextSnapshot.ideas, [builtIn], 'yesterday’s suggestions are no longer shown');
   await settle();
   assert.match(f.calls[1], /"previous":\["跟进 A"\]/);
 });
 
-test('an unusable model answer leaves no suggestions and waits for the next day', async () => {
+test('reaching enough recent memories later on the same day still generates suggestions', async () => {
+  const now = new Date('2026-12-04T09:00:00+08:00');
+  let memories = [recent('m1', 'A', 0, now), recent('m2', 'B', 1, now)];
   const f = fixture({
+    memories: () => memories,
+    output: {
+      suggestions: [
+        { title: '跟进 A', description: '刚提到 A。', draft: '帮我跟进 A。', memoryIds: ['m1'] },
+      ],
+    },
+  });
+  const initial = await f.suggestions.ui(context, 'desktop');
+  assert.deepEqual(initial.ideas, [builtIn]);
+  await settle();
+  assert.equal(f.calls.length, 0, 'fewer than three recent memories do not call the model');
+  assert.equal(f.memoryReads(), 1);
+
+  memories = [...memories, recent('m3', 'C', 2, now)];
+  f.setNow(new Date(now.getTime() + 5_000));
+  await f.suggestions.ui(context, 'desktop');
+  await settle();
+  assert.equal(f.memoryReads(), 1, 'desktop polls do not immediately read memory again');
+
+  f.setNow(new Date(now.getTime() + 60_000));
+  await f.suggestions.ui(context, 'desktop');
+  await settle();
+  assert.equal(f.calls.length, 1, 'the same day is not marked done while material is insufficient');
+
+  const shown = await f.suggestions.ui(context, 'desktop');
+  assert.deepEqual(
+    shown.ideas.filter((idea) => idea.group === 'suggested').map((idea) => idea.copy.title),
+    ['跟进 A'],
+  );
+  await settle();
+  assert.equal(f.calls.length, 1, 'once generated, the same day does not call the model again');
+});
+
+test('an empty model answer is not retried later the same day', async () => {
+  const now = new Date('2026-12-04T09:00:00+08:00');
+  const f = fixture({
+    now,
+    memories: (now) => [
+      recent('m1', 'A', 0, now),
+      recent('m2', 'B', 0, now),
+      recent('m3', 'C', 0, now),
+    ],
+    output: { suggestions: [] },
+  });
+  await f.suggestions.ui(context, 'desktop');
+  await settle();
+  assert.equal(f.calls.length, 1);
+
+  f.setNow(new Date(now.getTime() + 120_000));
+  const after = await f.suggestions.ui(context, 'desktop');
+  await settle();
+  assert.deepEqual(after.ideas, [builtIn]);
+  assert.equal(f.calls.length, 1);
+});
+
+test('an unusable model answer leaves no suggestions and waits for the next day', async () => {
+  const now = new Date('2026-12-04T09:00:00+08:00');
+  const f = fixture({
+    now,
     memories: (now) => [
       recent('m1', 'A', 0, now),
       recent('m2', 'B', 0, now),
@@ -209,6 +276,8 @@ test('an unusable model answer leaves no suggestions and waits for the next day'
   });
   await f.suggestions.ui(context, 'desktop');
   await settle();
+  assert.equal(f.calls.length, 1);
+  f.setNow(new Date(now.getTime() + 120_000));
   const after = await f.suggestions.ui(context, 'desktop');
   await settle();
   assert.deepEqual(after.ideas, [builtIn]);

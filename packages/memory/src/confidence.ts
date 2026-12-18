@@ -3,6 +3,10 @@ import type { MemoryCandidate, MemoryDocument, MemorySource } from './generation
 // Apply only after independent, current evidence contradicts an existing memory.
 export const conflictDeletionThreshold = 0.3;
 
+// Untrusted sources (external events, third-party quotes, or non-preference-eligible messages)
+// are capped below direct user confirmation (0.8-0.95) so they degrade confidence instead of failing a batch.
+export const untrustedMaxConfidence = 0.75;
+
 // Older stored records retain neutral ranking. Clamp only newly extracted claims.
 export function initialConfidence(candidate: MemoryCandidate): number {
   const [lo, hi] =

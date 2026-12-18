@@ -12,6 +12,10 @@
 | `run`                                   | 会话 ID、输入文本和可选执行参数。          | 返回 `RunResult`，处理 `completed`、`failed`、`cancelled` 和 `unknown`。 |
 | `getSession`、`closeSession`、`dispose` | 调用方持有的会话或实例。                   | 结果不确定时先查询会话，使用完毕后释放实例。                             |
 
+## 迁移分页历史
+
+调用 `await source.transferConversation(target, nativeId, { model })` 创建新会话，按时间顺序带入可见历史。驱动先返回最新一页，每页内的消息从早到晚排列。例如，用户在最新一页更正了前一页的要求，目标会话会先收到原要求，再收到更正。迁移本身不会调用模型。
+
 ## OpenCode 2.x 和 DeepSeek Harness 的运行时指令
 
 这两个 ACP 驱动会将 `systemPrompt` 随原生用户消息发送。确认投递后，后续回合和 OpenCode 分支会沿用这份指令。检测到上下文压缩成功后，驱动会在下一轮请求中重新发送当前指令。
@@ -23,6 +27,21 @@
 ## 在 OpenCode 1.x 旁聊中切换模型
 
 关闭当前绑定后，使用相同的工作目录、工具、指令和扩展调用 `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })`。驱动会按原生会话的初始配置校验这些设置，并在下一条消息中使用所选模型。
+
+## 为已保存的 Pi 会话创建分支
+
+将 `sessionDir` 配置为绝对路径，并使用支持原生分支的 Pi CLI。在两轮之间调用 `forkConversation`，Pi 会把当前路径截至末尾的历史复制到新的原生会话，期间不会调用模型。保存返回的会话即可继续分支，原会话也可以继续使用。两边共享工作目录和文件。请为分支选择模型和工具，原会话中临时授予的会话级审批不会沿用。
+
+请使用当前会话目录和工作目录下已保存的原生会话 ID。新建的空会话还没有落盘记录。如果创建分支时连接中断，请先核对原生历史再决定是否重试。
+
+```js
+const options = { purpose: 'sidechat', model: { provider, id } };
+const { actions } = await pi.describeActions({ nativeSessionId, options });
+if (actions.forkConversation.available) {
+  const branch = await pi.forkConversation(nativeSessionId, options);
+  console.log(branch.nativeId);
+}
+```
 
 ## OpenCode 工具参数
 

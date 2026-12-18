@@ -7,6 +7,7 @@ import { PiRpc, type HostCall } from './pi-rpc.js';
 export class PiHistoryReader {
   private rpc: PiRpc | undefined;
   private version?: string;
+  supportsFork = false;
   get activeVersion() {
     return this.rpc?.alive ? this.version : undefined;
   }
@@ -32,7 +33,7 @@ export class PiHistoryReader {
       };
       try {
         if (!this.rpc?.alive) {
-          const { rpc, version } = await PiRpc.start(
+          const { rpc, version, supportsFork } = await PiRpc.start(
             this.options,
             this.options.cwd,
             ['--no-session'],
@@ -55,6 +56,7 @@ export class PiHistoryReader {
           );
           this.rpc = rpc;
           this.version = version;
+          this.supportsFork = supportsFork;
         }
         if (this.closed) throw new Error('Driver disposed');
         // Pi executes registered slash commands before model selection or inference.

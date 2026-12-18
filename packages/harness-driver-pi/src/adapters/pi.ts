@@ -13,6 +13,7 @@ import type {
   DriverPort,
   DriverCapabilities,
   CapabilityDescriptor,
+  CapabilityContext,
   HarnessInfo,
   Json,
   ModelSelection,
@@ -91,6 +92,8 @@ export class PiDriver implements DriverPort {
   private readonly custom: CustomModel[];
   private readonly sessions = new Map<string, PiSession>();
 
+  private supportsFork = false;
+  private readonly forking = new Set<string>();
   private historyReader?: PiHistoryReader;
   private disposed = false;
   private probing?: Promise<string | undefined>;
@@ -152,11 +155,12 @@ export class PiDriver implements DriverPort {
     };
   }
 
-  private async queryHistory<T>(id?: string): Promise<T> {
+  private async queryHistory<T>(id?: string, forkCwd?: string): Promise<T> {
     if (this.disposed) throw new Error('Driver disposed');
     const directory = this.options.sessionDir;
     if (!directory) throw new Error('Pi history requires a session directory');
     let result: T | undefined;
+    let failure: string | undefined;
     const { rpc } = await PiRpc.start(
       this.options,
       this.options.cwd,
@@ -167,13 +171,15 @@ export class PiDriver implements DriverPort {
             models: [],
             tools: [],
             shell: false,
-            history: { cwd: this.options.cwd, directory, id },
+            history: { cwd: this.options.cwd, directory, id, forkCwd },
           };
         if (method === 'history') result = data as T;
+        else if (method === 'historyError') failure = String(data);
         else if (method !== 'ready') throw new Error('Unexpected Pi history call');
       },
     );
     await rpc.stop();
+    if (failure) throw new Error(failure);
     if (result === null) throw new Error('Pi native session was not found');
     if (result === undefined) throw new Error('Pi history unavailable');
     return result;
@@ -197,7 +203,24 @@ export class PiDriver implements DriverPort {
     return customCatalog(this.custom);
   }
 
-  async describeCapabilities(): Promise<DriverCapabilities> {
+  private forkCapability(
+    context: CapabilityContext,
+    ready: CapabilityDescriptor,
+  ): CapabilityDescriptor {
+    if (!this.options.sessionDir)
+      return { status: 'unsupported', reason: 'Native fork requires sessionDir' };
+    if (ready.status !== 'supported') return ready;
+    if (!this.supportsFork && !this.historyReader?.supportsFork)
+      return { status: 'unsupported', reason: 'Pi CLI lacks native session branching' };
+    if (context.nativeSessionId && this.busy(context.nativeSessionId))
+      return { status: 'unavailable', reason: 'Pi session busy' };
+    return {
+      status: 'supported',
+      semantics: { independentConversation: true, isolatedEnvironment: false, acceptsTools: true },
+    };
+  }
+
+  async describeCapabilities(context: CapabilityContext = {}): Promise<DriverCapabilities> {
     const info = await this.describe();
     const ready: CapabilityDescriptor =
       info.availability === 'ready'
@@ -220,14 +243,14 @@ export class PiDriver implements DriverPort {
         'session.resume': this.options.sessionDir
           ? ready
           : { status: 'unsupported', reason: 'Native history requires sessionDir' },
-        'session.fork': {
-          status: 'unsupported',
-          reason: 'Pi Driver does not implement native session fork',
-        },
+        'session.fork': this.forkCapability(context, ready),
         'session.instructions': ready,
         'session.updateInstructions': ready,
         'session.updateModel': ready,
-        'turn.start': ready,
+        'turn.start':
+          context.nativeSessionId && this.forking.has(context.nativeSessionId)
+            ? { status: 'unavailable', reason: 'Pi session busy' }
+            : ready,
         'turn.reconcile': { status: 'unsupported', reason: 'Pi has no durable run reconciliation' },
         'turn.reconcilePersisted': {
           status: 'unsupported',
@@ -304,7 +327,7 @@ export class PiDriver implements DriverPort {
       baseUrl: 'http://127.0.0.1:1',
     };
     try {
-      const { rpc, version } = await PiRpc.start(
+      const { rpc, version, supportsFork } = await PiRpc.start(
         this.options,
         this.options.cwd,
         ['--no-session'],
@@ -325,6 +348,7 @@ export class PiDriver implements DriverPort {
         },
       );
       try {
+        this.supportsFork = supportsFork;
         const selected = await rpc.request({
           type: 'set_model',
           provider: probeModel.provider,
@@ -358,7 +382,23 @@ export class PiDriver implements DriverPort {
     return this.track(this.open(snapshot));
   }
 
-  private async open(snapshot: Snapshot, nativeId?: string): Promise<string> {
+  private busy(nativeId: string) {
+    return this.forking.has(nativeId) || !!this.sessions.get(nativeId)?.run;
+  }
+
+  async fork(nativeId: string, snapshot: Snapshot): Promise<string> {
+    if (!nativeId || !this.options.sessionDir)
+      throw new Error('A persisted Pi session is required');
+    if (this.busy(nativeId)) throw new Error('Pi session busy');
+    this.forking.add(nativeId);
+    try {
+      return await this.track(this.open(snapshot, nativeId, true));
+    } finally {
+      this.forking.delete(nativeId);
+    }
+  }
+
+  private async open(snapshot: Snapshot, nativeId?: string, fork = false): Promise<string> {
     if (this.disposed) throw new Error('Driver disposed');
     if (snapshot.permission === 'auto') throw new Error('Pi supports ask or full permission');
     const model = this.select(snapshot.model);
@@ -367,7 +407,14 @@ export class PiDriver implements DriverPort {
       ? ['--session-dir', this.options.sessionDir]
       : ['--no-session'];
     if (nativeId) {
-      const history = await this.queryHistory<{ cwd: string; file: string }>(nativeId);
+      const history = await this.queryHistory<{ cwd: string; file: string; id: string }>(
+        nativeId,
+        fork ? cwd : undefined,
+      );
+      if (fork) {
+        if (!history.id || history.id === nativeId) throw new Error('Pi fork identity mismatch');
+        nativeId = history.id;
+      }
       if ((await realpath(history.cwd)) !== (await realpath(cwd)))
         throw new Error('Pi session working directory changed');
       args.push('--session', history.file);
@@ -435,7 +482,13 @@ export class PiDriver implements DriverPort {
       }
       throw new Error('Unknown Pi extension request');
     };
-    const { rpc, state: info, version } = await PiRpc.start(this.options, cwd, args, host);
+    const {
+      rpc,
+      state: info,
+      version,
+      supportsFork,
+    } = await PiRpc.start(this.options, cwd, args, host);
+    this.supportsFork = supportsFork;
     if (
       this.disposed ||
       (nativeId && info.sessionId !== nativeId) ||
@@ -473,6 +526,14 @@ export class PiDriver implements DriverPort {
     const state = this.sessions.get(nativeId)!;
     const { rpc, model } = state;
     if (state.run) throw new Error('Pi session busy');
+    // A fork can start during run.before. No prompt reached Pi, so the outcome is known.
+    if (this.forking.has(nativeId))
+      return {
+        nativeId: randomUUID(),
+        status: 'failed',
+        text: '',
+        failureReason: 'runtime_rejected',
+      };
     const idleTimeoutMs = this.options.timeoutMs ?? 120000;
     const cancellation = new AbortController();
     let idleTimer: ReturnType<typeof setTimeout> | undefined;

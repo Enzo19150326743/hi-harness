@@ -82,6 +82,8 @@ export interface RuntimeModelConfiguration {
   baseUrl?: string;
   accountProviderId?: string;
   hasApiKey: boolean;
+  /** Optional output token limit sent as max_output_tokens to Responses API providers. */
+  maxOutputTokens?: number;
 }
 export interface SaveRuntimeModelConfiguration {
   id: string;
@@ -92,6 +94,8 @@ export interface SaveRuntimeModelConfiguration {
   baseUrl: string;
   /** Omitted preserves the saved key; null removes it. Never returned. */
   apiKey?: string | null;
+  /** Omitted preserves the saved limit; null removes it. Responses API providers only. */
+  maxOutputTokens?: number | null;
 }
 export type GptImportCredential = { apiKey: string } | { configurationId: string };
 export type ModelCatalogCredential = GptImportCredential | { apiKey: string; baseUrl: string };

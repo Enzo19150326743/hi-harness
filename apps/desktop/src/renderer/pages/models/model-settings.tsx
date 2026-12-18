@@ -263,6 +263,11 @@ export function ModelSettingsPanel({
                     <span>
                       {item.model} /{' '}
                       {item.protocol === 'responses' ? 'Responses' : 'Chat Completions'}
+                      {item.maxOutputTokens !== undefined &&
+                        ' / ' +
+                          t('settings.modelSettings.maxOutputTokensSummary', {
+                            count: item.maxOutputTokens,
+                          })}
                     </span>
                     <small>
                       {item.baseUrl}
@@ -353,6 +358,53 @@ export function ModelSettingsPanel({
     </SettingsFieldGroup>
   );
 }
+/** Blank leaves the provider default; invalid input returns undefined. */
+export function parseMaxOutputTokens(raw: string): number | null | undefined {
+  const value = raw.trim();
+  if (!value) return null;
+  if (!/^\d+$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
+export function MaxOutputTokensField({
+  protocol,
+  value,
+  disabled,
+  onChange,
+}: {
+  protocol: RuntimeModelProtocol;
+  value: string;
+  disabled?: boolean;
+  onChange(value: string): void;
+}) {
+  const supported = protocol === 'responses';
+  return (
+    <label className="settings-form-field">
+      {t('settings.modelSettings.maxOutputTokens')}
+      <Input
+        variant="secondary"
+        aria-label={t('settings.modelSettings.maxOutputTokens')}
+        type="number"
+        inputMode="numeric"
+        min={1}
+        step={1}
+        value={supported ? value : ''}
+        placeholder={t('settings.modelSettings.maxOutputTokensPlaceholder')}
+        disabled={Boolean(disabled) || !supported}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <small className="settings-form-description">
+        {t(
+          supported
+            ? 'settings.modelSettings.maxOutputTokensHelp'
+            : 'settings.modelSettings.maxOutputTokensUnsupported',
+        )}
+      </small>
+    </label>
+  );
+}
+
 function ModelForm({
   value,
   protocols,
@@ -368,6 +420,9 @@ function ModelForm({
     [model, setModel] = useState(value?.model ?? ''),
     [baseUrl, setBaseUrl] = useState(value?.baseUrl ?? '');
   const [protocol, setProtocol] = useState<RuntimeModelProtocol>(value?.protocol ?? protocols[0]!);
+  const [maxOutputTokens, setMaxOutputTokens] = useState(
+    value?.maxOutputTokens === undefined ? '' : String(value.maxOutputTokens),
+  );
   const [key, setKey] = useState(''),
     [editingKey, setEditingKey] = useState(false),
     [busy, setBusy] = useState(false),
@@ -382,6 +437,8 @@ function ModelForm({
   const [ids, setIds] = useState<string[]>();
   const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
+  const limitSupported = protocol === 'responses';
+  const limitInvalid = limitSupported && parseMaxOutputTokens(maxOutputTokens) === undefined;
   async function submit() {
     if (busy) return;
     setBusy(true);
@@ -394,6 +451,7 @@ function ModelForm({
         model: model.trim(),
         protocol,
         baseUrl: !value ? url.trim() : baseUrl.trim(),
+        maxOutputTokens: limitSupported ? (parseMaxOutputTokens(maxOutputTokens) ?? null) : null,
         ...(editingKey ? { apiKey: key.trim() || null } : {}),
       });
       await onSaved();
@@ -426,7 +484,7 @@ function ModelForm({
             setBusy(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model)}
+        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid}
         submitLabel={
           ids
             ? t('settings.modelSettings.saveModel')
@@ -526,6 +584,12 @@ function ModelForm({
             }}
           />
         )}
+        <MaxOutputTokensField
+          protocol={protocol}
+          value={maxOutputTokens}
+          disabled={busy}
+          onChange={setMaxOutputTokens}
+        />
         {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
@@ -535,7 +599,7 @@ function ModelForm({
       onClose={onCancel}
       onSubmit={submit}
       submitLabel={t(busy ? 'settings.modelSettings.saving' : 'settings.modelSettings.saveModel')}
-      submitDisabled={!name.trim() || !model.trim() || !baseUrl.trim()}
+      submitDisabled={!name.trim() || !model.trim() || !baseUrl.trim() || limitInvalid}
       busy={busy}
     >
       <label className="settings-form-field">
@@ -608,6 +672,12 @@ function ModelForm({
           }}
         />
       </label>
+      <MaxOutputTokensField
+        protocol={protocol}
+        value={maxOutputTokens}
+        disabled={busy}
+        onChange={setMaxOutputTokens}
+      />
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </SettingsFormDialog>
   );
