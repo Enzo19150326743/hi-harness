@@ -1,19 +1,22 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
 import { Harness } from '@hi-harness/harness-adapter';
 import { PiDriver } from '@hi-harness/harness-driver-pi';
 import { piCli as cli } from '../../../tests/fixtures/pi-cli.mjs';
 
-test('Pi prepares Bash environment after approval, for each command, and releases it once', async (t) => {
+async function bashProvider(t) {
   const requests = [];
   const server = createServer(async (req, res) => {
     let data = '';
     for await (const chunk of req) data += chunk;
     const body = JSON.parse(data);
     requests.push(body);
-    const calls = body.messages.filter((message) => message.role === 'tool');
+    const lastUser = body.messages.findLastIndex((message) => message.role === 'user');
+    const calls = body.messages.slice(lastUser + 1).filter((message) => message.role === 'tool');
     const next = calls.length < 2;
     const delta = next
       ? {
@@ -21,7 +24,7 @@ test('Pi prepares Bash environment after approval, for each command, and release
           tool_calls: [
             {
               index: 0,
-              id: 'bash-' + calls.length,
+              id: 'bash-' + requests.length,
               type: 'function',
               function: {
                 name: 'bash',
@@ -54,6 +57,11 @@ test('Pi prepares Bash environment after approval, for each command, and release
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
+  return { requests, baseUrl: `http://127.0.0.1:${server.address().port}/v1` };
+}
+
+test('Pi prepares Bash environment after approval, for each command, and releases it once', async (t) => {
+  const { requests, baseUrl } = await bashProvider(t);
   let prepared = 0,
     disposed = 0;
   const model = { id: 'test', provider: 'hh-fixture' };
@@ -65,7 +73,7 @@ test('Pi prepares Bash environment after approval, for each command, and release
         {
           ...model,
           protocol: 'chat-completions',
-          baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+          baseUrl,
         },
       ],
       shellEnvironment: {
@@ -107,4 +115,44 @@ test('Pi prepares Bash environment after approval, for each command, and release
   await sdk.dispose();
   await sdk.dispose();
   assert.equal(disposed, 1);
+});
+
+test('Pi refuses a busy source and keeps session approvals out of a native fork', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-fork-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const { baseUrl } = await bashProvider(t);
+  const model = { id: 'test', provider: 'hh-fixture' };
+  const sdk = new Harness(
+    new PiDriver({
+      ...cli,
+      cwd,
+      sessionDir: join(cwd, 'history'),
+      customModels: [{ ...model, protocol: 'chat-completions', baseUrl }],
+    }),
+  );
+  t.after(() => sdk.dispose());
+  const options = { permission: 'ask', model };
+  const source = await sdk.createConversation(options);
+  const run = sdk.startRun(source.id, 'Run twice.');
+  let approvals = 0;
+  for await (const event of run.events()) {
+    if (event.type !== 'approval.requested') continue;
+    approvals++;
+    await assert.rejects(sdk.forkConversation(source.nativeId, options), {
+      name: 'ActionUnavailableError',
+    });
+    sdk.respondApproval(run.id, event.request.id, 'allow-session');
+  }
+  assert.equal((await run.result).status, 'completed');
+  assert.equal(approvals, 1);
+  const fork = await sdk.forkConversation(source.nativeId, options);
+  const branchRun = sdk.startRun(fork.id, 'Run again.');
+  let requested = 0;
+  for await (const event of branchRun.events()) {
+    if (event.type !== 'approval.requested') continue;
+    requested++;
+    sdk.respondApproval(branchRun.id, event.request.id, 'deny');
+  }
+  assert.equal((await branchRun.result).status, 'completed');
+  assert.equal(requested, 2);
 });

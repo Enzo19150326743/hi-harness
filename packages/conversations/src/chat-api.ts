@@ -40,6 +40,10 @@ export interface ChatService {
     context: RequestContext,
     page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
+  forkSidechat(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput,
+  ): Promise<ChatSnapshot>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -171,6 +175,8 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  /** Host-selected local history. Only visible to contexts authorized for this Codex profile. */
+  externalCodex?: { profileId: string; home: string };
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],

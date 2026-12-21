@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.22.0',
+    version: '1.23.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.22.md',
+    templatePath: 'templates/memory/organize.v1.23.md',
     variables: [],
   },
   {

@@ -53,6 +53,7 @@ import {
   initialConfidence,
   updateConfidence,
   independentSources,
+  untrustedMaxConfidence,
 } from './confidence.js';
 import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
@@ -165,12 +166,19 @@ function followupSource(
   now: number,
   direct: (source: MemorySource) => boolean,
 ) {
+  const reliableConfirmed =
+    memory.certainty === 'confirmed' &&
+    (memory.confidence === undefined || memory.confidence >= 0.8);
+  const reliableEventObservation =
+    memory.type === 'observation' &&
+    memory.certainty === 'reported' &&
+    memory.confidence !== undefined &&
+    memory.confidence >= untrustedMaxConfidence;
   if (
     (memory.type !== 'observation' && memory.type !== 'user') ||
     memory.origin !== 'memory-compress' ||
     memory.applicability !== 'user' ||
-    memory.certainty !== 'confirmed' ||
-    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    (!reliableConfirmed && !reliableEventObservation) ||
     memory.uncertainty ||
     (memory.validFrom && Date.parse(memory.validFrom) > now) ||
     (memory.validTo && Date.parse(memory.validTo) <= now) ||

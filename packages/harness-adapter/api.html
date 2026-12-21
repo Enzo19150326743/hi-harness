@@ -937,6 +937,15 @@ workspace.desktopProjects() → WorkspaceDesktopProjects | undefined</code></pre
               directory is kept by default. Independent conversation identity does not imply
               directory, process or filesystem isolation.
             </p>
+            <p data-lang="zh">
+              Pi 需要 sessionDir
+              和已保存的空闲会话。它只复制当前分支的历史，新会话沿用工作目录，按本次配置启用工具并重新申请审批。
+            </p>
+            <p data-lang="en">
+              Pi requires sessionDir and a saved, idle session. It copies only the active path,
+              shares the working directory and uses the requested tools with fresh session
+              approvals.
+            </p>
           </div>
           <pre><code>const history = await adapter.readConversation(nativeSessionId);
 const session = await adapter.continueConversation(nativeSessionId, {

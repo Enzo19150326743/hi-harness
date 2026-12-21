@@ -8,6 +8,7 @@ import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/c
 import { Icon } from '../../../ui/components.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
+import { messageClipboardText } from './message-references.js';
 import { messageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
 import { UiTooltip } from '../../../ui/ui-tooltip.js';
@@ -129,6 +130,7 @@ export function QuotableMessage({
   onJump,
   onAddFile,
   footer,
+  extraAction,
   children,
 }: {
   message: ChatMessage;
@@ -139,6 +141,7 @@ export function QuotableMessage({
   onJump: (messageId: string) => void;
   onAddFile?: ((path: string) => void) | undefined;
   footer?: ReactNode;
+  extraAction?: ReactNode;
   children: ReactNode;
 }) {
   const body = useRef<HTMLDivElement>(null);
@@ -211,13 +214,10 @@ export function QuotableMessage({
   async function copy() {
     try {
       const bridge = desktopBridge();
+      const text = messageClipboardText(message);
       if (bridge)
-        await bridge.postMessage({
-          method: 'copyText',
-          text: message.text || message.quote?.text || '',
-          identity: desktopIdentity(),
-        });
-      else await navigator.clipboard.writeText(message.text || message.quote?.text || '');
+        await bridge.postMessage({ method: 'copyText', text, identity: desktopIdentity() });
+      else await navigator.clipboard.writeText(text);
       setCopyState('copied');
     } catch {
       setCopyState('failed');
@@ -354,6 +354,7 @@ export function QuotableMessage({
               {copyLabel}
             </UiTooltip>
           </button>
+          {extraAction}
         </div>
       )}
       <OverlayPresence>

@@ -77,6 +77,41 @@ test('query analysis finds the time window and intent flags deterministically', 
   assert.equal(analyzeQuery('DAU 口径', { now }).timeWindow, undefined);
 });
 
+test('relative years and months retain the more specific date in a query', () => {
+  const now = '2026-01-02T09:00:00+08:00';
+  for (const [literal, from, to, precision] of [
+    ['去年12月', '2025-12-01', '2026-01-01', 'month'],
+    ['去年12月15日', '2025-12-15', '2025-12-16', 'day'],
+    ['今年3月8号', '2026-03-08', '2026-03-09', 'day'],
+    ['上个月15号', '2025-12-15', '2025-12-16', 'day'],
+    ['本月3日至下月2日', '2026-01-03', '2026-02-03', 'range'],
+    ['上个月15号到18号', '2025-12-15', '2025-12-19', 'range'],
+    ['去年11月28日至12月3日', '2025-11-28', '2025-12-04', 'range'],
+  ]) {
+    assert.deepEqual(analyzeQuery(`查${literal}的会议`, { now }).timeWindow, {
+      ...range(from, to, precision),
+      source: 'query',
+      literal,
+    });
+  }
+  assert.equal(resolveTimeLiteral('去年2月29日', '2026-01-02'), undefined);
+  assert.equal(resolveTimeLiteral('上个月15号'), undefined);
+});
+
+test('大前天 and 大后天 stay distinct from 前天 and 后天 across New Year', () => {
+  const now = '2026-01-01T09:00:00+08:00';
+  for (const [literal, from] of [
+    ['大前天', '2025-12-29'],
+    ['前天', '2025-12-30'],
+    ['后天', '2026-01-03'],
+    ['大后天', '2026-01-04'],
+  ]) {
+    const window = analyzeQuery(`查${literal}的安排`, { now }).timeWindow;
+    assert.equal(window?.literal, literal);
+    assert.equal(window.from, from);
+  }
+});
+
 test('query ranges include both endpoints and keep the matched text', () => {
   const now = '2026-11-11T09:00:00+08:00';
   for (const [query, literal, from, to] of [
@@ -106,6 +141,76 @@ test('separate dates and invalid ranges keep the first query date', () => {
       source: 'query',
       literal: '昨天',
     });
+  }
+});
+
+test('abbreviated range ends inherit the calendar context of the start', () => {
+  const now = '2026-01-07T09:00:00+08:00';
+  for (const [literal, from, to] of [
+    ['上周一到周五', '2025-12-29', '2026-01-03'],
+    ['上个星期二至星期日', '2025-12-30', '2026-01-05'],
+    ['12月1日到5日', '2026-12-01', '2026-12-06'],
+    ['2024年2月27号 ~ 29号', '2024-02-27', '2024-03-01'],
+    ['2025年12月1日到12月5日', '2025-12-01', '2025-12-06'],
+    ['2025-12 到 2026-01', '2025-12-01', '2026-02-01'],
+  ]) {
+    const expected = range(from, to, 'range');
+    assert.deepEqual(resolveTimeLiteral(literal, now.slice(0, 10)), expected, literal);
+    assert.deepEqual(analyzeQuery(`查${literal}的记录`, { now }).timeWindow, {
+      ...expected,
+      source: 'query',
+      literal,
+    });
+  }
+});
+
+test('explicit December dates roll into the following January independent of the request year', () => {
+  const literal = '2025年12月29日到1月3日';
+  const expected = range('2025-12-29', '2026-01-04', 'range');
+  assert.deepEqual(resolveTimeLiteral(literal), expected);
+  for (const now of ['2025-12-30', '2026-01-07', '2027-01-07']) {
+    assert.deepEqual(resolveTimeLiteral(literal, now), expected);
+    assert.deepEqual(analyzeQuery(`查${literal}的记录`, { now }).timeWindow, {
+      ...expected,
+      source: 'query',
+      literal,
+    });
+  }
+});
+
+test('a backwards or invalid abbreviated date does not borrow the request year', () => {
+  const now = '2028-03-01';
+  assert.equal(resolveTimeLiteral('2025年12月5日到12月1日', now), undefined);
+  assert.equal(resolveTimeLiteral('2025年12月29日到1月32日', now), undefined);
+  assert.equal(resolveTimeLiteral('2025年2月27日到2月29日', now), undefined);
+  assert.equal(resolveTimeLiteral('12月29日到1月3日', now), undefined);
+});
+
+test('whole weeks and ISO months retain their precision in queries', () => {
+  const now = '2026-01-07T09:00:00+08:00';
+  for (const [literal, from, to, precision] of [
+    ['上个星期', '2025-12-29', '2026-01-05', 'week'],
+    ['下个礼拜', '2026-01-12', '2026-01-19', 'week'],
+    ['2025-12', '2025-12-01', '2026-01-01', 'month'],
+  ]) {
+    assert.deepEqual(analyzeQuery(`${literal}的账单`, { now }).timeWindow, {
+      ...range(from, to, precision),
+      source: 'query',
+      literal,
+    });
+  }
+});
+
+test('invalid or reversed abbreviated ends do not roll forward', () => {
+  const now = '2026-01-07';
+  for (const [literal, start] of [
+    ['上周五到周一', '上周五'],
+    ['2月20日到29日', '2月20日'],
+    ['12月5日到1日', '12月5日'],
+    ['昨天到5号线', '昨天'],
+  ]) {
+    assert.equal(resolveTimeLiteral(literal, now), undefined);
+    assert.equal(analyzeQuery(literal, { now }).timeWindow?.literal, start);
   }
 });
 

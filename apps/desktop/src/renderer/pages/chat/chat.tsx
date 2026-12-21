@@ -1,3 +1,6 @@
+import { UiTooltip } from '../../ui/ui-tooltip.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
@@ -30,6 +33,14 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
+import {
+  ExternalSessionDetails,
+  ManagedSidechatRunSummary,
+  SidechatDrilldownLinks,
+  readExternalCodexDetail,
+} from './external-session-details.js';
+import { projectMonogram, projectTone } from './project-picker.js';
+import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
@@ -236,6 +247,8 @@ const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   runtime_timeout: 'desktop.chat.runtimeTimeout',
   runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
   runtime_connection_lost: 'desktop.chat.incompleteOutcome',
+  image_input_unavailable: 'desktop.chat.imageInputUnavailable',
+  image_input_limit: 'desktop.chat.imageInputLimit',
   image_input_unsupported: 'desktop.chat.imageInputUnsupported',
 };
 const deliveryErrors: Record<string, MessageKey> = {
@@ -874,6 +887,8 @@ export function ChatView({
   onDraftChange,
   goal,
   onOpenGoal,
+  onOpenSidechat,
+  navigationGuard,
   goalState,
   initialChat,
   openingMessage,
@@ -909,6 +924,8 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
+  onOpenSidechat?(snapshot: ChatSnapshot): void;
+  navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
@@ -983,6 +1000,7 @@ export function ChatView({
     errorText(error) ||
     (showRuntimeErrorInChat && runtimeFailure !== missingAssistant ? runtimeError : '');
   const historyKind = chat?.purpose === 'history' ? chat.kind : undefined;
+  const externalDetail = historyKind ? readExternalCodexDetail(chat?.extensions) : undefined;
   const permissions = chat?.kind === 'antigravity' ? antigravityPermissionLabels : permissionLabels;
   const runHistoryList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1196,19 +1214,30 @@ export function ChatView({
     if (runtimeSwitch) setPendingRuntime(runtimeSwitch.target);
     setSwitchingPermission(permission !== undefined);
     reportError('');
+    const previousProfileId = profileId;
+    if (runtimeSwitch) {
+      // Optimistically reflect target harness immediately; roll back on error.
+      setProfileId(profile);
+    }
     try {
-      if (runtimeSwitch) {
+      if (runtimeSwitch && runtimeSwitch.target.availability !== 'ready') {
         const ready = await withinSwitchLimit(runtimeSwitch.checkReady());
         if (identity !== desktopIdentity() || version !== viewVersion.current) return;
         if (!ready) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.selectedAssistantUnavailable'));
           return;
         }
       }
-      if (runtimeSwitch?.target.kind === 'codex' && runtimeSwitch.target.desktopDefaultConnection) {
+      if (
+        runtimeSwitch?.target.kind === 'codex' &&
+        runtimeSwitch.target.desktopDefaultConnection &&
+        runtimeSwitch.target.availability !== 'ready'
+      ) {
         const healthy = await withinSwitchLimit(checkCodexHealth());
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.codexFixFirst'));
           return;
         }
@@ -1238,6 +1267,7 @@ export function ChatView({
       return next;
     } catch (error) {
       if (version === viewVersion.current) {
+        if (runtimeSwitch) setProfileId(previousProfileId);
         reportError({
           key:
             error instanceof SwitchTimeout
@@ -1535,7 +1565,13 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
-          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+          if (
+            next.purpose === 'history' &&
+            (chatRef.current?.title !== next.title ||
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId) ||
+              (chatRef.current?.status !== next.status &&
+                ['failed', 'cancelled', 'unknown_outcome', 'succeeded'].includes(next.status)))
+          )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
           const previousModel = chatRef.current?.model;
@@ -1825,6 +1861,33 @@ export function ChatView({
   }, [archiveRequest]);
   const profilePopup = runsOpen && Boolean(selectedArtifact);
   const profileSidebar = runsOpen && !selectedArtifact;
+  const [mainSidechatIndex, setMainSidechatIndex] = useState<
+    readonly import('@hi-harness/contracts').SidechatSummary[]
+  >([]);
+
+  useEffect(() => {
+    if (purpose !== 'main') return;
+    let active = true;
+    const load = () => {
+      void client
+        .sidechats()
+        .then((ws) => {
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived));
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('hh-sidechats-changed', load);
+    return () => {
+      active = false;
+      window.removeEventListener('hh-sidechats-changed', load);
+    };
+  }, [client, purpose, chat?.messages.length]);
+
+  async function drillDownSidechat(conversationId: string) {
+    const snap = await client.get(conversationId);
+    window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
+  }
   const openArtifact = (artifact: ConversationArtifact) => {
     artifactOpener.current = document.activeElement as HTMLElement | null;
     setRunsOpen(false);
@@ -1863,6 +1926,7 @@ export function ChatView({
       }
     }
   }
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
   const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
   if (historyKind) {
     const runIds = new Set(chat?.runs?.map((run) => run.runId));
@@ -3201,15 +3265,55 @@ export function ChatView({
           />,
           modelSettingsContainer,
         )}
+      {fork.feedback}
       <div className="chat-header-controls" ref={chatHeader}>
         {historyKind && (
           <div className="sidechat-current-heading">
-            <span>{sidechatDisplayTitle(chat?.title)}</span>
-            <span className="sidechat-runtime-label" aria-label={t('desktop.sidechats.runtime')}>
-              {Object.hasOwn(harnessLabels, historyKind)
-                ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                : historyKind}
-            </span>
+            {(() => {
+              const currentSummary = mainSidechatIndex.find(
+                (s) => s.conversationId === chat?.conversationId,
+              );
+              const projectName = externalDetail?.repo ?? currentSummary?.repo;
+              const headerIcon =
+                historyKind && Object.hasOwn(runtimeIcons, historyKind)
+                  ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
+                  : undefined;
+              return (
+                <>
+                  {projectName && (
+                    <>
+                      <span className="sidechat-breadcrumb-project">
+                        <span
+                          className={`project-monogram tone-${projectTone(projectName)}`}
+                          aria-hidden="true"
+                        >
+                          {projectMonogram(projectName)}
+                        </span>
+                        <span>{projectName}</span>
+                      </span>
+                      <span className="sidechat-breadcrumb-sep" aria-hidden="true">
+                        /
+                      </span>
+                    </>
+                  )}
+                  <span className="sidechat-breadcrumb-title">
+                    {sidechatDisplayTitle(chat?.title)}
+                  </span>
+                  <span
+                    className="sidechat-runtime-label"
+                    aria-label={t('desktop.sidechats.runtime')}
+                  >
+                    {headerIcon && (
+                      <img className="sidechat-header-runtime-icon" src={headerIcon} alt="" />
+                    )}
+                    {externalDetail?.sourceLabel ??
+                      (Object.hasOwn(harnessLabels, historyKind)
+                        ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                        : historyKind)}
+                  </span>
+                </>
+              );
+            })()}
           </div>
         )}
         {goal &&
@@ -3339,9 +3443,18 @@ export function ChatView({
                   </button>
                 )}
               {message.runId && sidechatRunRows.get(message.runId) === message && (
-                <button className="message-source" onClick={() => openRun(message.runId!)}>
-                  {t('desktop.chat.viewTrace')}
-                </button>
+                <ManagedSidechatRunSummary
+                  events={chat?.events}
+                  run={chat?.runs?.find((item) => item.runId === message.runId)}
+                  runId={message.runId}
+                  harnessIcon={
+                    historyKind && Object.hasOwn(runtimeIcons, historyKind)
+                      ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
+                      : undefined
+                  }
+                  harnessName={historyKind}
+                  onOpenTrace={() => openRun(message.runId!)}
+                />
               )}
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
@@ -3350,6 +3463,28 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
+                    extraAction={
+                      message.canFork &&
+                      selectedProfile?.availability !== 'unavailable' &&
+                      selectedProfile?.capabilities?.actions?.forkConversation?.available !==
+                        false &&
+                      onOpenSidechat &&
+                      chat && (
+                        <button
+                          type="button"
+                          className="quote-icon-button"
+                          disabled={fork.busy}
+                          aria-label={t('desktop.chat.fork')}
+                          aria-description={t('desktop.chat.forkDescription')}
+                          onClick={() => void fork.create(chat.conversationId, message.id)}
+                        >
+                          <ForkIcon />
+                          <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                            {t('desktop.chat.fork')}
+                          </UiTooltip>
+                        </button>
+                      )
+                    }
                     footer={
                       message.role === 'assistant' ? (
                         <>
@@ -3357,6 +3492,13 @@ export function ChatView({
                             <RecalledMemories
                               memories={message.recalledMemories}
                               replyCreatedAt={message.createdAt}
+                            />
+                          ) : null}
+                          {purpose === 'main' && mainSidechatIndex.length > 0 ? (
+                            <SidechatDrilldownLinks
+                              text={message.text}
+                              sidechats={mainSidechatIndex}
+                              onOpen={drillDownSidechat}
                             />
                           ) : null}
                           {queryHints(message.id)}
@@ -3412,6 +3554,18 @@ export function ChatView({
                         ))}
                   </QuotableMessage>
                 </div>
+              )}
+              {message.forkedFromConversationId && onOpenSidechat && (
+                <button
+                  type="button"
+                  className="sidechat-fork-origin"
+                  data-ui-tooltip={t('desktop.chat.openParent')}
+                  disabled={fork.busy}
+                  onClick={() => void fork.openParent(message.forkedFromConversationId!)}
+                >
+                  <ForkIcon />
+                  {t('desktop.chat.forkOrigin')}
+                </button>
               )}
               {message.role === 'user' && queryHints(message.id)}
               {message.userInputReply && (
@@ -3518,6 +3672,9 @@ export function ChatView({
               {t('desktop.chat.viewRunDetails')}
             </button>
           </div>
+        )}
+        {externalDetail && (
+          <ExternalSessionDetails key={chat?.conversationId} detail={externalDetail} />
         )}
         <div hidden={runsOpen}>{recommendations}</div>
       </ChatMessages>

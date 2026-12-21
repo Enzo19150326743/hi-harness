@@ -7,7 +7,12 @@ import {
   type MemoryRequest,
   type MemorySource,
 } from './generation-api.js';
-import { conflictDeletionThreshold, independentSources, initialConfidence } from './confidence.js';
+import {
+  conflictDeletionThreshold,
+  independentSources,
+  initialConfidence,
+  untrustedMaxConfidence,
+} from './confidence.js';
 import { memorySourceTimeInZone } from './generation-projection.js';
 import { forgetSubject } from './generation-forget.js';
 import { resolveTimeLiteral } from './time.js';
@@ -134,6 +139,15 @@ function calendarDate(raw: string | null, anchor: string) {
   const result = resolveTimeLiteral(raw.replaceAll('|', '-'), anchor.slice(0, 10));
   if (result?.precision !== 'day') throw Error('memory_invalid_calendar_date');
   return result.from;
+}
+
+function safeBoundary(day: string | null, zone: string, end = false): string | null {
+  if (!day) return null;
+  try {
+    return boundary(day, zone, end);
+  } catch {
+    return null;
+  }
 }
 
 // Preserve day precision separately. The store uses local day boundaries for time filtering.
@@ -291,8 +305,8 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
       applicability: 'user',
       preferenceScope: op.memory_type === 'user' ? (op.global ? 'general' : 'situational') : null,
       originalTime: op.occur_date,
-      occurredAt: boundary(occurDate, zone),
-      validTo: boundary(validToDate, zone, true),
+      occurredAt: safeBoundary(occurDate, zone),
+      validTo: safeBoundary(validToDate, zone, true),
       validFrom: null,
       uncertainty: null,
     };
@@ -318,21 +332,39 @@ export function planOperation(
   const trusted = sources.some(
     (s) => s.role === 'user' && s.origin === 'session' && s.preferenceEligible,
   );
-  if (op.global && !trusted) throw Error('memory_untrusted_global');
+  const effectiveConfidence = trusted
+    ? op.confidence
+    : Math.min(op.confidence, untrustedMaxConfidence);
+  const effectiveGlobal = trusted
+    ? op.global
+    : op.memory_type === 'user' || op.memory_type === 'reflection'
+      ? false
+      : null;
+  const effectiveCertainty =
+    !trusted && candidate.certainty === 'confirmed'
+      ? op.memory_type === 'user' || op.memory_type === 'reflection'
+        ? 'inferred'
+        : 'reported'
+      : candidate.certainty;
+  const effectivePreferenceScope =
+    op.memory_type === 'user' ? (effectiveGlobal ? 'general' : 'situational') : null;
 
   const result: MemoryDocument = {
     ...candidate,
+    confidence: effectiveConfidence,
+    certainty: effectiveCertainty,
+    preferenceScope: effectivePreferenceScope,
     memoryId: id,
     batchId,
     createdAt: now,
     origin: 'memory-compress',
     sources,
     description: op.description,
-    initialConfidence: op.confidence,
+    initialConfidence: effectiveConfidence,
     updateTime: op.update_time,
     occurDate: candidate.occurredAt?.slice(0, 10) ?? null,
     validToDate: candidate.validTo?.slice(0, 10) ?? null,
-    ...(op.global == null ? {} : { global: op.global }),
+    ...(effectiveGlobal == null ? {} : { global: effectiveGlobal }),
   };
   // A bad or missing scope disables proactive reuse without losing the memory.
   const scope = op.check_scope?.trim();
@@ -353,7 +385,8 @@ export function planOperation(
       type: 'merge',
       global: promoted.has(docs.get(op.edit_target)!.memoryId),
     });
-  const hasMerge = targets.some((t) => t.type === 'merge');
+  let appliedMerge = false;
+  let skippedUntrustedTarget = false;
   const editTargetConflicted = Boolean(
     op.edit_target &&
       targets.some((t) => t.memory_path === op.edit_target && t.type === 'conflict'),
@@ -362,8 +395,11 @@ export function planOperation(
   for (const t of targets) {
     const old = docs.get(t.memory_path)!;
     if (forgotten.has(old.memoryId)) continue;
-    if ((promoted.has(old.memoryId) || old.type === 'user') && !trusted)
-      throw Error('memory_untrusted_target');
+    if ((promoted.has(old.memoryId) || old.type === 'user') && !trusted) {
+      skippedUntrustedTarget = true;
+      continue;
+    }
+    if (t.type === 'merge') appliedMerge = true;
     const fresh = independentSources(old, sources);
     const isNewer =
       fresh.length > 0 &&
@@ -384,7 +420,9 @@ export function planOperation(
       continue;
     }
     const merge = t.type === 'merge';
-    const confidence = merge ? prior + op.confidence * (1 - prior) : prior * (1 - op.confidence);
+    const confidence = merge
+      ? prior + effectiveConfidence * (1 - prior)
+      : prior * (1 - effectiveConfidence);
     if (!merge && confidence < conflictDeletionThreshold) {
       removals.push({ memoryId: old.memoryId, confidence });
       targetDetails.push({
@@ -444,7 +482,10 @@ export function planOperation(
   return {
     changes,
     removals,
-    addition: (op.type === 'add' || editTargetConflicted) && !hasMerge ? result : undefined,
+    addition:
+      (op.type === 'add' || editTargetConflicted || skippedUntrustedTarget) && !appliedMerge
+        ? result
+        : undefined,
     targetDetails,
   };
 }

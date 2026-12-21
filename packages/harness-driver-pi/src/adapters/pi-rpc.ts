@@ -126,6 +126,7 @@ export class PiRpc {
     const bootstrapToken = randomUUID();
     let activeToken: string | undefined = bootstrapToken;
     let version: string | undefined;
+    let supportsFork = false;
     const server = createServer({ requestTimeout: 30_000 }, async (req, res) => {
       if (
         !activeToken ||
@@ -156,6 +157,7 @@ export class PiRpc {
           return;
         }
         if (method === 'bootstrap') {
+          supportsFork = data?.sessionFork === true;
           activeToken = randomUUID();
           res.end(JSON.stringify({ token: activeToken, configuration: await host(method, data) }));
           return;
@@ -240,7 +242,7 @@ export class PiRpc {
       )
         throw new Error('Incompatible Pi RPC or hi harness extension');
       await rpc.request({ type: 'set_auto_retry', enabled: false });
-      return { rpc, state, version };
+      return { rpc, state, version, supportsFork };
     } catch (error) {
       if (rpc) await rpc.stop();
       else {

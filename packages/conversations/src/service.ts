@@ -1,4 +1,6 @@
 import { withModelUsageSource } from '@hi-harness/model-usage';
+import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
+import { forkTranscript } from './sidechat-fork.js';
 import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
@@ -123,6 +125,58 @@ function dispatchWork(work: Work | undefined) {
     ...(work.background ? { background: work.background } : {}),
   };
 }
+async function forkTitle(state: ConversationRows, source: ConversationView) {
+  // Allocate the suffix in the same transaction that publishes the chat.
+  const used = new Set((await state.views({ recentSidechats: {} })).map((view) => view.title));
+  const title = source.title.trim() || '新旁聊';
+  const automatic =
+    source.historySession?.localTranscript &&
+    !(await state.get('sidechat-title-policy', source.conversationId));
+  const base = automatic ? title.replace(/(?: \(\d+\)|（\d+）)$/u, '') : title;
+  const wide = /\p{Script=Han}/u.test(base);
+  for (let n = 2; ; n++) {
+    const suffix = wide ? '（' + n + '）' : ' (' + n + ')';
+    const prefix = base
+      .slice(0, 120 - suffix.length)
+      .replace(/[\uD800-\uDBFF]$/, '')
+      .trimEnd();
+    const candidate = prefix + suffix;
+    if (candidate !== title && !used.has(candidate)) return candidate;
+  }
+}
+
+async function copyForkTranscript(
+  state: ConversationRows,
+  context: RequestContext,
+  conversationId: string,
+  end: MessageView,
+) {
+  // Copy display data only. Never clone work, approvals, deliveries or tool calls.
+  const rows = await forkTranscript(state.tx, context, end);
+  const ids = new Map<string, string>();
+  let seq = 0;
+  for (const { message: row, runId: forkSourceRunId } of rows) {
+    const messageId = randomUUID();
+    ids.set(row.messageId, messageId);
+    const copy: MessageView = {
+      conversationId,
+      messageId,
+      seq: ++seq,
+      role: row.role,
+      text: row.displayText ?? row.text,
+      ...(row.role === 'system' && { displayText: '' }),
+      ...(row.messageId === end.messageId && { forkedFromConversationId: end.conversationId }),
+      createdAt: row.createdAt,
+      ...(forkSourceRunId && { forkSourceRunId }),
+      ...(row.quote && {
+        quote: { ...row.quote, messageId: ids.get(row.quote.messageId) ?? row.quote.messageId },
+      }),
+      ...(row.references && { references: row.references }),
+      ...(row.eventReference && { eventReference: row.eventReference }),
+    };
+    await state.insert('conversation-messages', conversationMessageKey(conversationId, seq), copy);
+  }
+}
 function dispatchCandidates(unfinished: Work[]) {
   const head = unfinished.find((item) => item.phase !== 'queued') ?? unfinished[0];
   const preferred =
@@ -133,6 +187,12 @@ function dispatchCandidates(unfinished: Work[]) {
 }
 function humanMessage(message?: MessageView) {
   return message?.role === 'user' && !message.origin;
+}
+function submittedAttachments(message: MessageView) {
+  if (!humanMessage(message) || message.cardResponse || message.userInputReply) return [];
+  // Quotes and references expand text with material that the user did not attach.
+  const body = message.displayText ?? message.text;
+  return body.includes('/.hh-attachments/') ? extractAttachmentLinks(body).attachments : [];
 }
 async function selectDispatchWork(state: ConversationRows, conversationId: string) {
   const { head, preferred } = dispatchCandidates(
@@ -335,6 +395,27 @@ export function createManagedConversationService(
       outcomeUnconfirmed: true,
       ...(runId ? { runId } : {}),
     });
+  }
+  async function reconcileDuplicate<T extends MessageReceipt | DeliveryReceipt>(
+    context: RequestContext,
+    receipt: T,
+  ): Promise<T> {
+    if (
+      receipt.duplicate &&
+      'turn' in receipt &&
+      receipt.turn.outcomeUnconfirmed &&
+      receipt.turn.runId
+    ) {
+      const { conversationId, turnId } = receipt.turn;
+      try {
+        receipt.turn = await service.reconcileTurn(context, conversationId, turnId);
+      } catch (error) {
+        if (error instanceof ApplicationError && error.message !== 'Turn owner mismatch')
+          throw error;
+        deps.onError?.(error, context, conversationId, 'conversation.reconcile');
+      }
+    }
+    return receipt;
   }
   async function append(
     state: ConversationRows,
@@ -1219,7 +1300,7 @@ export function createManagedConversationService(
       if (!request) {
         preparationStage = '读取会话历史和运行配置';
         stageStartedAt = performance.now();
-        const input = await tracedSpan(
+        const { turnAttachments, ...input } = await tracedSpan(
           'conversation.prepare.history',
           traceScope(work.origin),
           () =>
@@ -1421,21 +1502,23 @@ export function createManagedConversationService(
                             ),
                           ),
                       );
-                const heldMessageSeqs =
+                const heldMessages =
                   held.size && !work.background
-                    ? messages
-                        .filter(
-                          (m) =>
-                            held.has(m.messageId) &&
-                            m.role === 'user' &&
-                            !m.steering &&
-                            m.seq > (binding?.acceptedThroughSeq ?? 0),
-                        )
-                        .map((m) => m.seq)
+                    ? messages.filter(
+                        (m) =>
+                          held.has(m.messageId) &&
+                          m.role === 'user' &&
+                          !m.steering &&
+                          m.seq > (binding?.acceptedThroughSeq ?? 0),
+                      )
                     : [];
                 return {
                   conversation,
-                  heldMessageSeqs,
+                  heldMessageSeqs: heldMessages.map((m) => m.seq),
+                  turnAttachments: [
+                    ...heldMessages.flatMap(submittedAttachments),
+                    ...submittedAttachments(trigger),
+                  ],
                   trigger: compiledTrigger,
                   ...(truncated ? { truncatedHistory: true as const } : {}),
                   messages,
@@ -1456,6 +1539,7 @@ export function createManagedConversationService(
         const {
           replyToRunId: _compilerReply,
           latestStartAt: _compilerCutoff,
+          turnAttachments: _compilerAttachments,
           ...compiled
         } = await prepare(
           timing.run(() =>
@@ -1472,6 +1556,7 @@ export function createManagedConversationService(
         );
         const pack = {
           ...compiled,
+          ...(turnAttachments.length ? { turnAttachments } : {}),
           ...(input.trigger.replyToRunId ? { replyToRunId: input.trigger.replyToRunId } : {}),
           ...(work.background?.latestStartAt !== undefined
             ? { latestStartAt: work.background.latestStartAt }
@@ -1732,10 +1817,69 @@ export function createManagedConversationService(
     });
     if (!receipt.duplicate) observeQuery(context, receipt.message, input.trigger);
     wake(context);
-    return receipt;
+    return reconcileDuplicate(context, receipt);
   }
 
   const service: ConversationService = {
+    async saveSidechatFork(context, input, creationKey, nativeSessionId) {
+      identifier(nativeSessionId);
+      if (input.title !== undefined) textInput(input.title, 120);
+      return transaction(context, async (state) => {
+        const previous = await state.get('conversation-creations', creationKey);
+        if (previous) return previous;
+        const source = await withRuntimeSelection(
+          state,
+          await requireConversation(state, input.conversationId),
+        );
+        const profileId = source.runtimeProfileId;
+        const end = await state.message(input.conversationId, input.messageId);
+        if (
+          !profileId ||
+          source.purpose !== 'history' ||
+          source.sidechatOrigin !== 'hh' ||
+          !end ||
+          end.role !== 'assistant' ||
+          !(end.originRunId || end.forkSourceRunId)
+        )
+          throw new ApplicationError('conflict', 'Side chat fork point is unavailable');
+        const conversationId = randomUUID();
+        const fork: ConversationView = {
+          accountId: context.scope.accountId,
+          agentId: context.scope.agentId,
+          conversationId,
+          title: input.title ?? (await forkTitle(state, source)),
+          purpose: 'history',
+          sidechatOrigin: 'hh',
+          ...(source.sidechatFolderId && { sidechatFolderId: source.sidechatFolderId }),
+          runtimeProfileId: profileId,
+          historySession: {
+            profileId,
+            nativeSessionId,
+            nativeSessionVersion: nativeSessionId,
+            localTranscript: true,
+            ...(source.historySession?.cwd && { cwd: source.historySession.cwd }),
+          },
+          createdAt: now(),
+        };
+        await state.insert('conversation-views', conversationId, fork);
+        if (input.title !== undefined)
+          await state.put('sidechat-title-policy', conversationId, 'manual');
+        await state.insert('conversation-creations', creationKey, conversationId);
+        await state.tx.delete('sidechat-fork-intents', creationKey);
+        await writeRuntimeSelection(
+          state.tx,
+          {
+            profileId,
+            ...(source.runtimeModel && { model: source.runtimeModel }),
+            ...(source.runtimePermission && { permission: source.runtimePermission }),
+          },
+          conversationId,
+        );
+        await copyForkTranscript(state, context, conversationId, end);
+        await change(state, { type: 'conversation.created', conversation: fork });
+        return conversationId;
+      });
+    },
     async bindConversation(context, input) {
       identifier(input.profileId);
       identifier(input.nativeSessionId);
@@ -2702,9 +2846,10 @@ export function createManagedConversationService(
           });
         });
       wake(context);
-      return read(context, async (state) =>
+      const receipt = await read(context, async (state) =>
         deliveryReceipt(state, input.conversationId, requestKey, admitted.duplicate),
       );
+      return reconcileDuplicate(context, receipt);
     },
     send: (context, input) => enqueueMessage(context, input),
     async enqueueBackground(context, { policy, expectedTarget, ...input }) {
@@ -3023,19 +3168,58 @@ export function createManagedConversationService(
     },
     async reconcileTurn(context, conversationId, turnId) {
       const view = await transaction(context, async (state) => {
-        const work = await state.get('conversation-work', turnId);
+        let work: Work | undefined;
+        if (turnId === undefined) {
+          await requireConversation(state, conversationId);
+          [work] = await state.work({
+            conversationId,
+            unresolvedOutcome: true,
+            latest: true,
+            limit: 1,
+          });
+          if (!work) throw new ApplicationError('conflict', 'No unknown execution');
+        } else {
+          work = await state.get('conversation-work', turnId);
+        }
         if (!work || work.view.conversationId !== conversationId)
           throw new ApplicationError('not_found', 'Turn not found');
+        if (!sameAuthority(work.origin, context))
+          throw new ApplicationError('forbidden', 'Turn owner mismatch');
         if (work.legacyUnresolved)
           throw new ApplicationError(
             'conflict',
             'Legacy native execution requires external reconciliation',
           );
-        if (work.phase === 'blocked') work.phase = work.requestRef ? 'dispatching' : 'queued';
+        if (work.phase === 'blocked' && !work.outcomeUnconfirmed)
+          work.phase = work.requestRef ? 'dispatching' : 'queued';
         return work.view;
       });
-      wake(context);
-      return view;
+      if (!view.outcomeUnconfirmed) {
+        wake(context);
+        return view;
+      }
+      // The queue closed this turn to allow independent inputs. Only inspect its original run.
+      if (!view.runId || !deps.execution) return view;
+      await deps.authorizeDispatch(context);
+      const result = await deps.execution.reconcile(context, view.runId);
+      if (!terminal(result.state)) return view;
+      return transaction(context, async (state) => {
+        const work = (await state.get('conversation-work', view.turnId))!;
+        if (!work.outcomeUnconfirmed) return work.view;
+        if (
+          result.runId !== work.view.runId ||
+          result.attemptId !== work.attemptId ||
+          result.owner.conversationId !== conversationId ||
+          dataScopeKey(result.scope) !== dataScopeKey(context.scope)
+        )
+          throw new ApplicationError('conflict', 'Result execution does not match');
+        // No requeue, output delivery or binding change, even for a late receipt.
+        delete work.outcomeUnconfirmed;
+        delete work.view.outcomeUnconfirmed;
+        await update(state, work, { state: result.state, reason: result.reason ?? '' });
+        await change(state, { type: 'run.updated', conversationId, runId: result.runId });
+        return work.view;
+      });
     },
     async acceptRunResult(context, turnId, result) {
       await accept(context, turnId, result);

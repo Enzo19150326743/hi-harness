@@ -70,6 +70,7 @@ export async function relatedMainInputs(
     )
     .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
       checkScope,
+      scope: checkScope?.normalize('NFKC').toLowerCase(),
       sourceId,
       memoryId,
       createdAt,
@@ -84,22 +85,31 @@ export async function relatedMainInputs(
     const terms = new Set(tokenizeMemoryText(body));
     const normalized = body.normalize('NFKC').toLowerCase();
     const before = Date.parse(event.timestamp);
+    const matches = [];
+    const scopedTexts = new Set<string>();
     for (const input of inputs) {
-      const { sourceId, memoryId, checkScope, text, createdAt } = input;
-      const { identifiers, words, pairs } = input;
-      if (Date.parse(createdAt) >= before) continue;
-      if (checkScope) {
-        const scope = checkScope.normalize('NFKC').toLowerCase();
-        if (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)) continue;
-      }
+      const { scope, identifiers, words, pairs } = input;
+      if (Date.parse(input.createdAt) >= before) continue;
+      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
+        continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
       if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
       const score =
         (matchedCode ? 6 : 0) +
         3 * words.filter((term) => terms.has(term)).length +
         2 * pairs.filter((term) => terms.has(term)).length;
-      if (score < 6 || score <= (best.get(text)?.score ?? 0)) continue;
-      best.set(text, {
+      if (score < 6) continue;
+      if (scope) scopedTexts.add(input.text);
+      matches.push({ input, score });
+    }
+    // Prefer a project check for this event. The same message may still match another event.
+    for (const { input, score } of matches) {
+      const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
+      if (!scope && scopedTexts.has(text)) continue;
+      // An identical criterion can apply to two different subjects in the same update.
+      const key = JSON.stringify([scope, text]);
+      if (score <= (best.get(key)?.score ?? 0)) continue;
+      best.set(key, {
         score,
         input: {
           request_id: event.request_id,

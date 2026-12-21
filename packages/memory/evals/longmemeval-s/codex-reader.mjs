@@ -6,7 +6,7 @@ import path, { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 import { withPrivateTempDirectory, writePrivateTextFile, readTextFile } from '@hi-harness/fs';
-import { clipMemoryPreview } from '../../dist/index.js';
+import { clipMemoryPreview, findHanPreviewAnchor } from '../../dist/index.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_SERVER_PATH = join(__dirname, 'memory-mcp-server.mjs');
@@ -86,8 +86,10 @@ function centerExcerpt(content, query, maxBytes = 1024) {
       idx += term.length;
     }
   }
-  let center = 0;
-  if (hits.length > 0) {
+  let center;
+  if (hits.length === 0) {
+    center = findHanPreviewAnchor(content, query || '');
+  } else {
     hits.sort((a, b) => a - b);
     let bestCount = 0;
     let bestPos = hits[0];
