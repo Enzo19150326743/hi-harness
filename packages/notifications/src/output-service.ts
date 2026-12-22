@@ -40,7 +40,14 @@ interface Record extends OutputResult {
   obligationKey?: string;
   notifiedVersion: number;
   reservedAt?: string;
+  /**
+   * Conversation activity in the day after a background output was written. Presence and messages
+   * cannot tell which message was visible or answered, so these never count as message exposure.
+   */
+  engagement?: { until: string; viewedAt?: string; messagedAt?: string; closed?: true };
 }
+type Engaged = Record & { engagement: NonNullable<Record['engagement']> };
+const engagementWindow = 24 * 60 * 60_000;
 export interface OutputFacts {
   /** A single user-visible receipt for this verified item revision in the current run. */
   receiptKey?: string;
@@ -176,6 +183,7 @@ function result(record: Record): OutputResult {
     sourceKey: _sourceKey,
     obligationKey: _obligation,
     mergedVersion: _mergedVersion,
+    engagement: _engagement,
     ...view
   } = record;
   return view;
@@ -201,6 +209,19 @@ function nextWindow(now: Date, settings: OutputSettings): Date | undefined {
   if (!(start > end ? minute >= start || minute < end : minute >= start && minute < end)) return;
   const next = new Date(now);
   next.setHours(settings.quietEnd, settings.quietEndMinute, 0, 0);
+  if (next <= now && minute < end) {
+    // setHours chooses the earlier occurrence of a repeated local time. If we are
+    // already in the later occurrence, use its offset before advancing a day.
+    const repeated = new Date(
+      +next + (now.getTimezoneOffset() - next.getTimezoneOffset()) * 60_000,
+    );
+    if (
+      repeated > now &&
+      repeated.getHours() === settings.quietEnd &&
+      repeated.getMinutes() === settings.quietEndMinute
+    )
+      return repeated;
+  }
   if (next <= now) next.setDate(next.getDate() + 1);
   return next;
 }
@@ -564,6 +585,8 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       | 'defer_reason'
       | 'reviewer_model'
       | 'prompt_version'
+      | 'conversation_viewed_at'
+      | 'conversation_message_at'
     >,
   ) {
     const event: OutputGateEvent = {
@@ -768,9 +791,77 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         delete row.nextReviewAt;
         delete row.reservedAt;
       }
+      if (row.status === 'written' && !row.direct && row.writtenAt && !row.engagement)
+        row.engagement = {
+          until: new Date(Date.parse(row.writtenAt) + engagementWindow).toISOString(),
+          ...(viewing(device(context, row), row) && { viewedAt: now().toISOString() }),
+        };
     });
     await publish(context, r);
+    // Analytics never blocks delivery; a window without a timer is closed on the next resume.
+    if (r.engagement && !r.engagement.closed)
+      try {
+        watchEngagement(context, r);
+      } catch (error) {
+        deps.onError(error);
+      }
     return r;
+  }
+  const observing = new Set<Promise<void>>();
+  function track(work: Promise<void>) {
+    const job: Promise<void> = work.catch(deps.onError).finally(() => observing.delete(job));
+    observing.add(job);
+  }
+  /** Engagement is analytics: it changes no version, delivery or receipt of the request. */
+  async function engage(
+    context: RequestContext,
+    ids: string[] | 'attention',
+    decide: (open: Engaged[]) => void,
+  ) {
+    const ended = await tx(context, async (t) => {
+      const rows = (
+        await t.getMany<Record>(
+          collection,
+          ids === 'attention' ? await t.outputIds(context.principalId, { kind: 'attention' }) : ids,
+        )
+      ).filter((row) => row.value.engagement && !row.value.engagement.closed);
+      const before = rows.map((row) => JSON.stringify(row.value.engagement));
+      decide(rows.map((row) => row.value as Engaged));
+      const done: Engaged[] = [];
+      for (const [i, row] of rows.entries()) {
+        const r = row.value as Engaged;
+        if (JSON.stringify(r.engagement) === before[i]) continue;
+        await t.put(collection, { id: r.requestId, expectedRevision: row.revision, value: r });
+        if (r.engagement.closed) done.push(r);
+      }
+      return done;
+    });
+    for (const { engagement: e, ...r } of ended)
+      report(context, r, {
+        phase: 'engagement',
+        status: r.status,
+        reason_code: e.messagedAt
+          ? 'conversation_message'
+          : e.viewedAt
+            ? 'conversation_viewed'
+            : 'no_conversation_activity',
+        ...(r.decision && { decision: r.decision }),
+        ...(r.writtenAt && { written_at: r.writtenAt }),
+        ...(e.viewedAt && { conversation_viewed_at: e.viewedAt }),
+        ...(e.messagedAt && { conversation_message_at: e.messagedAt }),
+      });
+  }
+  function expire(open: Engaged[]) {
+    for (const { engagement: e } of open) if (Date.parse(e.until) <= +now()) e.closed = true;
+  }
+  function watchEngagement(context: RequestContext, r: Record) {
+    if (closed) return;
+    const id = key(context, r.requestId) + ':engagement';
+    scheduled.set(id, context);
+    deps.schedule(context, id, r.engagement!.until, async () => {
+      scheduled.delete(id);
+      await engage(context, [r.requestId], expire);
+    });
   }
   function schedule(context: RequestContext, r: Record) {
     if (!r.nextReviewAt || closed) return;
@@ -1368,6 +1459,29 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       presence.set(id, devices);
       if (presence.size > 256) presence.delete(presence.keys().next().value!);
       checkOverdueOnPresence(context);
+      if (closed || !sample.foreground || !sample.active) return;
+      track(
+        engage(context, 'attention', (open) => {
+          for (const r of open)
+            if (
+              viewing(sample, r) &&
+              Date.parse(r.writtenAt!) <= sample.observedAt &&
+              Date.parse(r.engagement.until) > sample.observedAt
+            )
+              r.engagement.viewedAt ??= new Date(sample.observedAt).toISOString();
+        }),
+      );
+    },
+    observeUserMessage(context, conversationId) {
+      if (closed) return;
+      track(
+        engage(context, 'attention', (open) => {
+          const at = now().toISOString();
+          for (const r of open)
+            if (r.origin.conversationId === conversationId && r.engagement.until > at)
+              r.engagement.messagedAt ??= at;
+        }),
+      );
     },
     register(channel) {
       const id = channel.declaration.channelId;
@@ -1898,8 +2012,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (r.notifiedVersion < r.version) await publish(context, r);
         }
       }
+      await engage(context, 'attention', expire);
+      for (const r of await tx(context, (t) => indexed(t, context, { kind: 'attention' })))
+        if (r.engagement && !r.engagement.closed) watchEngagement(context, r);
     },
-    isIdle: () => jobs.size === 0 && claiming.size === 0,
+    isIdle: () => jobs.size === 0 && claiming.size === 0 && observing.size === 0,
     async close() {
       closed = true;
       for (const [id, context] of scheduled) deps.cancel(context, id);
@@ -1907,6 +2024,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       await Promise.allSettled([
         ...jobs.values(),
         ...claiming.values(),
+        ...observing,
         ...[...presenceScans.values()].map((s) => s.work),
       ]);
     },

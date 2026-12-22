@@ -2,6 +2,19 @@
 
 一次改动集中解决一个问题，并说明你怎样验证了结果。
 
+## 开始开发
+
+根据[贡献指南](https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#branching-and-release-workflow)和[版本计划](https://github.com/hi-harness/hi-harness/milestones)确定目标分支。
+
+将 `<your-branch>` 替换为新建的工作分支名，`<target-branch>` 替换为目标分支名。这里的 `upstream` 指向 hi harness 官方仓库。
+
+```sh
+git fetch upstream
+git switch -c "<your-branch>" "upstream/<target-branch>"
+```
+
+提交 PR 时，将 **base** 选为同一目标分支。
+
 ## 找到负责的模块
 
 找到维护该行为的包，阅读 README、导出接口、实现和测试。需要了解打包时的选择，可以从发行配置入手。新增文件或迁移目录时，参照[工程文件结构](file-layout.md)选择位置并验证入口。

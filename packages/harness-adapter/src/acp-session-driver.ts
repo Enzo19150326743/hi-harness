@@ -161,16 +161,6 @@ function isDefinitePreExecutionSteerRejection(error: AcpRpcError): boolean {
   );
 }
 
-function extractPromptUsage(result: AcpPromptResult | undefined): TokenUsage | undefined {
-  return mapAcpUsage(
-    result?.usage ??
-      result?.usageMetadata ??
-      result?._meta?.usage ??
-      result?._meta?.usageMetadata ??
-      result?._meta?.quota,
-  );
-}
-
 export interface AcpModelInfo {
   modelId: string;
   name?: string;
@@ -834,6 +824,20 @@ export abstract class AcpSessionDriver implements DriverPort {
     };
   }
 
+  protected mapUsage(raw: unknown): TokenUsage | undefined {
+    return mapAcpUsage(raw);
+  }
+
+  private extractPromptUsage(result: AcpPromptResult | undefined): TokenUsage | undefined {
+    return this.mapUsage(
+      result?.usage ??
+        result?.usageMetadata ??
+        result?._meta?.usage ??
+        result?._meta?.usageMetadata ??
+        result?._meta?.quota,
+    );
+  }
+
   protected isHostMcpToolCall(update: Record<string, unknown>, _tools: Snapshot['tools']): boolean {
     if (update.name === 'call_mcp_tool') {
       const args = asAcpRecord(update.args) ?? asAcpRecord(update.rawInput);
@@ -1444,7 +1448,7 @@ export abstract class AcpSessionDriver implements DriverPort {
       }
 
       if (kind === 'usage_update') {
-        const usage = mapAcpUsage(update);
+        const usage = this.mapUsage(update);
         if (usage) {
           run.activity();
           execution?.emit({ type: 'usage.updated', usage });
@@ -1577,7 +1581,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         if (candidate) await candidate.resolution;
 
         if (candidate?.steerStatus === 'accepted') {
-          const usage = extractPromptUsage(result);
+          const usage = this.extractPromptUsage(result);
           if (usage) execution?.emit({ type: 'usage.updated', usage });
           if (result?.stopReason === 'cancelled') priorCancelled = true;
           current = candidate;
@@ -1601,7 +1605,7 @@ export abstract class AcpSessionDriver implements DriverPort {
         break;
       }
 
-      const finalUsage = extractPromptUsage(promptResult);
+      const finalUsage = this.extractPromptUsage(promptResult);
       if (finalUsage) execution?.emit({ type: 'usage.updated', usage: finalUsage });
 
       const stopReason = promptResult?.stopReason;

@@ -12,6 +12,10 @@ Use the adapter when your application needs an agent runtime directly. Use the c
 | `run`                                   | Session ID, input text and optional run options.                               | A `RunResult`. Handle `completed`, `failed`, `cancelled` and `unknown`.                     |
 | `getSession`, `closeSession`, `dispose` | The session or harness owned by the caller.                                    | Inspect an uncertain outcome before closing the session. Release the harness when finished. |
 
+## Transfer paginated history
+
+Call `await source.transferConversation(target, nativeId, { model })` to create a new conversation with the visible history in chronological order. A driver returns the newest page first, with messages ordered from oldest to newest within each page. For example, if a correction appears on the newest page and the original instruction on an older page, the target receives the instruction before the correction. The transfer itself makes no model request.
+
 ## Runtime instructions in OpenCode 2.x and DeepSeek Harness
 
 These ACP drivers send `systemPrompt` as part of a native user message. A confirmed delivery carries over to later turns and OpenCode forks. After detecting successful context compaction, the driver sends the current instructions with the next prompt.
@@ -24,6 +28,21 @@ Call `setSessionSystemPrompt` between turns to replace the instructions. Passing
 
 After closing the current binding, call `continueConversation(nativeId, { purpose: 'sidechat', model: { provider, id } })` with the same working directory, tools, instructions and extensions. The driver checks those settings against the original session and sends the selected model on the next message.
 
+## Fork a saved Pi conversation
+
+With an absolute `sessionDir` and a Pi CLI that supports native branching, call `forkConversation` between turns. Pi copies the active path through the current tip into a new native session without a model request. Save the returned session to continue the branch. The original stays available. Both sessions share the working directory and files. Select the branch's model and tools explicitly. A session approval granted in the source does not carry over.
+
+Use the native ID of a saved conversation in the configured directory and working directory. A new empty session has no saved history yet. If the connection drops during creation, check native history before trying again.
+
+```js
+const options = { purpose: 'sidechat', model: { provider, id } };
+const { actions } = await pi.describeActions({ nativeSessionId, options });
+if (actions.forkConversation.available) {
+  const branch = await pi.forkConversation(nativeSessionId, options);
+  console.log(branch.nativeId);
+}
+```
+
 ## OpenCode tool arguments
 
 OpenCode publishes tool arguments from the registered JSON Schemas. A string field can declare `format: "uri"` or combine multiple patterns with `allOf`. Local references can point to either draft-07 `definitions` or `$defs`, including recursive definitions. The native tool host validates each call against the original schema.
@@ -35,6 +54,12 @@ In a main or side chat using DeepSeek Harness, open **+ → More chats** under D
 DSH can receive a file as an ACP resource link. For a PNG added or dropped into the composer, HH sends inline image data when the route advertises image input. Otherwise DSH can use its native image reader on the validated attachment in the workspace.
 
 ## Interpret the result
+
+When the Codex app server exits, pending approvals and questions expire. Host tools still waiting for permission cannot start. If reconnection is enabled, another session can reconnect immediately while the adapter reads the remaining output from the old process.
+
+A matching `turn/completed` settles the turn with its final reply. Outside wake recovery, if standard output ends without that event or stays idle for 30 seconds after exit, the result is `unknown` with `runtime_connection_lost`. This idle limit applies only after exit. If the server exits with an unanswered interrupt request, the turn returns the same unknown result immediately.
+
+Claude Code can exit before the adapter reads its final reply. A complete result settles the turn as soon as the adapter reads it. If standard output ends without a result after dispatch, the outcome is `unknown` with `runtime_connection_lost`, even if standard error stays open. If standard output stays open and no result arrives, the idle timeout still applies (three minutes by default). You can also cancel the turn.
 
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
 

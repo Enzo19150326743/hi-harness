@@ -40,6 +40,10 @@ When Main chat adds memories to a reply's context, **Memories in context** appea
 
 An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
 
+## Get suggestions from recent memories
+
+With Memory enabled, **Ideas → Suggested for you** can show up to two follow-ups based on memories that changed in the past seven days. If fewer than three eligible memories are available, the app skips generation and can check again on a later refresh that day, after at least a minute. If generation fails or returns no suggestions, the app does not try the model again that day.
+
 ## Review what is stored
 
 Open an entry to inspect details and available sources. Use the conversation history when you need the original exchange. A model reply does not by itself establish that a new memory entry was saved. For sensitive material, also check which model provider is selected: locally stored records and content sent to a provider are separate concerns.

@@ -134,6 +134,13 @@ test('An unknown acknowledgement reserves members and immutable final text acros
   await f.start();
   const firstRequests = new Map(f.accepted);
   assert.equal(firstRequests.size, 1);
+  for (const request of firstRequests.values()) {
+    assert.match(
+      request.text,
+      /Only end the parent turn with work outstanding if the host explicitly guarantees that the result will reach and wake the conversation\. Otherwise, collect the result before ending the turn\./,
+    );
+    assert.doesNotMatch(request.text, /supports an asynchronous result/);
+  }
   const evidence = await f.storage.transaction(context, async (tx) => ({
     batches: (await tx.list(batchCollection(), { limit: 100 })).items,
   }));

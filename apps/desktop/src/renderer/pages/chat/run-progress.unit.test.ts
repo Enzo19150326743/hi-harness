@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatSnapshot, RuntimeEvent } from '@hi-harness/contracts';
-import { currentRunProgress, progressLabel } from './run-progress.js';
+import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
+import { runToolNotice } from '../diagnostics/tool-diagnostics.js';
 
 type Payload<T> = T extends RuntimeEvent ? Omit<T, 'sequence' | 'nativeRunId'> : never;
 
@@ -124,4 +125,18 @@ test('progress stays visible between deliveries and only the current run can end
   }
   push({ type: 'terminal', state: 'succeeded' });
   assert.equal(currentRunProgress(events, 'current', true).ended, true);
+});
+
+test('progress and inline failures use localized labels without tool identifiers', () => {
+  const runId = 'current';
+  const base = { callId: 'a', nativeRunId: runId, sequence: 1, name: 'mcp__browser__open' };
+  assert.equal(progressLabel({ ...base, type: 'tool_started' }), '正在执行操作');
+  const failed = { ...base, type: 'tool_completed', failed: true } as const;
+  assert.equal(progressLabel(failed), '步骤失败 · 执行操作');
+  function notice(name: string) {
+    const events = [{ runId, event: { ...failed, name } }];
+    return runToolNotice({ runId, events, status: 'failed' }, runToolLabel);
+  }
+  assert.equal(notice(base.name), '执行操作：调用失败');
+  assert.equal(notice('CommandExecution'), '执行命令：调用失败');
 });

@@ -226,6 +226,11 @@ export interface PlanningBackendReader {
   getTask(scope: GoalStorageScope, taskId: string): Promise<Task | null>;
   listTasks(scope: GoalStorageScope, goalId: string, query: PageQuery): Promise<Page<Task>>;
   listAllTasks(scope: GoalStorageScope, query: ListStoredTasksQuery): Promise<Page<Task>>;
+  /** Read the completion facts without loading every task body or resolving its dependencies. */
+  goalTaskStatus?(
+    scope: GoalStorageScope,
+    goalId: string,
+  ): Promise<{ unfinished: boolean; lastChange: string | null }>;
   listGoalTasksAll(scope: GoalStorageScope, goalId: string): Promise<Task[]>;
   listTaskTiming(
     scope: GoalStorageScope,

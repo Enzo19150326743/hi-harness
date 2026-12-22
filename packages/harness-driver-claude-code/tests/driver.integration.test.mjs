@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { PassThrough } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHarness } from '@hi-harness/harness-adapter';
 import { ClaudeCodeDriver } from '@hi-harness/harness-driver-claude-code';
+import { ClaudeCodeClient } from '../dist/adapters/protocol.js';
 
 const fixture = join(dirname(fileURLToPath(import.meta.url)), 'fixtures', 'mock-claude.mjs');
 
-async function makeWorkspace(t) {
-  const cwd = await mkdtemp(join(tmpdir(), 'hh-claude-code-test-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  return cwd;
+const root = await mkdtemp(join(tmpdir(), 'hh-claude-code-test-'));
+// On Windows, release the mock CLI processes before removing their working directories.
+after(() => rm(root, { recursive: true, force: true }));
+
+function makeWorkspace() {
+  return mkdtemp(join(root, 'session-'));
 }
 
 function makeHarness(cwd, extra = {}) {
@@ -24,8 +30,270 @@ function makeHarness(cwd, extra = {}) {
   });
 }
 
+async function openSession(t, timeoutMs = 10_000) {
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    exitCode: null,
+    signalCode: null,
+  });
+  function exit(signal = null) {
+    child.exitCode = signal ? null : 0;
+    child.signalCode = signal;
+    child.emit('exit', child.exitCode, signal);
+  }
+  const client = new ClaudeCodeClient(child);
+  t.mock.method(ClaudeCodeClient, 'start', async ({ onControlRequest }) => {
+    client.onControlRequest = onControlRequest;
+    return { client, info: {} };
+  });
+  const driver = new ClaudeCodeDriver({ cwd: process.cwd(), timeoutMs });
+  t.after(() => driver.dispose());
+  const id = await driver.create({ tools: [{ name: 'edit', inputSchema: {} }] });
+  return { child, client, driver, id, exit };
+}
+
+async function startTurn(t, timeoutMs, execution, callTool = async () => null) {
+  const session = await openSession(t, timeoutMs);
+  const controller = new AbortController();
+  const sent = once(session.child.stdin, 'data');
+  const turn = session.driver.run(session.id, 'Hello', callTool, controller.signal, execution);
+  await sent;
+  return { ...session, turn, controller };
+}
+
+const reply = JSON.stringify({ type: 'result', subtype: 'success', result: '中文答复' }) + '\n';
+
+test('Claude Code keeps the first complete result before EOF', { timeout: 1000 }, async (t) => {
+  const { child, turn, exit, controller } = await startTurn(t);
+  child.stdout.write(reply);
+  controller.abort();
+  const result = await turn;
+  exit();
+  child.stdout.end();
+  child.emit('close', 0, null);
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, '中文答复');
+});
+
+test(
+  'Claude Code accepts a result read more than 1.5 s after exit',
+  { timeout: 5000 },
+  async (t) => {
+    const { child, client, turn, exit } = await startTurn(t);
+    exit();
+    await assert.rejects(client.request('interrupt'), /closed/);
+    await delay(1800);
+    child.stdout.write(reply);
+    const result = await turn;
+    assert.equal(result.status, 'completed');
+    assert.equal(result.text, '中文答复');
+  },
+);
+
+test('Claude Code drains stdout after signal termination but rejects new writes', async (t) => {
+  const { child, client, turn, exit } = await startTurn(t);
+  exit('SIGTERM');
+  child.stdin.emit('error', new Error('late write'));
+  assert.throws(() => client.sendUserMessage('again'), /closed/);
+  child.stdout.end(reply);
+  child.emit('close', null, 'SIGTERM');
+  assert.equal((await turn).status, 'completed');
+});
+
+for (const boundary of ['stdout end', 'child close']) {
+  test('Claude Code reports missing result on ' + boundary, { timeout: 1000 }, async (t) => {
+    const { child, turn, exit } = await startTurn(t);
+    child.stderr.write('simulated crash');
+    exit();
+    if (boundary === 'stdout end') child.stdout.end();
+    else child.emit('close', 0, null);
+    const result = await turn;
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.failureReason, 'runtime_connection_lost');
+    assert.match(result.failureDetails, /simulated crash/);
+  });
+}
+
+const requests = [
+  { subtype: 'can_use_tool', tool_name: 'Bash', tool_use_id: 'bash' },
+  {
+    subtype: 'can_use_tool',
+    tool_name: 'AskUserQuestion',
+    input: { questions: [{ question: 'Color?' }] },
+  },
+  {
+    subtype: 'mcp_message',
+    server_name: 'hh',
+    message: { id: 1, method: 'tools/call', params: { name: 'edit' } },
+  },
+]
+  .map(
+    (request, i) =>
+      JSON.stringify({ type: 'control_request', request_id: 'r' + i, request }) + '\n',
+  )
+  .join('');
+
+for (const timing of ['before exit', 'after exit']) {
+  test('Claude Code handles control requests read ' + timing, { timeout: 1000 }, async (t) => {
+    const calls = [];
+    const expired = [];
+    const pending = new Promise(() => {});
+    let beforeExecute;
+    const execution = {
+      admitted() {},
+      started() {},
+      emit() {},
+      async approve({ id }) {
+        calls.push(id);
+        return pending;
+      },
+      async requestUserInput({ id }) {
+        calls.push(id);
+        return pending;
+      },
+      expireApproval(id) {
+        expired.push(id);
+      },
+      expireUserInput(id) {
+        expired.push(id);
+      },
+    };
+    const { child, turn, exit } = await startTurn(
+      t,
+      100,
+      execution,
+      async (name, args, id, check) => {
+        calls.push(name);
+        beforeExecute = check;
+        return pending;
+      },
+    );
+    if (timing === 'before exit') {
+      child.stdout.write(requests);
+      assert.deepEqual(calls, ['bash', 'r1', 'edit']);
+      exit();
+      assert.deepEqual([...expired], ['bash', 'r1']);
+      assert.throws(() => beforeExecute(), /closed/);
+      const result = await turn;
+      assert.equal(result.status, 'unknown');
+      assert.equal(result.failureReason, 'runtime_timeout');
+      assert.deepEqual(expired, ['bash', 'r1']);
+    } else {
+      exit();
+      child.stdout.write(requests + reply);
+      const result = await turn;
+      assert.deepEqual(calls, []);
+      assert.equal(result.status, 'completed');
+      assert.equal(result.text, '中文答复');
+    }
+  });
+}
+
+for (const timing of ['before response', 'after response', 'without response']) {
+  test(
+    'Claude Code never starts an unsent turn on setup exit ' + timing,
+    { timeout: 1000 },
+    async (t) => {
+      const { child, driver, id, exit } = await openSession(t);
+      driver.setModel(id, { id: 'opus' });
+      const events = [];
+      const writes = [];
+      child.stdin.on('data', (chunk) => writes.push(JSON.parse(chunk)));
+      const turn = driver.run(id, 'Hello', async () => null, undefined, {
+        admitted() {
+          events.push('admitted');
+        },
+        started() {
+          events.push('started');
+        },
+      });
+      assert.equal(writes[0].request.subtype, 'set_model');
+      const response =
+        JSON.stringify({
+          type: 'control_response',
+          response: { request_id: writes[0].request_id, subtype: 'success', response: {} },
+        }) + '\n';
+      if (timing === 'after response') child.stdout.write(response);
+      exit();
+      if (timing === 'before response') child.stdout.write(response);
+      const result = await turn;
+      assert.deepEqual(events, []);
+      assert.equal(writes.length, 1);
+      assert.equal(result.status, 'failed');
+      assert.equal(result.failureReason, 'runtime_connection_lost');
+    },
+  );
+}
+
+test('Claude Code waits for exit after SIGKILL before releasing pipes', async (t) => {
+  const { child, driver, exit } = await openSession(t);
+  const signals = [];
+  child.kill = (signal) => signals.push(signal);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const disposed = driver.dispose();
+  await new Promise(setImmediate);
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    t.mock.timers.tick(1500);
+    await new Promise(setImmediate);
+    assert.equal(signals.at(-1), signal);
+  }
+  assert.equal(child.stdout.destroyed, false);
+  exit('SIGKILL');
+  await disposed;
+  assert.equal(child.stdout.destroyed, true);
+});
+
+for (const action of ['idle timeout', 'cancel', 'interrupt', 'dispose', 'exit during cancel']) {
+  test('Claude Code with stdout held open after exit: ' + action, { timeout: 1000 }, async (t) => {
+    let runId;
+    const { turn, exit, driver, controller, id } = await startTurn(
+      t,
+      action === 'idle timeout' ? 100 : 10_000,
+      {
+        admitted() {},
+        started(value) {
+          runId = value;
+        },
+      },
+    );
+    if (action === 'exit during cancel') controller.abort();
+    exit();
+    if (action === 'cancel') controller.abort();
+    if (action === 'interrupt') await driver.interrupt(id, runId);
+    if (action === 'dispose') await driver.dispose();
+    const result = await turn;
+    if (action === 'cancel' || action === 'interrupt' || action === 'exit during cancel') {
+      assert.equal(result.status, 'cancelled');
+    } else {
+      assert.equal(result.status, 'unknown');
+      assert.equal(
+        result.failureReason,
+        action === 'dispose' ? 'runtime_connection_lost' : 'runtime_timeout',
+      );
+    }
+  });
+}
+
+for (const failure of ['stdout end', 'stdin error', 'stdout error']) {
+  test('Claude Code stops a live child on ' + failure, { timeout: 1000 }, async (t) => {
+    const { child, turn, exit } = await startTurn(t);
+    child.stdin.once('finish', () => exit());
+    child.stderr.write('fixture diagnostic');
+    if (failure === 'stdout end') child.stdout.end();
+    else if (failure === 'stdin error') child.stdin.emit('error', new Error('write failed'));
+    else child.stdout.destroy(new Error('read failed'));
+    const result = await turn;
+    assert.equal(result.status, 'unknown');
+    assert.equal(result.failureReason, 'runtime_connection_lost');
+    assert.match(result.failureDetails, /fixture diagnostic/);
+    assert.equal(child.exitCode, 0);
+  });
+}
+
 test('Claude Code driver reports ready state, capabilities, and native model catalog with efforts', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -55,7 +323,7 @@ test('Claude Code driver reports ready state, capabilities, and native model cat
 });
 
 test('Claude Code driver allows custom proxy setups with tokenSource=none and reports missing binary honestly', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
 
   // Custom proxy / gateway setups report tokenSource: "none" on initialize while still supplying models.
   const proxySetup = makeHarness(cwd, { env: { MOCK_CLAUDE_UNAUTH: '1' } });
@@ -75,7 +343,7 @@ test('Claude Code driver allows custom proxy setups with tokenSource=none and re
 });
 
 test('Claude Code driver bridges SDK MCP tools without duplicating native tool events', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -118,7 +386,7 @@ test('Claude Code driver bridges SDK MCP tools without duplicating native tool e
 });
 
 test('Claude Code driver handles native approvals, allow-session, full mode, and auto fallback', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd, { env: { MOCK_CLAUDE_NO_AUTO: '1' } });
   t.after(() => sdk.dispose());
 
@@ -192,7 +460,7 @@ test('Claude Code driver handles native approvals, allow-session, full mode, and
 });
 
 test('Claude Code driver maps AskUserQuestion and denies cleanly when user input is disabled', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -222,7 +490,7 @@ test('Claude Code driver maps AskUserQuestion and denies cleanly when user input
 });
 
 test('Claude Code driver supports model switching, effort updates, system prompt updates, images, resume, and fork', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -281,7 +549,7 @@ test('Claude Code driver supports model switching, effort updates, system prompt
 });
 
 test('Claude Code driver handles cancellation, quarantine on unresponsive cancel, and error classification', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -331,7 +599,7 @@ test('Claude Code driver handles cancellation, quarantine on unresponsive cancel
 });
 
 test('Claude Code driver does not emit unhandledRejection when CLI exits during pre-turn setup', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const unhandled = [];
   const onUnhandledRejection = (reason) => {
     unhandled.push(reason);
@@ -383,7 +651,7 @@ test('Claude Code driver does not emit unhandledRejection when CLI exits during 
 });
 
 test('Claude Code driver isolates options.env from host process.env when provided', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const previousSecret = process.env.HH_TEST_HOST_SECRET;
   process.env.HH_TEST_HOST_SECRET = 'host-secret-value';
   t.after(() => {
@@ -412,7 +680,7 @@ test('Claude Code driver isolates options.env from host process.env when provide
 });
 
 test('Claude Code driver cancels pre-turn setup abort without admitting or starting the run', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const driver = new ClaudeCodeDriver({
     cwd,
     command: process.execPath,
@@ -465,7 +733,7 @@ test('Claude Code driver cancels pre-turn setup abort without admitting or start
 });
 
 test('Claude Code driver resets model and permission overrides when cleared to undefined', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const driver = new ClaudeCodeDriver({
     cwd,
     command: process.execPath,
@@ -499,7 +767,7 @@ test('Claude Code driver resets model and permission overrides when cleared to u
 });
 
 test('Claude Code driver preserves all text segments in RunResult.text across tool calls', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd);
   t.after(() => sdk.dispose());
 
@@ -519,7 +787,7 @@ test('Claude Code driver preserves all text segments in RunResult.text across to
 });
 
 test('Claude Code driver pauses idleTimer while SDK MCP tool execution is pending', async (t) => {
-  const cwd = await makeWorkspace(t);
+  const cwd = await makeWorkspace();
   const sdk = makeHarness(cwd, { timeoutMs: 250 });
   t.after(() => sdk.dispose());
 

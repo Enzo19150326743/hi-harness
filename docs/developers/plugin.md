@@ -68,7 +68,7 @@ When you edit settings or enable or disable an npm plugin or a local trial, the 
 
 ### Runtime compatibility
 
-`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.0.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.1.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
 
 For registry installs and updates the Runtime checks the release metadata before downloading the archive, then checks the installed package before importing its JavaScript. An incompatible candidate leaves the installed version, configuration and enablement in place. An incompatible first install leaves the plugin uninstalled. `hh update --check` reports `incompatible_runtime` with the required range and the host API version. An invalid range is rejected.
 
@@ -226,9 +226,31 @@ Declare `"hhPlugin": { "kind": "channel", "entry": "index.js" }`. Export a `Pack
 
 Run `hh install @example/news --allow=channel:register`, open **Settings → Connections → Add connection** and select the source. Authorization and connection are separate from installation. Disabling hides the channel and releases the adapter. Enabling or updating restores a previously connected source. Explicit disconnection persists. See `tests/plugins/npm-lifecycle.integration.test.mjs` for a working channel and upgrade fixtures.
 
+### Configure a channel in Connections
+
+Channels that only need `create` keep their existing flow. With SDK 0.2.0 and Runtime API `^1.1.0`, a channel can instead define `setup({ config, signal, secrets, http })`. It runs once per assistant activation and returns `{ create, authorization? }`. Use the setup signal for registration lifetime and the adapter signal for a single connection.
+
+- Keep `channel:register` in `hhPlugin.permissions`. Include each additional grant you use (`http:register`, `secrets:manage`) in both that array and `manifest.capabilities`.
+- Register plugin HTTP handlers in setup. Validate changes in the POST handler. Use `secrets.read/write/delete` for credentials. A restoring channel may read its saved credentials during activation. Writes and deletes require an enabled plugin. Return only public settings and authorization state to the UI.
+- Set `presentation.setupBeforeConnect: true` to open details before sign-in. In `hhPlugin.ui.contributions`, append a slot targeting your own manifest ID. A negative order puts the tab before Details. For a plugin named `news`, use this entry.
+
+```json
+{
+  "id": "access",
+  "kind": "slot",
+  "target": "connections.detail.news",
+  "mode": "append",
+  "label": "Access",
+  "labels": { "zh-CN": "访问权限" },
+  "order": -1
+}
+```
+
+Use the desktop entry and file hashes described below. The entry's `mount(element, context)` returns an object with `unmount()`. Use `context.client.request('GET', '/profile')` and `context.client.request('POST', '/profile', changes)` from the tab. The same tab remains available after connecting. The host owns Connect and Disconnect. Implement `authorization.revoke` to clear the local grant. For polling diagnostics, declare `syncGroups` and report progress using the adapter context's `reportSyncStatus(status, 'poll')`.
+
 ### Add a desktop settings page
 
-The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. Only settings pages with `kind: "page"`, `target: "app.navigation"` and `mode: "append"` are supported. Only install trusted UI code, as it runs in the desktop WebView.
+The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. To add a settings page, use `kind: "page"`, `target: "app.navigation"` and `mode: "append"`. Only install trusted UI code, as it runs in the desktop WebView.
 
 After installing the local fixture, open **Settings → Test clock**. The page reads the time, account and assistant ID from the plugin's `GET /status`. Switch between local time and UTC or sync manually. Disabling the plugin removes the page and revokes its asset URLs. Run `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs` from the repository root to test installation and asset retrieval against a temporary local npm registry.
 
@@ -243,6 +265,14 @@ An example response immediately after startup, using the default prompt prefix:
 ```
 
 The counters belong to this plugin instance. A changed counter is fine. For a first edit, add an example field to the response body, rebuild, reopen the service and read the same endpoint. Finding the field verifies that the host loaded your change.
+
+## Create a desktop theme
+
+In **Settings → Appearance**, choose **Design a theme**. Describe the style in the editable Main Chat draft, optionally attach a reference image, then send it. For example, ask for a quiet tea garden with sage green chat bubbles and a darker evening version. You can also ask for a custom HH theme directly in Main Chat. To remix an existing theme, export it and attach a copy.
+
+The built-in `hh-theme-builder` skill prepares a JSON file for colors alone or a ZIP with `theme.json` and local images in `assets/`. Choose **Import** in Appearance to apply the file. Use a new theme ID for a remix. To switch back, select your previous theme.
+
+In Main Chat, ask to import the generated file and apply it, install only, list themes or switch to an installed theme. Name a custom theme to remove it, or say “delete this theme” to remove the current custom theme and restore the default. Built-in themes cannot be removed. The local runtime saves the selection even when the desktop is closed. Colors, wallpapers and decoration settings are saved separately for each local account and theme. Removing a custom theme clears its settings and keeps the original import file.
 
 ## Add a forward-facing pose to a Pet
 

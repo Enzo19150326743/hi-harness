@@ -295,8 +295,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     }
     const manifest = entry.registration.definition.manifest;
     const dataId = entry.settings.dataId ?? manifest.id;
-    function secrets() {
-      granted('secrets:manage');
+    function secrets(readOnly = false) {
+      // A channel can restore an existing connection while it is still mounting.
+      granted(
+        'secrets:manage',
+        readOnly && manifest.kind === 'channel' && entry.state === 'enabling',
+      );
       const context = caller(entry);
       if (entry.trial) return entry.trial.secrets(context.principalId);
       if (!deps.secrets)
@@ -330,7 +334,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         },
       },
       secrets: {
-        read: (ref) => tracked(entry, () => secrets().read(ref)),
+        read: (ref) => tracked(entry, () => secrets(true).read(ref)),
         write: (ref, value) => tracked(entry, () => secrets().write(ref, value)),
         delete: (ref) => tracked(entry, () => secrets().delete(ref)),
       },
@@ -541,7 +545,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         throw new ApplicationError('not_implemented', 'Channel host unavailable');
       let lifecycle: PluginLifecycle | void;
       if (channel) {
-        const plugin = await channel();
+        const plugin = await channel({
+          config: api.config,
+          signal: api.signal,
+          secrets: api.secrets,
+          http: api.http,
+        });
         lifecycle = await deps.mountChannel!(
           entry.context,
           {

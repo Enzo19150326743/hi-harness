@@ -64,7 +64,7 @@ test('hh plugin validate checks the built directory and real archive without run
   assert.equal(verified.valid, true);
   assert.equal(verified.pluginId, 'test-clock');
   assert.equal(verified.uiFiles, 2);
-  assert.equal(verified.runtimeApiVersion, '1.0.0');
+  assert.equal(verified.runtimeApiVersion, '1.1.0');
   assert.deepEqual(verified.warnings, []);
   const tgz = await pack();
   assert.deepEqual(JSON.parse((await run(tgz)).stdout), verified);
@@ -222,6 +222,7 @@ test('CommonJS resolves relative JS and JSON files consistently in directories a
 
 test('channel validation supports named exports and CommonJS and checks channel grants', async (t) => {
   const { root, pkg, save, write } = await fixture(t);
+  const ui = structuredClone(pkg.hhPlugin.ui);
   const definition =
     "{manifest:{id:'news',kind:'channel',version:'1.2.3',contractVersion:1,implementation:'implemented'},async create(){}}";
   pkg.hhPlugin = { kind: 'channel', entry: 'index.js', export: 'news' };
@@ -234,6 +235,28 @@ test('channel validation supports named exports and CommonJS and checks channel 
   await write('plugin.cjs', 'module.exports = ' + definition + ';');
   assert.deepEqual((await validatePluginPackage(root)).permissions, ['channel:register']);
   pkg.hhPlugin.permissions = ['http:register'];
+  await save();
+  await assert.rejects(validatePluginPackage(root), /channel permissions/);
+
+  pkg.files.push('ui');
+  pkg.hhPlugin.permissions = ['channel:register', 'secrets:manage', 'http:register'];
+  const slot = ui.contributions[0];
+  Object.assign(slot, { kind: 'slot', target: 'connections.detail.news' });
+  pkg.hhPlugin.ui = ui;
+  await save();
+  await write(
+    'plugin.cjs',
+    `const kind='channel'; module.exports = {
+    manifest:{id:'news',kind,version:'1.2.3',contractVersion:1,implementation:'implemented',capabilities:['http:register','secrets:manage']},
+    setup(){return {async create(){}}}
+  };`,
+  );
+  assert.equal((await validatePluginPackage(root)).pluginId, 'news');
+  slot.target = 'connections.detail.other';
+  await save();
+  await assert.rejects(validatePluginPackage(root), /own connection details/);
+  slot.target = 'connections.detail.news';
+  pkg.hhPlugin.permissions = ['channel:register', 'http:register'];
   await save();
   await assert.rejects(validatePluginPackage(root), /channel permissions/);
 });

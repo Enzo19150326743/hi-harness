@@ -84,7 +84,8 @@ async function inspectLocalPluginSource(pluginDir, verifyReuse = false) {
   for await (const { filename: path, data: bytes, parsed } of modules) {
     hash.update(JSON.stringify([path, createHash('sha256').update(bytes).digest('hex')]));
     if (!parsed) continue;
-    if (verifyReuse && path === entry) manifest = staticManifest(parsed.program, exportName);
+    if (verifyReuse && path === entry)
+      manifest = staticManifest(parsed.program, exportName, descriptor.kind);
     hasComputedImports ||= parsed.computed;
   }
   if (verifyReuse) {

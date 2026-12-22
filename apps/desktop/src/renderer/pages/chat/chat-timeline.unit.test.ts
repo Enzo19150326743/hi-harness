@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
-import { chatNavigationTurns, chatTimeline, sidechatDisplayMessages } from './chat-timeline.js';
+import {
+  chatNavigationTurns,
+  chatTimeline,
+  sidechatDisplayMessages,
+  sidechatRunPresentation,
+} from './chat-timeline.js';
 
 const at = '2026-11-10T20:04:00+08:00';
 const message = (id: string, fields: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -127,4 +132,21 @@ test('sidechats hide native Codex and Archive context while preserving visible m
     sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
     ['帮我检查代码', '总结这份文档', markup.text],
   );
+});
+
+test('an event marker cannot hide tool failures when no summary renders', () => {
+  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
+  const event = message('event', { origin: 'event', runId: run.runId });
+  const answer = message('answer', { runId: run.runId });
+  function present(messages: ChatMessage[]) {
+    const { rows } = chatTimeline(messages, [run], 'history');
+    assert.equal(rows[0]?.message, event);
+    return sidechatRunPresentation(rows, [run], run);
+  }
+  const markerOnly = present([event]);
+  assert.equal(markerOnly.sidechatRunRows.size, 0);
+  assert.equal(markerOnly.failedTools, 1);
+  const withAnswer = present([event, answer]);
+  assert.equal(withAnswer.sidechatRunRows.get(run.runId), answer);
+  assert.equal(withAnswer.failedTools, 0);
 });

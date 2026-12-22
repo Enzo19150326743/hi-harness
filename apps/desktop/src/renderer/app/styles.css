@@ -357,6 +357,12 @@ button:disabled {
 .account-dropdown-options button:focus-visible {
   background: var(--hover);
 }
+.account-dropdown-options button.danger,
+.account-dropdown-options button.danger svg,
+.account-actions > button.danger,
+.account-actions > button.danger svg {
+  color: var(--danger);
+}
 .account-dropdown-card > p {
   margin: 8px 12px;
   font-size: 12px;
@@ -961,7 +967,7 @@ button .hh-loading {
 .bubble.user:has(.user-message-text[data-multiline]) {
   --user-bubble-radius: var(--hh-user-message-multiline-radius, 18px);
 }
-.bubble.assistant:not(.processing-bubble) {
+.bubble.assistant {
   background: var(--bubble);
   border-top-left-radius: var(--hh-message-corner-radius);
 }
@@ -1109,17 +1115,104 @@ button .hh-loading {
   border-radius: 4px;
   padding: 2px 4px;
 }
-.message-markdown pre {
-  padding: 12px;
+.message-markdown .code-block {
+  --code-keyword: #cf222e;
+  --code-string: #0a3069;
+  --code-function: #8250df;
+  --code-type: #953800;
+  --code-literal: #0550ae;
+  --code-attr: #116329;
+  --code-comment: #6e7781;
   background: var(--subtle);
   border-radius: 8px;
+}
+.message-markdown .code-block pre {
+  padding: 12px;
   overflow-x: auto;
   white-space: pre;
   overflow-wrap: normal;
 }
-.message-markdown pre code {
+.message-markdown .code-block pre code {
   padding: 0;
   background: none;
+}
+.message-markdown .code-block-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-bottom: var(--hh-divider-width) solid var(--line);
+  font:
+    11px/1.4 ui-monospace,
+    monospace;
+  color: var(--muted);
+}
+.message-markdown .code-block-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.message-markdown .code-block-copy:hover,
+.message-markdown .code-block-copy:focus-visible {
+  color: var(--ink);
+}
+.message-markdown .hljs-comment,
+.message-markdown .hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.message-markdown .hljs-keyword,
+.message-markdown .hljs-selector-tag,
+.message-markdown .hljs-doctag,
+.message-markdown .hljs-name {
+  color: var(--code-keyword);
+}
+.message-markdown .hljs-string,
+.message-markdown .hljs-regexp {
+  color: var(--code-string);
+}
+.message-markdown .hljs-title,
+.message-markdown .hljs-title.function_,
+.message-markdown .hljs-section {
+  color: var(--code-function);
+}
+.message-markdown .hljs-title.class_,
+.message-markdown .hljs-type,
+.message-markdown .hljs-built_in,
+.message-markdown .hljs-symbol,
+.message-markdown .hljs-bullet,
+.message-markdown .hljs-link {
+  color: var(--code-type);
+}
+.message-markdown .hljs-number,
+.message-markdown .hljs-literal,
+.message-markdown .hljs-variable,
+.message-markdown .hljs-template-variable {
+  color: var(--code-literal);
+}
+.message-markdown .hljs-attr,
+.message-markdown .hljs-attribute,
+.message-markdown .hljs-property,
+.message-markdown .hljs-selector-attr,
+.message-markdown .hljs-selector-class,
+.message-markdown .hljs-selector-id {
+  color: var(--code-attr);
+}
+:root:is(.dark, [data-theme='dark']) .message-markdown .code-block {
+  --code-keyword: #ff7b72;
+  --code-string: #a5d6ff;
+  --code-function: #d2a8ff;
+  --code-type: #ffa657;
+  --code-literal: #79c0ff;
+  --code-attr: #7ee787;
+  --code-comment: #8b949e;
 }
 .message-markdown .markdown-table {
   overflow-x: auto;
@@ -2543,79 +2636,45 @@ dialog > [data-slot='toast-region'] [data-slot='toast'] {
   align-items: center;
   gap: 8px;
 }
-.bubble.processing-bubble {
+.processing-bubble {
   display: flex;
   align-items: center;
-  gap: 9px;
-  min-height: 38px;
-  padding: 5px 12px;
-  color: var(--muted);
-  font-size: 13px;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-button.processing-bubble:is(:hover, :focus-visible) {
-  color: var(--ink);
-  background: var(--default-hover);
-}
-button.processing-bubble:focus-visible {
-  outline: none;
-  box-shadow: none;
-}
-button.processing-bubble > svg:last-child {
-  width: 12px;
-  height: 12px;
-  flex: none;
-  transform: rotate(-90deg);
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 .processing-text {
-  display: inline-grid;
-  min-width: 0;
-  max-width: 100%;
-}
-.processing-label,
-.processing-previous {
-  grid-area: 1 / 1;
-  min-width: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 28px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.processing-previous {
-  display: none;
-  pointer-events: none;
+.processing-bubble:is(:hover, :focus-visible) .processing-text {
+  color: var(--ink);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .processing-previous {
-    display: block;
-    animation: chat-progress-out 160ms ease-out forwards;
-  }
-  .processing-previous + .processing-label {
-    mask-image: linear-gradient(90deg, black 35%, transparent 65%);
-    mask-size: 300% 100%;
-    mask-repeat: no-repeat;
-    animation: chat-progress-in 220ms ease-out both;
-  }
-  @keyframes chat-progress-in {
-    from {
-      opacity: 0;
-      mask-position: 100% 0;
-    }
-    to {
-      opacity: 1;
-      mask-position: 0 0;
-    }
-  }
-  @keyframes chat-progress-out {
-    to {
-      opacity: 0;
-    }
-  }
+.processing-bubble svg {
+  width: 12px;
+  height: 12px;
+  color: var(--muted);
+  flex: none;
+  transform: rotate(-90deg);
 }
-@media (forced-colors: active) {
-  button.processing-bubble:focus-visible {
-    color: HighlightText;
-    background: Highlight;
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  .processing-text {
+    background: linear-gradient(105deg, var(--muted) 40%, var(--ink-selected) 50%, var(--muted) 60%)
+      100% 0 / 250% 100%;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    animation: chat-progress-shimmer 2s linear infinite;
+  }
+  @keyframes chat-progress-shimmer {
+    to {
+      background-position: 0 0;
+    }
   }
 }
 .composer .stop-execution {
@@ -2684,12 +2743,12 @@ button.processing-bubble > svg:last-child {
 .chat-view .messages {
   flex: 1;
   --history-start: calc(var(--chat-header-height, var(--chat-header-space)) + 12px);
-  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 8px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 44px);
   padding-block: var(--history-start) var(--history-end);
   scroll-padding-block: var(--history-start) var(--history-end);
 }
 .chat-view:has(.composer-inspiration) .messages {
-  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 38px);
+  --history-end: calc(var(--chat-footer-height, 0px) + var(--chat-composer-fade-height) + 56px);
 }
 .chat-plugin-slot:not(:empty) {
   margin: 12px 0;

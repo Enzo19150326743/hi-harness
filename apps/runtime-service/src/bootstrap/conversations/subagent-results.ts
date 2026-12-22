@@ -7,6 +7,8 @@ import type { SqliteStorageHandle } from '@hi-harness/storage';
 type RunResult = NonNullable<Awaited<ReturnType<ConfiguredRuntimeHost['readSubagentResult']>>>;
 import { writePrivateTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
+import { pendingChildren } from './subagent-pending.js';
+import type { StoredRecord } from '@hi-harness/storage';
 
 type RecordValue = {
   activity: RuntimeSubagentActivity;
@@ -42,23 +44,34 @@ export function createSubagentResults(options: {
   onError(error: unknown): void;
 }) {
   const contexts = new Map<string, RequestContext>();
+  const observations = new Set<Promise<void>>();
   const draining = new Map<string, Promise<void>>();
-  const retries = new Map<string, { activityId: string; attempts: number; nextRetryAt: number }>();
+  type Retry = { activityId: string; attempts: number; nextRetryAt: number };
+  const retryScopes = new Map<string, Map<string, Retry>>();
+  function retriesFor(key: string) {
+    let retries = retryScopes.get(key);
+    if (!retries) {
+      retries = new Map();
+      retryScopes.set(key, retries);
+    }
+    return retries;
+  }
+  const pending = pendingChildren<RecordValue>(options.storage, collection);
   let closed = false;
   const { storage, runtimes, conversations } = options;
   async function drain(context: RequestContext) {
+    if (closed) return;
     const key = queueKey(context);
     const generation = contexts.get(key);
+    const retries = retriesFor(key);
     const existing = draining.get(key);
     if (existing) return existing;
     const work = (async () => {
       let cursor: string | undefined;
       let outstanding = false;
-      do {
-        const page = await storage.transaction(context, (tx) =>
-          tx.list<RecordValue>(collection, { limit: 100, ...(cursor ? { cursor } : {}) }),
-        );
-        for (const row of page.items) {
+      const consume = async (rows: IterableIterator<StoredRecord<RecordValue>>) => {
+        for (const row of rows) {
+          if (closed) return;
           const record = row.value;
           if (!record.pending || record.context.principalId !== context.principalId) continue;
           const backoff = retries.get(row.id);
@@ -176,13 +189,13 @@ export function createSubagentResults(options: {
                 subagentResultDirectory(options.directory, origin),
                 digest(row.id + result.nativeId) + '.md',
               );
-            await writePrivateTextFile(
-              path,
-              result.text || `Subagent ${result.status}; no final text.\n`,
-            );
             const saved = await storage.transaction(origin, async (tx) => {
               const current = await tx.get<RecordValue>(collection, row.id);
-              if (!current || !current.value.pending) return null;
+              if (
+                !current?.value.pending ||
+                current.value.activity.activityId !== record.activity.activityId
+              )
+                return null;
               return tx.put(collection, {
                 id: row.id,
                 expectedRevision: current.revision,
@@ -190,6 +203,10 @@ export function createSubagentResults(options: {
               });
             });
             if (!saved) continue;
+            await writePrivateTextFile(
+              path,
+              result.text || `Subagent ${result.status}; no final text.\n`,
+            );
             // Native history confirms the child turn but does not report its usage.
             await options.modelUsage?.record(origin, {
               id:
@@ -246,13 +263,17 @@ export function createSubagentResults(options: {
               });
             await storage.transaction(origin, async (tx) => {
               const current = await tx.get<RecordValue>(collection, row.id);
-              if (!current || current.value.result?.nativeId !== result.nativeId) return;
+              if (
+                current?.value.activity.activityId !== record.activity.activityId ||
+                current.value.result?.nativeId !== result.nativeId
+              )
+                return;
               await tx.put(collection, {
                 id: row.id,
                 expectedRevision: current.revision,
                 value: {
                   ...current.value,
-                  pending: current.value.activity.activityId !== saved.value.activity.activityId,
+                  pending: false,
                   lastDeliveredRunId: result.nativeId,
                   ...(suppressed ? { suppressed } : {}),
                 },
@@ -275,15 +296,24 @@ export function createSubagentResults(options: {
             options.onError(error);
           }
         }
+      };
+      const nextPage = pending.scan(context, key);
+      do {
+        const page = await nextPage(cursor);
+        await pending.consume(page.items, consume);
         cursor = page.nextCursor;
       } while (cursor && !closed);
-      if (!outstanding && contexts.get(key) === generation) contexts.delete(key);
+      if (!outstanding && contexts.get(key) === generation) {
+        contexts.delete(key);
+        pending.idle(key);
+      }
     })();
     draining.set(key, work);
     try {
       await work;
     } finally {
       draining.delete(key);
+      if (!retries.size || !contexts.has(key)) retryScopes.delete(key);
     }
   }
   const timer = setInterval(() => {
@@ -293,14 +323,15 @@ export function createSubagentResults(options: {
   return {
     async observe(context: RequestContext, activity: RuntimeSubagentActivity) {
       if (closed) return;
-      contexts.set(queueKey(context), structuredClone(context));
+      const key = queueKey(context);
       const id = digest(
         activity.profileId + ':' + activity.parentThreadId + ':' + activity.childThreadId,
       );
-      await storage.transaction(context, async (tx) => {
+      const write = storage.transaction(context, async (tx) => {
         const existing = await tx.get<RecordValue>(collection, id);
+        if (existing && existing.value.context.principalId !== context.principalId)
+          throw new ApplicationError('forbidden', 'Subagent owner mismatch');
         if (existing?.value.activity.activityId === activity.activityId) return;
-        retries.delete(id);
         await tx.put(collection, {
           id,
           expectedRevision: existing?.revision ?? null,
@@ -324,7 +355,19 @@ export function createSubagentResults(options: {
           },
         });
       });
-      if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
+      const work = write.then(async () => {
+        // A closing bridge leaves the committed row for the next cold scan.
+        if (closed) return;
+        contexts.set(key, structuredClone(context));
+        pending.observe(key, id);
+        if (activity.kind === 'completed' || activity.kind === 'interrupted') await drain(context);
+      });
+      observations.add(work);
+      try {
+        await work;
+      } finally {
+        observations.delete(work);
+      }
     },
     async resume(context: RequestContext) {
       if (closed) return;
@@ -332,12 +375,15 @@ export function createSubagentResults(options: {
       await drain(context);
     },
     isIdle() {
-      return contexts.size === 0 && draining.size === 0;
+      return observations.size === 0 && contexts.size === 0 && draining.size === 0;
     },
     async close() {
       closed = true;
       clearInterval(timer);
-      await Promise.allSettled(draining.values());
+      await Promise.allSettled([...observations, ...draining.values()]);
+      pending.close();
+      retryScopes.clear();
+      contexts.clear();
     },
   };
 }

@@ -825,3 +825,39 @@ test('an empty ACP reply cannot acknowledge a steer', async (t) => {
   assert.deepEqual(await harness.steer(handle.id, 'MALFORMED_ACK'), { status: 'unknown' });
   assert.equal((await handle.result).status, 'completed');
 });
+
+test('Antigravity includes cachedReadTokens in total inputTokens for usage updates and prompt results', async (t) => {
+  const harness = createScriptedHarness();
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation({
+    model: { id: 'gemini-4-neon-high' },
+    permission: 'full',
+  });
+  const handle = harness.startRun(session.id, 'CACHED_USAGE');
+  const usages = [];
+  for await (const event of handle.events()) {
+    if (event.type === 'usage.updated') usages.push(event.usage);
+  }
+  const result = await handle.result;
+  assert.equal(result.status, 'completed');
+  assert.equal(result.text, 'CACHED_OK');
+  assert.deepEqual(usages, [
+    {
+      inputTokens: 160,
+      cachedInputTokens: 150,
+      outputTokens: 4,
+      reasoningOutputTokens: 2,
+      totalTokens: 164,
+    },
+    {
+      inputTokens: 255,
+      cachedInputTokens: 200,
+      outputTokens: 12,
+      reasoningOutputTokens: 6,
+      totalTokens: 267,
+    },
+  ]);
+
+  await harness.closeSession(session.id);
+});

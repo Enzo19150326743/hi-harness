@@ -115,9 +115,9 @@ export const promptManifest = [
   },
   {
     id: 'memory.organize',
-    version: '1.22.0',
+    version: '1.23.0',
     status: 'draft',
-    templatePath: 'templates/memory/organize.v1.22.md',
+    templatePath: 'templates/memory/organize.v1.23.md',
     variables: [],
   },
   {
@@ -236,9 +236,9 @@ export const promptManifest = [
   },
   {
     id: 'conversation.task-due',
-    version: '1.7.0',
+    version: '1.8.0',
     status: 'draft',
-    templatePath: 'templates/conversation/task-due.v1.7.md',
+    templatePath: 'templates/conversation/task-due.v1.8.md',
     variables: ['tasks', 'handoff'],
   },
   {
@@ -568,9 +568,9 @@ export const promptManifest = [
   },
   {
     id: 'runtime.delegation-support',
-    version: '1.1.0',
+    version: '1.2.0',
     status: 'draft',
-    templatePath: 'templates/runtime/delegation-support.v1.1.md',
+    templatePath: 'templates/runtime/delegation-support.v1.2.md',
     variables: ['support'],
   },
 

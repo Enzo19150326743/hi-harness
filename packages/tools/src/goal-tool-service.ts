@@ -361,8 +361,20 @@ async function run(
       const { patch, ...input } = data as GoalToolInput<'goals_edit'>;
       const edited = await operations.updateGoal(context, {
         ...input,
+        ...(patch.state === 'achieved' && { requireCompletionEvidence: true }),
         patch: withoutUndefined(patch),
       });
+      if (edited.status === 'invalid_transition' && edited.reason) {
+        const guidance = {
+          unfinished_tasks:
+            'Review tasks_list and resolve outstanding work before completing the goal. Keep waiting tasks open.',
+          update_required:
+            'Check the outcome against doneWhen. Publish a final update for this goal after the last task or goal change before marking it achieved.',
+          definition_changed:
+            'Save changes to the goal separately and verify the revised outcome before marking it achieved.',
+        };
+        return fail(edited.status, guidance[edited.reason]);
+      }
       if (edited.status !== 'updated') return fail(edited.status);
       const receipt = invocation.origin ? goalEditReceipt(edited.before, edited.goal) : edited.goal;
       return afterChange(receipt, options.onGoalChanged, context, edited.goal.goalId);
@@ -667,7 +679,16 @@ async function run(
       const owner = await taskOwner();
       if (!owner) return fail('task_owner_required');
       const input = data as GoalToolInput<'tasks_create'>;
-      const created = await operations.createTask(context, { ...withoutUndefined(input), owner });
+      const created = await operations.createTask(context, {
+        ...withoutUndefined(input),
+        owner,
+        ...(!invocation.userTaskAction && {
+          operationId: JSON.stringify([
+            invocation.origin?.runId ?? invocation.runId,
+            invocation.callId,
+          ]),
+        }),
+      });
       if (created.status !== 'created') return fail(created.status);
       const task = created.task;
       const receipt = invocation.origin
@@ -690,7 +711,7 @@ async function run(
             ? { note: humanTaskConsentNote }
             : {}),
         },
-        options.onTaskChanged,
+        created.replayed ? undefined : options.onTaskChanged,
         context,
         task.taskId,
         summary.warnings,

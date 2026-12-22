@@ -86,6 +86,12 @@ export interface ConversationService {
   sidechatFolders(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').SidechatFolder[]>;
+  saveSidechatFork(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput & { messageId: string },
+    creationKey: string,
+    nativeSessionId: string,
+  ): Promise<string>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -112,7 +118,11 @@ export interface ConversationService {
     context: RequestContext,
     input: import('@hi-harness/contracts').CardResponse & { conversationId: string },
   ): Promise<DeliveryReceipt>;
-  deliver(context: RequestContext, input: DeliverMessageInput): Promise<DeliveryReceipt>;
+  deliver(
+    context: RequestContext,
+    input: DeliverMessageInput,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
+  ): Promise<DeliveryReceipt>;
   /** Atomically returns/creates the unique main conversation of the selected Agent. */
   main(context: RequestContext): Promise<ConversationView>;
   goal(
@@ -134,6 +144,7 @@ export interface ConversationService {
       clientConversationId: string;
       title: string;
       historyProfileId?: string;
+      dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null;
       prepareHistoryModel?: () => Promise<import('@hi-harness/contracts').RuntimeModelSelection>;
     },
   ): Promise<ConversationView>;
@@ -284,7 +295,12 @@ export interface ConversationService {
   changes(context: RequestContext, cursor: string, limit?: number): Promise<ConversationChanges>;
   getRun(context: RequestContext, runId: string): Promise<TurnView>;
   cancelTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
-  reconcileTurn(context: RequestContext, conversationId: string, turnId: string): Promise<TurnView>;
+  /** Without a turn ID, reconcile the latest unresolved outcome in this conversation. */
+  reconcileTurn(
+    context: RequestContext,
+    conversationId: string,
+    turnId?: string,
+  ): Promise<TurnView>;
   acceptRunResult(
     context: RequestContext,
     turnId: string,

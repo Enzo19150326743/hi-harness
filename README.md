@@ -164,7 +164,10 @@ Windows:
 | [SDK and protocols](docs/reference/sdk.md)            | Client interfaces and integration contracts            |
 | [Build and deployment](docs/developers/source-dev.md) | Desktop client and Runtime Service builds              |
 
-## Community & Contributing
+## Development & Contributing
+
+- [Release plans](https://github.com/hi-harness/hi-harness/milestones) — See what’s planned for upcoming releases.
+- [Contribution guide](CONTRIBUTING.md) — Learn how to contribute to hi harness.
 
 We’re building hi harness in the open and would love to hear how you use a proactive assistant.
 
@@ -173,7 +176,7 @@ New Harness integrations, app connections, and plugins are welcome, as are bug f
 - [Report a bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug_report.yml) with your environment and steps to reproduce it.
 - [Request a feature or suggest an improvement](https://github.com/hi-harness/hi-harness/issues/new?template=feature_request.yml).
 - [Ask a question in Discussions](https://github.com/hi-harness/hi-harness/discussions/categories/q-a) or [discuss an idea](https://github.com/hi-harness/hi-harness/discussions/categories/ideas).
-- [Read the contribution guide](CONTRIBUTING.md) before opening a pull request. See the [code of conduct](CODE_OF_CONDUCT.md) and [private security reporting instructions](SECURITY.md).
+- See the [code of conduct](CODE_OF_CONDUCT.md) and [private security reporting instructions](SECURITY.md).
 
 You can also reach us here.
 

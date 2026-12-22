@@ -779,6 +779,23 @@ export function createSqlitePlanningReader(
       return listTasksQuery(db, scopeValues(scope), query);
     },
 
+    async goalTaskStatus(scope, goalId) {
+      const db = resolveDb(scope);
+      const row =
+        db &&
+        prepareCached(
+          db,
+          `
+        SELECT MAX(state NOT IN ('done','closed')) AS unfinished, MAX(updated_at) AS last_change
+        FROM tasks WHERE tenant_id=? AND account_id=? AND agent_id=? AND goal_id=?
+      `,
+        ).get(...scopeValues(scope), goalId);
+      return {
+        unfinished: Boolean(row?.['unfinished']),
+        lastChange: typeof row?.['last_change'] === 'string' ? row['last_change'] : null,
+      };
+    },
+
     async listGoalTasksAll(scope: GoalStorageScope, goalId: string): Promise<Task[]> {
       const db = resolveDb(scope);
       if (!db) return [];

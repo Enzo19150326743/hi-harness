@@ -4,13 +4,17 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
+`runtime.delegation-support@1.2.0` 只说明宿主确认的异步回投与唤醒能力（Codex，及声明子会话更新的 OpenCode），其余 Runtime 仅说明不保证父回合结束后送达结果，不再提示不要期待自动回投。收束父回合的共享规则：只有宿主明确保证结果送达并唤醒会话时，才可带着未完成工作结束回合，否则先收集结果；委派本身取决于本轮可用工具与授权，判据见 hh-goal 委派指南。
+
+`conversation.task-due@1.8.0` 对齐同一规则：到期任务提醒按本轮可用的子 Agent 工具与授权决定是否委派独立耗时工作，只有宿主明确保证结果送达并唤醒会话时才可带着未完成工作结束父回合，否则先收集结果；1.7.0 已停用。
+
 Only matched Main events add `decision.main-followups@1.1.0` to routing and `conversation.event-followups@1.1.0` to execution. A match with a grounded personal check also includes `decision.main-checks@1.0.0` and `conversation.event-checks@1.0.0`. The model judges whether the current evidence changes a decision. Private updates still go through normal output review.
 
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
 
 更新上下文模板时，保留最新版及仍有运行、调试或升级入口使用的版本。切换到新版后，在同一提交中删除停用的旧模板和对应 manifest 条目；保留旧版时注明实际调用入口。可渲染清单见 `src/manifest.ts`。下文历史变更中提到的旧版本可在对应 Git 提交或 Tag 查看。
 
-`conversation.system@1.28.0` 在 §4.6 统一说明 `<system-reminder>` 中 `<memory source="recall">` 的字段含义（`tag`、`path`、`when`、`content`）、自然引用与时间表达约定，以及按需证据核查规则（默认直接作答、不为二次核实清晰事实或无关主题确认缺失而调用 `memory_get`；仅在相关记忆确实缺少确切答案或存在明确互斥数值/事实时用短标签如 `ids: ["M1", "M3"]` 及聚焦 `query` 调用 `memory_get` 核查逐字证据与关联原文片段，核查后仍有冲突以最新更新为准），避免每轮在 `<system-reminder>` 内重复注入静态说明文案。1.27.0 已停用。
+`conversation.system@1.28.0` 在 §4.6 统一说明 `<system-reminder>` 中 `<memory source="recall">` 的字段含义（`tag`、`path`、`when`、`content`）、自然引用与时间表达约定，以及按需证据核查规则（默认直接作答、不为二次核实清晰事实或无关主题确认缺失而调用 `memory_get`；仅在相关记忆确实缺少确切答案或存在明确互斥数值/事实时将本轮召回原样提供的短标签传给 `ids` 及聚焦 `query` 调用 `memory_get` 核查逐字证据与关联原文片段，核查后仍有冲突以最新更新为准），避免每轮在 `<system-reminder>` 内重复注入静态说明文案。1.27.0 已停用。
 
 `conversation.system@1.27.0`、`goal.updates@1.5.0` 与 `runtime.artifacts@1.2.4` 对齐进展写作与克制发布：只向用户交付有用增量，内部排查归 `note/`，遵循 `USER.md` 表达偏好，一句说清即可省略正文，取消固定条数模板。新发布的正文最多 800 字符，长文可附 Markdown 或静态 HTML 文件；查询失败不推断无变化，进展附件/封面/精选发现不额外发对话产物卡，用户直接提问在原会话答复。同时移除超过 6 小时未发布进展的 `goal.progress-reminder` 注入。
 

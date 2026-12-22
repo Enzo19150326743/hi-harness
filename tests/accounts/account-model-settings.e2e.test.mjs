@@ -45,6 +45,7 @@ test('a saved custom model reappears only in its owner’s settings after restar
     protocol: 'responses',
     baseUrl: 'https://model.example.test/v1',
     apiKey,
+    maxOutputTokens: 4096,
   });
   const model = { configurationId: id, model: 'my-model' };
   assert.deepEqual(await chat(accounts[0]).sidechatTitleSettings(), { model: null });
@@ -53,8 +54,13 @@ test('a saved custom model reappears only in its owner’s settings after restar
   service = await startRuntimeService(config);
   const listing = await client(accounts[0]).request('GET', route);
   assert.deepEqual(
-    listing.map(({ id, name, hasApiKey }) => ({ id, name, hasApiKey })),
-    [{ id, name: 'Team assistant', hasApiKey: true }],
+    listing.map(({ id, name, hasApiKey, maxOutputTokens }) => ({
+      id,
+      name,
+      hasApiKey,
+      maxOutputTokens,
+    })),
+    [{ id, name: 'Team assistant', hasApiKey: true, maxOutputTokens: 4096 }],
   );
   assert.ok(!JSON.stringify(listing).includes(apiKey));
   assert.deepEqual(await client(accounts[1]).request('GET', route), []);
