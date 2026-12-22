@@ -849,6 +849,9 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         if (!doneWhenList) return { status: 'invalid_item_number' };
 
         const dependsOnList = patch.dependsOn ?? current.dependsOn;
+        const dependenciesChanged =
+          patch.dependsOn !== undefined &&
+          JSON.stringify(dependsOnList) !== JSON.stringify(current.dependsOn);
         const checkAt = patch.checkAt !== undefined ? patch.checkAt : current.checkAt;
         const dueAt = patch.dueAt !== undefined ? patch.dueAt : current.dueAt;
 
@@ -861,7 +864,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           checkAt === current.checkAt &&
           dueAt === current.dueAt &&
           JSON.stringify(doneWhenList) === JSON.stringify(current.doneWhen) &&
-          JSON.stringify(dependsOnList) === JSON.stringify(current.dependsOn)
+          !dependenciesChanged
         ) {
           return { status: 'updated', task: current };
         }
@@ -883,7 +886,7 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         const checkPrerequisites =
           state === 'done' &&
           dependsOnList.length > 0 &&
-          (current.state !== 'done' || patch.dependsOn !== undefined);
+          (current.state !== 'done' || dependenciesChanged);
         if (checkPrerequisites) {
           if (blockedBy.length) return { status: 'invalid_transition' };
           const pending = new Set(dependsOnList);

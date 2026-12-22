@@ -116,6 +116,38 @@ test('completion checks the proposed dependencies and leaves blocked tasks uncha
   assert.equal((await edit(announce, { state: 'done' })).status, 'updated');
 });
 
+test('renaming a completed task accepts unchanged dependencies after a prerequisite reopens', async (t) => {
+  const { create, get, edit, verify, review } = await releaseTasks(t);
+  const task = await create('Sign off', [verify.taskId]);
+  assert.equal(
+    (await edit(task, { state: 'done', dependsOn: [verify.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(task, { state: 'done' })).status, 'updated');
+  assert.equal((await edit(verify, { state: 'open' })).status, 'updated');
+
+  for (const patch of [
+    { title: 'Renamed' },
+    { title: 'Renamed again', dependsOn: [verify.taskId] },
+  ]) {
+    assert.equal((await edit(task, patch)).status, 'updated');
+    const saved = await get(task.taskId);
+    assert.equal(saved.title, patch.title);
+    assert.equal(saved.state, 'done');
+    assert.deepEqual(saved.dependsOn, [verify.taskId]);
+    assert.deepEqual(saved.blockedBy, [verify.taskId]);
+  }
+
+  assert.equal((await edit(verify, { state: 'done' })).status, 'updated');
+  const before = await get(task.taskId);
+  assert.equal(
+    (await edit(task, { title: 'Rejected', dependsOn: [verify.taskId, review.taskId] })).status,
+    'invalid_transition',
+  );
+  assert.deepEqual(await get(task.taskId), before);
+});
+
 test('deleting a dependency preserves completed work when another prerequisite has reopened', async (t) => {
   const { storage, root, get, edit, verify, review, ship, announce } = await releaseTasks(t);
   for (const task of [verify, review, ship])
