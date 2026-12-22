@@ -475,20 +475,19 @@ function applyEntityPut(
     case 'task': {
       const [tenantId, accountId, agentId] = requireDataScope(m.scope, 'task');
       const taskId = typeof s['taskId'] === 'string' ? s['taskId'] : keyString(m.key);
-      // Another connection can reopen a prerequisite after the planner reads it.
-      // Recheck inside the primary write transaction. Peers replay the committed state.
-      if (enforceExpectedRevision && s['state'] === 'done' && typeof s['goalId'] === 'string') {
+      const revision = asNumber(s['revision'], 'task.revision');
+      // Either a dependency cleanup or an edit may win the race. Reject stale
+      // updates in both directions. Creation starts at revision 1 and peers replay final state.
+      if (enforceExpectedRevision && revision > 1 && typeof s['goalId'] === 'string') {
         const previous = prepareCached(
           db,
-          'SELECT state, revision, depends_on FROM tasks WHERE task_id = ? AND goal_id = ? AND tenant_id = ? AND account_id = ? AND agent_id = ?',
+          'SELECT revision FROM tasks WHERE task_id = ? AND goal_id = ? AND tenant_id = ? AND account_id = ? AND agent_id = ?',
         ).get(taskId, s['goalId'], tenantId, accountId, agentId);
-        const dependencies = JSON.stringify(s['dependsOn'] ?? []);
-        if (!previous || previous['revision'] !== Number(s['revision']) - 1)
+        if (!previous || previous['revision'] !== revision - 1)
           throw new ApplicationError('conflict', 'revision_conflict');
-        if (
-          dependencies !== '[]' &&
-          (previous['state'] !== 'done' || previous['depends_on'] !== dependencies)
-        ) {
+        // Recheck only explicit completions and dependency edits under the write lock.
+        // Unlinking a deleted prerequisite preserves the dependent's recorded state.
+        if (s['checkPrerequisites'] === true) {
           const blocked = prepareCached(
             db,
             `
@@ -504,7 +503,7 @@ function applyEntityPut(
             WHERE t.task_id IS NULL OR t.state <> 'done' LIMIT 1
           `,
           ).get(
-            dependencies,
+            JSON.stringify(s['dependsOn']),
             s['goalId'],
             tenantId,
             accountId,
@@ -555,7 +554,7 @@ function applyEntityPut(
         JSON.stringify(s['doneWhen'] ?? []),
         JSON.stringify(s['dependsOn'] ?? []),
         asString(s['state'], 'task.state'),
-        asNumber(s['revision'], 'task.revision'),
+        revision,
         asString(s['createdAt'], 'task.createdAt'),
         asString(s['updatedAt'], 'task.updatedAt'),
         asNullableString(s['checkAt']),

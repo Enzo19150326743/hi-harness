@@ -867,10 +867,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         }
 
         let blockedBy = [...current.blockedBy];
+        let tasksById: ReadonlyMap<string, Task> | undefined;
         if (patch.dependsOn !== undefined) {
           if (current.goalId === null) return { status: 'invalid_dependency' };
           const goalTasks = await reader.listGoalTasksAll(scope, current.goalId);
-          const tasksById = new Map(goalTasks.map((t) => [t.taskId, t]));
+          tasksById = new Map(goalTasks.map((t) => [t.taskId, t]));
           if (!hasValidDependencies(tasksById, current.taskId, patch.dependsOn)) {
             return { status: 'invalid_dependency' };
           }
@@ -879,11 +880,15 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
         // Reopening an ancestor does not undo already delivered work. Check the
         // whole reachable chain before completing another step through that work.
-        if (state === 'done' && (current.state !== 'done' || patch.dependsOn !== undefined)) {
+        const checkPrerequisites =
+          state === 'done' &&
+          dependsOnList.length > 0 &&
+          (current.state !== 'done' || patch.dependsOn !== undefined);
+        if (checkPrerequisites) {
           if (blockedBy.length) return { status: 'invalid_transition' };
           const pending = new Set(dependsOnList);
           for (const id of pending) {
-            const prerequisite = await reader.getTask(scope, id);
+            const prerequisite = tasksById ? tasksById.get(id) : await reader.getTask(scope, id);
             if (prerequisite?.goalId !== current.goalId || prerequisite?.state !== 'done')
               return { status: 'invalid_transition' };
             for (const parent of prerequisite.dependsOn) pending.add(parent);
@@ -919,7 +924,10 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
               entityType: 'task',
               scope,
               key: updatedTask.taskId,
-              state: toTaskState(scope, updatedTask, ownerPrincipalId),
+              state: {
+                ...toTaskState(scope, updatedTask, ownerPrincipalId),
+                ...(checkPrerequisites && { checkPrerequisites }),
+              },
             },
           ],
           now,

@@ -8,7 +8,7 @@ When the assistant retries the same task creation call after a lost reply, it ge
 
 Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.
 
-Complete prerequisites before marking a dependent task done. If you reopen verification after a release, the release stays recorded as done, but its dependent announcement must wait until verification is complete again.
+Complete prerequisites before marking a dependent task done. If you reopen verification after a release, the release stays recorded as done, but its dependent announcement must wait until verification is complete again. Deleting a prerequisite removes its link from dependent tasks. Their recorded states and other dependencies stay intact.
 
 An in-progress assistant task shows its current step below the title. For example, a registration task can show that a template number is waiting for the original notice. Once verified, the assistant updates the same task with the confirmed number.
 

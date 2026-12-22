@@ -897,50 +897,125 @@ describe('@hi-harness/sqlite-store-shared', () => {
     }
   });
 
-  it('rechecks the prerequisite chain when another writer reopens an ancestor before commit', async () => {
+  async function taskFixture(t) {
     const primary = createSqliteV2MemoryBackend('v2-primary');
     const manager = createManagerWithBackends(primary);
-    try {
-      const goal = await manager.goals.create(scopeA, {
-        ownerPrincipalId: 'user-1',
-        homeConversationId: 'main',
-        title: 'Launch',
-        description: 'Release',
-        kind: 'outcome',
+    t.after(() => manager.close());
+    const goal = await manager.goals.create(scopeA, {
+      ownerPrincipalId: 'user-1',
+      homeConversationId: 'main',
+      title: 'Launch',
+      description: 'Release',
+      kind: 'outcome',
+    });
+    const create = async (title, dependsOn = []) =>
+      (
+        await manager.tasks.create(scopeA, {
+          title,
+          description: 'Check',
+          owner: { goalId: goal.goalId },
+          dependsOn,
+        })
+      ).task;
+    const finish = async (task) => {
+      const result = await manager.tasks.update(scopeA, {
+        taskId: task.taskId,
+        expectedRevision: task.revision,
+        patch: { state: 'done' },
       });
-      const create = async (title, dependsOn = []) =>
-        (
-          await manager.tasks.create(scopeA, {
-            title,
-            description: 'Check',
-            owner: { goalId: goal.goalId },
-            dependsOn,
-          })
-        ).task;
-      const finish = (task) =>
-        manager.tasks.update(scopeA, {
-          taskId: task.taskId,
-          expectedRevision: task.revision,
-          patch: { state: 'done' },
-        });
-      const check = await create('Check');
-      const ship = await create('Ship', [check.taskId]);
-      const announce = await create('Announce', [ship.taskId]);
-      assert.equal((await finish(check)).status, 'updated');
-      assert.equal((await finish(ship)).status, 'updated');
+      assert.equal(result.status, 'updated');
+      return result.task;
+    };
+    function reopenBeforeCommit(task) {
       const apply = primary.writer.apply.bind(primary.writer);
       primary.writer.apply = async (batch, options) => {
         primary.paDbs
           .get(paKey(scopeA))
           .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
-          .run(check.taskId);
+          .run(task.taskId);
         return apply(batch, options);
       };
-      await assert.rejects(finish(announce), { code: 'conflict' });
-      assert.equal((await manager.tasks.get(scopeA, announce.taskId)).state, 'open');
-    } finally {
-      await manager.close();
     }
+    return { primary, tasks: manager.tasks, create, finish, reopenBeforeCommit };
+  }
+
+  it('rechecks the prerequisite chain when another writer reopens an ancestor before commit', async (t) => {
+    const { tasks, create, finish, reopenBeforeCommit } = await taskFixture(t);
+    const check = await create('Check');
+    const ship = await create('Ship', [check.taskId]);
+    const announce = await create('Announce', [ship.taskId]);
+    await finish(check);
+    await finish(ship);
+    reopenBeforeCommit(check);
+    await assert.rejects(finish(announce), { code: 'conflict' });
+    assert.equal((await tasks.get(scopeA, announce.taskId)).state, 'open');
+  });
+
+  it('a dependency edit reuses the goal snapshot and still checks it at commit', async (t) => {
+    const { primary, tasks, create, finish, reopenBeforeCommit } = await taskFixture(t);
+    const check = await finish(await create('Check'));
+    const ship = await finish(await create('Ship', [check.taskId]));
+    const announce = await finish(await create('Announce'));
+    const reads = t.mock.method(primary.reader.planning, 'getTask');
+    reopenBeforeCommit(check);
+    await assert.rejects(
+      tasks.update(scopeA, {
+        taskId: announce.taskId,
+        expectedRevision: announce.revision,
+        patch: { dependsOn: [ship.taskId] },
+      }),
+      { code: 'conflict' },
+    );
+    assert.deepEqual(
+      reads.mock.calls.map((call) => call.arguments[1]),
+      [announce.taskId],
+    );
+    assert.deepEqual(await tasks.get(scopeA, announce.taskId), announce);
+  });
+
+  it('a concurrent change to a dependent rolls back deletion and preserves the newer state', async (t) => {
+    const { tasks, create, finish, reopenBeforeCommit } = await taskFixture(t);
+    const check = await finish(await create('Check'));
+    const ship = await finish(await create('Ship', [check.taskId]));
+    reopenBeforeCommit(ship);
+    await assert.rejects(
+      tasks.delete(scopeA, {
+        taskId: check.taskId,
+        expectedRevision: check.revision,
+      }),
+      { code: 'conflict' },
+    );
+    assert.deepEqual(await tasks.get(scopeA, check.taskId), check);
+    const saved = await tasks.get(scopeA, ship.taskId);
+    assert.equal(saved.state, 'open');
+    assert.equal(saved.revision, ship.revision + 1);
+    assert.deepEqual(saved.dependsOn, [check.taskId]);
+  });
+
+  it('a stale reopen cannot put a deleted prerequisite back on a dependent', async (t) => {
+    const { primary, tasks, create, finish } = await taskFixture(t);
+    const check = await finish(await create('Check'));
+    const ship = await finish(await create('Ship', [check.taskId]));
+    const apply = primary.writer.apply.bind(primary.writer);
+    primary.writer.apply = async (batch, options) => {
+      const db = primary.paDbs.get(paKey(scopeA)).main;
+      db.prepare("UPDATE tasks SET depends_on='[]', revision=revision+1 WHERE task_id=?").run(
+        ship.taskId,
+      );
+      db.prepare('DELETE FROM tasks WHERE task_id=?').run(check.taskId);
+      return apply(batch, options);
+    };
+    await assert.rejects(
+      tasks.update(scopeA, {
+        taskId: ship.taskId,
+        expectedRevision: ship.revision,
+        patch: { state: 'open' },
+      }),
+      { code: 'conflict' },
+    );
+    const saved = await tasks.get(scopeA, ship.taskId);
+    assert.equal(saved.state, 'done');
+    assert.deepEqual(saved.dependsOn, []);
   });
 
   it('only returns the closest original messages in the same account, agent and thread', async () => {
