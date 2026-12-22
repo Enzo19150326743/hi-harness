@@ -1650,7 +1650,8 @@ export function ChatView({
     readingEvidence,
     evidencePage,
   ]);
-  const displayedRuns = readingEvidence ? evidencePage.runs : chat?.runs;
+  const displayedChat = readingEvidence ? evidencePage : chat;
+  const displayedRuns = displayedChat?.runs;
   const { rows, firstReplyByRun, mergedRuns } = useMemo(
     () => chatTimeline(displayMessages, displayedRuns ?? [], purpose),
     [displayMessages, displayedRuns, purpose],
@@ -1665,22 +1666,26 @@ export function ChatView({
     [chat?.events, chat?.runId, replyVisible],
   );
   const toolNotice = chat && runToolNotice(chat, runToolLabel);
-  const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
+  // The last user message on a citation page is not the pending turn in the live chat.
+  const currentRun = readingEvidence
+    ? undefined
+    : chat?.runs?.find((run) => run.runId === chat.runId);
   const submittedId = submittedForChat.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
   const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
     () =>
       sidechatRunPresentation(
         rows,
-        historyKind ? chat?.runs : undefined,
+        historyKind ? displayedRuns : undefined,
         currentRun,
-        historyKind && chat && !chat.backgroundPause
+        historyKind && !readingEvidence && chat && !chat.backgroundPause
           ? { submittedId, status: chat.status, turnMessageId: chat.turnMessageId }
           : undefined,
       ),
     [
       rows,
       historyKind,
-      chat?.runs,
+      displayedRuns,
+      readingEvidence,
       currentRun,
       submittedId,
       chat?.status,
@@ -2633,7 +2638,7 @@ export function ChatView({
     if (slowProgress) return t('desktop.chat.noNewProgress');
     return t(labels[chat.status]);
   }
-  const loadingLabel = loadingStatus();
+  const loadingLabel = readingEvidence ? undefined : loadingStatus();
   const progressRunId = !historyKind && active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
@@ -3497,7 +3502,7 @@ export function ChatView({
                 <ManagedSidechatRunSummary
                   key={run.runId}
                   run={run}
-                  events={chat?.events}
+                  events={displayedChat?.events}
                   replies={replies.get(run.runId)}
                   waiting={run === currentRun ? loadingLabel : undefined}
                   conversationId={chat!.conversationId}
