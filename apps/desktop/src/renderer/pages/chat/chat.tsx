@@ -33,7 +33,11 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
-import { ManagedSidechatRunSummary, SidechatDrilldownLinks } from './sidechat-run-summary.js';
+import {
+  ManagedSidechatRunSummary,
+  PendingSidechatRun,
+  SidechatDrilldownLinks,
+} from './sidechat-run-summary.js';
 import { projectMonogram, projectTone } from './project-picker.js';
 import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
@@ -260,7 +264,8 @@ type SubmittedMessage = {
   conversationId: string;
   clientMessageId: string;
   message: ChatMessage;
-  status?: string | { pluginProgress: MessageKey };
+  pendingTurn?: boolean;
+  status?: string | { pluginProgress: MessageKey } | undefined;
 };
 const active = (
   chat?: ChatSnapshot,
@@ -1646,10 +1651,27 @@ export function ChatView({
   );
   const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
-  const { sidechatRunRows, failedTools } = sidechatRunPresentation(
-    rows,
-    historyKind ? chat?.runs : undefined,
-    currentRun,
+  const submittedId = submittedForChat.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
+  const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
+    () =>
+      sidechatRunPresentation(
+        rows,
+        historyKind ? chat?.runs : undefined,
+        currentRun,
+        historyKind && chat && !chat.backgroundPause
+          ? { submittedId, status: chat.status, turnMessageId: chat.turnMessageId }
+          : undefined,
+      ),
+    [
+      rows,
+      historyKind,
+      chat?.runs,
+      currentRun,
+      submittedId,
+      chat?.status,
+      chat?.turnMessageId,
+      chat?.backgroundPause,
+    ],
   );
   useEffect(() => {
     setSlowProgress(false);
@@ -2205,7 +2227,13 @@ export function ChatView({
         : t(active(chat) ? 'desktop.chat.appending' : 'desktop.chat.sending');
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
-        { conversationId, clientMessageId: submittedId, message: localMessage, status },
+        {
+          conversationId,
+          clientMessageId: submittedId,
+          message: localMessage,
+          status,
+          pendingTurn: !active(chat) && !packageCommand,
+        },
       ]);
       shownId = submittedId;
       drafts.set(key, emptyComposerDraft);
@@ -2238,7 +2266,7 @@ export function ChatView({
         confirmed
           ? previous.map((item) =>
               item.clientMessageId === submittedId
-                ? { conversationId, clientMessageId: submittedId, message: confirmed }
+                ? { ...item, message: confirmed, status: undefined }
                 : item,
             )
           : previous.filter((item) => item.clientMessageId !== submittedId),
@@ -2258,7 +2286,11 @@ export function ChatView({
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
-                ? { ...item, status: detail ?? t('desktop.chat.deliveryUnconfirmed') }
+                ? {
+                    ...item,
+                    pendingTurn: false,
+                    status: detail ?? t('desktop.chat.deliveryUnconfirmed'),
+                  }
                 : item,
             ),
           );
@@ -2571,20 +2603,22 @@ export function ChatView({
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
   function loadingStatus() {
-    if (chat?.status === 'queued') return t(stopping ? 'desktop.chat.stopping' : labels.queued);
+    if (chat?.status === 'queued')
+      return stopping ? t('desktop.chat.stopping') : hasCurrentFeed ? undefined : t(labels.queued);
     if (!active(chat) || ended || currentRun?.endedAt) return;
     if (stopping) return t('desktop.chat.stopping');
     if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
     if (chat.status === 'awaiting_approval') return t(labels.awaiting_approval);
     if (connectionState === 'offline') return t('desktop.chat.waitingForSync');
     if (activity?.type === 'retrying') return t('desktop.chat.modelRetry');
+    if (hasCurrentFeed) return;
     if (chat.status === 'running')
       return progressLabel(activity, { replyVisible, slow: slowProgress });
     if (slowProgress) return t('desktop.chat.noNewProgress');
     return t(labels[chat.status]);
   }
   const loadingLabel = loadingStatus();
-  const progressRunId = active(chat) ? chat.runId : undefined;
+  const progressRunId = !historyKind && active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
   const chatSection = useRef<HTMLElement>(null);
@@ -3401,6 +3435,23 @@ export function ChatView({
               </div>
             );
           }
+          const run = sidechatRunRows.get(message);
+          const feed =
+            message === pendingMessage ? (
+              <PendingSidechatRun startedAt={message.createdAt} />
+            ) : (
+              run && (
+                <ManagedSidechatRunSummary
+                  key={run.runId}
+                  run={run}
+                  events={chat?.events}
+                  replies={replies.get(run.runId)}
+                  waiting={run === currentRun ? loadingLabel : undefined}
+                  conversationId={chat!.conversationId}
+                  loadRun={client.run}
+                />
+              )
+            );
           return message.origin === 'event' ? (
             <div
               key={message.id}
@@ -3429,21 +3480,7 @@ export function ChatView({
                     {hm(message.createdAt)}
                   </button>
                 )}
-              {message.runId && sidechatRunRows.get(message.runId) === message && (
-                <ManagedSidechatRunSummary
-                  key={message.runId}
-                  events={chat?.events}
-                  run={chat?.runs?.find((item) => item.runId === message.runId)}
-                  runId={message.runId}
-                  harnessIcon={
-                    historyKind && Object.hasOwn(runtimeIcons, historyKind)
-                      ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
-                      : undefined
-                  }
-                  harnessName={historyKind}
-                  onOpenTrace={() => openRun(message.runId!)}
-                />
-              )}
+              {message.role === 'assistant' && feed}
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
@@ -3585,6 +3622,7 @@ export function ChatView({
                   }
                 />
               )}
+              {message.role === 'user' && feed}
             </div>
           );
         })}
@@ -3609,13 +3647,16 @@ export function ChatView({
             }}
           />
         )}
-        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
-          <RunProgressBubble
-            key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
-            label={loadingLabel}
-            {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
-          />
-        )}
+        {chat &&
+          !hasCurrentFeed &&
+          loadingLabel &&
+          !(chat.status === 'queued' && backgroundPause) && (
+            <RunProgressBubble
+              key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
+              label={loadingLabel}
+              {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
+            />
+          )}
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
@@ -3645,8 +3686,8 @@ export function ChatView({
                     ? t('desktop.chat.runFailedHint')
                     : t(labels.unknown_outcome)}
               </strong>
-              {toolNotice && <span>{toolNotice}</span>}
-              {chat.runId && (
+              {!hasCurrentFeed && toolNotice && <span>{toolNotice}</span>}
+              {!hasCurrentFeed && chat.runId && (
                 <button className="pill" onClick={() => openRun(chat.runId!)}>
                   {t('desktop.chat.viewRunDetails')}
                 </button>
