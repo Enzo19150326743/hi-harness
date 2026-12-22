@@ -71,12 +71,12 @@ test('compileMemoryInjection returns display summaries for emitted memories and 
   assert.equal(remoteItem.path, 'remote/memory/notes.md');
   assert.equal(remoteItem.excerpt, 'Line one Line two');
 
-  // On a continuation turn where all hashes were already sent, continuation summaries are empty
-  // while initial summaries still keep the full set for fresh-session fallback.
+  // Within the conversation sliding window, repeated memories are suppressed for both
+  // continuation and fresh-session initial inputs until the window expires or compacts.
   const second = await compileMemoryInjection(context, {
     query: 'What is RSI?',
     now: '2026-12-11T09:05:00Z',
-    previous: first.hashes,
+    previous: first.window,
     recalls: [
       {
         source: 'pa',
@@ -94,6 +94,30 @@ test('compileMemoryInjection returns display summaries for emitted memories and 
     ],
   });
   assert.deepEqual(second.recalledMemories, []);
-  assert.equal(second.initialRecalledMemories.length, 1);
-  assert.equal(second.initialRecalledMemories[0].memoryId, 'mem-rsi');
+  assert.deepEqual(second.initialRecalledMemories, []);
+
+  // Once the time window (>30m) elapses, the memory ages out and can be recalled again.
+  const expired = await compileMemoryInjection(context, {
+    query: 'What is RSI?',
+    now: '2026-12-11T09:31:00Z',
+    previous: second.window,
+    recalls: [
+      {
+        source: 'pa',
+        partial: false,
+        items: [
+          {
+            memoryId: 'generated:mem-rsi',
+            title: 'RSI definition',
+            content: longContent,
+            occurredAt: '2026-12-09',
+            confidence: 0.92,
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(expired.recalledMemories.length, 1);
+  assert.equal(expired.recalledMemories[0].memoryId, 'mem-rsi');
+  assert.deepEqual(expired.initialRecalledMemories, expired.recalledMemories);
 });

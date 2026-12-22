@@ -28,7 +28,6 @@
   },
   "files": [
     "api.html",
-    "TODO.md",
     "extension-adapter/README.md",
     "control/README.md",
     "adapters/README.md",

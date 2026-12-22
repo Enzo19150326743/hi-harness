@@ -29,7 +29,7 @@ const entitySchema = z.object({
   ref: z.string().min(1).max(16).nullish(),
 });
 const factSchema = z.object({
-  statement: z.string().min(1).max(300),
+  statement: z.string().min(1).max(600),
   subject: z.string().min(1).max(32),
   predicate: z.string(),
   object: z.string().min(1).max(32).nullish(),
@@ -329,10 +329,9 @@ export function createGraphExtractor(
         },
       });
       const output = batchOutputSchema.safeParse(await complete(first.job.context, prompt.text));
-      const valid = output.success && output.data.documents.every(({ id }) => prepared.has(id));
       for (const [id, document] of prepared) {
-        const items = valid
-          ? output.data!.documents.filter((candidate) => candidate.id === id)
+        const items = output.success
+          ? output.data.documents.filter((candidate) => candidate.id === id)
           : [];
         const facts = items.length === 1 ? jobFacts(items[0], document) : invalidResponse();
         // A received batch answer that grounds nothing for this document is a known outcome, so
@@ -352,6 +351,39 @@ export function createGraphExtractor(
   };
 }
 
+/** Map fine-grained prompt relations and casing variants onto canonical predicates. */
+const predicateAliases: Record<string, (typeof memoryPredicates)[number]> = {
+  owns: 'responsible_for',
+  manages: 'responsible_for',
+  assigned_to: 'responsible_for',
+  approved_by: 'responsible_for',
+  reports_to: 'member_of',
+  organizes: 'participates_in',
+  commented_on: 'participates_in',
+  generates: 'commits_to',
+  produces: 'decides',
+  cancels: 'decides',
+  reads_from: 'depends_on',
+  uses_column: 'depends_on',
+  built_on: 'depends_on',
+  blocked_by: 'depends_on',
+  describes: 'defines',
+  records: 'defines',
+  implements: 'defines',
+  calls: 'uses',
+  configured_by: 'uses',
+  belongs_to: 'part_of',
+  has_topic: 'part_of',
+  located_in: 'part_of',
+  supports: 'part_of',
+  version_of: 'part_of',
+};
+
+function normalizePredicate(raw: string): string {
+  const key = raw.trim().toLowerCase().replace(/\s+/g, '_');
+  return predicateAliases[key] ?? key;
+}
+
 /** Validate model output item by item; an unsupported item is dropped, never repaired by guessing. */
 function facts(
   parsed: z.infer<typeof outputSchema>,
@@ -365,8 +397,10 @@ function facts(
   const entities = new Map<string, z.infer<typeof entitySchema> & { type: MemoryEntityType }>();
   for (const value of parsed.entities) {
     const entity = entitySchema.safeParse(value);
-    if (!entity.success || !Object.hasOwn(memoryEntitySubtypes, entity.data.type)) continue;
-    const type = entity.data.type as MemoryEntityType;
+    if (!entity.success) continue;
+    const rawType = entity.data.type.trim().toUpperCase();
+    if (!Object.hasOwn(memoryEntitySubtypes, rawType)) continue;
+    const type = rawType as MemoryEntityType;
     const subtype =
       entity.data.subtype.trim().toLowerCase().replace(/\s+/g, '_').slice(0, 64) || 'other';
     if (!entities.has(entity.data.id))
@@ -380,9 +414,10 @@ function facts(
   for (const line of lines) offsets.push(offsets[offsets.length - 1]! + line.length + 1);
   const candidates: (GroundedFact | undefined)[] = parsed.facts.map((value) => {
     const fact = factSchema.safeParse(value);
+    if (!fact.success) return undefined;
+    const predicate = normalizePredicate(fact.data.predicate);
     if (
-      !fact.success ||
-      !(memoryPredicates as readonly string[]).includes(fact.data.predicate) ||
+      !(memoryPredicates as readonly string[]).includes(predicate) ||
       !entities.has(fact.data.subject) ||
       (fact.data.object && !entities.has(fact.data.object)) ||
       (!fact.data.object && !fact.data.value) ||
@@ -396,7 +431,7 @@ function facts(
       return { start, end, text: content.slice(start, end) };
     });
     if (quotes.some((quote) => !quote.text.trim())) return undefined;
-    return { ...fields, quotes };
+    return { ...fields, predicate, quotes };
   });
   // Identity is decided once per entity from every supporting quote in this chunk.
   const quotesOf = new Map<string, string[]>();

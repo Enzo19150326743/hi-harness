@@ -4,7 +4,14 @@ import {
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
   OutputReceiptSchema,
+  VoiceCallSettingsUpdateSchema,
+  VoiceCallVerificationConfirmSchema,
+  VoiceCallScheduleInputSchema,
+  VoiceCallWatchInputSchema,
+  voiceCallRecordStates,
   type OutputSettings,
+  type VoiceCallListQuery,
+  type VoiceCallRecordState,
 } from '@hi-harness/contracts';
 import { randomUUID } from 'node:crypto';
 import { dispatchPluginCommand } from './plugin-commands.js';
@@ -38,6 +45,7 @@ import {
   ApplicationError,
   petAssetMime,
   petReleaseReferenceSchema,
+  themeZipMaxBytes,
   petZipMaxBytes,
   MessageReferencesSchema,
   assertDataScope,
@@ -134,6 +142,7 @@ export const statusCodes: Record<ErrorCode, number> = {
   model_switch_busy: 409,
   codex_thread_busy: 409,
   sidechat_running: 409,
+  sidechat_history_mismatch: 409,
   sidechat_model_required: 409,
   cursor_expired: 409,
   harness_cli_missing: 503,
@@ -218,17 +227,17 @@ async function body(
     throw new ApplicationError('invalid_request', 'Invalid JSON object');
   }
 }
-async function petZip(request: IncomingMessage): Promise<Buffer> {
+async function assetZip(request: IncomingMessage, limit = petZipMaxBytes): Promise<Buffer> {
   if (request.headers['content-type'] !== 'application/zip')
     throw new ApplicationError('invalid_request', 'Expected application/zip');
-  if (Number(request.headers['content-length']) > petZipMaxBytes)
-    throw new ApplicationError('too_large', 'Pet ZIP exceeds limit');
+  if (Number(request.headers['content-length']) > limit)
+    throw new ApplicationError('too_large', 'Package ZIP exceeds limit');
   const chunks: Buffer[] = [];
   let length = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     const bytes = chunk as Buffer;
     length += bytes.length;
-    if (length > petZipMaxBytes) throw new ApplicationError('too_large', 'Pet ZIP exceeds limit');
+    if (length > limit) throw new ApplicationError('too_large', 'Package ZIP exceeds limit');
     chunks.push(bytes);
   }
   return Buffer.concat(chunks, length);
@@ -505,13 +514,15 @@ export class ConversationController {
     const references = MessageReferencesSchema.optional().safeParse(input.references);
     if (!references.success)
       throw new ApplicationError('invalid_request', 'Invalid message references');
-    return this.deps.conversations.send(request.context, {
+    const receipt = await this.deps.conversations.send(request.context, {
       conversationId: id,
       clientMessageId: string(input, 'clientMessageId'),
       text: string(input, 'text'),
       ...(input.displayText === undefined ? {} : { displayText: string(input, 'displayText') }),
       ...(input.references === undefined ? {} : { references: references.data! }),
     });
+    if (!receipt.duplicate) this.deps.outputs?.observeUserMessage(request.context, id);
+    return receipt;
   }
   @Post('conversations/:id/turns/:turnId/cancel')
   @HttpCode(202)
@@ -570,6 +581,124 @@ export class ConversationController {
   private outputs() {
     if (!this.deps.outputs) throw new ApplicationError('unavailable', 'Output service unavailable');
     return this.deps.outputs;
+  }
+  private voiceCalls() {
+    if (!this.deps.voiceCalls)
+      throw new ApplicationError('unavailable', 'Voice call notification service unavailable');
+    return this.deps.voiceCalls;
+  }
+  @Get('notifications/voice-call/providers') voiceCallProviders() {
+    return this.voiceCalls().listProviders();
+  }
+  @Get('notifications/voice-call/settings') voiceCallSettings(@Req() request: GatewayRequest) {
+    return this.voiceCalls().settings(request.context);
+  }
+  @Post('notifications/voice-call/settings')
+  @HttpCode(200)
+  async updateVoiceCallSettings(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallSettingsUpdateSchema.safeParse(await body(request));
+    if (!parsed.success)
+      throw new ApplicationError('invalid_request', 'Invalid voice call settings');
+    return this.voiceCalls().settings(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/verify/start')
+  @HttpCode(200)
+  startVoiceCallVerification(@Req() request: GatewayRequest) {
+    return this.voiceCalls().startVerification(request.context);
+  }
+  @Post('notifications/voice-call/verify/confirm')
+  @HttpCode(200)
+  async confirmVoiceCallVerification(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallVerificationConfirmSchema.safeParse(await body(request));
+    if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid verification code');
+    return this.voiceCalls().confirmVerification(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/test')
+  @HttpCode(200)
+  sendVoiceCallTest(@Req() request: GatewayRequest) {
+    return this.voiceCalls().sendTestCall(request.context);
+  }
+  @Get('notifications/voice-call/records') voiceCallRecords(@Req() request: GatewayRequest) {
+    const search = new URL(request.url!, 'http://localhost').searchParams;
+    const rawState = search.get('state');
+    let state: VoiceCallListQuery['state'];
+    if (rawState === 'active') {
+      state = 'active';
+    } else if (rawState && (voiceCallRecordStates as readonly string[]).includes(rawState)) {
+      state = rawState as VoiceCallRecordState;
+    } else if (rawState) {
+      throw new ApplicationError('invalid_request', 'Invalid voice call state filter');
+    }
+    const rawLimit = search.get('limit');
+    const limit = rawLimit ? Number.parseInt(rawLimit, 10) : undefined;
+    if (rawLimit && (!Number.isFinite(limit) || limit! < 1 || limit! > 100)) {
+      throw new ApplicationError('invalid_request', 'Invalid limit');
+    }
+    const conversationId = search.get('conversationId') || undefined;
+    const cursor = search.get('cursor') || undefined;
+    return this.voiceCalls().listCalls(request.context, {
+      ...(state ? { state } : {}),
+      ...(conversationId ? { conversationId } : {}),
+      ...(limit ? { limit } : {}),
+      ...(cursor ? { cursor } : {}),
+    });
+  }
+  @Post('notifications/voice-call/records')
+  async scheduleVoiceCall(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallScheduleInputSchema.safeParse(await body(request));
+    if (!parsed.success)
+      throw new ApplicationError('invalid_request', 'Invalid voice call request');
+    return this.voiceCalls().scheduleCall(request.context, {
+      ...parsed.data,
+      triggerSource: 'policy',
+    });
+  }
+  @Get('notifications/voice-call/records/:callId') voiceCallRecord(
+    @Req() request: GatewayRequest,
+    @Param('callId') callId: string,
+  ) {
+    return this.voiceCalls().getCall(request.context, callId);
+  }
+  @Post('notifications/voice-call/records/:callId/cancel')
+  @HttpCode(200)
+  cancelVoiceCall(@Req() request: GatewayRequest, @Param('callId') callId: string) {
+    return this.voiceCalls().cancelCall(request.context, callId, 'user_cancelled');
+  }
+  @Post('notifications/voice-call/watches')
+  @HttpCode(200)
+  async setVoiceCallWatch(@Req() request: GatewayRequest) {
+    const parsed = VoiceCallWatchInputSchema.safeParse(await body(request));
+    if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid voice call watch');
+    return this.voiceCalls().setWatch(request.context, parsed.data);
+  }
+  @Post('notifications/voice-call/watches/:conversationId/cancel')
+  @HttpCode(200)
+  async cancelVoiceCallWatch(
+    @Req() request: GatewayRequest,
+    @Param('conversationId') conversationId: string,
+  ) {
+    const raw = await body(request);
+    const scope =
+      raw &&
+      typeof raw === 'object' &&
+      'scope' in raw &&
+      (raw.scope === 'run' || raw.scope === 'conversation')
+        ? raw.scope
+        : undefined;
+    const runId =
+      raw &&
+      typeof raw === 'object' &&
+      'runId' in raw &&
+      typeof raw.runId === 'string' &&
+      raw.runId.trim()
+        ? raw.runId.trim()
+        : undefined;
+    await this.voiceCalls().cancelWatch(
+      request.context,
+      conversationId,
+      scope || runId ? { ...(scope ? { scope } : {}), ...(runId ? { runId } : {}) } : undefined,
+    );
+    return { ok: true };
   }
   @Get('outputs/channels') outputChannels(@Req() request: GatewayRequest) {
     return this.outputs().channels(request.context);
@@ -1159,11 +1288,123 @@ export class DeviceManagementController {
     return { revoked };
   }
 }
+abstract class AssetPackageController {
+  protected abstract host(): NonNullable<
+    NonNullable<GatewayContext['dependencies']>['pets' | 'themes']
+  >;
+  protected abstract limit: number;
+  @Post('archive/import')
+  @HttpCode(200)
+  async installArchive(@Req() request: GatewayRequest) {
+    const expected =
+      request.headers['x-hh-asset-expected-digest'] ?? request.headers['x-hh-pet-expected-digest'];
+    if (expected !== 'none' && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)))
+      throw new ApplicationError('invalid_request', 'Expected content digest required');
+    const host = this.host();
+    if (!host.importArchive)
+      throw new ApplicationError('not_implemented', 'Package import unavailable');
+    return host.importArchive(
+      request.context,
+      await assetZip(request, this.limit),
+      expected === 'none' ? null : expected,
+    );
+  }
+  @Post('archive/:id/export')
+  async exportArchive(
+    @Req() request: GatewayRequest,
+    @Param('id') id: string,
+    @Res() response: ServerResponse,
+  ) {
+    const input = await body(request),
+      host = this.host();
+    if (!host.exportArchive)
+      throw new ApplicationError('not_implemented', 'Package export unavailable');
+    const bytes = await host.exportArchive(request.context, id, string(input, 'contentDigest'));
+    this.sendArchive(response, bytes);
+  }
+  protected sendArchive(response: ServerResponse, bytes: Uint8Array) {
+    response.writeHead(200, {
+      'Content-Type': 'application/zip',
+      'Content-Length': bytes.byteLength,
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    });
+    response.end(bytes);
+  }
+  @Post(':id/delete')
+  @HttpCode(200)
+  async remove(@Req() request: GatewayRequest, @Param('id') id: string) {
+    const input = await body(request),
+      host = this.host();
+    if (!host.remove) throw new ApplicationError('not_implemented', 'Package deletion unavailable');
+    await host.remove(request.context, id, string(input, 'contentDigest'));
+    return { deleted: true };
+  }
+}
+@Controller('v1/themes')
+@UseGuards(AuthGuard)
+export class ThemeController extends AssetPackageController {
+  protected limit = themeZipMaxBytes;
+  @Get('current')
+  current(@Req() request: GatewayRequest) {
+    return this.host().catalog(request.context, true);
+  }
+  @Post('archive/preferences')
+  @HttpCode(200)
+  async savePreferences(@Req() request: GatewayRequest) {
+    await this.host().savePreferences(request.context, await assetZip(request, this.limit));
+    return { saved: true };
+  }
+  @Post('archive/:id/preferences')
+  async preferences(
+    @Req() request: GatewayRequest,
+    @Param('id') id: string,
+    @Res() response: ServerResponse,
+  ) {
+    const input = await body(request);
+    this.sendArchive(
+      response,
+      await this.host().preferences(request.context, id, string(input, 'contentDigest')),
+    );
+  }
+  @Post('apply')
+  @HttpCode(200)
+  async apply(@Req() request: GatewayRequest) {
+    const input = await body(request);
+    let failedDigest: string | undefined;
+    if (input.failedDigest !== undefined) {
+      if (typeof input.failedDigest !== 'string' || !/^[a-f0-9]{64}$/.test(input.failedDigest))
+        throw new ApplicationError('invalid_request', 'Invalid failedDigest');
+      failedDigest = input.failedDigest;
+    }
+    await this.host().apply(
+      request.context,
+      string(input, 'id'),
+      string(input, 'contentDigest'),
+      failedDigest,
+    );
+    return { ok: true };
+  }
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {
+    super();
+  }
+  protected host() {
+    const host = this.gateway.dependencies!.themes;
+    if (!host) throw new ApplicationError('not_implemented', 'Theme catalog unavailable');
+    return host;
+  }
+  @Get() catalog(@Req() request: GatewayRequest) {
+    return this.host().catalog(request.context);
+  }
+}
 @Controller('v1/pets')
 @UseGuards(AuthGuard)
-export class PetController {
-  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
-  private host() {
+export class PetController extends AssetPackageController {
+  protected limit = petZipMaxBytes;
+  constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {
+    super();
+  }
+  protected host() {
     const pets = this.gateway.dependencies!.pets;
     if (!pets) throw new ApplicationError('not_implemented', 'Pet catalog is not configured');
     return pets;
@@ -1193,7 +1434,7 @@ export class PetController {
     const host = this.host();
     if (!host.inspectArchive)
       throw new ApplicationError('not_implemented', 'Pet import unavailable');
-    const { item, images } = await host.inspectArchive(request.context, await petZip(request));
+    const { item, images } = await host.inspectArchive(request.context, await assetZip(request));
     const boundary = 'hh-pet-' + randomUUID();
     response.writeHead(200, {
       'Content-Type': 'multipart/form-data; boundary=' + boundary,
@@ -1223,52 +1464,6 @@ export class PetController {
       response.write('\r\n');
     }
     response.end('--' + boundary + '--\r\n');
-  }
-  @Post('archive/import')
-  @HttpCode(200)
-  async installArchive(@Req() request: GatewayRequest) {
-    const expected = request.headers['x-hh-pet-expected-digest'];
-    if (expected !== 'none' && (typeof expected !== 'string' || !/^[a-f0-9]{64}$/.test(expected)))
-      throw new ApplicationError('invalid_request', 'Expected content digest required');
-    const host = this.host();
-    if (!host.importArchive)
-      throw new ApplicationError('not_implemented', 'Pet import unavailable');
-    return host.importArchive(
-      request.context,
-      await petZip(request),
-      expected === 'none' ? null : expected,
-    );
-  }
-  @Post('archive/:id/export')
-  async exportArchive(
-    @Req() request: GatewayRequest,
-    @Param('id') id: string,
-    @Res() response: ServerResponse,
-  ) {
-    const input = await body(request),
-      host = this.host();
-    if (!host.exportArchive)
-      throw new ApplicationError('not_implemented', 'Pet export unavailable');
-    const bytes = await host.exportArchive(request.context, id, string(input, 'contentDigest'));
-    this.sendArchive(response, bytes);
-  }
-  private sendArchive(response: ServerResponse, bytes: Uint8Array) {
-    response.writeHead(200, {
-      'Content-Type': 'application/zip',
-      'Content-Length': bytes.byteLength,
-      'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff',
-    });
-    response.end(bytes);
-  }
-  @Post(':id/delete')
-  @HttpCode(200)
-  async remove(@Req() request: GatewayRequest, @Param('id') id: string) {
-    const input = await body(request),
-      host = this.host();
-    if (!host.remove) throw new ApplicationError('not_implemented', 'Pet deletion unavailable');
-    await host.remove(request.context, id, string(input, 'contentDigest'));
-    return { deleted: true };
   }
   @Get(':id/assets/:version/:digest/*path') async asset(
     @Req() request: GatewayRequest,

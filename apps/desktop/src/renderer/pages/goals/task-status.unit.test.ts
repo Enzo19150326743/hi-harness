@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { initializeLanguage } from '../../i18n/locale.js';
 import { assigneeLabel, matchesTaskFilter, taskProgressPreview } from './task-status.js';
+import { taskUrgency } from './task-time.js';
 
 test('needs-me includes unfinished human work and agent tasks waiting for a decision', () => {
   const tasks = [
@@ -49,4 +50,34 @@ test('the progress preview reflects the current assistant task description', () 
   assert.equal(taskProgressPreview({ ...task, description: 'Verified QY-18.' }), 'Verified QY-18.');
   assert.equal(taskProgressPreview({ ...task, state: 'done' }), '');
   assert.equal(taskProgressPreview({ ...task, worker: 'human' }), '');
+});
+
+test('completed and closed tasks hide past and upcoming time cues', () => {
+  const now = new Date(2026, 4, 10, 12).getTime();
+  const past = new Date(now - 3_600_000).toISOString();
+  const future = new Date(now + 86_400_000).toISOString();
+  for (const state of ['done', 'closed'] as const) {
+    for (const times of [
+      { checkAt: past, dueAt: null },
+      { checkAt: null, dueAt: past },
+      { checkAt: null, dueAt: future },
+    ]) {
+      const task = { state, ...times };
+      assert.equal(taskUrgency(task, now).label, '');
+    }
+  }
+});
+
+test('active tasks distinguish upcoming reminders from warnings and overdue deadlines', () => {
+  const now = new Date(2026, 4, 10, 12).getTime();
+  const at = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
+  const task = { state: 'open', checkAt: null, dueAt: null } as const;
+  assert.equal(taskUrgency(task, now).label, '');
+  const soon = taskUrgency({ ...task, checkAt: at(72) }, now);
+  assert.ok(soon.label);
+  assert.equal(soon.tone, 'blue');
+  assert.equal(taskUrgency({ ...task, dueAt: at(73) }, now).tone, 'muted');
+  assert.equal(taskUrgency({ ...task, dueAt: at(1) }, now).tone, 'orange');
+  assert.equal(taskUrgency({ ...task, checkAt: at(-1) }, now).tone, 'orange');
+  assert.equal(taskUrgency({ ...task, dueAt: at(-1) }, now).tone, 'red');
 });

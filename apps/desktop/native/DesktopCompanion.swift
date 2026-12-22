@@ -67,7 +67,9 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var runningCount = 0
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []
-    @Published var connection = "connecting"
+    @Published var connection = "connecting" {
+        didSet { if connection == "signed-out" { usage.dismiss() } }
+    }
     @Published var agentName = DesktopLanguage.defaultAgentName
     @Published var notificationsEnabled = false
     @Published var notificationError = ""
@@ -87,6 +89,7 @@ private final class CompanionSpeechPanel: NSPanel {
     var isViewing: ((CompanionItem) -> Bool)?
     var isForeground: (() -> Bool)?
     private let accounts: DesktopAccounts?
+    lazy var usage = CompanionUsage(accounts: accounts)
     private let config: CollectorConfig?
     private let transport = LocalTransport()
     private lazy var sync = DesktopSync(session: transport.session)
@@ -744,14 +747,18 @@ private final class CompanionSpeechPanel: NSPanel {
         loadApprovalContexts()
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { [weak self] event in
-            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissPanel() }
+            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissUsageOrPanel() }
             return event
         }) { panelClickMonitors.append(monitor) }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown, handler: { [weak self] _ in
-            self?.dismissPanel()
+            self?.dismissUsageOrPanel()
         }) { panelClickMonitors.append(monitor) }
     }
+    func dismissUsageOrPanel() {
+        if usage.mode != .closed { usage.dismiss() } else { dismissPanel() }
+    }
     func dismissPanel() {
+        usage.dismiss()
         clearApprovalContexts()
         for monitor in panelClickMonitors { NSEvent.removeMonitor(monitor) }
         panelClickMonitors.removeAll()

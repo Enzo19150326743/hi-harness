@@ -18,6 +18,7 @@ export type {
   CustomModel,
   CustomModelCompat,
   HarnessModel,
+  HarnessRateLimit,
   ModelSelection,
   HarnessInfo,
   DriverExecution,

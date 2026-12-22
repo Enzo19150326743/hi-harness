@@ -902,7 +902,8 @@ export function ConnectionsPanel({
     setConfirmDisconnect(false);
     setSelectedId(item.connectionId);
     setRevision((n) => n + 1);
-    if (item.state !== 'connected') void connect(item).catch((cause) => setError(failure(cause)));
+    if (item.state !== 'connected' && !item.presentation.setupBeforeConnect)
+      void connect(item).catch((cause) => setError(failure(cause)));
   }
   function connectionPage(item: ChannelConnectionView) {
     const app = item.presentation;

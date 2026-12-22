@@ -966,7 +966,7 @@ test('memory_get resolves short tags in batch or single mode and scopes original
   const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
   const tags = createRecalledMemoryTags();
   const m1 = tags.register(ctx, 'main-conv', 'local/generated:coding', 'daily coding hours');
-  assert.equal(m1, 'M1');
+  assert.match(m1, /^M1-[a-f0-9]{16}$/);
 
   const recallCalls = [];
   const generatedRecord = {
@@ -1027,11 +1027,11 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-1',
     name: 'memory_get',
     origin,
-    input: { ids: ['M1'] },
+    input: { ids: [m1] },
   });
   assert.equal(batch.isError, false);
   assert.equal(batch.output.items.length, 1);
-  assert.equal(batch.output.items[0].id, 'M1');
+  assert.equal(batch.output.items[0].id, m1);
   assert.equal(batch.output.items[0].text, undefined);
   assert.equal(batch.output.items[0].evidence[0].quote, 'I use Pomodoro for coding.');
   assert.equal(batch.output.originalChunks.length, 1);
@@ -1048,10 +1048,10 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-1',
     name: 'memory_get',
     origin,
-    input: { path: 'M1', query: 'coding duration' },
+    input: { path: m1, query: 'coding duration' },
   });
   assert.equal(single.isError, false);
-  assert.equal(single.output.tag, 'M1');
+  assert.equal(single.output.tag, m1);
   assert.equal(single.output.evidence.length, 1);
   assert.equal(single.output.originalChunks.length, 1);
   assert.equal(recallCalls[1].query, 'coding duration');
@@ -1061,8 +1061,17 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-2',
     name: 'memory_get',
     origin: { conversationId: 'other-conv', trigger: { kind: 'human' } },
-    input: { path: 'M1' },
+    input: { path: m1 },
   });
   assert.equal(isolated.isError, false);
   assert.equal(isolated.output.status, 'not_found');
+
+  const newRegistry = createRecalledMemoryTags();
+  const unrelated = newRegistry.register(ctx, 'main-conv', 'local/generated:unrelated');
+  const current = newRegistry.register(ctx, 'main-conv', 'local/generated:coding');
+  assert.notEqual(unrelated, m1);
+  assert.notEqual(current, m1);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', m1), undefined);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', 'M1'), undefined);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', current)?.path, 'local/generated:coding');
 });

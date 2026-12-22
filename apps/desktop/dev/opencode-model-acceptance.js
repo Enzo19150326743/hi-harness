@@ -54,6 +54,9 @@ export async function verifyOpenCodeModelPicker(waitFor, changeLanguage) {
       el.textContent.includes(name),
     );
   const levels = () => [...document.querySelectorAll('.model-picker-levels button:not(:disabled)')];
+  const ensureOpen = async () => {
+    if (!document.querySelector('.model-picker-panel')) (await waitFor(picker)).click();
+  };
   (await waitFor(() => picker()?.textContent.includes(mimo.name) && picker())).click();
   const reasoner = await waitFor(() => choice(reasoning.name));
   if (choice(mimo.name)?.getAttribute('aria-pressed') !== 'true' || levels().length)
@@ -62,7 +65,7 @@ export async function verifyOpenCodeModelPicker(waitFor, changeLanguage) {
   (await waitFor(() => levels().find((level) => level.textContent.trim() === '高'))).click();
   await waitFor(() => selection?.id === reasoning.id && selection.reasoningEffort === 'high');
   busy = true;
-  (await waitFor(picker)).click();
+  await ensureOpen();
   (await waitFor(() => choice(mimo.name))).click();
   await waitFor(() => document.body.innerText.includes('请等当前回合结束后再切换模型。'));
   await waitFor(() => picker()?.textContent.includes(reasoning.name));
@@ -73,7 +76,7 @@ export async function verifyOpenCodeModelPicker(waitFor, changeLanguage) {
     ),
   );
   busy = false;
-  picker().click();
+  await ensureOpen();
   await waitFor(() =>
     levels().some(
       (level) =>

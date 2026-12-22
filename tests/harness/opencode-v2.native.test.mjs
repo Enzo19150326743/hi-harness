@@ -526,9 +526,9 @@ test(
       },
       { timeout: 18000 },
     );
-    const native = (await import('../../packages/harness-adapter/dist/index.js')).createHarness(
-      'opencode',
-      {
+    const { createHarness } = await import('../../packages/harness-adapter/dist/index.js');
+    const openNative = () =>
+      createHarness('opencode', {
         transport: 'acp',
         directory: root,
         env: {
@@ -551,12 +551,14 @@ test(
           XDG_STATE_HOME: join(root, 'child-state'),
           XDG_CACHE_HOME: join(root, 'child-cache'),
         },
-      },
-    );
-    try {
-      const parent = await native.createConversation({
-        model: { id: 'fixture', provider: 'hh-local-test' },
       });
+    let native = openNative();
+    try {
+      const options = {
+        model: { id: 'fixture', provider: 'hh-local-test' },
+        systemPrompt: 'HH_NATIVE_INSTRUCTION',
+      };
+      const parent = await native.createConversation(options);
       const events = [];
       native.subscribeSubagents((event) => events.push(event));
       const delegated = await native.run(parent.id, 'HH_DELEGATE_PARENT', {
@@ -587,6 +589,28 @@ test(
         (await native.reconcilePersisted(parent.nativeId, delegated.nativeId)).status,
         'completed',
       );
+      async function follow(session, input) {
+        const result = await native.run(session.id, input, { signal: AbortSignal.timeout(16000) });
+        assert.equal(result.status, 'completed', result.failureReason);
+        const body = requests.find(
+          (r) =>
+            r.messages?.at(-1)?.role === 'user' &&
+            JSON.stringify(r.messages.at(-1).content).includes(input) &&
+            JSON.stringify(r.messages.at(-1).content).includes('[hi-harness turn '),
+        );
+        assert.ok(body, input);
+        const users = body.messages.filter((m) => m.role === 'user');
+        assert.equal(JSON.stringify(users).split(options.systemPrompt).length - 1, 1);
+        assert.doesNotMatch(JSON.stringify(users.at(-1)), /Runtime instructions:/);
+      }
+      await follow(parent, 'HH_NATIVE_NEXT');
+      const branch = await native.forkConversation(parent.nativeId, options);
+      await follow(branch, 'HH_NATIVE_BRANCH');
+      await native.closeSession(parent.id);
+      await native.dispose();
+      native = openNative();
+      const restored = await native.continueConversation(parent.nativeId, options);
+      await follow(restored, 'HH_NATIVE_RESUMED');
     } finally {
       await native.dispose();
     }

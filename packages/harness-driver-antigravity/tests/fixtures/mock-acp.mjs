@@ -783,6 +783,54 @@ rl.on('line', async (line) => {
           return;
         }
 
+        if (text === 'CACHED_USAGE') {
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'usage_update',
+                usage: {
+                  inputTokens: 10,
+                  cachedReadTokens: 150,
+                  outputTokens: 4,
+                  thoughtTokens: 2,
+                  totalTokens: 164,
+                },
+              },
+            },
+          });
+          send({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: sid,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'CACHED_OK' },
+              },
+            },
+          });
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: {
+              stopReason: 'end_turn',
+              usage: {
+                inputTokens: 55,
+                cachedReadTokens: 200,
+                outputTokens: 12,
+                thoughtTokens: 6,
+                totalTokens: 267,
+              },
+            },
+          });
+          activePromptId = null;
+          activePromptSessionId = null;
+          return;
+        }
+
         send({
           jsonrpc: '2.0',
           method: 'session/update',

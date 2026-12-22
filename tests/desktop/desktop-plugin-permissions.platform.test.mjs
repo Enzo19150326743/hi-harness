@@ -24,6 +24,7 @@ test('Plugin settings cover permissions, update checks, rollback, local trials a
     format: 'esm',
     outfile: join(dir, 'check.js'),
     jsx: 'automatic',
+    loader: { '.svg': 'dataurl' },
     define: {
       'process.env.NODE_ENV': '"development"',
       __HH_DEFAULT_PET__: await readFile('apps/desktop/public/hh-default-pet/pet.json', 'utf8'),

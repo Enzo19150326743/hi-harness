@@ -13,11 +13,12 @@ const model = {
   protocol: 'responses',
   baseUrl: 'http://localhost:1/v1',
 };
-async function fixture(t, mode) {
+async function fixture(t, mode, persistent = false) {
   const cwd = await mkdtemp(join(tmpdir(), 'pi-rpc-test-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const driver = new PiDriver({
     cwd,
+    ...(persistent ? { sessionDir: join(cwd, 'history') } : {}),
     command: process.execPath,
     commandArgs: [peer, mode, cwd],
     customModels: [model],
@@ -56,6 +57,14 @@ test('Pi discovery requires the real extension handshake and releases its probe'
   assert.ok(infos.every((i) => i.availability === 'ready' && i.version === '1.5.2'));
   assert.deepEqual(await ready.commands(), ['get_state', 'set_auto_retry', 'set_model']);
   await ready.clean();
+});
+
+test('a persistent Pi peer without native branching still offers resume', async (t) => {
+  const { driver, clean } = await fixture(t, 'finish', true);
+  const { capabilities } = await driver.describeCapabilities();
+  assert.equal(capabilities['session.resume'].status, 'supported');
+  assert.equal(capabilities['session.fork'].status, 'unsupported');
+  await clean();
 });
 
 for (const mode of [

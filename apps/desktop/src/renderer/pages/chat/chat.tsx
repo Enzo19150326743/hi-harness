@@ -1,4 +1,8 @@
+import { UiTooltip } from '../../ui/ui-tooltip.js';
+import type { NavigationIntentGuard } from './conversation-search.js';
+import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
+import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import {
   appendDraftText,
@@ -29,10 +33,17 @@ import { GoalStatusChip } from '../goals/goal-status-chip.js';
 import { Chip } from '@heroui/react/chip';
 import './attachments.css';
 import { RunProgressBubble } from './run-progress-bubble.js';
+import {
+  ManagedSidechatRunSummary,
+  PendingSidechatRun,
+  SidechatDrilldownLinks,
+} from './sidechat-run-summary.js';
+import { projectMonogram, projectTone } from './project-picker.js';
+import { runtimeIcons } from '../harnesses/harness-settings.js';
 import { currentRunProgress, progressLabel, runToolLabel } from './run-progress.js';
 import { toolFailure, runToolNotice } from '../diagnostics/tool-diagnostics.js';
 import {
-  ChatImage,
+  AttachmentDrafts,
   attachmentMarkdown,
   chooseChatFiles,
   attachmentRequest,
@@ -78,9 +89,11 @@ import {
 } from 'react';
 import { client } from '../../host/chat-client.js';
 
+import { readChatProfiles, resolveChatProfiles } from './chat-profiles.js';
 import {
   currentModelChoice,
   modelKey,
+  modelSelectionKey,
   modelSourceLabel,
   runtimeModelChoices,
 } from '../models/model-catalog.js';
@@ -89,6 +102,7 @@ import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
   chatNavigationTurns,
   chatTimeline,
+  sidechatRunPresentation,
   sidechatDisplayTitle,
   latestAssistantReply,
   sidechatDisplayMessages,
@@ -99,7 +113,6 @@ import type {
   AttentionItem,
   ChatMessage,
   ChatProfile,
-  RuntimeModel,
   RuntimeModelSelection,
   RuntimePermission,
   ChatSnapshot,
@@ -110,7 +123,8 @@ import type {
   RuntimeFailureReason,
 } from '@hi-harness/contracts';
 import { createPortal } from 'react-dom';
-import { ModelPicker } from '../models/model-picker.js';
+import { ModelPicker, type ExecutionSelectionPatch } from '../models/model-picker.js';
+import { PermissionMenu } from './permission-menu.js';
 import { harnessLabels, type RuntimeSelection } from '../harnesses/harness-settings.js';
 import { RuntimeConversationModels } from '../models/model-settings.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -123,7 +137,9 @@ import { Tabs } from '@heroui/react/tabs';
 import { UserQuestionFlow } from './user-question-flow.js';
 import { steeringStatus } from './steering.js';
 import { ResourceApprovalDetails } from './cards/resource-approval.js';
-import { PermissionMenu } from './permission-menu.js';
+import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
+import { useModelFavorites } from '../models/model-favorites.js';
+import { checkCodexHealth, checkRuntimeReady } from '../harnesses/runtime-readiness.js';
 
 /** Switching Runtime settings normally takes a second or two; past this the spinner must give way. */
 const switchLimitMs = 15_000;
@@ -231,6 +247,8 @@ const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   runtime_timeout: 'desktop.chat.runtimeTimeout',
   runtime_wake_interrupted: 'desktop.chat.incompleteOutcome',
   runtime_connection_lost: 'desktop.chat.incompleteOutcome',
+  image_input_unavailable: 'desktop.chat.imageInputUnavailable',
+  image_input_limit: 'desktop.chat.imageInputLimit',
   image_input_unsupported: 'desktop.chat.imageInputUnsupported',
 };
 const deliveryErrors: Record<string, MessageKey> = {
@@ -246,7 +264,8 @@ type SubmittedMessage = {
   conversationId: string;
   clientMessageId: string;
   message: ChatMessage;
-  status?: string | { pluginProgress: MessageKey };
+  pendingTurn?: boolean;
+  status?: string | { pluginProgress: MessageKey } | undefined;
 };
 const active = (
   chat?: ChatSnapshot,
@@ -869,6 +888,8 @@ export function ChatView({
   onDraftChange,
   goal,
   onOpenGoal,
+  onOpenSidechat,
+  navigationGuard,
   goalState,
   initialChat,
   openingMessage,
@@ -904,6 +925,8 @@ export function ChatView({
   harnessRevision: number;
   goal?: { goalId: string; title: string };
   onOpenGoal?(): void;
+  onOpenSidechat?(snapshot: ChatSnapshot): void;
+  navigationGuard?: NavigationIntentGuard;
   goalState?: GoalSummary['state'];
   initialChat?: ChatSnapshot;
   composerDrafts?: ConversationDrafts;
@@ -938,11 +961,6 @@ export function ChatView({
   const [avatarReady, setAvatarReady] = useState(false);
   const [profiles, setProfiles] = useState<ChatProfile[]>([]),
     [profileId, setProfileId] = useState(initialChat?.profileId ?? ''),
-    [catalog, setCatalog] = useState<{
-      profileId: string;
-      items: RuntimeModel[];
-      error?: string;
-    }>(),
     [catalogRevision, setCatalogRevision] = useState(0),
     [chat, setChat] = useState<ChatSnapshot | undefined>(initialChat),
     [quote, setQuote] = useState<{ input: MessageQuoteInput; preview: MessageQuote }>(),
@@ -994,7 +1012,40 @@ export function ChatView({
   const [submittedMessages, setSubmittedMessages] = useState<SubmittedMessage[]>([]);
   const [sendPending, setSendPending] = useState(false);
   const selectedProfile = profiles.find((profile) => profile.profileId === profileId);
-  const activeCatalog = catalog?.profileId === profileId ? catalog : undefined;
+  const identity = desktopIdentity();
+  const favorites = useModelFavorites(identity);
+  const directory = useRuntimeCatalogs(
+    client,
+    identity,
+    harnessRevision,
+    modelSettingsRevision,
+    catalogRevision,
+  );
+  // Pre-warm selectable runtime directory metadata in the background once chat loads so opening
+  // the picker never blocks on installation probing (view=selection acquires no runtime connections).
+  const directoryWarmId = !historyKind ? chat?.conversationId : undefined;
+  useEffect(() => {
+    if (!directoryWarmId) return;
+    void directory.loadSelectableProfiles();
+  }, [directoryWarmId, directory.loadSelectableProfiles]);
+  const activeCatalog = directory.catalogs.get(profileId);
+  const selectableProfiles = useMemo(() => {
+    const combined = new Map(
+      (directory.profiles ?? (selectedProfile ? [selectedProfile] : [])).map((item) => [
+        item.profileId,
+        item,
+      ]),
+    );
+    if (selectedProfile) combined.set(profileId, selectedProfile);
+    else if (chat?.kind && profileId && !combined.has(profileId))
+      combined.set(profileId, {
+        profileId,
+        kind: chat.kind,
+        hostId: '',
+        availability: 'unavailable',
+      });
+    return [...combined.values()];
+  }, [directory.profiles, profileId, selectedProfile, chat?.kind]);
   const rawModels =
     chat?.kind === 'codex' && activeCatalog?.error ? [] : (activeCatalog?.items ?? []);
   const models = runtimeModelChoices(rawModels, historyKind ?? selectedProfile?.kind ?? chat?.kind);
@@ -1013,11 +1064,20 @@ export function ChatView({
   );
   const chatRef = useRef<ChatSnapshot | undefined>(initialChat);
   const selectionPending = useRef(false);
-  const [optimisticModel, setOptimisticModel] = useState<{
-    key: string;
+  const [optimisticExecution, setOptimisticExecution] = useState<{
     conversationId: string;
-    profileId: string | undefined;
+    profileId: string;
+    kind: string;
+    model?: RuntimeModelSelection | null;
   } | null>(null);
+  const queuedExecution = useRef<
+    | {
+        patch: ExecutionSelectionPatch;
+        reportError: (message: ChatError) => void;
+        resolve: (ok: boolean) => void;
+      }
+    | undefined
+  >(undefined);
   const viewVersion = useRef(0);
   const refreshVersion = useRef(0);
   const previousHarnessRevision = useRef(harnessRevision);
@@ -1146,31 +1206,39 @@ export function ChatView({
     permission?: RuntimePermission,
     runtimeSwitch?: { target: ChatProfile; checkReady(): Promise<boolean> },
   ) {
-    if (selectionPending.current) return;
+    if (selectionPending.current || (goal && !chatRef.current)) return;
     const version = viewVersion.current;
+    const identity = desktopIdentity();
     selectionPending.current = true;
     setSwitching(true);
     if (runtimeSwitch) setPendingRuntime(runtimeSwitch.target);
     setSwitchingPermission(permission !== undefined);
     reportError('');
+    const previousProfileId = profileId;
+    if (runtimeSwitch) {
+      // Optimistically reflect target harness immediately; roll back on error.
+      setProfileId(profile);
+    }
     try {
-      if (runtimeSwitch) {
+      if (runtimeSwitch && runtimeSwitch.target.availability !== 'ready') {
         const ready = await withinSwitchLimit(runtimeSwitch.checkReady());
-        if (version !== viewVersion.current) return;
+        if (identity !== desktopIdentity() || version !== viewVersion.current) return;
         if (!ready) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.selectedAssistantUnavailable'));
           return;
         }
       }
-      if (runtimeSwitch?.target.kind === 'codex') {
-        const identity = desktopIdentity();
-        const healthy = await withinSwitchLimit(
-          client.harnessInstallations().then((result) => result.codex),
-        );
+      if (
+        runtimeSwitch?.target.kind === 'codex' &&
+        runtimeSwitch.target.desktopDefaultConnection &&
+        runtimeSwitch.target.availability !== 'ready'
+      ) {
+        const healthy = await withinSwitchLimit(checkCodexHealth());
         if (desktopIdentity() !== identity || version !== viewVersion.current) return;
         if (healthy === false) {
+          setProfileId(previousProfileId);
           reportError(t('desktop.chat.codexFixFirst'));
-          window.dispatchEvent(new Event('hh-codex-health-changed'));
           return;
         }
       }
@@ -1183,21 +1251,23 @@ export function ChatView({
               ...(permission !== undefined ? { permission } : {}),
             }),
           )
-        : goal
-          ? await client.goalConversation(goal.goalId, profile)
-          : await client.main(profile);
-      if (version !== viewVersion.current) return;
+        : await client.main(profile);
+      if (identity !== desktopIdentity() || version !== viewVersion.current) return;
       if (next.profileId !== profile) throw new Error('runtime_profile_mismatch');
       chatRef.current = next;
       setProfileId(next.profileId);
       setChat(next);
       localStorage.removeItem(unavailableKey);
       setRuntimeError('');
-      if (desktopMain && runtimeSwitch)
-        setProfiles([{ ...runtimeSwitch.target, availability: 'ready' }]);
+      if (runtimeSwitch)
+        setProfiles((current) => [
+          ...current.filter((item) => item.profileId !== profile),
+          { ...runtimeSwitch.target, availability: 'ready' },
+        ]);
       return next;
     } catch (error) {
       if (version === viewVersion.current) {
+        if (runtimeSwitch) setProfileId(previousProfileId);
         reportError({
           key:
             error instanceof SwitchTimeout
@@ -1223,35 +1293,23 @@ export function ChatView({
     !desktopMain ||
     profiles.some((profile) => profile.profileId === profileId && profile.availability === 'ready');
   useEffect(() => {
-    let cancelled = false;
-    if (waitingForStartupChat) return;
-    if (!selectedProfileReady || !profileId || (hidden && !modelSettingsContainer)) return;
-    const identity = desktopIdentity();
-    void client
-      .models(profileId)
-      .then((items) => ({ profileId, items }))
-      .then((next) => {
-        if (!cancelled && identity === desktopIdentity()) setCatalog(next);
-      })
-      .catch(() => {
-        if (!cancelled && identity === desktopIdentity())
-          setCatalog((previous) => ({
-            profileId,
-            items: previous?.profileId === profileId ? previous.items : [],
-            error: t('desktop.chat.modelListUnavailable'),
-          }));
-      });
-    return () => {
-      cancelled = true;
-    };
+    if (
+      waitingForStartupChat ||
+      !selectedProfileReady ||
+      !profileId ||
+      (hidden && !modelSettingsContainer)
+    )
+      return;
+    void directory.ensureCatalog(profileId);
   }, [
     profileId,
     selectedProfileReady,
     waitingForStartupChat,
-    catalogRevision,
     hidden,
     modelSettingsContainer,
     modelSettingsRevision,
+    catalogRevision,
+    directory.ensureCatalog,
   ]);
   useEffect(() => {
     if (
@@ -1269,7 +1327,7 @@ export function ChatView({
   function loadProfiles(profileId?: string) {
     const pending = profilesRequest.current;
     if (pending && pending.profileId === profileId) return pending.result;
-    const result = client.profiles(undefined, desktopMain, profileId).finally(() => {
+    const result = readChatProfiles(client, profileId).finally(() => {
       if (profilesRequest.current?.result === result) profilesRequest.current = null;
     });
     profilesRequest.current = { profileId, result };
@@ -1285,7 +1343,7 @@ export function ChatView({
     try {
       let restored = false;
       if (chatRef.current?.purpose === 'history') {
-        const profilesResult = loadProfiles().catch(() => []);
+        const profilesResult = loadProfiles(chatRef.current.profileId).catch(() => []);
         const snapshot = await client.get(chatRef.current.conversationId);
         if (!snapshot) throw new Error('native_conversation_unavailable');
         if (mounted.current && version === refreshVersion.current && view === viewVersion.current) {
@@ -1300,29 +1358,44 @@ export function ChatView({
         return;
       }
       const existing = chatRef.current;
-      const [conversation, fullDirectory] = await Promise.all([
-        profileId || existing
+      const conversation =
+        existing || (!goal && profileId)
           ? undefined
           : goal
-            ? client.goalConversationInfo(goal.goalId)
-            : client.mainConversation(),
-        desktopMain ? undefined : loadProfiles(),
-      ]);
+            ? await client.goalConversationInfo(goal.goalId)
+            : await client.mainConversation();
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
-      const selectedId = existing?.profileId || profileId || conversation?.runtimeProfileId;
-      const [items, snapshot] = await Promise.all([
-        fullDirectory ?? loadProfiles(selectedId),
+      const requestedId =
+        existing?.profileId || conversation?.runtimeProfileId || profileId || undefined;
+      const [initial, saved] = await Promise.all([
+        loadProfiles(requestedId),
         conversation?.runtimeProfileId ? client.get(conversation.conversationId) : undefined,
       ]);
+      // Before the PA has chosen a profile, read the service fallback without pinning a Goal.
+      const snapshot =
+        goal && conversation && !conversation.runtimeProfileId && initial.length
+          ? await client.get(conversation.conversationId)
+          : saved;
+      if (
+        !mounted.current ||
+        version !== refreshVersion.current ||
+        view !== viewVersion.current ||
+        selectionPending.current
+      )
+        return;
+      const { items, target, selectedId } = await resolveChatProfiles(
+        loadProfiles,
+        initial,
+        requestedId,
+        snapshot?.profileId,
+        desktopMain,
+        preferCodex,
+      );
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
       const currentProfileId = chatRef.current?.profileId;
-      if (
-        desktopMain &&
-        (selectionPending.current || (currentProfileId && currentProfileId !== selectedId))
-      )
-        return;
+      if (selectionPending.current || (currentProfileId && currentProfileId !== selectedId)) return;
       if (snapshot) {
         chatRef.current = snapshot;
         setChat(snapshot);
@@ -1331,14 +1404,6 @@ export function ChatView({
       }
       if (!chatRef.current) setSyncState('connected');
       setProfiles(items);
-      const savedProfile = items.find((profile) => profile.profileId === selectedId);
-      const defaultCodex =
-        !selectedId && preferCodex
-          ? items.find((profile) => profile.profileId === 'codex' && profile.kind === 'codex')
-          : undefined;
-      const target = selectedId
-        ? savedProfile
-        : (defaultCodex ?? items.find((profile) => profile.availability === 'ready'));
       if (target?.availability === 'ready') localStorage.removeItem(unavailableKey);
       if (selectedId || target) setRuntimeError('');
       if (selectedId && !profileId) setProfileId(selectedId);
@@ -1362,7 +1427,8 @@ export function ChatView({
               current.map((profile) => (profile.profileId === status.profileId ? status : profile)),
             );
             if (status.availability === 'ready') {
-              if (!chatRef.current?.model) void open(status.profileId, setRuntimeError);
+              setRuntimeError('');
+              if (!goal && !chatRef.current?.model) void open(status.profileId, setRuntimeError);
             } else if (!status.recovering) {
               setRuntimeError(
                 status.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
@@ -1385,6 +1451,7 @@ export function ChatView({
       const selected = target?.availability === 'ready' ? target : undefined;
       if (!selectedId && !selected) setRuntimeError(missingAssistant);
       if (
+        !goal &&
         selected &&
         (chatRef.current?.profileId !== selected.profileId || !chatRef.current.model)
       ) {
@@ -1392,7 +1459,7 @@ export function ChatView({
       } else {
         if (selectedId && !selected)
           setRuntimeError(
-            savedProfile?.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
+            target?.unavailableReason ?? t('desktop.chat.selectedAssistantUnavailable'),
           );
         if (!restored) {
           if (syncState === 'disconnected') setWatchVersion((version) => version + 1);
@@ -1498,14 +1565,29 @@ export function ChatView({
           : historyPage,
       onSnapshot(next) {
         if (current() && !selectionPending.current) {
-          if (next.purpose === 'history' && chatRef.current?.title !== next.title)
+          if (
+            next.purpose === 'history' &&
+            (chatRef.current?.title !== next.title ||
+              (!chatRef.current?.nativeSessionId && next.nativeSessionId) ||
+              (chatRef.current?.status !== next.status &&
+                ['failed', 'cancelled', 'unknown_outcome', 'succeeded'].includes(next.status)))
+          )
             window.dispatchEvent(new Event('hh-sidechats-changed'));
           const profileChanged = chatRef.current?.profileId !== next.profileId;
+          const previousModel = chatRef.current?.model;
+          // A replay of the unchanged selection must not dismiss a failed switch.
+          if (
+            next.model &&
+            (profileChanged ||
+              !previousModel ||
+              modelSelectionKey(next.model) !== modelSelectionKey(previousModel))
+          )
+            setRuntimeError('');
           chatRef.current = next;
           setChat(next);
           setProfileId(next.profileId);
           setSyncError('');
-          if (desktopMain && profileChanged) void refresh();
+          if (profileChanged && !historyKind) void refresh();
         }
       },
       onState(state) {
@@ -1582,9 +1664,30 @@ export function ChatView({
     () => currentRunProgress(chat?.events, chat?.runId, replyVisible),
     [chat?.events, chat?.runId, replyVisible],
   );
-  const toolNotice = chat && runToolNotice(chat);
+  const toolNotice = chat && runToolNotice(chat, runToolLabel);
   const currentRun = chat?.runs?.find((run) => run.runId === chat.runId);
-  const failedTools = currentRun?.failedToolCalls ?? 0;
+  const submittedId = submittedForChat.filter((item) => item.pendingTurn).at(-1)?.clientMessageId;
+  const { sidechatRunRows, pendingMessage, replies, hasCurrentFeed, failedTools } = useMemo(
+    () =>
+      sidechatRunPresentation(
+        rows,
+        historyKind ? chat?.runs : undefined,
+        currentRun,
+        historyKind && chat && !chat.backgroundPause
+          ? { submittedId, status: chat.status, turnMessageId: chat.turnMessageId }
+          : undefined,
+      ),
+    [
+      rows,
+      historyKind,
+      chat?.runs,
+      currentRun,
+      submittedId,
+      chat?.status,
+      chat?.turnMessageId,
+      chat?.backgroundPause,
+    ],
+  );
   useEffect(() => {
     setSlowProgress(false);
     if (chat?.status !== 'starting' && chat?.status !== 'running') return;
@@ -1794,6 +1897,33 @@ export function ChatView({
   }, [archiveRequest]);
   const profilePopup = runsOpen && Boolean(selectedArtifact);
   const profileSidebar = runsOpen && !selectedArtifact;
+  const [mainSidechatIndex, setMainSidechatIndex] = useState<
+    readonly import('@hi-harness/contracts').SidechatSummary[]
+  >([]);
+
+  useEffect(() => {
+    if (purpose !== 'main') return;
+    let active = true;
+    const load = () => {
+      void client
+        .sidechats()
+        .then((ws) => {
+          if (active) setMainSidechatIndex(ws.sessions.filter((s) => !s.archived && !s.external));
+        })
+        .catch(() => {});
+    };
+    load();
+    window.addEventListener('hh-sidechats-changed', load);
+    return () => {
+      active = false;
+      window.removeEventListener('hh-sidechats-changed', load);
+    };
+  }, [client, purpose, chat?.messages.length]);
+
+  async function drillDownSidechat(conversationId: string) {
+    const snap = await client.get(conversationId);
+    window.dispatchEvent(new CustomEvent('hh-open-sidechat', { detail: snap }));
+  }
   const openArtifact = (artifact: ConversationArtifact) => {
     artifactOpener.current = document.activeElement as HTMLElement | null;
     setRunsOpen(false);
@@ -1832,17 +1962,7 @@ export function ChatView({
       }
     }
   }
-  const sidechatRunRows = new Map<string, ChatSnapshot['messages'][number]>();
-  if (historyKind) {
-    const runIds = new Set(chat?.runs?.map((run) => run.runId));
-    for (const { message, showSource } of rows) {
-      const id = message.runId;
-      if (!id || !runIds.has(id) || message.card || showSource) continue;
-      const current = sidechatRunRows.get(id);
-      if (!current || (current.role === 'user' && message.role === 'assistant'))
-        sidechatRunRows.set(id, message);
-    }
-  }
+  const fork = useSidechatFork(client, onOpenSidechat, scopeKey, navigationGuard);
   const cardInputLocked =
     chat?.messages.some(({ card }) => {
       if (!card || card.response || !card.payload.interactionLock?.disableInput) return false;
@@ -2123,7 +2243,13 @@ export function ChatView({
         : t(active(chat) ? 'desktop.chat.appending' : 'desktop.chat.sending');
       setSubmittedMessages((previous) => [
         ...previous.filter((item) => item.clientMessageId !== submittedId),
-        { conversationId, clientMessageId: submittedId, message: localMessage, status },
+        {
+          conversationId,
+          clientMessageId: submittedId,
+          message: localMessage,
+          status,
+          pendingTurn: !active(chat) && !packageCommand,
+        },
       ]);
       shownId = submittedId;
       drafts.set(key, emptyComposerDraft);
@@ -2156,7 +2282,7 @@ export function ChatView({
         confirmed
           ? previous.map((item) =>
               item.clientMessageId === submittedId
-                ? { conversationId, clientMessageId: submittedId, message: confirmed }
+                ? { ...item, message: confirmed, status: undefined }
                 : item,
             )
           : previous.filter((item) => item.clientMessageId !== submittedId),
@@ -2176,7 +2302,11 @@ export function ChatView({
           setSubmittedMessages((previous) =>
             previous.map((item) =>
               item.clientMessageId === shownId
-                ? { ...item, status: detail ?? t('desktop.chat.deliveryUnconfirmed') }
+                ? {
+                    ...item,
+                    pendingTurn: false,
+                    status: detail ?? t('desktop.chat.deliveryUnconfirmed'),
+                  }
                 : item,
             ),
           );
@@ -2310,7 +2440,7 @@ export function ChatView({
       (item) => item.conversationId === chat?.conversationId && item.runId === queryTarget?.runId,
     ) + 1,
   );
-  const modelsLoading = !!profileId && !activeCatalog;
+  const modelsLoading = !!profileId && (!activeCatalog || activeCatalog.loading);
   const modelsError = activeCatalog?.error;
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
@@ -2341,54 +2471,121 @@ export function ChatView({
       disabled: model.available === false,
     })),
   ];
-  const selectModel = async (key: string, reportError: (message: ChatError) => void) => {
-    const selected = models.find((model) => modelKey(model) === key);
-    if (!selected || selected.available === false || selectionPending.current || !chat)
+  function reportPickerError(message: ChatError) {
+    setError('');
+    setShowRuntimeErrorInChat(true);
+    setRuntimeError(message);
+  }
+  async function selectExecution(
+    patch: ExecutionSelectionPatch,
+    reportError: (message: ChatError) => void = reportPickerError,
+  ): Promise<boolean> {
+    const currentChat = chatRef.current;
+    if (!currentChat) return false;
+    const target = selectableProfiles.find((p) => p.profileId === patch.profileId);
+    const crossRuntime = patch.profileId !== currentChat.profileId;
+    if (crossRuntime && (historyKind || !target)) {
+      reportError(t('desktop.chat.selectedAssistantUnavailable'));
       return false;
-    const currentChat = chatRef.current ?? chat;
-    const pending = { key, conversationId: currentChat.conversationId, profileId };
-    setOptimisticModel(pending);
-    try {
-      const updated = await open(profileId, reportError, {
-        id: selected.id,
-        ...(selected.provider ? { provider: selected.provider } : {}),
-        ...(selected.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
-        ...(selected.configurationId ? { configurationId: selected.configurationId } : {}),
-        ...(selected.accountProviderId ? { accountProviderId: selected.accountProviderId } : {}),
-      });
-      return Boolean(updated);
-    } finally {
-      setOptimisticModel((cur) => (cur === pending ? null : cur));
     }
-  };
-  const hasOptimistic =
-    optimisticModel &&
-    optimisticModel.conversationId === chat?.conversationId &&
-    optimisticModel.profileId === profileId;
+    const model = patch.model ? selectRuntimeModel(patch.model) : patch.model;
+    const normalizedPatch: ExecutionSelectionPatch = {
+      profileId: patch.profileId,
+      ...(model !== undefined ? { model } : {}),
+    };
+    // Reflect the user's choice immediately (0ms) without blocking rapid model -> effort clicks.
+    setOptimisticExecution({
+      conversationId: currentChat.conversationId,
+      profileId: normalizedPatch.profileId,
+      kind: target?.kind ?? currentChat.kind,
+      ...(model !== undefined ? { model } : {}),
+    });
+    if (selectionPending.current) {
+      queuedExecution.current?.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        queuedExecution.current = { patch: normalizedPatch, reportError, resolve };
+      });
+    }
+    let activePatch = normalizedPatch;
+    let activeReport = reportError;
+    let pendingResolve: ((ok: boolean) => void) | undefined;
+    let lastOk = false;
+    try {
+      while (true) {
+        const liveChat = chatRef.current;
+        if (!liveChat || liveChat.conversationId !== currentChat.conversationId) {
+          pendingResolve?.(false);
+          queuedExecution.current?.resolve(false);
+          queuedExecution.current = undefined;
+          return false;
+        }
+        const activeTarget = selectableProfiles.find((p) => p.profileId === activePatch.profileId);
+        const isCross = activePatch.profileId !== liveChat.profileId;
+        const updated = await open(
+          activePatch.profileId,
+          activeReport,
+          activePatch.model,
+          undefined,
+          isCross && activeTarget
+            ? { target: activeTarget, checkReady: () => checkRuntimeReady(activeTarget) }
+            : undefined,
+        );
+        lastOk = Boolean(updated);
+        if (pendingResolve) {
+          pendingResolve(lastOk);
+          pendingResolve = undefined;
+        }
+        const queued = queuedExecution.current;
+        if (!queued) break;
+        queuedExecution.current = undefined;
+        activePatch = queued.patch;
+        activeReport = queued.reportError;
+        pendingResolve = queued.resolve;
+      }
+      return lastOk;
+    } finally {
+      setOptimisticExecution((current) =>
+        current?.conversationId === currentChat.conversationId ? null : current,
+      );
+    }
+  }
   const selectionLocked = switching;
+  const activeOptimistic =
+    optimisticExecution && optimisticExecution.conversationId === chat?.conversationId
+      ? optimisticExecution
+      : null;
+  const pickerProfileId = activeOptimistic?.profileId ?? profileId;
+  const pickerKind = activeOptimistic?.kind ?? chat?.kind ?? selectedProfile?.kind ?? '';
+  const pickerModel = activeOptimistic
+    ? activeOptimistic.model !== undefined
+      ? (activeOptimistic.model ?? undefined)
+      : activeOptimistic.profileId === chat?.profileId
+        ? chat?.model
+        : undefined
+    : chat?.model;
   const modelAccessibleLabel = goal
     ? t('desktop.chat.selectGoalModel', { title: goal.title })
     : t('desktop.chat.selectAgentModel');
   const composerModel = (
     <div className="composer-model">
       <ModelPicker
-        key={profileId}
-        models={models}
-        kind={historyKind ?? selectedProfile?.kind ?? chat?.kind}
+        profileId={pickerProfileId}
+        kind={pickerKind}
+        profiles={selectableProfiles}
+        catalogs={directory.catalogs}
+        directoryLoading={directory.directoryLoading}
+        directoryError={directory.directoryError}
+        loadProfiles={directory.loadSelectableProfiles}
+        loadCatalog={directory.ensureCatalog}
+        favorites={favorites}
+        scope={purpose}
         label={modelAccessibleLabel}
         placeholder={modelPlaceholder}
-        selected={hasOptimistic ? optimisticModel.key : selectedModelKey}
-        unlisted={
-          hasOptimistic
-            ? undefined
-            : selectedModelKey && !listedSelection
-              ? chat?.model?.id
-              : undefined
-        }
-        disabled={!chat || modelsLoading}
-        busy={selectionLocked}
-        onSelect={(key) => selectModel(key, setError)}
-        onSettings={() => onOpenSettings('models')}
+        selected={pickerModel}
+        disabled={!chat}
+        busy={switchingPermission}
+        onSelectExecution={(patch) => void selectExecution(patch)}
+        onSettings={onOpenSettings}
       />
     </div>
   );
@@ -2422,20 +2619,22 @@ export function ChatView({
     chat?.backgroundPause ??
     (chat?.backgroundPauseReason ? { reason: chat.backgroundPauseReason } : undefined);
   function loadingStatus() {
-    if (chat?.status === 'queued') return t(stopping ? 'desktop.chat.stopping' : labels.queued);
+    if (chat?.status === 'queued')
+      return stopping ? t('desktop.chat.stopping') : hasCurrentFeed ? undefined : t(labels.queued);
     if (!active(chat) || ended || currentRun?.endedAt) return;
     if (stopping) return t('desktop.chat.stopping');
     if (chat.userInputRequests?.length) return t('desktop.chat.waitingForAnswer');
     if (chat.status === 'awaiting_approval') return t(labels.awaiting_approval);
     if (connectionState === 'offline') return t('desktop.chat.waitingForSync');
     if (activity?.type === 'retrying') return t('desktop.chat.modelRetry');
+    if (hasCurrentFeed) return;
     if (chat.status === 'running')
       return progressLabel(activity, { replyVisible, slow: slowProgress });
     if (slowProgress) return t('desktop.chat.noNewProgress');
     return t(labels[chat.status]);
   }
   const loadingLabel = loadingStatus();
-  const progressRunId = active(chat) ? chat.runId : undefined;
+  const progressRunId = !historyKind && active(chat) ? chat.runId : undefined;
   const messageList = useRef<ChatMessagesHandle>(null);
   const [composerActions, setComposerActions] = useState<HTMLDivElement | null>(null);
   const chatSection = useRef<HTMLElement>(null);
@@ -3023,7 +3222,6 @@ export function ChatView({
         selectedArtifact ||
         sendPending ||
         submittedMessages.length ||
-        fullConfirm ||
         stopping ||
         pendingInput.current ||
         sessionRefs.preparing ||
@@ -3121,19 +3319,63 @@ export function ChatView({
                 ? t(goal ? 'desktop.chat.goalModelAppliesNext' : 'desktop.chat.modelAppliesNext')
                 : ''
             }
-            onSave={(key) => selectModel(key, reportSettingsError)}
+            onSave={async (key) => {
+              const model = models.find((item) => modelKey(item) === key);
+              return model && model.available !== false
+                ? selectExecution({ profileId, model }, reportSettingsError)
+                : false;
+            }}
           />,
           modelSettingsContainer,
         )}
+      {fork.feedback}
       <div className="chat-header-controls" ref={chatHeader}>
         {historyKind && (
           <div className="sidechat-current-heading">
-            <span>{sidechatDisplayTitle(chat?.title)}</span>
-            <span className="sidechat-runtime-label" aria-label={t('desktop.sidechats.runtime')}>
-              {Object.hasOwn(harnessLabels, historyKind)
-                ? harnessLabels[historyKind as keyof typeof harnessLabels]
-                : historyKind}
-            </span>
+            {(() => {
+              const currentSummary = mainSidechatIndex.find(
+                (s) => s.conversationId === chat?.conversationId,
+              );
+              const projectName = currentSummary?.repo;
+              const headerIcon =
+                historyKind && Object.hasOwn(runtimeIcons, historyKind)
+                  ? runtimeIcons[historyKind as keyof typeof runtimeIcons]
+                  : undefined;
+              return (
+                <>
+                  {projectName && (
+                    <>
+                      <span className="sidechat-breadcrumb-project">
+                        <span
+                          className={`project-monogram tone-${projectTone(projectName)}`}
+                          aria-hidden="true"
+                        >
+                          {projectMonogram(projectName)}
+                        </span>
+                        <span>{projectName}</span>
+                      </span>
+                      <span className="sidechat-breadcrumb-sep" aria-hidden="true">
+                        /
+                      </span>
+                    </>
+                  )}
+                  <span className="sidechat-breadcrumb-title">
+                    {sidechatDisplayTitle(chat?.title)}
+                  </span>
+                  <span
+                    className="sidechat-runtime-label"
+                    aria-label={t('desktop.sidechats.runtime')}
+                  >
+                    {headerIcon && (
+                      <img className="sidechat-header-runtime-icon" src={headerIcon} alt="" />
+                    )}
+                    {Object.hasOwn(harnessLabels, historyKind)
+                      ? harnessLabels[historyKind as keyof typeof harnessLabels]
+                      : historyKind}
+                  </span>
+                </>
+              );
+            })()}
           </div>
         )}
         {goal &&
@@ -3246,6 +3488,23 @@ export function ChatView({
               </div>
             );
           }
+          const run = sidechatRunRows.get(message);
+          const feed =
+            message === pendingMessage ? (
+              <PendingSidechatRun startedAt={message.createdAt} />
+            ) : (
+              run && (
+                <ManagedSidechatRunSummary
+                  key={run.runId}
+                  run={run}
+                  events={chat?.events}
+                  replies={replies.get(run.runId)}
+                  waiting={run === currentRun ? loadingLabel : undefined}
+                  conversationId={chat!.conversationId}
+                  loadRun={client.run}
+                />
+              )
+            );
           return message.origin === 'event' ? (
             <div
               key={message.id}
@@ -3274,11 +3533,7 @@ export function ChatView({
                     {hm(message.createdAt)}
                   </button>
                 )}
-              {message.runId && sidechatRunRows.get(message.runId) === message && (
-                <button className="message-source" onClick={() => openRun(message.runId!)}>
-                  {t('desktop.chat.viewTrace')}
-                </button>
-              )}
+              {message.role === 'assistant' && feed}
               {message.source?.kind !== 'goal' && (
                 <div className={'bubble ' + message.role}>
                   <QuotableMessage
@@ -3286,6 +3541,28 @@ export function ChatView({
                     message={message}
                     agentName={agentName}
                     enabled={quoteEnabled}
+                    extraAction={
+                      message.canFork &&
+                      selectedProfile?.availability !== 'unavailable' &&
+                      selectedProfile?.capabilities?.actions?.forkConversation?.available !==
+                        false &&
+                      onOpenSidechat &&
+                      chat && (
+                        <button
+                          type="button"
+                          className="quote-icon-button"
+                          disabled={fork.busy}
+                          aria-label={t('desktop.chat.fork')}
+                          aria-description={t('desktop.chat.forkDescription')}
+                          onClick={() => void fork.create(chat.conversationId, message.id)}
+                        >
+                          <ForkIcon />
+                          <UiTooltip className="hh-inline-tooltip" aria-hidden="true">
+                            {t('desktop.chat.fork')}
+                          </UiTooltip>
+                        </button>
+                      )
+                    }
                     footer={
                       message.role === 'assistant' ? (
                         <>
@@ -3293,6 +3570,13 @@ export function ChatView({
                             <RecalledMemories
                               memories={message.recalledMemories}
                               replyCreatedAt={message.createdAt}
+                            />
+                          ) : null}
+                          {purpose === 'main' && mainSidechatIndex.length > 0 ? (
+                            <SidechatDrilldownLinks
+                              text={message.text}
+                              sidechats={mainSidechatIndex}
+                              onOpen={drillDownSidechat}
                             />
                           ) : null}
                           {queryHints(message.id)}
@@ -3349,6 +3633,18 @@ export function ChatView({
                   </QuotableMessage>
                 </div>
               )}
+              {message.forkedFromConversationId && onOpenSidechat && (
+                <button
+                  type="button"
+                  className="sidechat-fork-origin"
+                  data-ui-tooltip={t('desktop.chat.openParent')}
+                  disabled={fork.busy}
+                  onClick={() => void fork.openParent(message.forkedFromConversationId!)}
+                >
+                  <ForkIcon />
+                  {t('desktop.chat.forkOrigin')}
+                </button>
+              )}
               {message.role === 'user' && queryHints(message.id)}
               {message.userInputReply && (
                 <span className="steering-status" role="status">
@@ -3379,6 +3675,7 @@ export function ChatView({
                   }
                 />
               )}
+              {message.role === 'user' && feed}
             </div>
           );
         })}
@@ -3403,13 +3700,16 @@ export function ChatView({
             }}
           />
         )}
-        {chat && loadingLabel && !(chat.status === 'queued' && backgroundPause) && (
-          <RunProgressBubble
-            key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
-            label={loadingLabel}
-            {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
-          />
-        )}
+        {chat &&
+          !hasCurrentFeed &&
+          loadingLabel &&
+          !(chat.status === 'queued' && backgroundPause) && (
+            <RunProgressBubble
+              key={JSON.stringify([chat.conversationId, chat.runId, desktopLanguage()])}
+              label={loadingLabel}
+              {...(progressRunId && { onOpen: () => openRun(progressRunId) })}
+            />
+          )}
         {chat?.status === 'cancelled' && (
           <div className="execution-stopped" role="status">
             {t('desktop.chat.stopped')}
@@ -3439,8 +3739,8 @@ export function ChatView({
                     ? t('desktop.chat.runFailedHint')
                     : t(labels.unknown_outcome)}
               </strong>
-              {toolNotice && <span>{toolNotice}</span>}
-              {chat.runId && (
+              {!hasCurrentFeed && toolNotice && <span>{toolNotice}</span>}
+              {!hasCurrentFeed && chat.runId && (
                 <button className="pill" onClick={() => openRun(chat.runId!)}>
                   {t('desktop.chat.viewRunDetails')}
                 </button>
@@ -3596,29 +3896,13 @@ export function ChatView({
               void send();
             }}
           >
-            {attachments.length > 0 && (
-              <div className="attachment-drafts">
-                {attachments.map((file) => (
-                  <span className="attachment-draft" key={file.path}>
-                    {file.kind === 'image' ? (
-                      <ChatImage path={file.path} name={file.name} />
-                    ) : (
-                      <span>{file.name}</span>
-                    )}
-                    <button
-                      type="button"
-                      aria-label={t('desktop.chat.remove') + file.name}
-                      onClick={() =>
-                        setAttachments((items) => items.filter((item) => item.path !== file.path))
-                      }
-                    >
-                      ×
-                    </button>
-                  </span>
-                ))}
-              </div>
-            )}
-            {attachmentBusy && <p role="status">{t('desktop.chat.attachingFiles')}</p>}
+            <AttachmentDrafts
+              attachments={attachments}
+              attachmentBusy={attachmentBusy}
+              onRemove={(path) =>
+                setAttachments((items) => items.filter((item) => item.path !== path))
+              }
+            />
             {quote && (
               <QuoteBlock
                 quote={quote.preview}

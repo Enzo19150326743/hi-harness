@@ -50,6 +50,9 @@ export interface ChatMessage {
   /** Identifies the submitting client's message while it is reconciled with the chat history. */
   clientMessageId?: string;
   role: 'user' | 'assistant';
+  canFork?: true;
+  /** Only the final inherited reply links to the immediate parent side chat. */
+  forkedFromConversationId?: string;
   text: string;
   attachments?: import('./chat-attachment.js').ChatAttachmentView[];
   references?: import('./session-reference.js').MessageReference[];
@@ -121,6 +124,7 @@ export interface ChatSnapshot {
     | 'cancelled'
     | 'unknown_outcome';
   runId?: string;
+  /** Bounded live events for `runId` (latest 100 plus older unresolved prompts); tool traces are previews without structured `result`. Use the run detail API for full history. */
   events: { runId: string; event: RuntimeEvent }[];
   userInputRequests?: (import('./runtime.js').RuntimeUserInputRequest & { runId: string })[];
   failureReason?: import('./runtime.js').RuntimeFailureReason;

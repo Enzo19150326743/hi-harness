@@ -3,6 +3,8 @@ import { operationContext } from './generation-operations.js';
 import type { MemoryRequest, MemorySource } from './generation-api.js';
 
 export const maxInputTokens = 100_000;
+export const sessionContextGuidance =
+  'Read-only background: `session_context` provides prior turns from before this incremental batch only to resolve references and continuity. Never extract standalone memories solely from `session_context` and never cite `session_context` sourceIds in `evidence` (every `evidence` item must cite a sourceId from `sessions` or `events`).';
 // Reserve capacity for the generated reply and the provider's message framing.
 const outputTokens = 8192;
 const framingTokens = 1024;
@@ -77,12 +79,16 @@ export function memoryGenerationPrompt(request: MemoryRequest): string {
     operations
       ? 'Output ONLY a JSON array matching the JSON Schema below. No Markdown fences, no explanations.'
       : 'Output ONLY one JSON object matching the JSON Schema below. No Markdown fences, no explanations.',
+    ...(request.sessionContext?.length ? [sessionContextGuidance] : []),
     `<output-schema>\n${JSON.stringify(request.outputSchema)}\n</output-schema>`,
     `<input>\n${JSON.stringify({
       environment: request.environment,
       ...(operations ? { existing_memories: operationContext(request) } : {}),
       ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
       events: request.events.map(promptSource),
+      ...(request.sessionContext?.length
+        ? { session_context: request.sessionContext.map(promptSource) }
+        : {}),
       sessions: request.sessions.map(promptSource),
       ...(request.adjudication ? { adjudication: promptAdjudication(request.adjudication) } : {}),
     })}\n</input>`,
@@ -101,8 +107,19 @@ export function estimateMemorySourceTokens(source: MemorySource) {
 }
 
 export function estimateMemoryInputTokens(request: MemoryRequest) {
+  const { sessionContext: _sessionContext, ...withoutContext } = request;
+  const base = count(memoryGenerationPrompt({ ...withoutContext, events: [], sessions: [] }));
+  const contextTokens = request.sessionContext?.length
+    ? count(sessionContextGuidance) +
+      16 +
+      request.sessionContext.reduce(
+        (total, source) => total + estimateMemorySourceTokens(source),
+        0,
+      )
+    : 0;
   return (
-    count(memoryGenerationPrompt({ ...request, events: [], sessions: [] })) +
+    base +
+    contextTokens +
     request.events.reduce((total, source) => total + estimateMemorySourceTokens(source), 0) +
     request.sessions.reduce((total, source) => total + estimateMemorySourceTokens(source), 0)
   );

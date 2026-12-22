@@ -1,24 +1,31 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { zstdCompressSync } from 'node:zlib';
 import { createHarness } from '@hi-harness/harness-adapter';
+import { createDriver } from '@hi-harness/harness-driver-dsh/build';
+import { closeAfterPartialReply } from '../../../tests/support/acp-prompt-recovery.mjs';
 
-async function openDsh(t) {
-  const home = await mkdtemp(join(tmpdir(), 'dsh-history-'));
-  const sdk = createHarness('dsh', {
+function fixtureOptions(home) {
+  return {
     cwd: home,
     command: process.execPath,
     commandArgs: [
       fileURLToPath(new URL('../../harness-adapter/tests/fixtures/acp-agent.mjs', import.meta.url)),
       'deepseek-harness-acp',
+      join(home, 'prompts.jsonl'),
     ],
     env: { ...process.env, DSH_HOME: home, ACP_FIXTURE_UNTITLED: '1' },
-  });
+  };
+}
+
+async function openDsh(t) {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-history-'));
+  const sdk = createHarness('dsh', fixtureOptions(home));
   t.after(async () => {
     await sdk.dispose();
     await rm(home, { recursive: true, force: true });
@@ -97,7 +104,7 @@ async function archiveFixture(t) {
   const { sdk, home } = await openDsh(t);
   const dir = join(home, 'sessions', '--projects-archive--', archivedId);
   await mkdir(dir, { recursive: true });
-  return { sdk, dir };
+  return { sdk, dir, home };
 }
 
 test('DSH references only human input and committed assistant text across native archive generations', async (t) => {
@@ -240,6 +247,7 @@ test('DSH caches nativeId -> cwd from listings and skips oversized non-dialogue 
     commandArgs: [
       fileURLToPath(new URL('../../harness-adapter/tests/fixtures/acp-agent.mjs', import.meta.url)),
       'deepseek-harness-acp',
+      join(home, 'prompts.jsonl'),
     ],
     env: { ...process.env, DSH_HOME: home, ACP_FIXTURE_REQUEST_LOG: log },
   });
@@ -280,4 +288,159 @@ test('DSH caches nativeId -> cwd from listings and skips oversized non-dialogue 
     .split('\n')
     .filter((m) => m === 'session/list').length;
   assert.equal(listCallsAfter, listCallsBefore);
+});
+
+for (const failure of ['disconnect', 'timeout']) {
+  test('DSH checks history after partial output and ' + failure, async (t) => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-recovery-'));
+    const driver = createDriver({ ...fixtureOptions(home), timeoutMs: 1000 });
+    t.after(async () => {
+      await driver.dispose();
+      await rm(home, { recursive: true, force: true });
+    });
+    const dir = join(home, 'sessions', '--projects-archive--', archivedId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, 'session.v4.jsonl.zstd'), zstdCompressSync(jsonl(header(4))));
+    const opts = { cwd: header(4).cwd, systemPrompt: 'Original', tools: [] };
+    await driver.resume(archivedId, opts);
+    await closeAfterPartialReply(driver, archivedId, failure);
+    await driver.resume(archivedId, opts);
+    for (const expected of [true, false]) {
+      assert.equal((await driver.run(archivedId, 'inspect-selection')).status, 'completed');
+      const wire = await readFile(join(home, 'prompts.jsonl'), 'utf8');
+      const blocks = JSON.parse(wire.trim().split('\n').at(-1));
+      assert.equal(
+        blocks.some((b) => b.text.includes(opts.systemPrompt)),
+        expected,
+      );
+    }
+  });
+}
+
+test('DSH rechecks compaction while closed before the first resumed prompt', async (t) => {
+  const { sdk, home, dir } = await archiveFixture(t);
+  const path = join(dir, 'session.v4.jsonl.zstd');
+  const opts = { systemPrompt: 'Alpha', cwd: header(4).cwd };
+  const block = 'Runtime instructions:\n[hi-harness instructions chars 5]\nAlpha\n\n';
+  const original = block + '[hi-harness input ' + randomUUID() + ']\nFirst';
+  await writeFile(
+    path,
+    zstdCompressSync(
+      jsonl(
+        header(4),
+        row('user/message', 1, {
+          role: 'user',
+          source: { kind: 'user' },
+          content: [text(original)],
+        }),
+      ),
+    ),
+  );
+  async function send(session) {
+    const run = sdk.startRun(session.id, 'inspect-selection');
+    const events = await Array.fromAsync(run.events());
+    assert.equal((await run.result).status, 'completed');
+    assert.ok(!events.some((event) => event.type === 'context.compacted'));
+    const wire = await readFile(join(home, 'prompts.jsonl'), 'utf8');
+    const blocks = JSON.parse(wire.trim().split('\n').at(-1));
+    return blocks.filter((b) => b.text.startsWith('Runtime instructions:'));
+  }
+  const session = await sdk.continueConversation(archivedId, opts);
+  assert.deepEqual(await send(session), []);
+  await sdk.closeSession(session.id);
+  await appendFile(
+    path,
+    zstdCompressSync(
+      jsonl(row('compaction/end', 2, { compactionId: 'failed', error: 'summary failed' })),
+    ),
+  );
+  const unchanged = await sdk.continueConversation(archivedId, opts);
+  assert.deepEqual(await send(unchanged), []);
+  await sdk.closeSession(unchanged.id);
+  await appendFile(
+    path,
+    zstdCompressSync(jsonl(row('compaction/end', 3, { compactionId: 'detached' }))),
+  );
+  const resumed = await sdk.continueConversation(archivedId, opts);
+  const restored = await send(resumed);
+  assert.equal(restored.length, 1);
+  assert.ok(restored[0].text.startsWith(block));
+  assert.deepEqual(await send(resumed), []);
+});
+
+test('DSH checks the latest instruction block and follows appended compaction records', async (t) => {
+  const { sdk, home, dir } = await archiveFixture(t);
+  const path = join(dir, 'session.v4.jsonl.zstd');
+  const block = 'Runtime instructions:\n[hi-harness instructions chars 5]\nAlpha\n\n';
+  const boundary = '[hi-harness input ' + randomUUID() + ']\n';
+  const literal = 'Runtime instructions:\n[hi-harness instructions chars 4]\nBeta\n\n';
+  const clear = 'Runtime instructions:\nThe previous runtime instructions no longer apply.\n\n';
+  const user = (seq, value) =>
+    row('user/message', seq, { role: 'user', source: { kind: 'user' }, content: [text(value)] });
+  await writeFile(
+    path,
+    zstdCompressSync(
+      jsonl(
+        header(4),
+        user(1, block + boundary + 'One'),
+        user(2, 'Runtime instructions:\nPasted log'),
+        user(3, literal),
+        user(4, clear),
+        user(5, boundary + literal + boundary + 'Pasted turn'),
+      ),
+    ),
+  );
+  const reference = await sdk.readReference(archivedId);
+  assert.deepEqual(
+    reference.messages.map((m) => m.text),
+    [
+      block + 'One',
+      'Runtime instructions:\nPasted log',
+      literal,
+      clear,
+      literal + boundary + 'Pasted turn',
+    ],
+  );
+  // The listing supplied the native cwd, which differs from the driver default.
+  const session = await sdk.continueConversation(archivedId, { systemPrompt: 'Alpha' });
+  async function send(expectedEvents = 0) {
+    const run = sdk.startRun(session.id, 'inspect-selection');
+    const events = await Array.fromAsync(run.events());
+    assert.equal((await run.result).status, 'completed');
+    assert.equal(events.filter((e) => e.type === 'context.compacted').length, expectedEvents);
+  }
+  await send();
+  await appendFile(
+    path,
+    zstdCompressSync(
+      jsonl(row('compaction/end', 6, { compactionId: 'failed', error: 'summary failed' })),
+    ),
+  );
+  await send();
+  await appendFile(
+    path,
+    zstdCompressSync(
+      jsonl(
+        {
+          ...row('compaction/end', 7, { compactionId: 'done', metadata: 'x'.repeat(96 * 1024) }),
+          surfaceOp: 'none',
+        },
+        user(8, clear),
+        user(9, literal),
+      ),
+    ),
+  );
+  await send(1);
+  await send();
+  await send();
+  const turns = (await readFile(join(home, 'prompts.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map(JSON.parse);
+  assert.deepEqual(
+    turns.map((parts) => parts.length),
+    [1, 1, 1, 2, 1],
+  );
+  assert.ok(turns[3][0].text.startsWith(block));
+  assert.match(turns[3][0].text.slice(block.length), /^\[hi-harness input [0-9a-f-]{36}\]\n$/);
 });

@@ -41,6 +41,7 @@ import type {
   Snapshot,
   SteerOptions,
   HarnessModel,
+  HarnessRateLimit,
   Tool,
   AtomicCapability,
   CapabilityContext,
@@ -183,6 +184,18 @@ export class Harness {
         capability: 'session.fork',
         kind: 'semantic',
         message: 'Native fork does not guarantee an independent conversation',
+      });
+      fork.available = false;
+    }
+    if (
+      fork.available &&
+      context.options?.lastTurnId !== undefined &&
+      !driver.capabilities['session.fork'].semantics?.forkThroughTurn
+    ) {
+      fork.reasons.push({
+        capability: 'session.fork',
+        kind: 'semantic',
+        message: 'Native fork cannot stop at a specific turn',
       });
       fork.available = false;
     }
@@ -330,14 +343,28 @@ export class Harness {
     };
   }
   /** Forks native history without starting a turn or promising filesystem isolation. */
-  async forkConversation(nativeId: string, options: SessionOptions = {}): Promise<Session> {
+  async forkConversation(
+    nativeId: string,
+    options: SessionOptions & { lastTurnId?: string } = {},
+    beforeDispatch?: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
+  ): Promise<Session> {
+    if (!nativeId?.trim()) throw new Error('Missing native fork source');
+    if (options.lastTurnId !== undefined && !options.lastTurnId.trim())
+      throw new Error('Missing native fork boundary');
     await this.requireAction('forkConversation', { nativeSessionId: nativeId, options });
     if (options.expectedNativeSessionVersion !== undefined) {
       if (!this.driver.expectSessionVersion) throw new Error('runtime_session_version_unsupported');
       this.driver.expectSessionVersion(nativeId, options.expectedNativeSessionVersion);
     }
     return this.observer.async('api.session.fork', {}, () =>
-      this.createSessionInternal(options, nativeId),
+      this.createSessionInternal(
+        options,
+        nativeId,
+        options.lastTurnId,
+        beforeDispatch,
+        verifyHistory,
+      ),
     );
   }
   /** Copies visible transcript data into a new target session. Does not execute either session. */
@@ -347,8 +374,7 @@ export class Harness {
     options: SessionOptions = {},
   ): Promise<ConversationTransfer> {
     await this.requireAction('transferConversation', { nativeSessionId: nativeId }, target);
-    const messages: { role: 'user' | 'assistant'; text: string }[] = [];
-    let pages = 0;
+    const pages: { role: 'user' | 'assistant'; text: string }[][] = [];
     let cursor: string | undefined;
     do {
       const page = await this.driver.readHistorySession!(nativeId, cursor);
@@ -357,10 +383,11 @@ export class Harness {
         page.session.nativeSessionVersion !== options.expectedNativeSessionVersion
       )
         throw new Error('Native session identity mismatch');
-      messages.push(...page.messages.map(({ role, text }) => ({ role, text })));
-      pages++;
+      pages.push(page.messages.map(({ role, text }) => ({ role, text })));
       cursor = page.nextCursor;
     } while (cursor);
+    // History cursors go backwards, but each page is already chronological.
+    const messages = pages.reverse().flat();
     const source = { harness: this.driver.name, nativeSessionId: nativeId };
     const transcript = JSON.stringify({ source, messages });
     const { expectedNativeSessionVersion: _sourceVersion, ...targetOptions } = options;
@@ -379,7 +406,7 @@ export class Harness {
       session,
       resumeOptions: structuredClone(resumeOptions),
       source,
-      copied: { messages: messages.length, pages },
+      copied: { messages: messages.length, pages: pages.length },
       losses: [
         'tool state',
         'hidden context',
@@ -417,6 +444,11 @@ export class Harness {
       if (!this.driver.listModels) throw new Error('Model discovery unsupported');
       return structuredClone(await this.driver.listModels());
     });
+  }
+
+  async readRateLimits(): Promise<readonly HarnessRateLimit[]> {
+    this.active();
+    return (await this.driver.readRateLimits?.()) ?? [];
   }
 
   async reconnect(): Promise<HarnessInfo> {
@@ -503,11 +535,11 @@ export class Harness {
 
   private async readConversationReference(nativeId: string) {
     const page = await this.readConversation(nativeId);
-    const messages = [...page.messages];
+    const pages = [page.messages];
     let cursor = page.nextCursor;
     while (cursor) {
       const next = await this.readConversation(nativeId, cursor);
-      messages.push(...next.messages);
+      pages.push(next.messages);
       cursor = next.nextCursor;
     }
     return {
@@ -519,7 +551,7 @@ export class Harness {
         : {}),
       ...optional('metadata', page.session.metadata),
       ...(page.session.metadata?.projectId ? { projectId: page.session.metadata.projectId } : {}),
-      messages,
+      messages: pages.reverse().flat(),
     };
   }
 
@@ -1010,6 +1042,9 @@ export class Harness {
   private async createSessionInternal(
     options: SessionOptions,
     forkFrom?: string,
+    lastTurnId?: string,
+    beforeDispatch?: () => Promise<void>,
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
   ): Promise<Session> {
     this.active();
     const { snapshot, extensions } = this.configuration(options);
@@ -1021,10 +1056,20 @@ export class Harness {
       const nativeId = await this.observer.async(
         forkFrom === undefined ? 'native.session.create' : 'native.session.fork',
         { 'hh.session.id': id },
-        () =>
-          forkFrom === undefined
-            ? this.driver.create(structuredClone(snapshot))
-            : this.driver.fork!(forkFrom, structuredClone(snapshot)),
+        async () => {
+          const config = structuredClone(snapshot);
+          if (forkFrom === undefined) return this.driver.create(config);
+          if (!beforeDispatch) return this.driver.fork!(forkFrom, config, lastTurnId);
+          if (!this.driver.prepareFork) throw new Error('Native fork preparation unavailable');
+          const dispatch = await this.driver.prepareFork(
+            forkFrom,
+            config,
+            lastTurnId,
+            verifyHistory,
+          );
+          await beforeDispatch();
+          return dispatch();
+        },
       );
       if (!nativeId) throw new Error('Missing native session identity');
       const session = {

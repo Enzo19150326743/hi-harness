@@ -55,7 +55,21 @@ test(
             agent: { agentId: req.headers['x-agent-id'], name: 'hi bot' },
           }),
         );
-      else if (req.url === '/v1/chat/conversations/second-chat/approvals?runId=r2') {
+      else if (req.url === '/v1/runtime-profiles/quotas') {
+        res.end(
+          JSON.stringify([
+            {
+              profileId: 'local',
+              kind: 'codex',
+              limits: [
+                { windowMinutes: 300, remainingPercent: 83 },
+                { windowMinutes: 10080, remainingPercent: 12, resetsAt: 1893456000 },
+              ],
+            },
+            { profileId: 'other', kind: 'claude-code', limits: [] },
+          ]),
+        );
+      } else if (req.url === '/v1/chat/conversations/second-chat/approvals?runId=r2') {
         res.end(
           JSON.stringify({
             runId: 'r2',
@@ -215,6 +229,7 @@ test(
           'DesktopEdition',
           'RuntimeLog',
           'CompanionState',
+          'CompanionUsage',
           'CompanionView',
           'CompanionSprite',
           'PetDefinition',
@@ -251,6 +266,10 @@ test(
     );
     assert.ok(requests.some((r) => r.path === '/v1/notifications' && r.agent === 'second'));
     assert.ok(approved);
+    assert.deepEqual(
+      requests.filter((r) => r.path === '/v1/runtime-profiles/quotas').map((r) => r.agent),
+      ['second', 'second'],
+    );
     // Includes conversation reads and restoring dismissed errors across identity switches.
     assert.ok(
       requests.filter((r) => r.path === '/v1/notifications').length <= 20,

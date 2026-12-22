@@ -55,11 +55,11 @@ Codex 映射到 thread 的指令、动态工具和 cwd。OpenClaw 指令/工具�
 
 Codex 的预建旁聊在绑定 `env` 前须已持久化：hi harness 首次发送会先为新线程命名。SDK 确认历史可读后才释放预建写连接并重新加载配置；尚未命名、没有历史的空线程明确拒绝，保留原写连接供宿主完成命名。
 
-验收：两个并行会话的指令、工具和 cwd 不串；未选工具无法执行；空白名单、未知工具、配置不同的恢复和原生不支持均有负向测试。单元/协议夹具已覆盖。2026-11-02：真实 Codex 0.166.0-alpha.5.1 配合合成 Responses 端点核对了会话指令、工具裁剪、cwd 与恢复；真实 OpenClaw 2026.10.9 配合合成 Completions 核对了指令追加/替换、会话工具裁剪、cwd 与恢复；cwd 另由 Gateway sessions.describe 的持久绑定核对。直接 Schema 和默认 Tool Search 两种表面分别覆盖，Tool Search 的复合 callId 原样保留。受控流另已核对正常执行的完整末尾，以及按 Run ID 停止后上游提前断开、原生会话不含未生成的末尾标记。未新增真实模型会话与截图验收。
+验证会话隔离时，给两个并行会话配置不同的指令、工具和工作目录。分别检查创建、执行和恢复后的配置，确认未选工具无法执行，恢复时传入不同配置会被拒绝。若 Codex 会话的写连接被外部查看器占用，先关闭该查看器再恢复。
 
 ## 执行 API
 
-本轮仅 Codex、OpenClaw；OpenCode 保留 `run()`，不承诺新增控制能力。事件是产品数据，Trace 是只读调试，两者不互相替代。
+调用前通过 `describe()` 获取当前连接的控制能力。宿主通过执行事件更新业务状态，Trace 仅用于诊断。
 
 ```ts
 const info = await sdk.describe(); // 原生版本、连接状态、控制能力；不保证模型账号可用
@@ -98,7 +98,7 @@ Codex 原生审批按 thread/turn/request 路由；可配置审批策略与 sand
 
 Host 管理账号、Profile、连接与工作目录的真实资源作用域；Conversations 保存产品会话绑定，Policy 决定权限，Execution 负责产品执行转换、账本、游标、重连补发和结果回投。Adapter 提供领域动作与在途控制，Driver 映射原生协议。
 
-## 新增 API 验收
+## Codex 与 OpenClaw 控制验收
 
 - 两端：回执早于终态；同一 Run 可并行订阅文本增量、工具开始/结束与终态，序号和原生身份可核对。慢消费者缺口明确；断线未知不重发。停止订阅不影响 Agent。
 - Codex：按 turn 身份停止/steer；原生命令/文件审批批准和拒绝均续接原请求，未知或其他 turn 的请求不得批准。
@@ -106,13 +106,16 @@ Host 管理账号、Profile、连接与工作目录的真实资源作用域；Co
 - 两端宿主工具：ask 时副作用为零；批准后原调用只执行一次，拒绝、过期、重复答复、停止均不重复执行。Policy 的错误不得默认放行。
 - 真实原生会话与截图为最终凭据；单元/协议/合成模型用例只补充自动化覆盖，不代替完整人审验收。
 
-2026-10-31 检查点：两端真实模型已完成回执、事件订阅、宿主工具 ask→allow→原调用续跑、结果回收和会话恢复，并核对原生会话截图。Codex 原生进程回归与 OpenClaw 三种注入模式回归通过；Codex 命令与文件修改的批准/拒绝、steer 和按 ID 停止另已通过真实二进制与合成模型端点验证；两端完整逐路径界面验收仍未完成。
+OpenClaw 的 `aborted` 事件只能确认原生会话报告了中止。要判断模型服务是否停止生成，需要核对对应服务的请求记录或上游响应流。不同服务须分别验证。
 
-OpenClaw `2026.4.2` 的普通 OpenAI Completions 路径已通过受控流对照：正常执行有多段增量与最终标记；按 Run ID 停止后上游提前断开，原生历史仅保留起始片段并标记 aborted。用例为 `openclaw-controls.native.test.mjs`，模型端为本地合成流。先前 ChatGPT/Codex provider 的真实模型样本虽收到 aborted，历史仍有完整输出，不能证明底层生成中止，继续记为未通过。Codex 六条控制用例使用真实二进制与合成 Responses；两端均不以这些夹具证明真实模型效果。
+在仓库根目录运行原生控制用例。将 `HH_OPENCLAW_COMMAND` 指向本机的 OpenClaw 可执行文件。真实模型的运行条件见[共同验收](../README.md#共同验收)。
 
-2026-11-02 steer 复验：Codex `0.166.0-alpha.5.1`、OpenClaw `2026.10.9` 的真实二进制 + 合成模型均通过；两端 `gpt-6-luna` 真实模型会话也完成了工具执行中追加要求，由原 Run 返回仅在 steer 中提供的随机标记。OpenClaw 原生界面已核对工具调用、追加消息和最终回答；Codex 保留可 resume 的原生会话，未新增界面截图。回执错配、断线、旧版/权限限制、空输入和已结束执行另由单元/协议测试覆盖，不计为这些边界的完整界面验收。
+```sh
+HH_NATIVE_CODEX=1 HH_NATIVE_OPENCLAW=1 HH_OPENCLAW_COMMAND=/absolute/openclaw \
+  node --test packages/harness-adapter/tests/{codex,openclaw}-controls.native.test.mjs
+```
 
-复现：`HH_NATIVE_CODEX=1 HH_NATIVE_OPENCLAW=1 HH_OPENCLAW_COMMAND=/absolute/openclaw node --test packages/harness-adapter/tests/{codex,openclaw}-controls.native.test.mjs`；真实模型命令见包 README。OpenClaw 使用当前原生凭据 API 写入隔离库，不再依赖旧版 auth-profiles.json；不会写个人登录或提供 refresh token。最终人审仍以保留的原生会话为准。
+## 执行状态与回执
 
 受控执行在原生接纳后不受固定总时限结束；工具、观察和控制保持到原生终态或实际控制连接失效。SDK 在调用 driver 前确认 Run 已结束时抛出 `RunNotActiveError`（仍为 Error），供宿主明确识别未发送；原生 RPC 发出后的错误仍是未知交付，不能据此重投。`describe().capabilities.currentRunSteer` 表示追加仍归于被观察的原生 Run；目前 Codex 提供，OpenClaw 的 current-or-next-turn 不提供此保证。
 

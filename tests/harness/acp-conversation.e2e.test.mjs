@@ -154,6 +154,13 @@ for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
       },
       { timeout: 12000, interval: 60 },
     );
+    const turns = (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    assert.ok(turns.length >= 2);
+    for (const blocks of turns.slice(1))
+      assert.ok(!blocks.some((block) => block.text?.startsWith('Runtime instructions:\n')));
   });
 
   async function replyScenario(t, sessions) {
@@ -762,13 +769,95 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
         const snap = await client.get(conversationId);
         assert.equal(snap.turnMessageId, sent.turnMessageId);
         assert.equal(snap.status, 'failed');
-        assert.equal(snap.failureReason, 'image_input_unsupported');
+        assert.equal(
+          snap.failureReason,
+          reason === 'oversized' ? 'image_input_limit' : 'image_input_unavailable',
+        );
       },
       { timeout: 12000, interval: 60 },
     );
   }
 });
 
+for (const [supported, caption] of [
+  [true, 'Inspect screenshot'],
+  [true, ''],
+  [false, ''],
+]) {
+  test(
+    'side chat opening image: ' +
+      (supported ? 'supported' : 'unsupported') +
+      ' ' +
+      (caption ? 'with caption' : 'alone'),
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'hh-opening-image-'));
+      const wire = join(root, 'opening.jsonl');
+      const previous = process.env.ACP_FIXTURE_IMAGE;
+      if (supported) process.env.ACP_FIXTURE_IMAGE = '1';
+      else delete process.env.ACP_FIXTURE_IMAGE;
+      t.after(() => {
+        if (previous === undefined) delete process.env.ACP_FIXTURE_IMAGE;
+        else process.env.ACP_FIXTURE_IMAGE = previous;
+      });
+      const profileId = 'host-dsh-image';
+      const client = await startClient(t, root, [
+        {
+          profileId,
+          kind: 'dsh',
+          cwd: root,
+          command: process.execPath,
+          commandArgs: [
+            peer,
+            'deepseek-harness-acp',
+            ...(supported ? [wire] : ['--disallowedTools', 'read_image']),
+          ],
+        },
+      ]);
+      const { conversationId } = await client.createHistoryDraft(profileId, 'opening-image');
+      const dir = join(await client.workspace(), '.hh-attachments', 'sample');
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 'demo.png');
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      );
+      await writeFile(path, bytes);
+      const input = [caption, attachmentMarkdown({ path, name: 'demo.png', kind: 'image' })]
+        .filter(Boolean)
+        .join('\n\n');
+      await client.send(conversationId, input, 'first-image', { response: 'receipt' });
+      await t.waitFor(
+        async () => {
+          const snap = await client.get(conversationId);
+          if (!supported) {
+            assert.equal(snap.failureReason, 'image_input_unsupported');
+            return;
+          }
+          const reply = snap.messages.find((m) => m.role === 'assistant');
+          const [image] = JSON.parse(reply.text);
+          assert.equal(image.type, 'image');
+          assert.equal(image.mimeType, 'image/png');
+          assert.equal(image.bytes, bytes.toString('base64').length);
+        },
+        { timeout: 12000, interval: 60 },
+      );
+      if (supported) {
+        const prompts = (await readFile(wire, 'utf8'))
+          .trim()
+          .split('\n')
+          .flatMap((line) => JSON.parse(line));
+        const images = prompts.filter((block) => block.type === 'image');
+        assert.deepEqual(
+          images.map((block) => block.data),
+          [bytes.toString('base64')],
+        );
+      }
+      const { title } = await client.get(conversationId);
+      if (!caption) assert.equal(title, 'demo.png');
+      else assert.doesNotMatch(title, /\.hh-attachments/);
+    },
+  );
+}
 test('DSH rejects image attachments when read_image is disabled and inline imageInput is unavailable', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-dsh-no-read-image-'));
   const profileId = 'host-dsh-restricted';
@@ -813,6 +902,7 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     if (prevImage === undefined) delete process.env.ACP_FIXTURE_IMAGE;
     else process.env.ACP_FIXTURE_IMAGE = prevImage;
   });
+  const wire = join(root, 'image-prompts.jsonl');
   const profileId = 'host-dsh-image';
   const client = await startClient(t, root, [
     {
@@ -820,7 +910,7 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
       kind: 'dsh',
       cwd: root,
       command: process.execPath,
-      commandArgs: [peer, 'deepseek-harness-acp'],
+      commandArgs: [peer, 'deepseek-harness-acp', wire],
     },
   ]);
 
@@ -851,6 +941,47 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     { timeout: 12000, interval: 60 },
   );
 
+  const prompts = async () =>
+    (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+  const waitForReply = (count) =>
+    t.waitFor(
+      async () => {
+        const snap = await client.get(conversationId);
+        assert.equal(snap.status, 'succeeded');
+        assert.equal(snap.messages.filter((m) => m.role === 'assistant').length, count);
+      },
+      { timeout: 12000, interval: 60 },
+    );
+  // A cold start restores a textual reference, including after the file disappears.
+  await client.restart();
+  await client.send(conversationId, 'inspect-selection', 'plain-after-restart');
+  await waitForReply(2);
+  const restored = (await prompts()).at(-1);
+  assert.ok(restored.some((block) => block.text?.includes('shot.png')));
+  assert.ok(restored.every((block) => block.type === 'text'));
+  await rm(pngFile);
+  await client.restart();
+  const newFile = join(attachmentDir, 'new.png');
+  await writeFile(newFile, pngBytes);
+  await client.send(
+    conversationId,
+    'HH_TEST_MISSED_REPLY\n' +
+      attachmentMarkdown({ path: newFile, name: 'new.png', kind: 'image' }),
+    'new-image',
+  );
+  await waitForReply(3);
+  const [fresh, recovery] = (await prompts()).slice(-2);
+  assert.equal(fresh.filter((block) => block.type === 'image').length, 1);
+  assert.ok(fresh.some((block) => block.text?.includes('shot.png')));
+  assert.ok(
+    recovery.some((block) => block.text?.includes('The host started this final recovery turn')),
+  );
+  assert.ok(recovery.every((block) => block.type === 'text'));
+  const sent = (await prompts()).length;
+
   // Even when the peer advertises image support, an unreadable attachment path fails explicitly.
   const missingPng = join(attachmentDir, 'missing.png');
   await client.send(
@@ -863,10 +994,11 @@ test('ACP forwards image blocks when peer advertises image support and fails cle
     async () => {
       const snap = await client.get(conversationId);
       assert.equal(snap.status, 'failed');
-      assert.equal(snap.failureReason, 'image_input_unsupported');
+      assert.equal(snap.failureReason, 'image_input_unavailable');
     },
     { timeout: 12000, interval: 60 },
   );
+  assert.equal((await prompts()).length, sent);
 });
 
 test('DSH setup status distinguishes installed CLI vs configured provider', async (t) => {

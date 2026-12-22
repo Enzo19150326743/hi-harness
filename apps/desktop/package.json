@@ -49,6 +49,7 @@
     "react-markdown": "10.1.0",
     "katex": "0.16.47",
     "micromark": "4.0.3",
+    "rehype-highlight": "7.0.2",
     "rehype-katex": "7.0.1",
     "remark-cjk-friendly": "2.3.4",
     "remark-gfm": "4.0.1",
@@ -69,6 +70,7 @@
     "@types/qrcode": "1.5.6",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.2",
+    "linkedom": "0.18.15",
     "mdast": "npm:@types/mdast@4.0.4",
     "vite": "8.3.5",
     "ws": "8.22.0"

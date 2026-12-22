@@ -13,7 +13,7 @@ import { execFile } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
-import { delimiter, dirname, isAbsolute, join, basename } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 import {
   hashLocalFile,
   localFileRevision,
@@ -45,7 +45,7 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { installEnvironment, shellArgument } from './environment.js';
+import { installEnvironment, shellArgument, windowsShimCommand } from './environment.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
@@ -123,6 +123,27 @@ function* executableEntries(dir: string, name: string) {
     yield openCodeEntry(dir);
     yield openCodeEntry(dir, 'opencode-ai');
   }
+}
+
+/**
+ * The DeepSeek Harness desktop app bundles its CLI as `resources/runtime/cli/bin/dsh.cmd`.
+ * The installer publishes it under Programs (default) and a `deepseek-harness/bin` shim.
+ */
+export function dshDesktopCommands(localAppData: string, installDirs: readonly string[] = []) {
+  return [
+    ...new Set([
+      join(localAppData, 'Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd'),
+      join(localAppData, 'deepseek-harness/bin/dsh.cmd'),
+      ...installDirs.map((dir) => join(dir, 'resources/runtime/cli/bin/dsh.cmd')),
+    ]),
+  ];
+}
+
+async function isHarnessExecutableFile(command: string) {
+  // Batch launchers are plain files; Windows starts them through cmd.exe.
+  return windows && /\.(cmd|bat)$/i.test(command)
+    ? isLocalRegularFile(command)
+    : isLocalExecutableFile(command);
 }
 
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
@@ -373,12 +394,14 @@ export function openCodeTransport(version: string) {
 
 // This lightweight probe only reads a CLI version.
 async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
-  const { stdout } = await exec(entry.command, [...entry.args, '--version'], {
+  const shim = windowsShimCommand(entry.command);
+  const { stdout } = await exec(shim.command, [...entry.args, '--version'], {
     timeout: 5000,
     windowsHide: true,
     maxBuffer: 65536,
     cwd,
     env,
+    ...(shim.shell ? { shell: true } : {}),
   });
   return parseCliVersion(stdout);
 }
@@ -501,7 +524,13 @@ export function createHarnessInstallations(
   directory: string,
   resources: string,
   login: RuntimeLaunchInput['codexLogin'] = {},
+  options: {
+    now?: () => number;
+    probeCacheTtlMs?: number;
+    darwinLoginPathDirs?: () => Promise<string[]>;
+  } = {},
 ) {
+  const now = options.now ?? Date.now;
   const selectionFile = join(directory, 'harnesses', 'codex-entry.json');
   async function selection() {
     let stored = await readLocalConfigText(selectionFile, { optional: true });
@@ -544,6 +573,117 @@ export function createHarnessInstallations(
   }
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
+  const darwinShellPathTtlMs = 30 * 60_000;
+  let darwinShellPathCache: { dirs: string[]; expiresAt: number } | undefined;
+  let darwinShellPathPending: Promise<string[]> | undefined;
+  const dshDesktopInstallTtlMs = 30 * 60_000;
+  let dshDesktopInstallCache: { dirs: string[]; expiresAt: number } | undefined;
+  let dshDesktopInstallPending: Promise<string[]> | undefined;
+  // Custom DeepSeek Harness install locations are recorded by the installer's uninstall entry.
+  function refreshDshDesktopInstallDirs(): Promise<string[]> {
+    if (!dshDesktopInstallPending) {
+      const systemRoot = process.env.SystemRoot;
+      const pending = (
+        systemRoot
+          ? exec(
+              join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
+              [
+                '-NoProfile',
+                '-NonInteractive',
+                '-Command',
+                [
+                  "$ErrorActionPreference = 'SilentlyContinue'",
+                  "$keys = @('HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*', 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')",
+                  "Get-ItemProperty -Path $keys | Where-Object { $_.DisplayName -like 'DeepSeek Harness*' -and $_.InstallLocation } | ForEach-Object { $_.InstallLocation }",
+                ].join('\n'),
+              ],
+              { timeout: 10_000, windowsHide: true, maxBuffer: 65536 },
+            ).then(({ stdout }) =>
+              stdout
+                .split(/\r?\n/)
+                .map((line) => line.trim().replace(/^"(.*)"$/, '$1'))
+                .filter(isAbsolute),
+            )
+          : Promise.resolve<string[]>([])
+      )
+        .catch(() => [])
+        .then((dirs) => {
+          dshDesktopInstallCache = { dirs, expiresAt: now() + dshDesktopInstallTtlMs };
+          return dirs;
+        })
+        .finally(() => {
+          dshDesktopInstallPending = undefined;
+        });
+      dshDesktopInstallPending = pending;
+    }
+    return dshDesktopInstallPending;
+  }
+  async function dshDesktopInstallDirs(signal?: AbortSignal): Promise<string[]> {
+    if (dshDesktopInstallCache) {
+      if (now() >= dshDesktopInstallCache.expiresAt) void refreshDshDesktopInstallDirs();
+      return dshDesktopInstallCache.dirs;
+    }
+    const pending = refreshDshDesktopInstallDirs();
+    if (!signal) return pending;
+    if (signal.aborted) return [];
+    return Promise.race([
+      pending,
+      new Promise<string[]>((resolve) => {
+        signal.addEventListener('abort', () => resolve([]), { once: true });
+      }),
+    ]);
+  }
+  function refreshDarwinLoginPath(home: string): Promise<string[]> {
+    if (!darwinShellPathPending) {
+      const shellEnv = { ...installEnvironment(home) };
+      delete shellEnv.TMPDIR;
+      delete shellEnv.TEMP;
+      delete shellEnv.TMP;
+      const readDirs = options.darwinLoginPathDirs
+        ? options.darwinLoginPathDirs()
+        : exec('/bin/zsh', ['-lic', 'printf "%s\\n" "$PATH"'], {
+            cwd: home,
+            env: shellEnv,
+            timeout: 2500,
+            maxBuffer: 16384,
+          }).then((shell) => {
+            const line = shell.stdout.trim().split('\n').at(-1) ?? '';
+            return line.split(delimiter).filter(isAbsolute);
+          });
+      darwinShellPathPending = readDirs
+        .then((dirs) => {
+          const valid = dirs.filter(isAbsolute);
+          darwinShellPathCache = { dirs: valid, expiresAt: now() + darwinShellPathTtlMs };
+          return valid;
+        })
+        .catch(() => {
+          darwinShellPathCache = {
+            dirs: darwinShellPathCache?.dirs ?? [],
+            expiresAt: now() + 60_000,
+          };
+          return darwinShellPathCache.dirs;
+        })
+        .finally(() => {
+          darwinShellPathPending = undefined;
+        });
+    }
+    return darwinShellPathPending;
+  }
+  async function darwinLoginPathDirs(home: string, signal?: AbortSignal): Promise<string[]> {
+    if (darwinShellPathCache) {
+      if (now() >= darwinShellPathCache.expiresAt) void refreshDarwinLoginPath(home);
+      return darwinShellPathCache.dirs;
+    }
+    const pending = refreshDarwinLoginPath(home);
+    if (!signal) return pending;
+    if (signal.aborted) return [];
+    return Promise.race([
+      pending,
+      new Promise<string[]>((resolve) => {
+        signal.addEventListener('abort', () => resolve([]), { once: true });
+      }),
+    ]);
+  }
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
     if (kind === 'opencode' || kind === 'claude-code') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
@@ -628,16 +768,13 @@ export function createHarnessInstallations(
       if (command) yield direct(command);
     }
     if (process.platform === 'darwin') {
+      const shellDirs = await darwinLoginPathDirs(home, signal);
       for (const binaryName of binaryNames) {
-        if (signal?.aborted) return;
-        const shell = await exec('/bin/zsh', ['-lic', 'command -v ' + binaryName], {
-          env: installEnvironment(home),
-          timeout: 5000,
-          maxBuffer: 16384,
-          ...(signal ? { signal } : {}),
-        }).catch(() => undefined);
-        const path = shell?.stdout.trim().split('\n').at(-1);
-        if (path && isAbsolute(path) && basename(path) === binaryName) yield direct(path);
+        for (const dir of shellDirs) {
+          if (signal?.aborted) return;
+          if (directories.has(dir)) continue;
+          yield* executableEntries(dir, binaryName);
+        }
       }
       for (const apps of ['/Applications', join(home, 'Applications')]) {
         if (kind === 'dsh')
@@ -649,9 +786,114 @@ export function createHarnessInstallations(
             );
       }
     }
+    if (windows && kind === 'dsh') {
+      // The desktop app's bundled dsh.cmd is not found by the .exe-only PATH scan above.
+      const configured = process.env.LOCALAPPDATA?.trim();
+      const localAppData =
+        configured && isAbsolute(configured) ? configured : join(home, 'AppData/Local');
+      const commands = new Set<string>();
+      if (isAbsolute(localAppData)) {
+        for (const command of dshDesktopCommands(localAppData)) {
+          commands.add(command);
+          if (await isLocalRegularFile(command)) yield direct(command);
+        }
+      }
+      for (const dir of await dshDesktopInstallDirs(signal)) {
+        const command = join(dir, 'resources/runtime/cli/bin/dsh.cmd');
+        if (!commands.has(command) && (await isLocalRegularFile(command))) {
+          commands.add(command);
+          yield direct(command);
+        }
+      }
+    }
   }
-  // Discovery and the Codex detail request can overlap. Share each live CLI probe.
+  // Discovery and the Codex detail request can overlap. Share each live CLI probe and cache
+  // positive probes keyed by executable/script file revision so repeat status checks stay fast.
   const probes = new Map<string, ReturnType<typeof inspectHarness>>();
+  const verifiedProbeTtlMs = options.probeCacheTtlMs ?? 30 * 60_000;
+  let probeGeneration = 0;
+  const verifiedProbes = new Map<
+    string,
+    {
+      revision: string | null;
+      value: Awaited<ReturnType<typeof inspectHarness>>;
+      expiresAt: number;
+    }
+  >();
+  const refreshingProbes = new Map<string, Promise<unknown>>();
+  function clearProbeCache() {
+    probeGeneration += 1;
+    verifiedProbes.clear();
+    refreshingProbes.clear();
+  }
+  function runFreshProbe(
+    kind: InstallKind,
+    entry: Entry,
+    versionOnly: boolean,
+    cacheKey: string,
+    revision: string | null,
+    signal?: AbortSignal,
+  ) {
+    const generation = probeGeneration;
+    const task =
+      versionOnly &&
+      kind !== 'opencode' &&
+      kind !== 'antigravity' &&
+      kind !== 'gemini' &&
+      kind !== 'dsh' &&
+      kind !== 'claude-code'
+        ? kind === 'codex'
+          ? versionForStatus(entry.command)
+          : probeHarnessVersion(entry)
+        : probe(kind, entry, signal);
+    return task.then(
+      (result) => {
+        if (generation !== probeGeneration) return result;
+        if (result) {
+          verifiedProbes.set(cacheKey, {
+            revision,
+            value: result,
+            expiresAt: now() + verifiedProbeTtlMs,
+          });
+        } else if (!signal?.aborted && verifiedProbes.get(cacheKey)?.revision === revision) {
+          verifiedProbes.delete(cacheKey);
+        }
+        return result;
+      },
+      (error) => {
+        if (
+          generation === probeGeneration &&
+          !signal?.aborted &&
+          verifiedProbes.get(cacheKey)?.revision === revision
+        ) {
+          verifiedProbes.delete(cacheKey);
+        }
+        throw error;
+      },
+    );
+  }
+  async function cachedProbe(
+    kind: InstallKind,
+    entry: Entry,
+    versionOnly: boolean,
+    signal?: AbortSignal,
+  ) {
+    const cacheKey = JSON.stringify([kind, versionOnly, entry.command, entry.args]);
+    const revision = await acpEntryIdentity({ ...entry, version: '' });
+    const cached = verifiedProbes.get(cacheKey);
+    if (cached && cached.revision === revision) {
+      if (now() >= cached.expiresAt && !refreshingProbes.has(cacheKey)) {
+        const refresh = runFreshProbe(kind, entry, versionOnly, cacheKey, revision)
+          .catch(() => undefined)
+          .finally(() => {
+            if (refreshingProbes.get(cacheKey) === refresh) refreshingProbes.delete(cacheKey);
+          });
+        refreshingProbes.set(cacheKey, refresh);
+      }
+      return cached.value;
+    }
+    return runFreshProbe(kind, entry, versionOnly, cacheKey, revision, signal);
+  }
   function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
     if (signal) return inspectHarness(kind, entry, signal);
     const key = JSON.stringify([kind, entry.command, entry.args]);
@@ -702,22 +944,12 @@ export function createHarnessInstallations(
         if (!path || seen.has(path)) continue;
         seen.add(path);
       } else if (
-        !(await isLocalExecutableFile(entry.command)) ||
+        !(await isHarnessExecutableFile(entry.command)) ||
         (entry.args[0] && !(await isLocalRegularFile(entry.args[0])))
       )
         continue;
       if (signal?.aborted) return;
-      const result =
-        versionOnly &&
-        kind !== 'opencode' &&
-        kind !== 'antigravity' &&
-        kind !== 'gemini' &&
-        kind !== 'dsh' &&
-        kind !== 'claude-code'
-          ? kind === 'codex'
-            ? await versionForStatus(entry.command)
-            : await probeHarnessVersion(entry)
-          : await probe(kind, entry, signal);
+      const result = await cachedProbe(kind, entry, versionOnly, signal);
       if (signal?.aborted) return;
       if (result) {
         if (typeof result !== 'string') {
@@ -742,6 +974,8 @@ export function createHarnessInstallations(
     Promise<NonNullable<Awaited<ReturnType<typeof discover>>>>
   >();
   async function install(kind: InstallKind) {
+    darwinShellPathCache = undefined;
+    clearProbeCache();
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
     if (!isInstallableHarnessKind(kind)) throw new Error('harness_install_unsupported');
     const current = await discover(kind);
@@ -853,11 +1087,13 @@ export function createHarnessInstallations(
     async selectCodex(path: string) {
       if (!(await codexCandidates()).some((entry) => entry.command === path))
         throw new Error('harness_unknown_entry');
+      clearProbeCache();
       return saveSelection(path);
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);
       const path = await selectCodexRelease(directory, version);
+      clearProbeCache();
       return saveSelection(path);
     },
     discover,

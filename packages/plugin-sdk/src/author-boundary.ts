@@ -1,7 +1,7 @@
 // Also used by check:workspace before any workspace has been built.
 const sdk = '@hi-harness/plugin-sdk';
 export const authorExports: Record<string, readonly string[]> = {
-  [sdk]: ['defineExtension', 'defineChannel'],
+  [sdk]: ['ChannelError', 'defineExtension', 'defineChannel'],
   [sdk + '/browser']: [
     'composePluginUi',
     'localizeChannelPresentation',

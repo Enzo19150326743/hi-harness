@@ -13,6 +13,7 @@ const message = z
     type: z.string(),
     text: z.string().optional(),
     outcome: z.string().optional(),
+    status: z.string().optional(),
     time: z.object({ created: z.number(), completed: z.number().optional() }),
     content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
   })

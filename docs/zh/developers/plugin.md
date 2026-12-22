@@ -68,7 +68,7 @@ export default {
 
 ### 声明 Runtime 兼容范围
 
-`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.0.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.1.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
 
 从 registry 安装或更新时，Runtime 在下载压缩包前检查版本元数据，并在导入 JavaScript 前复核包内声明。候选版本不兼容时，保留已装版本、配置和启停状态；首次安装则不会注册插件。`hh update --check` 返回 `incompatible_runtime`，附带要求的范围和当前宿主 API 版本。格式无效的范围也会被拒绝。
 
@@ -228,9 +228,31 @@ async function create(api) {
 
 执行 `hh install @example/news --allow=channel:register`，打开**设置 → 连接器 → 添加连接**并选择该来源。安装后仍要完成连接和必要的授权。停用插件会隐藏渠道并释放连接，重新启用或更新时恢复原本已连接的来源。主动断开的连接保持断开。完整渠道与升级示例见 `tests/plugins/npm-lifecycle.integration.test.mjs`。
 
+### 在连接器页面配置渠道
+
+只需 `create` 的渠道继续沿用原流程。使用 SDK 0.2.0 和 Runtime API `^1.1.0` 时，渠道可以改用 `setup({ config, signal, secrets, http })`。每个助手启用插件时调用一次，返回 `{ create, authorization? }`。注册资源跟随 setup 的取消信号，单次连接跟随适配器的取消信号。
+
+- 在 `hhPlugin.permissions` 保留 `channel:register`。需要 `http:register` 或 `secrets:manage` 时，同时在该数组和 `manifest.capabilities` 里声明所用权限。
+- 在 setup 中注册插件 HTTP 路由，在 POST 处理器中校验输入。用 `secrets.read/write/delete` 管理凭据。恢复连接时可以在启用过程中读取已存凭据，写入和删除要等插件启用完成。界面只读取非敏感配置和授权状态。
+- 设置 `presentation.setupBeforeConnect: true`，让用户在授权前先进入详情。通过 `hhPlugin.ui.contributions` 向自己的 manifest ID 追加标签页。负数排序可以把该页放到「详情」前面。插件 ID 为 `news` 时可使用以下声明。
+
+```json
+{
+  "id": "access",
+  "kind": "slot",
+  "target": "connections.detail.news",
+  "mode": "append",
+  "label": "Access",
+  "labels": { "zh-CN": "访问权限" },
+  "order": -1
+}
+```
+
+按下节说明声明桌面入口和文件摘要。入口的 `mount(element, context)` 返回含 `unmount()` 的对象。标签页用 `context.client.request('GET', '/profile')` 和 `context.client.request('POST', '/profile', changes)` 读取和保存配置。连接后仍可从同一处管理。连接和断开由宿主触发，插件实现 `authorization.revoke` 清除本地授权。需要轮询诊断时，声明 `syncGroups`，用适配器上下文的 `reportSyncStatus(status, 'poll')` 报告进度。
+
 ### 添加桌面设置页
 
-仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。只允许以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 新增设置页。界面脚本在桌面 WebView 中运行，也必须可信。
+仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。新增独立设置页时，以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 声明。界面脚本在桌面 WebView 中运行，也必须可信。
 
 本地测试包安装后，打开 **设置 → 测试时钟**。页面从插件的 `GET /status` 读取时间、账号和助手 ID，可切换本地时区与 UTC，也可手动同步。停用插件会移除页面并撤销旧资源地址。在仓库根目录运行 `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs`，可用临时本机 npm 仓库验证安装和资源读取。
 
@@ -245,6 +267,14 @@ async function create(api) {
 ```
 
 读写计数属于当前插件实例，使用后可能变化。第一次修改可以给返回体增加一个字段，重新构建并启动服务，再读取同一接口。看到新字段就能确认宿主已加载修改。
+
+## 制作桌面主题
+
+在**设置 → 外观**点击 **设计主题**，在主会话草稿中补充风格描述，可附参考图，然后发送。例如「做一个安静的茶园主题，聊天气泡用灰绿色，深色模式像傍晚的茶园」。也可以直接在主会话提出制作 HH 主题的需求。想改造已有主题时，先导出主题，再把副本作为附件发送。
+
+内置技能 `hh-theme-builder` 会生成纯配色的 JSON 文件，或包含 `theme.json` 和 `assets/` 本地图片的 ZIP 文件。在外观页点击**导入**即可应用。改造已有主题时请使用新的主题 ID。想切回原来的主题，重新选中它即可。
+
+也可以在主会话说「直接帮我导入并应用」「只安装，先不切换」「列出主题」或「切换到官方默认」。可以指定名称删除自定义主题，也可以说「删除这个主题」，删除当前自定义主题并恢复官方默认。内置主题无法删除。本机 Runtime 会保存当前选择，桌面端关闭时也可以切换，下次打开时生效。配色、壁纸和装饰设置按本机账号和主题分别保存。卸载自定义主题会清除它的个性化设置，保留原始导入文件。
 
 ## 为宠物添加正前方姿势
 

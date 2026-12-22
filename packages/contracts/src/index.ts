@@ -25,6 +25,7 @@ export {
   pluginPackageSpec,
 } from './plugin.js';
 export * from './pet.js';
+export * from './theme.js';
 export type * from './conversation.js';
 export * from './conversation-artifact.js';
 export type * from './identity.js';
@@ -76,6 +77,7 @@ export * from './model-usage.js';
 export * from './background-budget.js';
 
 export * from './output.js';
+export * from './voice-call.js';
 
 export { isHhHistory } from './harness-history.js';
 export * from './goal-followup.js';

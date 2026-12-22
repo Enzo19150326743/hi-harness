@@ -141,4 +141,6 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 
 媒体模型配置支持插件级 `MediaService` 预设扩展、`MediaModelSettingsOptions.discoverModels` 模型发现回调，以及 `SpeechInputAdapters` / `SpeechOutputAdapters` 协议注入。内部供应商可在下游插件接入，不需要修改共用桌面界面，也不通过全局可变目录影响其他插件。具体二次开发示例见[模型供应商扩展](../../docs/zh/developers/plugin.md#在二次开发发行中扩展模型供应商)。
 
-宿主插件 API 当前为 `1.0.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。
+npm 渠道可以直接提供 `create`，也可以由 `setup` 绑定当前助手的配置、取消信号、凭据和 HTTP 路由，再返回适配器工厂及可选授权实现。额外权限需要显式声明。通过 `presentation.setupBeforeConnect` 和 `connections.detail.<id>` 在连接器页面完成授权前配置和后续管理。
+
+宿主插件 API 当前为 `1.1.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。

@@ -18,6 +18,8 @@ On macOS, start the runtime and desktop app together:
 pnpm dev
 ```
 
+On macOS, the desktop reloads the main or setup page if its WebKit process stops. If the reload fails or the process stops again within 30 seconds, choose **Reload Page**. The Runtime keeps running. If you open a result from the desktop pet during recovery, the app keeps the latest request even if the page stops again while opening a side chat or goal. Retrying opens the conversation without sending the message again.
+
 To work on the service alone, use:
 
 ```sh
@@ -87,6 +89,12 @@ The desktop development script checks whether its local runtime is already avail
 To check desktop appearance, confirm that Blue is selected on a fresh install. In **Settings → General**, change the accent, switch between light and dark mode, and reopen the app. Check the selected swatch, active sidebar icon, and the chat send and stop buttons. During first-run setup, switch between English and Chinese before submitting a name and again on the Agent screen. Check that the brand stays in place and that the content fades during the switch. On the Goals page, check the space above the heading and below the last starter card in English and Chinese. In a short window, scroll to the last card. Open the assistant panel and check the icon tabs and the text-width underline in both activity and schedule filters. For a pet with gaze frames, move out and back within 250 ms to check that the current pose holds. Check transitions between gaze and idle for stray pixels from adjacent frames. In **Output rules**, change the start and end times and restore the default hours. In **Models**, check the conversation, event handling, and image generation groups, including their pickers and configuration dialogs. Open **Create goal** and verify that focus starts on the heading and that Tab reaches the close button and the form.
 
 In **Tasks**, use an agent named Nova and check that the filter, task cards, and task details show **Nova负责** in Chinese and **Assigned to Nova** in English. Select the filter and verify that it shows only agent tasks. Expand a status group and check that goal headings and task cards indent one level at a time. Collapse adjacent status groups and check the spacing around their dividers. In both languages, focus **Search chats** and check for one outer focus ring with a visible text caret. Open a goal’s **More → View rules, tasks, and schedules** dialog and dismiss it with the mouse: focus should return to More without a ring. Tab navigation must still show the button’s focus indicator.
+
+## Verify profile edits
+
+In a test account with a learned preference, open the user profile in the desktop archive. Type a manual note, then edit a preference and save it. The note stays in the editor until you save or cancel it separately. Open a preference to see its source and confirm deletion.
+
+The user profile response includes `profileEntries` when the Runtime can match the generated section of `USER.md` to stored memories. Use the entry ID and the latest record revision for edits. If the section is out of sync, reload before editing.
 
 ## Desktop analytics
 

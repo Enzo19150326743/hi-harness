@@ -10,7 +10,7 @@ import {
   type AcpSessionResult,
   type AcpStartOptions,
 } from '@hi-harness/harness-adapter/driver-acp';
-import type { Snapshot } from '@hi-harness/harness-adapter/driver';
+import type { Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -72,6 +72,19 @@ export class AntigravityDriver extends AcpSessionDriver {
     capabilities: AcpInitializeResult['agentCapabilities'] | undefined,
   ): boolean {
     return supportsAntigravitySteer(version, capabilities);
+  }
+
+  protected override mapUsage(raw: unknown): TokenUsage | undefined {
+    const usage = super.mapUsage(raw);
+    if (!usage) return undefined;
+    // Antigravity ACP reports uncached inputTokens separately from cachedReadTokens.
+    const cachedInputTokens = usage.cachedInputTokens ?? 0;
+    const inputTokens = usage.inputTokens + cachedInputTokens;
+    return {
+      ...usage,
+      inputTokens,
+      totalTokens: Math.max(usage.totalTokens, inputTokens + usage.outputTokens),
+    };
   }
 
   protected override mapPermissionMode(

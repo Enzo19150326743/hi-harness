@@ -4,13 +4,17 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
+`runtime.delegation-guidance@1.0.0` 替代停用的 `runtime.delegation-support@1.2.0`：只客观告知当前会话运行的 Runtime 名称，不再声明各 Runtime 是否支持子 Agent 或异步回投/唤醒能力。同时给出不绑定具体 Runtime 的通用委派判据：当本轮有委派给独立 Agent 的工具且权限允许时，对长耗时或自包含工作优先委派给独立 Agent（尤其是当前会话正同时处理多个事件或任务时），并强调这是权衡收益与通信协调成本的判断而非绝对规则——空闲时的短任务或委派协调成本高于收益时直接完成；工具受理不等于结果交付，须核实返回结果后再汇报完成。
+
+`conversation.system@1.29.0`（§3.4，停用 1.28.0）、`conversation.main-rules@1.24.0`（§8.2，停用 1.23.0）与 `conversation.task-due@1.9.0`（停用 1.8.0 及未使用的旧版 1.6.1）对齐同一委派与结果核实规则，移除“仅在宿主保证异步回投/唤醒时结束父回合”的运行时前提，判据细节见 hh-goal 委派指南。
+
 Only matched Main events add `decision.main-followups@1.1.0` to routing and `conversation.event-followups@1.1.0` to execution. A match with a grounded personal check also includes `decision.main-checks@1.0.0` and `conversation.event-checks@1.0.0`. The model judges whether the current evidence changes a decision. Private updates still go through normal output review.
 
 Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只涉及表达方式，完整方法在每日复盘指南中。
 
 更新上下文模板时，保留最新版及仍有运行、调试或升级入口使用的版本。切换到新版后，在同一提交中删除停用的旧模板和对应 manifest 条目；保留旧版时注明实际调用入口。可渲染清单见 `src/manifest.ts`。下文历史变更中提到的旧版本可在对应 Git 提交或 Tag 查看。
 
-`conversation.system@1.28.0` 在 §4.6 统一说明 `<system-reminder>` 中 `<memory source="recall">` 的字段含义（`tag`、`path`、`when`、`content`）、自然引用与时间表达约定，以及按需证据核查规则（默认直接作答、不为二次核实清晰事实或无关主题确认缺失而调用 `memory_get`；仅在相关记忆确实缺少确切答案或存在明确互斥数值/事实时用短标签如 `ids: ["M1", "M3"]` 及聚焦 `query` 调用 `memory_get` 核查逐字证据与关联原文片段，核查后仍有冲突以最新更新为准），避免每轮在 `<system-reminder>` 内重复注入静态说明文案。1.27.0 已停用。
+`conversation.system@1.28.0` 在 §4.6 统一说明 `<system-reminder>` 中 `<memory source="recall">` 的字段含义（`tag`、`path`、`when`、`content`）、自然引用与时间表达约定，以及按需证据核查规则（默认直接作答、不为二次核实清晰事实或无关主题确认缺失而调用 `memory_get`；仅在相关记忆确实缺少确切答案或存在明确互斥数值/事实时将本轮召回原样提供的短标签传给 `ids` 及聚焦 `query` 调用 `memory_get` 核查逐字证据与关联原文片段，核查后仍有冲突以最新更新为准），避免每轮在 `<system-reminder>` 内重复注入静态说明文案。1.27.0 已停用。
 
 `conversation.system@1.27.0`、`goal.updates@1.5.0` 与 `runtime.artifacts@1.2.4` 对齐进展写作与克制发布：只向用户交付有用增量，内部排查归 `note/`，遵循 `USER.md` 表达偏好，一句说清即可省略正文，取消固定条数模板。新发布的正文最多 800 字符，长文可附 Markdown 或静态 HTML 文件；查询失败不推断无变化，进展附件/封面/精选发现不额外发对话产物卡，用户直接提问在原会话答复。同时移除超过 6 小时未发布进展的 `goal.progress-reminder` 注入。
 
@@ -235,6 +239,8 @@ conversation.system@1.17.0 在 3.4 节补充：用户直接发起的轮次，第
 新事件有实质增量时先维护对应 Task 的定义、验收、时间、状态和 Markdown 操作入口，再反馈；允许当前有效会议节点、相容审批批次范围与每单事实，不追加执行流水，不因一单结束整批 done。Main/Goal 保留原话、分工、授权、硬截止/暂定复核与 Main 的用户反馈责任；路由受理不等于 Task 创建成功，用户请求创建须取得实际记录并反馈，agent 不等于无需知情。完整流程归 hh-goal/reference/entities.md 与 playbooks/messages.md。
 
 原已发布 task-board@1.1.0 / task-due@1.2.0 保留供固定版本读取；新增 `conversation.task-board@1.2.0` 与 `conversation.task-due@1.3.0`，分别由 Context 和 Runtime Service task-nudge 接入，去掉 human 绝对“不代做”的冲突，并同步实际完成核验、复核维护与通知去重语义。以上授权、协作、默认复核、回执及交接均为模型约定，不是服务端审批门禁、自动延期或自动执行保证；worker 必填不证明授权，模板接线不证明真实模型行为已验收。
+`memory.organize@1.22.0` 在 `Merge & Conflict` 中引入“实体+属性匹配 + 同真测试（Simultaneous-Truth Test）”规则：先核对是否指向同一实体的同一属性，避免跨主题误合并/误删；再判断新旧陈述能否同时成立，区分独立历史事件与互斥当前状态，并要求同步将所有残留过时副本（sibling entries）标为 `conflict`，同时明确冲突替代应使用 `add`（`edit_target: null`）+ `conflict`。旧模板 `1.21.0` 已移除。
+
 `memory.organize@1.19.0` 区分用户画像、单次事实、协作经历和反思，允许用自然语言表达反思。主动遗忘使用 `delete`，宿主根据本批用户原话和存量目标核验。新增和编辑继续保留原始引文。冲突降权后低于 0.3 的旧记忆由宿主删除。
 
 Global changes use `memory.global-index@1.0.0` to order the managed section of USER.md. Legacy candidate responses use `memory.adjudicate@1.13.0` for evidence and conflict handling.

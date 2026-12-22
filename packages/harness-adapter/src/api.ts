@@ -91,6 +91,14 @@ export interface ModelSelection {
   provider?: string;
   reasoningEffort?: string;
 }
+/** A subscription window reported by the provider. Missing limits have no inferred balance. */
+export interface HarnessRateLimit {
+  name?: string;
+  remainingPercent: number;
+  windowMinutes?: number;
+  /** Unix time in seconds. */
+  resetsAt?: number;
+}
 /** A native catalog entry is not proof of account entitlement or successful inference. */
 export interface HarnessModel extends ModelSelection {
   name: string;
@@ -248,6 +256,11 @@ export interface CapabilityContext {
   /** An existing native identity, when evaluating a conversation action. */
   nativeSessionId?: string;
 }
+/** Static opt-in for sidechat forks. Native availability is checked again on dispatch. */
+export interface SidechatForkCapabilities {
+  readonly whole: boolean;
+  readonly throughTurn: boolean;
+}
 export interface CapabilityDescriptor {
   status: 'supported' | 'unsupported' | 'unavailable';
   reason?: string;
@@ -255,6 +268,7 @@ export interface CapabilityDescriptor {
   /** A new conversation and a separate execution environment are different guarantees. */
   semantics?: {
     independentConversation?: boolean;
+    forkThroughTurn?: boolean;
     isolatedEnvironment?: boolean;
     acceptsTools?: boolean;
     modelProvider?: 'fixed';
@@ -293,7 +307,7 @@ export interface ActionAvailability {
   reasons: readonly ActionUnavailableReason[];
 }
 export interface ConversationActionContext extends CapabilityContext {
-  options?: SessionOptions;
+  options?: SessionOptions & { lastTurnId?: string };
 }
 export interface ConversationActions {
   driver: DriverCapabilities;
@@ -340,6 +354,7 @@ export interface DriverPort {
   }>;
   /** Read the visible text of a listed thread without acquiring a native session writer. */
   readHistoryReference?(nativeId: string): Promise<Omit<HistoryReferenceContent, 'content'>>;
+  /** Messages are chronological within a page. nextCursor leads to older messages. */
   readHistorySession?(
     nativeId: string,
     cursor?: string,
@@ -385,6 +400,7 @@ export interface DriverPort {
     permission?: boolean;
   };
   listModels?(): Promise<readonly HarnessModel[]>;
+  readRateLimits?(): Promise<readonly HarnessRateLimit[]>;
   subscribeSubagents?(listener: (activity: SubagentActivity) => void): () => void;
   readSubagentResult?(nativeThreadId: string): Promise<RunResult | null>;
   describe?(): Promise<HarnessInfo>;
@@ -406,7 +422,15 @@ export interface DriverPort {
     fingerprintForModel?: (model?: ModelSelection) => string,
   ): Promise<void>;
   /** Create a distinct native conversation preserving the source history. Never start a turn. */
-  fork?(nativeId: string, snapshot: Snapshot): Promise<string>;
+  fork?(nativeId: string, snapshot: Snapshot, lastTurnId?: string): Promise<string>;
+  /** Finish fallible setup without forking. Only the returned function may send the fork request. */
+  prepareFork?(
+    nativeId: string,
+    snapshot: Snapshot,
+    lastTurnId?: string,
+    /** Verify the ordered native history and return the last visible turn before dispatch. */
+    verifyHistory?: (nativeTurnIds: readonly string[]) => Promise<string>,
+  ): Promise<() => Promise<string>>;
   /** Replace the system instructions of an idle native session in place. */
   setSystemPrompt?(nativeId: string, systemPrompt: string): Promise<void>;
   /**

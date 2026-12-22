@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 
-const rotation = ['CharlesCheung96', 'Xinyang-S', 'fan-pengcheng', 'doer20', 'a9ia', 'GenerousMan'];
+const rotation = ['CharlesCheung96', 'Xinyang-S', 'fan-pengcheng', 'a9ia', 'GenerousMan'];
 
 const reviewContext = `
   query ReviewContext($owner: String!, $name: String!, $number: Int!, $ids: [ID!]!) {

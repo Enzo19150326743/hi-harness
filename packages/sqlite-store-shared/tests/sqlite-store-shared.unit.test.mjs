@@ -283,6 +283,53 @@ function createManagerWithBackends(primary, peers = [], extraOptions = {}) {
 }
 
 describe('@hi-harness/sqlite-store-shared', () => {
+  it('checks the verified report again inside the primary goal write transaction', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary);
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Report',
+        description: 'Verify',
+        kind: 'outcome',
+      });
+      const { progress } = await manager.goalProgress.append(scopeA, {
+        subject: { type: 'goal', id: goal.goalId },
+        operationId: 'release',
+        summary: 'Published',
+        content: 'Report',
+        meta: { version: 1, kind: 'update' },
+        actor: { type: 'agent', id: 'user-1' },
+      });
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        const db = primary.paDbs.get(paKey(scopeA)).main;
+        // Keep the replacement's evidence valid so only the report ID differs.
+        db.prepare(
+          "UPDATE records SET id='replacement' WHERE collection='progress-meta' AND id=?",
+        ).run(progress.progressId);
+        db.prepare("UPDATE progress SET progress_id='replacement' WHERE progress_id=?").run(
+          progress.progressId,
+        );
+        return apply(batch, options);
+      };
+      await assert.rejects(
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+          checkedReport: progress.progressId,
+        }),
+        { code: 'conflict' },
+      );
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+    } finally {
+      await manager.close();
+    }
+  });
+
   it('configures PRAGMAs strictly and passes quick_check on all 1+3N and unified schemas', () => {
     for (const [label, ddl] of [
       ['shared', SHARED_SCHEMA_SQL],
@@ -564,6 +611,121 @@ describe('@hi-harness/sqlite-store-shared', () => {
         ['out-1'],
       );
       assert.equal(await peer.reader.records.eventOutstanding(scopeA, 'ev-1'), 'pending');
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('requires a fresh report when a goal changes within the same clock tick', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify the desktop build',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const { progress } = await publish('desktop');
+      const revised = await manager.goals.update(scopeA, {
+        goalId: goal.goalId,
+        expectedRevision: goal.revision,
+        patch: { description: 'Verify both desktop and mobile' },
+      });
+      assert.equal(revised.goal.updatedAt, progress.recordedAt);
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: revised.goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      assert.equal((await publish('desktop')).status, 'duplicate');
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('desktop-and-mobile');
+      assert.equal((await finish()).status, 'updated');
+    } finally {
+      await manager.close();
+    }
+  });
+
+  it('rejects stale completion evidence and work reopened between validation and commit', async () => {
+    const primary = createSqliteV2MemoryBackend('v2-primary');
+    const manager = createManagerWithBackends(primary, [], {
+      now: () => new Date(1750000000000).toISOString(),
+    });
+    try {
+      const goal = await manager.goals.create(scopeA, {
+        ownerPrincipalId: 'user-1',
+        homeConversationId: 'main',
+        title: 'Release',
+        description: 'Verify',
+        kind: 'outcome',
+      });
+      const publish = (operationId) =>
+        manager.goalProgress.append(scopeA, {
+          subject: { type: 'goal', id: goal.goalId },
+          operationId,
+          summary: 'Verified',
+          content: 'Release report',
+          actor: { type: 'agent', id: 'user-1' },
+          meta: { version: 1, kind: 'update' },
+        });
+      const finish = () =>
+        manager.goals.update(scopeA, {
+          goalId: goal.goalId,
+          expectedRevision: goal.revision,
+          patch: { state: 'achieved' },
+          requireCompletionEvidence: true,
+        });
+      const { task } = await manager.tasks.create(scopeA, {
+        owner: { goalId: goal.goalId },
+        title: 'Approval',
+        description: 'Publish',
+      });
+      await publish('early');
+      await manager.tasks.update(scopeA, {
+        taskId: task.taskId,
+        expectedRevision: 1,
+        patch: { state: 'closed' },
+      });
+      assert.deepEqual(await finish(), { status: 'invalid_transition', reason: 'update_required' });
+      await publish('current');
+      const apply = primary.writer.apply.bind(primary.writer);
+      primary.writer.apply = async (batch, options) => {
+        primary.paDbs
+          .get(paKey(scopeA))
+          .main.prepare("UPDATE tasks SET state='open', revision=revision+1 WHERE task_id=?")
+          .run(task.taskId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
+      // Deleting the only task leaves neither a blocker nor an updated_at value.
+      const db = primary.paDbs.get(paKey(scopeA)).main;
+      db.prepare("UPDATE tasks SET state='closed' WHERE task_id=?").run(task.taskId);
+      primary.writer.apply = async (batch, options) => {
+        db.prepare('DELETE FROM tasks WHERE task_id=?').run(task.taskId);
+        db.prepare(
+          "UPDATE records SET revision=revision+1, value=json_quote('another-batch') WHERE collection='goal-task-revisions' AND id=?",
+        ).run(goal.goalId);
+        return apply(batch, options);
+      };
+      await assert.rejects(finish(), { code: 'conflict' });
+      assert.equal((await manager.goals.get(scopeA, goal.goalId)).state, 'active');
     } finally {
       await manager.close();
     }

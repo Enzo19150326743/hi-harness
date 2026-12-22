@@ -125,11 +125,6 @@ export async function validatePluginFiles(
     hhPlugin: { entry, export: key, ui, kind, runtimeApi },
   } = metadata;
   const permissions = [...(policy.permissions ?? [])];
-  if (
-    kind === 'channel' &&
-    (permissions.length !== 1 || permissions[0] !== 'channel:register' || policy.schemaVersion)
-  )
-    throw new Error('Invalid channel permissions');
   if (kind === 'extension' && permissions.includes('channel:register'))
     throw new Error('Invalid extension permissions');
 
@@ -154,12 +149,12 @@ export async function validatePluginFiles(
         throw new Error('Undeclared runtime dependency: ' + specifier);
     }
     if (filename !== entry) continue;
-    const value = staticManifest(program, key);
+    const value = staticManifest(program, key, kind);
     if (value === undefined) {
       warnings.add('Dynamic definition: verify the manifest and grants in a local trial.');
     } else {
       const manifest = inspectServerManifest(value, kind, version);
-      checkPermissions({ manifest, ...policy });
+      checkPermissions({ manifest: { ...manifest, ...(ui && { ui }) }, ...policy });
       if (options.trial)
         for (const capability of manifest.capabilities ?? [])
           if (capability !== 'storage:intercept' && !permissions.includes(capability))

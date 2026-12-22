@@ -1,5 +1,4 @@
 /* 同类菜单保留 6px 安全内距，焦点环仍完整落在浮层中，不改变普通按钮或定位。 */
-.model-picker-panel,
 .ui-select-options,
 .account-dropdown-options,
 .permission-list,
@@ -19,12 +18,7 @@
 .session-pin-menu > button,
 .goal-action-list > button,
 .artifact-menu > :is(button, a),
-.message-context-menu > button,
-.model-picker-row,
-.model-picker-choice,
-.model-picker-more,
-.model-picker-level,
-.model-picker-footer button {
+.message-context-menu > button {
   min-height: calc(var(--spacing) * 7.5);
 }
 .account-dropdown-options > button,
@@ -34,34 +28,16 @@
 .session-pin-menu > button,
 .goal-action-list > button,
 .artifact-menu > :is(button, a),
-.message-context-menu > button,
-.model-picker-choice,
-.model-picker-more,
-.model-picker-level {
+.message-context-menu > button {
   padding-block: var(--spacing);
 }
 .account-dropdown-options > button,
 .sidechat-create-menu > button,
-.session-pin-menu > button,
-.model-picker-choice,
-.model-picker-more {
+.session-pin-menu > button {
   gap: calc(var(--spacing) * 2);
 }
-.ui-select-option + .ui-select-option,
-.model-picker-row + .model-picker-row {
+.ui-select-option + .ui-select-option {
   margin-top: calc(var(--spacing) * 0.5);
-}
-
-/* footer 的底部距离由 panel 的 6px 内边距提供，避免与浮层圆角相切。 */
-.model-picker-footer {
-  flex: none;
-  margin: calc(var(--spacing) * 1.5) 0 0;
-  padding: calc(var(--spacing) * 1.5) 0 0;
-}
-.model-picker-footer button {
-  width: 100%;
-  padding: var(--spacing) calc(var(--spacing) * 2.5);
-  border-radius: var(--hh-menu-item-radius);
 }
 
 /* 单行操作菜单共用 14px 图标，菜单项仍按原行高承接点击。 */
@@ -83,11 +59,6 @@
 }
 
 /* 复合菜单图标继承同项文字颜色，保留各自布局所需的尺寸。 */
-.model-picker-choice > svg,
-.model-picker-more > svg,
-.model-picker-level > svg,
-.model-picker-adjust > svg,
-.model-picker-footer button > svg,
 .ui-select-option > svg,
 .ui-select-option .ui-select-indicator > svg,
 .chat-reference-options > [role='option'] > svg {
@@ -103,12 +74,7 @@
   .session-pin-menu > button,
   .goal-action-list > button,
   .artifact-menu > :is(button, a),
-  .message-context-menu > button,
-  .model-picker-row,
-  .model-picker-choice,
-  .model-picker-more,
-  .model-picker-level,
-  .model-picker-footer button {
+  .message-context-menu > button {
     min-height: calc(var(--spacing) * 10);
   }
 }

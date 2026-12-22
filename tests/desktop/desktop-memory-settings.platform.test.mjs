@@ -24,6 +24,7 @@ test('Memory settings distinguish missing Runtime routes from read failures in b
     format: 'esm',
     outfile: join(dir, 'check.js'),
     jsx: 'automatic',
+    loader: { '.svg': 'dataurl' },
     define: {
       'process.env.NODE_ENV': '"development"',
       __HH_DEFAULT_PET__: await readFile('apps/desktop/public/hh-default-pet/pet.json', 'utf8'),

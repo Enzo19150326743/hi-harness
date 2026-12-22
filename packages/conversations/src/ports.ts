@@ -8,6 +8,7 @@ import type {
   Task,
   DecidedEventsBatch,
   ContextPack,
+  MemoryContextWindow,
   DataScope,
   ConversationBinding,
   ConversationView,
@@ -111,6 +112,8 @@ export interface ConversationContextPort {
       previousGoalContextSnapshot?: GoalContextSnapshot;
       previousContextSnapshot?: ContextPack['contextSnapshot'];
       previousMemoryContext?: readonly string[];
+      /** Persisted conversation-level sliding window of recently injected memories. */
+      previousMemoryContextWindow?: MemoryContextWindow;
       /** A brief steering notice was already accepted into this Run's current native context. */
       steeringNoticeSent?: boolean;
       /** Last confirmed budget feedback state within the active Run; absent after context loss. */

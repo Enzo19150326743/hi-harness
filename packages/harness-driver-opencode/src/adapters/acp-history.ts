@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { recordedInstructions } from '@hi-harness/harness-adapter/driver-acp';
 import { WorkspaceError, type RunResult } from '@hi-harness/harness-adapter/driver';
 import type { OpenCodeAcpOptions } from '../contract.js';
 import {
@@ -44,6 +45,34 @@ function visibleInput(text: string, id: string): string {
 
 function turnId(row: Message) {
   return row.type === 'user' ? turnPrefix.exec(row.text)?.[1] : undefined;
+}
+
+function rowInstructions(row: Message) {
+  const runId = turnId(row);
+  if (!runId) return;
+  const text = row.text.slice(receiptHeader(runId).length).replace(/^\n/, '');
+  return recordedInstructions(text);
+}
+
+// Stop at the latest completed checkpoint. Earlier messages remain in the
+// archive but no longer represent the active context.
+export async function restoredInstructions(options: OpenCodeAcpOptions, id: string) {
+  try {
+    const deadline = Date.now() + (options.timeoutMs ?? 15_000);
+    for await (const { row } of nativeMessages(options, id, 'desc', {
+      token: null,
+      skip: 0,
+      size: 32,
+    })) {
+      if (row.type === 'compaction' && row.status === 'completed') return;
+      const parsed = rowInstructions(row);
+      if (parsed) return parsed.hash;
+      if (Date.now() >= deadline) return;
+    }
+  } catch (error) {
+    if (!(error instanceof WorkspaceError)) throw error;
+    // Native history is optional. Re-send if it cannot prove delivery.
+  }
 }
 
 function visibleMessage(row: Message, nativeRunId?: string) {
@@ -185,25 +214,37 @@ export async function childResult(
   return { nativeId: terminal.id, status: terminalStatus(terminal.outcome), text };
 }
 
+export interface TurnReceipt {
+  result: RunResult;
+  compactedAfterTurn: boolean;
+  compactionId?: string;
+}
+
 /** Only a terminal record for this exact, unique marked user turn confirms a lost acknowledgement. */
 export async function turnReceipt(
   options: OpenCodeAcpOptions,
   sessionId: string,
   id: string,
-): Promise<RunResult> {
+): Promise<TurnReceipt> {
   const unknown: RunResult = { nativeId: id, status: 'unknown', text: '' };
   let found = false,
     active = false,
+    compactedAfterTurn = false,
     text = '';
+  let compactionId: string | undefined;
   let result = unknown;
   for await (const { row } of nativeMessages(options, sessionId, 'asc', {
     token: null,
     skip: 0,
     size: 32,
   })) {
-    if (row.type === 'user') {
+    if (row.type === 'compaction' && row.status === 'completed') {
+      compactionId = row.id;
+      if (found) compactedAfterTurn = true;
+    } else if (row.type === 'user') {
+      if (rowInstructions(row)) compactionId = undefined;
       active = row.text.startsWith(receiptHeader(id));
-      if (active && found) return unknown;
+      if (active && found) return { result: unknown, compactedAfterTurn: false };
       found ||= active;
     } else if (active && row.type === 'assistant' && row.time.completed !== undefined) {
       text += row.text;
@@ -212,5 +253,5 @@ export async function turnReceipt(
       active = false;
     }
   }
-  return result;
+  return { result, compactedAfterTurn, ...(compactionId && { compactionId }) };
 }

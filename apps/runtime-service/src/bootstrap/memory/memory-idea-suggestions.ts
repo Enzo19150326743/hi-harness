@@ -20,6 +20,8 @@ const recentDays = 7;
 const minimumMemories = 3;
 const maximumSuggestions = 2;
 const historyLimit = 20;
+const memoryRecheckMs = 60_000;
+const memoryRecheckLimit = 128;
 
 export interface SuggestionMemory {
   memoryId: string;
@@ -65,7 +67,9 @@ const evidenceLabel = {
 /**
  * Adds at most two memory-based suggestions to the built-in ideas once a day.
  * Generation starts in the background when the ideas list is read, so inactive
- * accounts never call the model and the list never waits for it.
+ * accounts never call the model and the list never waits for it. Accounts with
+ * fewer than the minimum recent memories skip without marking the day, so a
+ * later read on the same day can generate once enough memories exist.
  */
 export function withMemoryIdeaSuggestions(
   host: PluginHost,
@@ -80,25 +84,29 @@ export function withMemoryIdeaSuggestions(
   },
 ): PluginHost {
   const running = new Map<string, Promise<void>>();
+  // The desktop polls plugin UI. Skipping generation should not turn every poll into a memory read.
+  const recheckAfter = new Map<string, number>();
   const now = () => deps.now?.() ?? new Date();
   const today = () => now().toLocaleDateString('en-CA');
   const read = (context: RequestContext) =>
     deps.storage.transaction(context, (tx) => tx.get<SuggestionState>(collection, stateId));
 
-  async function generate(context: RequestContext, history: string[]): Promise<Suggestion[]> {
+  async function generate(
+    context: RequestContext,
+    { day, locale, history }: Pick<SuggestionState, 'day' | 'locale' | 'history'>,
+  ): Promise<Suggestion[] | null> {
     const since = now().getTime() - recentDays * 86_400_000;
     const memories = (await deps.memories(context)).filter(
       (memory) => Date.parse(memory.changedAt) >= since,
     );
-    if (memories.length < minimumMemories) return [];
-    const locale = await deps.locale();
+    if (memories.length < minimumMemories) return null;
     const prompt = await deps.prompts.render({
       id: 'memory.idea-suggestions',
       version: '1.0.0',
       variables: {
         language: locale === 'en' ? 'English' : '简体中文',
         materials: JSON.stringify({
-          today: today(),
+          today: day,
           memories: memories.map(({ memoryId, title, content, changedAt }) => ({
             id: memoryId,
             title,
@@ -125,7 +133,7 @@ export function withMemoryIdeaSuggestions(
         id:
           idPrefix +
           createHash('sha256')
-            .update(today() + '\n' + item.title)
+            .update(day + '\n' + item.title)
             .digest('hex')
             .slice(0, 16),
         title: item.title,
@@ -135,19 +143,26 @@ export function withMemoryIdeaSuggestions(
       }));
   }
 
-  async function refresh(context: RequestContext) {
+  async function refresh(context: RequestContext, key: string, day: string) {
     const previous = (await read(context))?.value;
-    const day = today();
+    if (previous?.day === day) return;
     const locale = await deps.locale();
-    let suggestions: Suggestion[] = [];
+    let suggestions: Suggestion[] | null;
     try {
-      suggestions = await generate(context, previous?.history ?? []);
+      suggestions = await generate(context, { day, locale, history: previous?.history ?? [] });
     } catch (error) {
       // Retry tomorrow instead of on every list read.
       log.warn('idea_suggestions.generation_failed', {
         errorType: error instanceof Error ? error.name : 'Unknown',
         reason: error instanceof ApplicationError ? error.message : undefined,
       });
+      suggestions = [];
+    }
+    if (suggestions === null) {
+      recheckAfter.set(key, now().getTime() + memoryRecheckMs);
+      if (recheckAfter.size > memoryRecheckLimit)
+        recheckAfter.delete(recheckAfter.keys().next().value!);
+      return;
     }
     await deps.storage.transaction(context, async (tx) => {
       const saved = await tx.get<SuggestionState>(collection, stateId);
@@ -167,12 +182,14 @@ export function withMemoryIdeaSuggestions(
     });
   }
 
-  function refreshInBackground(context: RequestContext) {
+  function refreshInBackground(context: RequestContext, day: string) {
     const key = [context.scope.tenantId, context.scope.accountId, context.scope.agentId].join('/');
-    if (running.has(key)) return;
+    const blockedUntil = recheckAfter.get(key);
+    if (running.has(key) || (blockedUntil !== undefined && now().getTime() < blockedUntil)) return;
+    recheckAfter.delete(key);
     running.set(
       key,
-      refresh(context)
+      refresh(context, key, day)
         .catch((error: unknown) => {
           log.warn('idea_suggestions.refresh_failed', {
             errorType: error instanceof Error ? error.name : 'Unknown',
@@ -189,9 +206,13 @@ export function withMemoryIdeaSuggestions(
       const anchor = snapshot.ideas?.find((idea) => idea.pluginId === ideasPluginId);
       if (!anchor) return snapshot;
       const state = (await read(context))?.value;
-      if (state?.day !== today()) refreshInBackground(context);
-      const shown = state?.suggestions.filter((item) => !item.used) ?? [];
-      if (!state || shown.length === 0) return snapshot;
+      const day = today();
+      if (state?.day !== day) {
+        refreshInBackground(context, day);
+        return snapshot;
+      }
+      const shown = state.suggestions.filter((item) => !item.used);
+      if (shown.length === 0) return snapshot;
       const ideas: IdeaView[] = shown.map((item, index) => ({
         id: item.id,
         placements: ['ideas'],

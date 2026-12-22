@@ -29,6 +29,10 @@ test('assistant Markdown renders readable structure with inert source HTML and w
     '  keep_indentation',
     '```',
     '',
+    '```',
+    'plain block',
+    '```',
+    '',
     '| 事项 | 时间 |',
     '| --- | --- |',
     '| 整理 | 周五 |',
@@ -49,10 +53,17 @@ test('assistant Markdown renders readable structure with inert source HTML and w
   assert.match(html, /本地文件.*命令/);
   assert.match(html, /行程示意/);
   assert.doesNotMatch(html, /<img|target=|javascript:|route\.png/);
-  assert.match(
-    html,
-    /<pre><code class="language-sh">printf &quot;&lt;计划&gt;&quot;\n  keep_indentation\n<\/code><\/pre>/,
-  );
+  // Fenced blocks render a header with the language label and a copy action,
+  // and highlighted spans for a registered language.
+  assert.match(html, /<span class="code-block-language">sh<\/span>/);
+  assert.match(html, /<span class="code-block-language">text<\/span>/);
+  assert.match(html, /class="code-block-copy"/);
+  assert.match(html, /复制代码/);
+  assert.match(html, /class="hljs language-sh"/);
+  assert.match(html, /<span class="hljs-built_in">printf<\/span>/);
+  assert.match(html, /keep_indentation/);
+  assert.match(html, /plain block/);
+  assert.doesNotMatch(html, /class="hljs language-plain"/);
   assert.match(html, /class="markdown-table"><table>/);
   assert.match(html, /<td>周五<\/td>/);
   assert.match(html, /&lt;script&gt;/);
@@ -118,7 +129,9 @@ test('inline and display math coexist with prices, literal code and footnotes', 
   assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
   assert.ok(html.includes('$5 and $10'));
   assert.ok(html.includes('<code>$x$</code>'));
-  assert.ok(html.includes('const cost = &quot;$5 and $10&quot;'));
+  // Highlighting wraps tokens in spans, so compare the code text without markup.
+  const code = html.slice(html.indexOf('<pre>'), html.indexOf('</pre>')).replace(/<[^>]+>/g, '');
+  assert.ok(code.includes('const cost = &quot;$5 and $10&quot;'));
   assert.ok(html.includes('data-footnote-ref'));
 });
 

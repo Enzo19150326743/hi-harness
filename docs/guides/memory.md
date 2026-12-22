@@ -36,9 +36,13 @@ Main checks a limited set of direct questions, saved checks and confirmed event 
 
 ## See which memories were recalled
 
-When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend.
+When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend. Memories already injected in the same conversation are deduplicated within a sliding window (recent 6 turns and 30 minutes) across restarts and session changes, and become eligible again once the window expires, the memory content changes, or the conversation context compacts.
 
 An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
+
+## Get suggestions from recent memories
+
+With Memory enabled, **Ideas → Suggested for you** can show up to two follow-ups based on memories that changed in the past seven days. If fewer than three eligible memories are available, the app skips generation and can check again on a later refresh that day, after at least a minute. If generation fails or returns no suggestions, the app does not try the model again that day.
 
 ## Review what is stored
 

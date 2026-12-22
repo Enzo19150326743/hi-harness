@@ -702,6 +702,20 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     case 'initialize': return reply({ userAgent: 'codex/0.171.0' });
     case 'model/list': return reply({ data: [{ model: 'fixture', displayName: 'Fixture', isDefault: true }] });
     case 'account/read': return reply({ requiresOpenaiAuth: false });
+    case 'account/rateLimits/read': {
+      const codex = {
+        limitId: 'codex', primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1893456000 },
+        secondary: { usedPercent: 100, windowDurationMins: 10080 }, credits: { balance: 'private' },
+      };
+      return reply({
+        accountId: 'private', rateLimits: codex,
+        rateLimitsByLimitId: {
+          codex,
+          fast: { limitName: 'Fast model', primary: { usedPercent: 0 }, secondary: null },
+          missing: { primary: { usedPercent: null } },
+        },
+      });
+    }
     case 'config/read': return reply({ config: { model: 'fixture' } });
     case 'thread/start':
       thread = 'fixture-thread';
@@ -789,9 +803,31 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     const events = async () =>
       (await readFile(rpcLog, 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse);
     const defaultStatus = async () => (await client.profiles('codex', true))[0];
+    const quotas = () => request('/v1/runtime-profiles/quotas');
+    const unavailable = [{ profileId: 'codex', kind: 'codex', limits: [] }];
     assert.equal((await defaultStatus()).availability, 'unavailable');
+    assert.deepEqual(await quotas(), unavailable);
     assert.deepEqual(await events(), []);
     assert.equal((await client.profiles('codex'))[0].availability, 'ready');
+    assert.deepEqual(await quotas(), [
+      {
+        profileId: 'codex',
+        kind: 'codex',
+        limits: [
+          { remainingPercent: 75, windowMinutes: 300, resetsAt: 1893456000 },
+          { remainingPercent: 0, windowMinutes: 10080 },
+          { name: 'Fast model', remainingPercent: 100 },
+        ],
+      },
+    ]);
+    assert.deepEqual(
+      await assembled.runtimes.quotas({ ...owner, principalId: 'other' }),
+      unavailable,
+    );
+    assert.equal(
+      (await events()).filter(({ method }) => method === 'account/rateLimits/read').length,
+      1,
+    );
     const main = await client.main('codex');
     const send = async (id) => {
       let last;
@@ -836,6 +872,7 @@ createInterface({ input: process.stdin }).on('line', async (line) => {
     };
     const first = await send('first');
     await stop();
+    assert.deepEqual(await quotas(), unavailable);
     const retries = await Promise.all([
       client.startDesktopDefault(true),
       client.startDesktopDefault(true),

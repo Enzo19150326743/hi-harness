@@ -25,8 +25,9 @@ import { SettingsListRow } from '../renderer/pages/settings/settings-list-row.js
 import { MessageMarkdown } from '../renderer/pages/chat/messages/message-markdown.js';
 import { UserMessageText } from '../renderer/pages/chat/messages/user-message-text.js';
 import { PermissionMenu } from '../renderer/pages/chat/permission-menu.js';
+import { useModelFavorites } from '../renderer/pages/models/model-favorites.js';
 import { ModelPicker } from '../renderer/pages/models/model-picker.js';
-import { modelKey } from '../renderer/pages/models/model-catalog.js';
+import type { RuntimeModelSelection, ChatProfile } from '@hi-harness/contracts';
 import { desktopLanguage, t } from '../renderer/i18n/locale.js';
 import { wbText, tokenLabel } from './style-workbench-copy.js';
 import { useWorkbenchTheme } from './style-workbench-state.js';
@@ -949,6 +950,83 @@ function SceneGallery() {
   const [selection, setSelection] = useState('standard');
   const [open, setOpen] = useState(false);
   const [permission, setPermission] = useState<'ask' | 'auto' | 'full'>('ask');
+  const [profile, setProfile] = useState('codex');
+  const [previewModel, setPreviewModel] = useState<RuntimeModelSelection>({
+    id: 'gpt-5.4',
+    reasoningEffort: 'high',
+  });
+  const favorites = useModelFavorites('ui-workbench');
+  const profiles: ChatProfile[] = ['codex', 'pi', 'opencode'].map((kind) => ({
+    kind,
+    hostId: 'workbench',
+    profileId: kind,
+    availability: 'ready',
+  }));
+  const zh = desktopLanguage() === 'zh-CN';
+  const custom = [
+    {
+      id: 'deepseek-v3.2',
+      name: 'DeepSeek V3.2',
+      vendor: 'deepseek.com',
+      source: 'custom' as const,
+    },
+    { id: 'kimi-k2', name: 'Kimi K2', vendor: 'moonshot.cn', source: 'custom' as const },
+  ];
+  const company = ['Gemini 3 Pro', 'Claude Sonnet 4.6', 'Claude Haiku 4.5'].flatMap(
+    (groupLabel, i) =>
+      ['low', 'medium', 'high'].map((levelKey, index) => ({
+        id: 'company-' + i + '-' + levelKey,
+        name: groupLabel,
+        groupLabel,
+        groupKey: 'company-' + i,
+        source: 'custom' as const,
+        catalogSource: { id: 'COMPANY', order: 1 },
+        levelKey,
+        levelLabel: (zh ? ['标准', '深度', '极致'] : ['Standard', 'Deep', 'Max'])[index]!,
+        isDefault: i === 0 && index === 1,
+        ...(index === 2
+          ? { available: false, unavailableReason: zh ? '额度不足' : 'Quota exceeded' }
+          : i === 1
+            ? { budgetLabel: zh ? '剩余 36%' : '36% left' }
+            : { consumptionLabel: index + 1 + (zh ? 'x 消耗' : 'x usage') }),
+      })),
+  );
+  const native = [
+    'GPT-5.4',
+    'GPT-5.3 Codex',
+    'GPT-5.4 mini',
+    'GPT-5.2',
+    'GPT-5.2 Codex',
+    'GPT-5.1 Codex Max',
+  ].map((name, index) => ({
+    id: name.toLowerCase().replaceAll(' ', '-'),
+    name,
+    source: 'native' as const,
+    catalogSource: { id: 'NATIVE', label: zh ? 'Codex 原生模型' : 'Codex native models', order: 0 },
+    isDefault: index === 0,
+    reasoningEfforts: ['low', 'medium', 'high', 'xhigh'],
+    defaultReasoningEffort: 'medium',
+  }));
+  const catalogs = new Map(
+    profiles.map(({ kind }) => [
+      kind,
+      {
+        profileId: kind,
+        loading: false,
+        items:
+          kind === 'codex'
+            ? [...native, ...company, ...custom]
+            : [
+                {
+                  id: 'preview',
+                  name: kind === 'pi' ? 'Pi Pro' : 'OpenCode Zen',
+                  source: 'native' as const,
+                },
+                ...custom,
+              ],
+      },
+    ]),
+  );
   const permissions = {
     ask: {
       name: t('desktop.chat.requestApproval'),
@@ -966,11 +1044,6 @@ function SceneGallery() {
       icon: 'shield-alert',
     },
   } as const;
-  const previewModel = {
-    id: 'workbench-preview',
-    name: wbText('model'),
-    source: 'native' as const,
-  };
   return (
     <>
       <Panel title={wbText('responsiveControls')} source=".runs-tabs">
@@ -1041,14 +1114,24 @@ function SceneGallery() {
               <div className="composer-primary-actions">
                 <div className="composer-model">
                   <ModelPicker
-                    models={[previewModel]}
-                    kind={undefined}
-                    selected={modelKey(previewModel)}
+                    profiles={profiles}
+                    profileId={profile}
+                    kind={profile}
+                    catalogs={catalogs}
+                    loadCatalog={ignore}
+                    loadProfiles={ignore}
+                    selected={previewModel}
+                    favorites={favorites}
+                    scope="main"
                     placeholder={wbText('model')}
-                    unlisted={undefined}
                     label={wbText('model')}
                     disabled={false}
-                    onSelect={ignore}
+                    busy={false}
+                    onSelectExecution={(patch) => {
+                      if (patch.profileId !== profile) setPermission('ask');
+                      setProfile(patch.profileId);
+                      if (patch.model) setPreviewModel(patch.model);
+                    }}
                     onSettings={ignore}
                   />
                 </div>
@@ -1150,14 +1233,38 @@ export function StyleWorkbench() {
               {wbText('darkMode')}
             </UiSwitch>
           </div>
+          <label className="wb-reset" style={{ position: 'relative', overflow: 'hidden' }}>
+            {t('skin.import')}
+            <input
+              type="file"
+              accept=".zip,.json"
+              aria-label={t('skin.import')}
+              style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+              disabled={state.loading || state.saving}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                event.target.value = '';
+                if (file) void state.importPackage(file);
+              }}
+            />
+          </label>
+          <button
+            type="button"
+            className="wb-reset"
+            disabled={state.loading || state.saving}
+            onClick={() => void state.exportPackage()}
+          >
+            {t('skin.export')}
+          </button>
           <span className={`wb-save-state ${state.changed ? 'is-dirty' : ''}`}>
             <i />
-            {state.changed ? `${state.changed} ${wbText('changes')}` : wbText('unchanged')}
+            {state.pluginName ??
+              (state.changed ? `${state.changed} ${wbText('changes')}` : wbText('unchanged'))}
           </span>
           <button
             type="button"
             className="wb-reset"
-            disabled={!state.changed || state.saving}
+            disabled={(!state.changed && !state.pluginName) || state.saving}
             data-ui-tooltip={wbText('resetHint')}
             onClick={state.reset}
           >

@@ -2,7 +2,7 @@ import semver from 'semver';
 import { ApplicationError, PluginInstallError } from '@hi-harness/contracts';
 
 /** Version of the plugin-facing host API, independent of the app and npm SDK releases. */
-export const pluginRuntimeApiVersion = '1.0.0';
+export const pluginRuntimeApiVersion = '1.1.0';
 
 export class PluginRuntimeCompatibilityError extends PluginInstallError {
   constructor(readonly required: string) {

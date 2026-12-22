@@ -357,6 +357,48 @@ function applyEntityPut(
     case 'goal': {
       const [tenantId, accountId, agentId] = requireDataScope(m.scope, 'goal');
       const goalId = typeof s['goalId'] === 'string' ? s['goalId'] : keyString(m.key);
+      // Validate the exact report the planner accepted while holding the primary
+      // write lock. A concurrent task edit or a newer report invalidates the decision.
+      if (enforceExpectedRevision && typeof s['completionProgressId'] === 'string') {
+        const latest = prepareCached(
+          db,
+          `
+          SELECT p.progress_id, p.recorded_at, IFNULL(json_extract(v.value,'$'),'initial') AS task_revision,
+                 json_extract(r.value, '$.goalRevision') AS reported_goal_revision,
+                 json_extract(r.value, '$.taskRevision') AS reported_revision
+          FROM progress p
+          LEFT JOIN ${table} v ON v.tenant=p.tenant_id AND v.account=p.account_id AND v.agent=p.agent_id
+            AND v.collection='goal-task-revisions' AND v.id=p.subject_id
+          LEFT JOIN ${table} r ON r.tenant=p.tenant_id AND r.account=p.account_id AND r.agent=p.agent_id
+            AND r.collection='progress-meta' AND r.id=p.progress_id
+          JOIN goals g ON g.goal_id=p.subject_id AND g.tenant_id=p.tenant_id
+            AND g.account_id=p.account_id AND g.agent_id=p.agent_id
+          WHERE p.tenant_id=? AND p.account_id=? AND p.agent_id=?
+            AND p.subject_type='goal' AND p.subject_id=? AND g.revision=? AND g.state='active'
+          ORDER BY p.seq DESC LIMIT 1
+        `,
+        ).get(tenantId, accountId, agentId, goalId, Number(s['revision']) - 1);
+        if (
+          !latest ||
+          latest['progress_id'] !== s['completionProgressId'] ||
+          latest['reported_goal_revision'] !== Number(s['revision']) - 1 ||
+          latest['task_revision'] !== latest['reported_revision'] ||
+          prepareCached(
+            db,
+            `
+            SELECT 1 FROM tasks WHERE tenant_id=? AND account_id=? AND agent_id=? AND goal_id=?
+              AND (state NOT IN ('done','closed') OR updated_at > ?) LIMIT 1
+          `,
+          ).get(
+            tenantId,
+            accountId,
+            agentId,
+            goalId,
+            asString(latest['recorded_at'], 'progress.recordedAt'),
+          )
+        )
+          throw new ApplicationError('conflict', 'goal_completion_changed');
+      }
       prepareCached(
         db,
         `INSERT INTO goals (

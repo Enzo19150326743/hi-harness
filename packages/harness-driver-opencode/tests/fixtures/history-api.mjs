@@ -1,6 +1,12 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 
 const [command, standalone, method, path] = process.argv.slice(2);
+if (command === 'acp') {
+  process.argv[2] = 'OpenCode';
+  process.argv[3] = 'prompts.jsonl';
+  await import('../../../harness-adapter/tests/fixtures/acp-agent.mjs');
+  process.exit(0);
+}
 if (command !== 'api' || standalone !== '--standalone' || method !== 'GET') process.exit(1);
 const { pathname, searchParams } = new URL(path, 'http://localhost');
 const { info, messages } = JSON.parse(readFileSync('session.json', 'utf8'));

@@ -116,6 +116,16 @@ internal sealed class WindowsPets : IDisposable
         runtime != null ? await runtime.Request(path, expected, body, token) :
             JsonSerializer.Deserialize<JsonElement>(await Read(path, expected, 4 * 1024 * 1024, token, body));
 
+    internal async Task<PetQuota[]> ReadQuotas(string expected, CancellationToken token)
+    {
+        if (disposed || identity != expected) throw new OperationCanceledException();
+        using var read = CancellationTokenSource.CreateLinkedTokenSource(scope.Token, token);
+        read.CancelAfter(TimeSpan.FromSeconds(7));
+        var result = await Request("/hh-api/v1/runtime-profiles/quotas", expected, read.Token);
+        read.Token.ThrowIfCancellationRequested();
+        return result.Deserialize<PetQuota[]>(JsonSerializerOptions.Web) ?? [];
+    }
+
     internal async Task<JsonElement> ApprovalRequest(PetApproval approval, string expected,
         CancellationToken token, bool confirm = false)
     {

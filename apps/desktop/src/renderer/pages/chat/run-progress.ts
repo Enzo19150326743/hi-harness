@@ -2,6 +2,16 @@ import type { ChatSnapshot, RuntimeEvent } from '@hi-harness/contracts';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { skillName } from '../diagnostics/tool-diagnostics.js';
+import { stepKind } from './sidechat-run-steps.js';
+
+const kindLabels = {
+  command: 'desktop.chat.runCommand',
+  read: 'desktop.chat.readFile',
+  edit: 'desktop.chat.editFiles',
+  search: 'desktop.sidechats.searchFiles',
+  web: 'desktop.chat.searchWeb',
+  other: 'desktop.sidechats.action',
+} as const;
 
 const toolLabels = new Map<string, MessageKey>([
   ['request_output', 'desktop.timeline.reply'],
@@ -42,7 +52,8 @@ export function runToolLabel(name: string, input?: string) {
   const skill = skillName(name, input);
   if (skill) return t('desktop.chat.readNamedSkill', { skill });
   const key = toolLabels.get(name);
-  return key ? t(key) : t('desktop.chat.runNamedAction', { action: name });
+  if (key) return t(key);
+  return t(kindLabels[stepKind(name)]);
 }
 
 type ToolStart = Extract<RuntimeEvent, { type: 'tool_started' }>;

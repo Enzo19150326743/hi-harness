@@ -359,10 +359,52 @@ async function run(
     }
     case 'goals_edit': {
       const { patch, ...input } = data as GoalToolInput<'goals_edit'>;
+      let checkedReport: string | null | undefined;
+      if (patch.state === 'achieved') {
+        const goal = await operations.getGoal(context, input.goalId);
+        if (!goal) return fail('not_found');
+        if (goal.revision !== input.expectedRevision) return fail('conflict');
+        if (goal.state === 'active') {
+          const [latest] = (
+            await storage.goalProgress.list(scope, { type: 'goal', id: goal.goalId }, { limit: 1 })
+          ).items;
+          checkedReport = latest?.progressId ?? null;
+          if (latest) {
+            const entry = await storage.goalProgress.getById(
+              scope,
+              context.principalId,
+              latest.progressId,
+            );
+            if (!entry || entry.progress.subject.id !== goal.goalId || !entry.meta)
+              return fail(
+                'invalid_transition',
+                'Publish an update with verifiable metadata before completion.',
+              );
+            if (entry.meta.attachments?.length || entry.meta.cover) {
+              if (!options.verifyProgressMedia)
+                return fail('invalid_transition', 'Artifact verification is unavailable.');
+              await options.verifyProgressMedia(context, entry.meta);
+            }
+          }
+        }
+      }
       const edited = await operations.updateGoal(context, {
+        ...(checkedReport !== undefined && { checkedReport }),
         ...input,
+        ...(patch.state === 'achieved' && { requireCompletionEvidence: true }),
         patch: withoutUndefined(patch),
       });
+      if (edited.status === 'invalid_transition' && edited.reason) {
+        const guidance = {
+          unfinished_tasks:
+            'Review tasks_list and resolve outstanding work before completing the goal. Keep waiting tasks open.',
+          update_required:
+            'Check the outcome against doneWhen. Publish a final update for this goal after the last task or goal change before marking it achieved.',
+          definition_changed:
+            'Save changes to the goal separately and verify the revised outcome before marking it achieved.',
+        };
+        return fail(edited.status, guidance[edited.reason]);
+      }
       if (edited.status !== 'updated') return fail(edited.status);
       const receipt = invocation.origin ? goalEditReceipt(edited.before, edited.goal) : edited.goal;
       return afterChange(receipt, options.onGoalChanged, context, edited.goal.goalId);
@@ -667,7 +709,16 @@ async function run(
       const owner = await taskOwner();
       if (!owner) return fail('task_owner_required');
       const input = data as GoalToolInput<'tasks_create'>;
-      const created = await operations.createTask(context, { ...withoutUndefined(input), owner });
+      const created = await operations.createTask(context, {
+        ...withoutUndefined(input),
+        owner,
+        ...(!invocation.userTaskAction && {
+          operationId: JSON.stringify([
+            invocation.origin?.runId ?? invocation.runId,
+            invocation.callId,
+          ]),
+        }),
+      });
       if (created.status !== 'created') return fail(created.status);
       const task = created.task;
       const receipt = invocation.origin
@@ -690,7 +741,7 @@ async function run(
             ? { note: humanTaskConsentNote }
             : {}),
         },
-        options.onTaskChanged,
+        created.replayed ? undefined : options.onTaskChanged,
         context,
         task.taskId,
         summary.warnings,

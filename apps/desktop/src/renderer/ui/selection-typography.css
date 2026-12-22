@@ -13,10 +13,6 @@
   .run-item,
   .timeline-select,
   .ui-select-option,
-  .model-picker-sources button,
-  .model-picker-row > .model-picker-choice,
-  .model-picker-more,
-  .model-picker-level,
   .runs-tabs button,
   .auth-tabs button,
   .items-switch button,
@@ -46,9 +42,6 @@
   .timeline-select[aria-current]:not([aria-current='false']),
   .ui-select-option[data-state='checked'],
   .permission-list button[aria-checked='true'],
-  .model-picker-sources button[aria-pressed='true'],
-  .model-picker-row[data-selected='true'] > .model-picker-choice,
-  .model-picker-level[aria-pressed='true'],
   .runs-tabs button.active,
   .runs-tabs button[aria-selected='true'],
   .auth-tabs button[data-selected='true'],
@@ -84,7 +77,6 @@ html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
 .main-chat-card .main-chat-label,
 .goal-session-rows > button .goal-session-title,
 .run-item .run-item-text strong,
-.model-picker-choice > span,
 .ui-select-option .ui-select-option-text > span,
 .pa-option > strong,
 .pet-card .pet-card-copy > strong {
@@ -106,8 +98,6 @@ html:is(.dark, [data-theme='dark']) .rail .nav-button.active {
 }
 :where(
   .ui-select-option-text small,
-  .model-picker-choice small,
-  .model-picker-level small,
   .main-chat-preview,
   .run-item-text small,
   .pa-option small,

@@ -168,7 +168,10 @@ Windows：
 | [SDK 与协议](docs/zh/reference/sdk.md)           | 客户端接口与集成协议                      |
 | [构建与部署](docs/zh/developers/source-dev.md)   | 桌面客户端与 Runtime Service 的构建及部署 |
 
-## 社区与贡献
+## 开发计划与社区贡献
+
+- [版本计划](https://github.com/hi-harness/hi-harness/milestones)　查看正在开发的版本及计划内容。
+- [贡献指南](CONTRIBUTING.md)　了解如何参与 hi harness 的开发。
 
 我们希望 hi harness 成为一个开放的个人助手基础设施，与社区一起探索 AI 主动工作的更多可能性。
 
@@ -177,7 +180,7 @@ Windows：
 - [报告 Bug](https://github.com/hi-harness/hi-harness/issues/new?template=bug_report.yml)，请附上运行环境与复现步骤。
 - [建议新功能或提出体验改进](https://github.com/hi-harness/hi-harness/issues/new?template=feature_request.yml)。
 - 使用问题可以到[问答区](https://github.com/hi-harness/hi-harness/discussions/categories/q-a)提问，早期想法可以到[想法讨论区](https://github.com/hi-harness/hi-harness/discussions/categories/ideas)交流。
-- 提交 PR 前请阅读[贡献指南](CONTRIBUTING.md)。社区参与约定见[行为准则](CODE_OF_CONDUCT.md)，安全问题请按[安全说明](SECURITY.md)私下报告。
+- 社区参与约定见[行为准则](CODE_OF_CONDUCT.md)，安全问题请按[安全说明](SECURITY.md)私下报告。
 
 欢迎通过以下渠道与我们交流。
 

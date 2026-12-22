@@ -18,6 +18,10 @@ Gateway 的 `/v1/notifications` 使用可信账号作用域返回投影，不接
 
 `createGoalUpdateService` 负责进展列表、详情、任务时间线与附件预览的只读投影。历史按记录时间和序号倒序排列，增量按写入序号追赶。列表复用同一正文的解析结果，不缓存文件或授权状态。请求图片或附件时按原始会话和工作区重新鉴权。进展专用文件引用与进展在同一事务写入，保存在独立的 `progress-artifacts` 集合，普通聊天产物列表不扫描该集合。发布进展不会自动通知主聊。
 
+后台输出写入会话后的一天内，记录该会话的活动，作为主动输出效果的会话级代理指标。前台活跃的设备停在该会话或对应任务上，记下查看会话的时间；用户在该会话发消息，记下发消息的时间。这两项只说明会话有活动，不说明用户看到或回复了某一条输出：桌面只上报当前会话，不上报哪条消息可见，用户的消息也可能与输出无关。窗口结束时上报 `engagement` 阶段的门控事件，原因码为 `conversation_message`、`conversation_viewed` 或 `no_conversation_activity`，并附 `conversation_viewed_at` 和 `conversation_message_at`。事件不含正文，不改变请求版本，也不产生回执。可信直接回复不观察。重启时从最近写入的文本输出中关闭已到期的窗口，并恢复其余窗口。
+
 点名催回复经渠道核实后可在会话写入前抑制，或者在桌面领取时仅撤下待发通知。来源复核失败保留原审核决定，规则与契约见[统一输出](../../packages/notifications/output-source-recheck.md)。
 
 行动窗口内的会话写入、桌面延后恢复、逐动作筛选和审核证据规则见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。
+
+`createVoiceCallService` 管理紧急电话外呼通知：默认关闭，通过可插拔 `VoiceCallProviderRegistry` 接入外呼提供方（内置注册 Twilio Programmable Voice 与支持可选 `statusUrl` 轮询的通用 HTTP Voice Webhook，桌面端按提供方描述符动态渲染）。凭据按 `providerId + 目标指纹` 隔离保存在宿主 `SecretStore`，变更提供方或目标地址/账号时自动清理旧凭据并清空号码验证态；验证电话在发起外呼前通过 Storage CAS 原子占位限流。支持 `run`（默认随任务结束自动过期）与 `conversation` 两种审批 watch 作用域；修改等待时长会同步重排现有待发计划，已取消的审批升级支持重新激活；外呼前对所有类别复核业务条件与静默时段，CAS 写入 `dialing` 屏障防重拨，并通过活跃/历史索引避免全表扫描，重启后自动恢复待发计划与 `placed` 状态轮询。播报文案严格使用预设脱敏短模板，不包含任务敏感内容，且接听电话绝不视为审批通过；呼叫失败或无人接听保留原通知并记录结果。

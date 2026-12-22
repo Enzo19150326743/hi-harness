@@ -1,5 +1,13 @@
-export { defineChannel, defineExtension } from './author.js';
-export type { ChannelAdapter, JsonValue, PluginManifest } from './author.js';
+export { ChannelError, defineChannel, defineExtension } from './author.js';
+export type {
+  AuthorizationStatus,
+  ChannelAdapter,
+  ChannelDiscovery,
+  ChannelPresentation,
+  Event,
+  JsonValue,
+  PluginManifest,
+} from './author.js';
 export type * from './api.js';
 export { registerMediaModelSettings } from './media-model-settings.js';
 export type * from './ports.js';
@@ -10,6 +18,8 @@ export { createAgentDefineProvider } from './agent-definitions.js';
 export type * from './authorization.js';
 export * from './channel-deployment.js';
 export { boundedDecisionRequest, createDecisionHttpClient } from './decision-http.js';
+export { renderDecisionChoices } from '@hi-harness/prompts';
+export { captureTokenUsage } from '@hi-harness/model-usage';
 export { createChannelWorker, serveChannelWorker } from './channel-worker.js';
 export type { ChannelWorker, ChannelWorkerContext } from './channel-worker.js';
 export { createDecisionProviderCatalog, decisionHttpFields } from './decision-config.js';
@@ -22,9 +32,11 @@ export {
   PluginRuntimeCompatibilityError,
 } from './runtime-compatibility.js';
 export type { InstalledPlugins } from './loader.js';
+export { assetContentDigest } from './asset-packages.js';
 export { petContentDigest, validatePetAtlas } from './pets.js';
 export type { PetCatalogPort } from './pets.js';
 
+export { themeManifestArchive, createManagedThemes, type ThemeCatalogPort } from './themes.js';
 export { createManagedPets } from './managed-pets.js';
 export { resolveDecisionPreset } from './decision-preset.js';
 export { readMediaResponse } from './media-response.js';

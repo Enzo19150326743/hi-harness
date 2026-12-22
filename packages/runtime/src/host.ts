@@ -1045,6 +1045,10 @@ export function createRuntimeHost(
         .filter((profile) => permitted(context, profile) && supportsSidechat(profile))
         .map(({ profileId, kind }) => ({ profileId, kind }));
     },
+    sidechatForkCapabilities(context, profileId) {
+      const profile = authorized(context, profileId);
+      return supportsSidechat(profile) ? profile.sidechatForks : undefined;
+    },
     historySources(context) {
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
@@ -1061,6 +1065,55 @@ export function createRuntimeHost(
       const { harness } = await historyConnection(context, profile);
       const page = await harness.searchHistory(input);
       return { ...page, items: page.items.map(productHistorySession) };
+    },
+    async forkSidechat(context, session, lastTurnId, beforeDispatch, verifyHistory) {
+      const profile = authorized(context, session.profileId);
+      if (
+        profile.kind !== session.kind ||
+        !supportsSidechat(profile) ||
+        !profile.sidechatForks?.[lastTurnId === undefined ? 'whole' : 'throughTurn'] ||
+        typeof beforeDispatch !== 'function'
+      )
+        throw new ApplicationError('invalid_request', 'This runtime cannot fork side chats');
+      // Unsubscribing alone can leave the fork's writer lock in the app-server.
+      // Own a short-lived connection so neither the shared history reader nor
+      // the source chat needs to be stopped to release the new thread.
+      const connection = await connect(
+        cachePrefix(context, profile.profileId) + 'fork:' + randomUUID(),
+        context,
+        profile,
+        undefined,
+        true,
+      );
+      try {
+        const { harness } = connection;
+        const { nativeSessionId, nativeSessionVersion } = session;
+        const { inheritedTools } = await harness.describeActions({ nativeSessionId });
+        const branch = await harness.forkConversation(
+          nativeSessionId,
+          {
+            purpose: 'sidechat',
+            toolNames: inheritedTools?.map((tool) => tool.name) ?? [],
+            ...(lastTurnId !== undefined && { lastTurnId }),
+            ...(nativeSessionVersion && { expectedNativeSessionVersion: nativeSessionVersion }),
+          },
+          beforeDispatch,
+          verifyHistory,
+        );
+        // Cleanup cannot undo a confirmed native fork. Preserve its identity for binding.
+        try {
+          await harness.closeSession(branch.id);
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'session' });
+        }
+        return branch.nativeId;
+      } finally {
+        try {
+          await connection.close();
+        } catch {
+          startupLog.warn('runtime.sidechat.fork_cleanup_failed', { resource: 'connection' });
+        }
+      }
     },
     async readHistorySession(context, profileId, nativeId, cursor, limit) {
       const profile = historyProfile(context, profileId);
@@ -1206,6 +1259,29 @@ export function createRuntimeHost(
       assertDataScope(context.scope);
       if (closed) throw new Error('runtime_host_closed');
       return [...profiles.values()].filter((p) => permitted(context, p)).map(publicProfile);
+    },
+    async quotas(context) {
+      // A preview must never start a CLI, reconnect a failed profile or open a chat.
+      return Promise.all(
+        this.list(context).map(async ({ profileId, kind }) => {
+          const key = defaultKey(context, profileId);
+          const current = connections.get(key);
+          const unavailable = { profileId, kind, limits: [] };
+          if (!current) return unavailable;
+          try {
+            // Only use a connection whose startup promise has already settled.
+            const connection = await Promise.race([current, undefined]);
+            if (!connection || connection.closing || !connection.isCurrent()) return unavailable;
+            const limits = await connection.harness.readRateLimits();
+            if (connections.get(key) !== current || connection.closing || !connection.isCurrent())
+              return unavailable;
+            return { profileId, kind, limits };
+          } catch {
+            // One unavailable provider must not hide other runtimes' balances.
+            return unavailable;
+          }
+        }),
+      );
     },
     async computerUseApps(context) {
       assertDataScope(context.scope);

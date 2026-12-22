@@ -136,7 +136,7 @@ export const goalToolInputs = {
         state: goalStates
           .optional()
           .describe(
-            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先用 goals_publish_progress 汇报依据。',
+            '仅在用户明确要求暂停、恢复或取消，或已有完成依据时设置。paused 可改回 active；achieved、cancelled 不可再改。标记 achieved 前先核实目标验收条件及全部未结束任务，仍有待办、进行中或待确认事项时保持跟进。最后一次任务或目标变更后，用 goals_publish_progress 发布 kind=update 的完成依据，再单独设置 achieved。',
           ),
       })
       .refine(nonEmpty, 'patch 不能为空')

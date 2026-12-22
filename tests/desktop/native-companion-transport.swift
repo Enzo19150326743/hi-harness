@@ -215,6 +215,28 @@ enum CollectorApp {
                 model.confirmOnce(request)
                 try await until { model.pendingCount == 2 && model.confirming == nil }
                 precondition(!model.items.contains(request) && opened == previous)
+                let usage = model.usage
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                usage.hover(true)
+                try await until { usage.updatedAt != nil }
+                precondition(usage.mode == .preview && usage.profiles?.last?.limits.isEmpty == true)
+                let weekly = usage.profiles!.first!.limits[1]
+                precondition(weekly.remainingPercent == 12 && weekly.title == (english ? "Weekly" : "每周"))
+                precondition(weekly.resetText(at: Date(timeIntervalSince1970: 1893451200)) == (english ? "Resets in 1h 20m" : "1 小时 20 分钟后重置"))
+                usage.hover(false)
+                usage.hover(true)
+                usage.toggle()
+                usage.hover(false)
+                try await Task.sleep(for: .milliseconds(240))
+                precondition(usage.mode == .pinned)
+                model.dismissUsageOrPanel()
+                precondition(usage.mode == .closed && usage.profiles == nil)
+                precondition(app.windows.contains { $0.title == DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages") && $0.isVisible })
+                usage.toggle()
+                try await until { usage.updatedAt != nil }
+                model.dismissPanel()
+                model.togglePanel()
+                precondition(usage.mode == .closed && usage.profiles == nil)
                 model.close()
                 print("native companion transport passed (\(DesktopLanguage.languageTag))")
                 exit(0)

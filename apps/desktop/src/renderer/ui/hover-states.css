@@ -106,10 +106,6 @@ summary:not(:where(.tab-card-hit)):active {
   .runs-tabs button,
   .items-switch button,
   .auth-tabs button,
-  .model-picker-sources button,
-  .model-picker-more,
-  .model-picker-level,
-  .model-picker-footer button,
   .goal-more,
   .goal-action-list button,
   .progress-card,
@@ -266,8 +262,7 @@ summary:not(:where(.tab-card-hit)):active {
 :is(
   .runs-tabs button.active,
   .items-switch button[aria-pressed='true'],
-  .auth-tabs button[data-selected='true'],
-  .model-picker-sources button[aria-pressed='true']
+  .auth-tabs button[data-selected='true']
 ) {
   --hh-hover-base: var(--segment);
 }
@@ -521,9 +516,9 @@ summary:not(:where(.tab-card-hit)):active {
   }
 }
 
-:is(.runs-tabs button, .items-switch button, .auth-tabs button, .model-picker-sources button):not(
-    :disabled
-  ):not([aria-disabled='true']):not([data-disabled='true']):hover {
+:is(.runs-tabs button, .items-switch button, .auth-tabs button):not(:disabled):not(
+    [aria-disabled='true']
+  ):not([data-disabled='true']):hover {
   opacity: 1;
 }
 .wb-pages-tabs > button:not([aria-selected='true']):hover,
@@ -548,12 +543,7 @@ summary:not(:where(.tab-card-hit)):active {
 ) {
   border-radius: var(--hh-control-radius);
 }
-:is(
-  .model-picker-row,
-  .reference-library-row,
-  .ui-select-option,
-  .chat-reference-options > [role='option']
-) {
+:is(.reference-library-row, .ui-select-option, .chat-reference-options > [role='option']) {
   border-radius: var(--hh-menu-item-radius);
 }
 
@@ -561,7 +551,6 @@ summary:not(:where(.tab-card-hit)):active {
 :is(
   .sidechat-row,
   .settings-list-entry,
-  .model-picker-row,
   .artifact-card,
   .reference-library-row,
   .user-question-option,
@@ -609,7 +598,6 @@ summary:not(:where(.tab-card-hit)):active {
     .sidechat-row > button,
     .settings-list-entry > .settings-list-row,
     .settings-list-entry > .channel-connect:not(:where(.settings-dialog *)),
-    .model-picker-row > button,
     .artifact-card > button
   ):not(:disabled):not([disabled]):not([aria-disabled='true']):not([data-disabled='true']):is(
     :hover,

@@ -14,6 +14,7 @@ import { createDshSetupManager } from '../install/dsh-setup.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
@@ -34,7 +35,10 @@ import {
   createBackgroundBudgetService,
   observeForConversation,
 } from '@hi-harness/model-usage';
-import { transformConversationPrompt } from './conversations/conversation-prompts.js';
+import {
+  transformConversationPrompt,
+  type ResidentMemorySnapshot,
+} from './conversations/conversation-prompts.js';
 import {
   assessRecallWithDecision,
   codexRecallProvider,
@@ -42,7 +46,7 @@ import {
 } from './memory/memory-recall-decision.js';
 import type { MemoryContextAssessor } from './memory/memory-context.js';
 import { createDecisionModelSettings } from './decisions/decision-settings.js';
-import { createManagedPets } from '@hi-harness/plugin-sdk';
+import { createManagedThemes, createManagedPets } from '@hi-harness/plugin-sdk';
 import { join, resolve } from 'node:path';
 import { createSessionReferenceService } from '@hi-harness/context';
 import {
@@ -70,6 +74,7 @@ import {
   prepareIsolatedCodexLogin,
 } from '@hi-harness/credentials';
 import { prepareMainReplyStyle } from './conversations/reply-style.js';
+import { createThemeTools } from './conversations/theme-tools.js';
 import { configVariableTool } from './conversations/config-variable.js';
 import { createLocalCodexInference } from '../native-inference.js';
 import { upgradeEventStorage } from '@hi-harness/events';
@@ -484,6 +489,10 @@ async function startWithProvider(
   }
   const registry = createPluginRegistry(config.plugins);
   dependencies.installedPlugins!.register(registry);
+  const installedThemes = dependencies.installedPlugins!.themes?.(registry);
+  const themes = installedThemes
+    ? createManagedThemes(installedThemes, resolve(config.storage.dataRoot, 'themes'))
+    : undefined;
   const pets = createManagedPets(
     dependencies.installedPlugins!.pets(registry),
     resolve(config.storage.dataRoot, 'pets'),
@@ -1018,7 +1027,9 @@ async function startWithProvider(
         context: RequestContext,
         input: ConversationCompileInput,
         eventQuery?: string,
-      ) => Promise<PromptMemoryRecall | undefined>)
+      ) => Promise<
+        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
+      >)
     | undefined;
   let scopedPreferenceRules:
     | ((context: RequestContext, text: string) => Promise<readonly { content: string }[]>)
@@ -1104,7 +1115,8 @@ async function startWithProvider(
                     input.background
                       ? undefined
                       : {
-                          local: memoryRecall,
+                          local: memoryRecall?.then((result) => result?.recall),
+                          residentMemory: memoryRecall?.then((result) => result?.residentMemory),
                           followup,
                           assessor: chatMemoryAssessor ?? memoryAssessor,
                           recalledTags,
@@ -1175,6 +1187,13 @@ async function startWithProvider(
           : {},
       ),
   });
+  const themeTools = themes
+    ? createThemeTools(
+        themes,
+        () => conversations,
+        async (ctx) => (await agents.getDefinition(ctx)).workspace,
+      )
+    : undefined;
   const configTool = configVariableTool(agents, () => conversations);
   const environmentTool = runtimeEnvironmentTool({
     ...(dependencies.diagnostics?.build !== undefined
@@ -1239,6 +1258,10 @@ async function startWithProvider(
       }
     },
   };
+  const voiceCallSecrets = createRuntimeSecretStore(
+    join(config.storage.dataRoot, 'auth', 'voice-calls.json'),
+  );
+  let standaloneVoiceCalls: ReturnType<typeof createRuntimeVoiceCalls> | undefined;
   if (config.runtimeConfigPath && !dependencies.execution && !dependencies.createExecution) {
     try {
       nativeRuntime = await assembleRuntime(
@@ -1263,6 +1286,7 @@ async function startWithProvider(
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
+          voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
           ...(dependencies.harnessInstallations
@@ -1334,6 +1358,7 @@ async function startWithProvider(
             workspaceTools,
             configTool,
             environmentTool,
+            ...(themeTools ? [themeTools] : []),
           ],
           ...(browser && { sidechatBrowserTool: browser.toolName }),
           registry,
@@ -1528,6 +1553,7 @@ async function startWithProvider(
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
+      await standaloneVoiceCalls?.resume(context);
       await taskNudge?.resume(context);
       await resumeTaskConfirmations?.(context);
       await goalDefaultSchedules?.resume(context);
@@ -2526,7 +2552,11 @@ async function startWithProvider(
       async read(context, file) {
         const agent = await agents.getDefinition(context);
         const document = await readMemory(agent, file);
-        if (file !== 'agent' || !agent.soulPath) return document;
+        if (file === 'user') {
+          const profileEntries = await memoryWikiReader.profileEntries(context, document.text);
+          return { ...document, profileEntries };
+        }
+        if (!agent.soulPath) return document;
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
@@ -2583,6 +2613,10 @@ async function startWithProvider(
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+        const residentMemory = await projection?.residentMemorySnapshot(context);
+        const residentCount = residentMemory?.ids.length ?? 0;
+        const recallLimit = Math.min(50, 5 + residentCount);
+        const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
           query,
           // Keep verbatim evidence out of automatic recall, including the RRF fallback.
@@ -2591,9 +2625,9 @@ async function startWithProvider(
           mode,
           // Foreground recall ranks already extracted facts without waiting on the graph model.
           ...(mode === 'hybrid' ? { includeGraph: 'stored' as const } : {}),
-          topK: 5,
+          topK: recallLimit,
           rerank: false,
-          maxContentChars: 4_000,
+          maxContentChars,
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
         });
         const items = projection
@@ -2606,29 +2640,34 @@ async function startWithProvider(
               )?.reason
             : result.channels[mode].reason;
         return {
-          source: 'pa',
-          partial: result.partial,
-          ...(reason ? { reason } : {}),
-          items: items.map((item) => {
-            const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
-            return {
-              ...(item.title ? { title: item.title } : {}),
-              content: item.content,
-              ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
-              memoryId: item.memoryId,
-              ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
-            };
-          }),
+          ...(residentMemory ? { residentMemory } : {}),
+          recall: {
+            source: 'pa',
+            partial: result.partial,
+            ...(reason ? { reason } : {}),
+            items: items.map((item) => {
+              const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
+              return {
+                ...(item.title ? { title: item.title } : {}),
+                content: item.content,
+                ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
+                memoryId: item.memoryId,
+                ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
+              };
+            }),
+          },
         };
       } catch (error) {
         log.error('memory_recall.failed', {
           code: error instanceof ApplicationError ? error.code : 'unavailable',
         });
         return {
-          source: 'pa',
-          items: [],
-          partial: true,
-          reason: `local_${mode}_recall_unavailable`,
+          recall: {
+            source: 'pa',
+            items: [],
+            partial: true,
+            reason: `local_${mode}_recall_unavailable`,
+          },
         };
       }
     };
@@ -2904,6 +2943,15 @@ async function startWithProvider(
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
+    standaloneVoiceCalls = nativeRuntime
+      ? undefined
+      : createRuntimeVoiceCalls({
+          storage,
+          secrets: voiceCallSecrets,
+          conversations,
+          scheduler: () => processing?.scheduler,
+        });
+    const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
       ...(dependencies.storageControlToken && storageController
         ? {
@@ -2915,6 +2963,7 @@ async function startWithProvider(
         : {}),
       conversations,
       attentionReads,
+      voiceCalls,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -2928,6 +2977,7 @@ async function startWithProvider(
         ),
       }),
       pets,
+      ...(themes ? { themes } : {}),
       ...(dependencies.resolvePetArchive
         ? { resolvePetArchive: dependencies.resolvePetArchive }
         : {}),
@@ -3175,6 +3225,7 @@ async function startWithProvider(
       ) => {
         const {
           hostStorage: _hostStorage,
+          themes: _themes,
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,
@@ -3374,6 +3425,7 @@ async function startWithProvider(
             ['task_nudge', () => taskNudge?.close()],
             ['memory_processing', () => memoryProcessing?.close()],
             ['conversations', () => conversations.close()],
+            ['voice_calls', () => standaloneVoiceCalls?.close()],
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],

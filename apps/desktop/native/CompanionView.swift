@@ -222,7 +222,8 @@ struct CompanionPanelView: View {
                 .menuStyle(.borderlessButton).fixedSize()
                 .accessibilityLabel(DesktopLanguage.text("桌宠设置", "Pet settings"))
                 .help(DesktopLanguage.text("桌宠设置", "Pet settings"))
-                Button { model.dismissPanel() } label: {
+                CompanionUsageButton(usage: model.usage)
+                Button { model.dismissUsageOrPanel() } label: {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(closeHovered ? companionInk : companionMuted)
@@ -339,9 +340,10 @@ struct CompanionPanelView: View {
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 23).stroke(.white.opacity(0.8), lineWidth: 1))
+        .overlay { CompanionUsageOverlay(usage: model.usage) }
         .clipShape(RoundedRectangle(cornerRadius: 23))
         .preferredColorScheme(.light)
-        .onExitCommand { model.dismissPanel() }
+        .onExitCommand { model.dismissUsageOrPanel() }
     }
     private func sectionLabel(_ title: String, count: Int) -> some View {
         HStack(spacing: 6) {

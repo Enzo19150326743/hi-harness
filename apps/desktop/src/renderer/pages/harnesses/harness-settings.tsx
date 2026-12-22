@@ -57,30 +57,12 @@ import { SettingsListRow } from '../settings/settings-list-row.js';
 import type { CodexCliAvailability, CodexLoginStatus } from '@hi-harness/contracts';
 import { codexReleaseLabel, codexStatusSummary } from './codex-status.js';
 
-export const harnessLabels = {
-  dsh: 'DeepSeek Harness',
-  pi: 'Pi',
-  codex: 'Codex',
-  'claude-code': 'Claude Code',
-  openclaw: 'OpenClaw',
-  opencode: 'OpenCode',
-  antigravity: 'Antigravity',
-  gemini: 'Gemini CLI',
-};
-
-export const runtimeIcons = {
-  dsh: './source-deepseek.svg',
-  pi: './source-pi.svg',
-  codex: './source-codex.png',
-  'claude-code': './source-claude.svg',
-  openclaw: './source-openclaw.svg',
-  opencode: './source-opencode.png',
-  antigravity: './source-antigravity.svg',
-  gemini: './source-gemini.svg',
-};
-
+import { harnessLabels, runtimeIcons } from './runtime-labels.js';
+import { checkRuntimeReady } from './runtime-readiness.js';
+import { rememberHarnessInstallations } from '../models/use-runtime-catalogs.js';
+export { harnessLabels, runtimeIcons };
 const descriptions = {
-  pi: 'settings.harnessSettings.hhIncludesThisRuntimeSelect',
+  pi: 'settings.harnessSettings.usesInstalledPi',
   'claude-code': 'settings.harnessSettings.usesYourConfiguredClaudeCode',
   openclaw: 'settings.harnessSettings.startsADedicatedGatewayWith',
   opencode: 'settings.harnessSettings.startsADedicatedServiceWith',
@@ -475,6 +457,7 @@ export function HarnessSettingsPanel({
     void refreshSettingsRead(cache.local, () => client.harnessInstallations()).then(
       (value) => {
         if (!active) return;
+        rememberHarnessInstallations(desktopIdentity(), value);
         startTransition(() => {
           setLocalHarnesses(value);
           setLocalError(false);
@@ -590,34 +573,31 @@ export function HarnessSettingsPanel({
   }
 
   function selectProfile(profile: ChatProfile) {
-    selection.onSelectProfile(profile, async () => {
-      if (selection.desktopMain && profile.desktopDefaultConnection) {
-        if (profile.availability === 'ready') return true;
-        const identity = desktopIdentity();
-        const status = await client.startDesktopDefault(false);
-        if (identity !== desktopIdentity()) return false;
-        setProfiles((current) => ({
-          ...current,
-          codex: current.codex?.map((item) =>
-            item.profileId === status.profileId ? status : item,
-          ) ?? [status],
-        }));
-        return status.availability === 'ready';
-      }
-      if (selection.desktopMain && profile.kind === 'pi') return profile.availability === 'ready';
-      const kind = profile.kind;
-      const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
-        client.profiles(kind),
-      ).catch((error: unknown) => {
-        setProfileErrors((current) => ({ ...current, [kind]: true }));
-        throw error;
-      });
-      setProfiles((current) => ({ ...current, [kind]: items }));
-      setProfileErrors((current) => ({ ...current, [kind]: false }));
-      return items.some(
-        (item) => item.profileId === profile.profileId && item.availability === 'ready',
-      );
-    });
+    selection.onSelectProfile(profile, () =>
+      checkRuntimeReady(profile, {
+        useReadyPi: Boolean(selection.desktopMain),
+        onDefault(status) {
+          setProfiles((current) => ({
+            ...current,
+            codex: current.codex?.map((item) =>
+              item.profileId === status.profileId ? status : item,
+            ) ?? [status],
+          }));
+        },
+        async probe() {
+          const kind = profile.kind;
+          const items = await refreshSettingsRead((cache.profiles[kind] ??= {}), () =>
+            client.profiles(kind),
+          ).catch((error: unknown) => {
+            setProfileErrors((current) => ({ ...current, [kind]: true }));
+            throw error;
+          });
+          setProfiles((current) => ({ ...current, [kind]: items }));
+          setProfileErrors((current) => ({ ...current, [kind]: false }));
+          return items;
+        },
+      }),
+    );
   }
 
   async function retryDefaultConnection() {
@@ -677,6 +657,7 @@ export function HarnessSettingsPanel({
         if (!status.unsupportedOpenCode) delete next.unsupportedOpenCode;
       }
       local.value = next;
+      rememberHarnessInstallations(desktopIdentity(), next);
       setLocalHarnesses(next);
       setLocalError(false);
       setProfiles((previous) => ({ ...previous, [kind]: items }));
@@ -720,6 +701,7 @@ export function HarnessSettingsPanel({
       if (status) {
         const next = { ...cache.local.value, ...status };
         cache.local.value = next;
+        rememberHarnessInstallations(desktopIdentity(), next);
         setLocalHarnesses(next);
       }
       setProfiles((current) => ({ ...current, [kind]: items }));
@@ -793,6 +775,7 @@ export function HarnessSettingsPanel({
           const readyProfiles = configured.filter((profile) => profile.availability === 'ready');
           const ready = readyProfiles.length > 0;
           const isDsh = kind === 'dsh';
+          const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
           const showCliStatus = isDsh || isClaudeCode;
           if (
@@ -900,7 +883,7 @@ export function HarnessSettingsPanel({
           const connectAction = showConnect && (
             <button
               className="channel-connect"
-              aria-label={`${showCliStatus || kind === 'opencode' ? installLabel : t('settings.harnessSettings.connect')} ${harnessLabels[kind]}`}
+              aria-label={`${showCliStatus || isPi || kind === 'opencode' ? installLabel : t('settings.harnessSettings.connect')} ${harnessLabels[kind]}`}
               disabled={!!progress || setupUnavailable}
               onClick={() => {
                 setSelectedKind(kind);
@@ -933,6 +916,25 @@ export function HarnessSettingsPanel({
             if (kind === 'codex') return codexDescription;
             if (incompatible)
               return t('settings.harnessSettings.opencodeVersionUnsupported', incompatible);
+            if (isPi) {
+              const runtime = harnessLabels.pi;
+              if (progress) return t('settings.harnessSettings.cliInstalling', { runtime });
+              if (!ready) {
+                if (localError || localHarnesses === null)
+                  return t('settings.harnessSettings.couldNotDetectCliTools');
+                if (localHarnesses === undefined)
+                  return t('settings.harnessSettings.lookingForAvailableCliTools');
+                if (installed === false) {
+                  return t(
+                    localHarnesses.canManage
+                      ? 'settings.harnessSettings.cliMissing'
+                      : 'settings.harnessSettings.cliNeedsAdmin',
+                    { runtime },
+                  );
+                }
+              }
+              return t(descriptions.pi);
+            }
             if (!showCliStatus) return t(descriptions[kind]);
             const runtime = harnessLabels[kind];
             if (reconnecting) return t('desktop.chat.reconnecting');
@@ -1445,6 +1447,7 @@ export function HarnessSettingsPanel({
                       )}
                       {local &&
                         !isDsh &&
+                        !isPi &&
                         !isAntigravity &&
                         !isClaudeCode &&
                         !activity &&

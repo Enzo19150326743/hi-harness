@@ -171,6 +171,22 @@
 .composer :is(.composer-settings, .wb-composer-footer) .ui-select:focus-visible {
   box-shadow: var(--hh-focus-ring);
 }
+.composer :is(.composer-settings, .wb-composer-footer) .model-picker-trigger.ui-select {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  gap: 7px;
+  border-radius: 18px;
+  color: var(--ink-selected);
+  font-size: 13px;
+  font-weight: 500;
+}
+.composer .model-picker-trigger.ui-select .ui-select-value {
+  font-weight: inherit;
+}
+.composer .model-picker-trigger.ui-select[data-state='open'] {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
 .composer .composer-add,
 .composer .permission-trigger {
   flex: none;
@@ -187,7 +203,7 @@
   width: var(--hh-icon-size);
   height: var(--hh-icon-size);
 }
-.composer :is(.model-picker-trigger, .send, .stop-execution) > :is(svg, .model-picker-icon) {
+.composer :is(.send, .stop-execution) > svg {
   width: var(--composer-toolbar-icon-size);
   height: var(--composer-toolbar-icon-size);
 }

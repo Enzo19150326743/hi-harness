@@ -16,7 +16,9 @@ import {
 } from './generation-request.js';
 
 import { operationsSchema } from './generation-operations.js';
-export const memoryOrganizerVersion = '1.21.0';
+export const memoryOrganizerVersion = '1.23.0';
+const maxSessionContextMessages = 16;
+const maxSessionContextChars = 8_000;
 export const fingerprint = (value: unknown) =>
   createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
@@ -43,11 +45,12 @@ export async function prepareMemoryBatches(
   });
   type Part = MemorySource & { kind: 'event' | 'session'; part: number; parts: number };
   const outputSchema = z.toJSONSchema(operationsSchema) as Record<string, unknown>;
-  const request = (parts: Part[]): MemoryRequest => ({
+  const request = (parts: Part[], sessionContext?: MemorySource[]): MemoryRequest => ({
     systemPrompt: prompt.text,
     ...(existingContext ? { existingContext } : {}),
     environment: parsed.environment,
     events: parts.filter((p) => p.kind === 'event'),
+    ...(sessionContext?.length ? { sessionContext } : {}),
     sessions: parts.filter((p) => p.kind === 'session'),
     outputSchema,
   });
@@ -118,6 +121,7 @@ export async function prepareMemoryBatches(
       events.sort((a, b) => Date.parse(a.sourceTime) - Date.parse(b.sourceTime)),
       'event',
     );
+  const sessionContexts = new Map<string, MemorySource[]>();
   for (const session of parsed.sessions) {
     if (
       session.messages.some((m) => m.conversationId && m.conversationId !== session.conversationId)
@@ -127,17 +131,68 @@ export async function prepareMemoryBatches(
       session.messages.map((m) => ({ ...m, conversationId: session.conversationId })),
       'session',
     );
+    if (session.contextMessages?.length) {
+      const batchSourceIds = new Set(session.messages.map((m) => m.sourceId));
+      const cleaned: MemorySource[] = [];
+      for (const m of session.contextMessages) {
+        if (m.conversationId && m.conversationId !== session.conversationId)
+          throw new Error('memory_session_identity_mismatch');
+        if (m.timezone) new Intl.DateTimeFormat('en', { timeZone: m.timezone });
+        if (batchSourceIds.has(m.sourceId)) continue;
+        const text = cleanMemoryText(m.text);
+        if (!text) continue;
+        cleaned.push({ ...m, text, conversationId: session.conversationId });
+      }
+      // Keep the newest prior turns within bounded count and character limits.
+      const bounded: MemorySource[] = [];
+      let chars = 0;
+      for (let i = cleaned.length - 1; i >= 0 && bounded.length < maxSessionContextMessages; i--) {
+        const item = cleaned[i]!;
+        if (bounded.length > 0 && chars + item.text.length > maxSessionContextChars) break;
+        const text =
+          item.text.length > maxSessionContextChars
+            ? Array.from(item.text).slice(-maxSessionContextChars).join('')
+            : item.text;
+        bounded.push(text === item.text ? item : { ...item, text });
+        chars += text.length;
+      }
+      bounded.reverse();
+      if (bounded.length) {
+        const prior = sessionContexts.get(session.conversationId) ?? [];
+        sessionContexts.set(session.conversationId, [...prior, ...bounded]);
+      }
+    }
   }
   const batches: PreparedBatch[] = [];
   let pending: Part[] = [];
   let pendingTokens = 0;
   const flush = () => {
     if (!pending.length) return;
-    const body = request(pending);
-    const inputTokenUpperBound = baseTokens + pendingTokens;
+    const convIds = [
+      ...new Set(
+        pending
+          .filter((p) => p.kind === 'session' && p.conversationId)
+          .map((p) => p.conversationId!),
+      ),
+    ];
+    let context = convIds.flatMap((id) => sessionContexts.get(id) ?? []);
+    let body = request(pending, context);
+    let inputTokenUpperBound =
+      context.length > 0
+        ? estimateMemoryInputTokens(body) + (model.inputTokenReserve ?? 0)
+        : baseTokens + pendingTokens;
+    // Gracefully drop oldest optional background context if a batch approaches budget.
+    while (context.length > 0 && inputTokenUpperBound > budget) {
+      context = context.slice(1);
+      body = request(pending, context);
+      inputTokenUpperBound =
+        context.length > 0
+          ? estimateMemoryInputTokens(body) + (model.inputTokenReserve ?? 0)
+          : baseTokens + pendingTokens;
+    }
     if (inputTokenUpperBound > budget) throw new Error('memory_input_exceeds_budget');
-    const { existingContext: _existing, ...stableBody } = body;
-    // Live relevance context must not turn a committed source batch into new work on retry.
+    const { existingContext: _existing, sessionContext: _sessionContext, ...stableBody } = body;
+    // Live relevance and read-only lookback context must not turn a committed source batch into new work on retry.
     const identityRequest = {
       ...stableBody,
       environment: { user: body.environment.user, timezone: body.environment.timezone, now: null },

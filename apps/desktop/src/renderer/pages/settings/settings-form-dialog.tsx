@@ -51,6 +51,7 @@ export function SettingsFormDialog({
   const closing = useContext(OverlayClosingContext);
   const Layout = onSubmit ? 'form' : 'div';
   const dialog = useRef<HTMLDialogElement>(null);
+  const pressedBackdrop = useRef(false);
   const titleId = useId();
   const descriptionId = useId();
   useLayoutEffect(() => {
@@ -97,8 +98,12 @@ export function SettingsFormDialog({
         event.stopPropagation();
         if (!busy) onClose();
       }}
+      onPointerDownCapture={(event) => {
+        // Switching tabs can resize the dialog between pointer down and click.
+        pressedBackdrop.current = event.target === event.currentTarget;
+      }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (pressedBackdrop.current && event.target === event.currentTarget && !busy) onClose();
       }}
     >
       <Layout

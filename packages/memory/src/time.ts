@@ -108,18 +108,47 @@ export function today(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+const RELATIVE_YEAR_DATE = /(去年|今年|明年)(\d{1,2})月(?:(\d{1,2})[日号]|份)?/;
+const RELATIVE_MONTH_DATE = /(上个?月|下个?月|本月|这个月)(\d{1,2})[日号]/;
+const RELATIVE_WEEK = /(上|下|本|这)个?(?:周|星期|礼拜)([一二三四五六日天1-7])?/;
+const SHORT_WEEKDAY = /(?:周|星期|礼拜)([一二三四五六日天1-7])/;
+const SHORT_DAY = /(\d{1,2})[日号]/;
+
+// Only abbreviated endpoints borrow context. Explicit relative dates still use the request anchor.
+function rangeEnd(start: string, from: MemoryDateRange, end: string, anchor?: string) {
+  const weekday = SHORT_WEEKDAY.exec(end);
+  if (weekday?.[0] === end && RELATIVE_WEEK.exec(start)?.[2]) {
+    return oneDay(shift(week(from.from, 0).from, WEEKDAYS[weekday[1]!]! - 1));
+  }
+  if (from.precision === 'day' && /\d{1,2}[日号]$/.test(start)) {
+    const date = SHORT_DAY.exec(end);
+    if (date?.[0] === end) return resolveTimeLiteral(`${from.from.slice(0, 7)}-${date[1]}`);
+    const monthDay = /^(\d{1,2})月(\d{1,2})[日号]$/.exec(end);
+    if (monthDay) {
+      const startYear = Number(from.from.slice(0, 4));
+      const endMonth = Number(monthDay[1]);
+      // Only an explicitly dated December start gives this January a year of its own.
+      const crossesNewYear =
+        /^\d{4}[-/.年]/.test(start) && from.from.slice(5, 7) === '12' && endMonth === 1;
+      return day(crossesNewYear ? startYear + 1 : startYear, endMonth, Number(monthDay[2]));
+    }
+  }
+  return resolveTimeLiteral(end, anchor);
+}
+
 /** Resolve one time literal. Returns undefined when the literal is ambiguous or needs a missing anchor. */
 export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRange | undefined {
   let text = raw.normalize('NFKC').trim().toLowerCase().replace(/\s+/g, ' ');
   // 「明天下午」「11月12日晚上」 name the same day as the date part.
   const dayPart = /^(.+?) ?(?:早上|早晨|上午|中午|下午|傍晚|晚上|夜里|夜间|凌晨)$/.exec(text);
   if (dayPart) text = dayPart[1]!;
-  // 「A 至 B」 spans both ends when each resolves on its own.
+  // 「A 至 B」 includes both endpoints.
   const span = /^(.+?) ?(?:至|到|~) ?(.+)$/.exec(text);
   if (span) {
-    const from = resolveTimeLiteral(span[1]!, anchor),
-      to = resolveTimeLiteral(span[2]!, anchor);
-    if (!from || !to || to.to <= from.from) return undefined;
+    const from = resolveTimeLiteral(span[1]!, anchor);
+    if (!from) return undefined;
+    const to = rangeEnd(span[1]!, from, span[2]!, anchor);
+    if (!to || to.to <= from.from) return undefined;
     return from.from === to.from && from.to === to.to
       ? from
       : { from: from.from, to: to.to, precision: 'range' };
@@ -161,21 +190,14 @@ export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRang
     昨晚: () => oneDay(shift(anchor, -1)),
     yesterday: () => oneDay(shift(anchor, -1)),
     'last night': () => oneDay(shift(anchor, -1)),
+    大前天: () => oneDay(shift(anchor, -3)),
     前天: () => oneDay(shift(anchor, -2)),
     明天: () => oneDay(shift(anchor, 1)),
     tomorrow: () => oneDay(shift(anchor, 1)),
+    大后天: () => oneDay(shift(anchor, 3)),
     后天: () => oneDay(shift(anchor, 2)),
-    本周: () => week(anchor, 0),
-    这周: () => week(anchor, 0),
-    这星期: () => week(anchor, 0),
-    本星期: () => week(anchor, 0),
     'this week': () => week(anchor, 0),
-    上周: () => week(anchor, -1),
-    上星期: () => week(anchor, -1),
-    上礼拜: () => week(anchor, -1),
     'last week': () => week(anchor, -1),
-    下周: () => week(anchor, 1),
-    下星期: () => week(anchor, 1),
     'next week': () => week(anchor, 1),
     本月: () => month(anchorYear, anchorMonth),
     这个月: () => month(anchorYear, anchorMonth),
@@ -199,18 +221,33 @@ export function resolveTimeLiteral(raw: string, anchor?: string): MemoryDateRang
     明年: () => year(anchorYear + 1),
     'next year': () => year(anchorYear + 1),
   };
+  const yearDate = text.match(RELATIVE_YEAR_DATE);
+  if (yearDate?.[0] === text) {
+    const start = relative[yearDate[1]!]?.()?.from;
+    if (!start) return undefined;
+    const y = Number(start.slice(0, 4));
+    const m = Number(yearDate[2]);
+    return yearDate[3] ? day(y, m, Number(yearDate[3])) : month(y, m);
+  }
+  const monthDate = text.match(RELATIVE_MONTH_DATE);
+  if (monthDate?.[0] === text) {
+    const start = relative[monthDate[1]!]?.()?.from;
+    if (!start) return undefined;
+    return day(Number(start.slice(0, 4)), Number(start.slice(5, 7)), Number(monthDate[2]));
+  }
   const named = relative[text];
   if (named) return named();
   // A bare 「周二」 in a message plans ahead: the next such day on or after the message day.
-  match = /^(?:周|星期|礼拜)([一二三四五六日天1-7])$/.exec(text);
-  if (match) {
+  match = SHORT_WEEKDAY.exec(text);
+  if (match?.[0] === text) {
     const weekday = new Date(utc(anchor)!).getUTCDay() || 7;
     return oneDay(shift(anchor, (WEEKDAYS[match[1]!]! - weekday + 7) % 7));
   }
-  match = /^(上|下|本|这)个?(?:周|星期|礼拜)([一二三四五六日天1-7])$/.exec(text);
-  if (match) {
+  match = RELATIVE_WEEK.exec(text);
+  if (match?.[0] === text) {
     const offset = match[1] === '上' ? -1 : match[1] === '下' ? 1 : 0;
-    return oneDay(shift(week(anchor, offset).from, WEEKDAYS[match[2]!]! - 1));
+    const period = week(anchor, offset);
+    return match[2] ? oneDay(shift(period.from, WEEKDAYS[match[2]]! - 1)) : period;
   }
   match = /^(\d{1,3}|[零一二两三四五六七八九十]{1,3})(?:个)?(天|日|周|星期|月|年)前$/.exec(text);
   if (match) {
@@ -236,12 +273,14 @@ const QUERY_TIME = new RegExp(
   [
     String.raw`\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}[日号]?`,
     String.raw`\d{4}[-/年]\d{1,2}月(?:份)?`,
+    String.raw`(?<![\d-])(?:19|20|21)\d{2}-(?:0[1-9]|1[0-2])(?![\d-])`,
     String.raw`\d{1,2}月\d{1,2}[日号]`,
-    String.raw`(?:上|下|本|这)个?(?:周|星期|礼拜)[一二三四五六日天1-7]`,
+    RELATIVE_WEEK.source,
     String.raw`(?:最近|近|过去)(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})(?:天|日)`,
     String.raw`(?:\d{1,3}|[零一二两三四五六七八九十]{1,3})个?(?:天|日|周|星期|月|年)前`,
-    '今天|今日|今晚|今早|昨天|昨日|昨晚|前天|明天|明早|明晚|后天',
-    '本周|这周|这星期|本星期|上周|上星期|上礼拜|下周|下星期',
+    '今天|今日|今晚|今早|昨天|昨日|昨晚|大?前天|明天|明早|明晚|大?后天',
+    RELATIVE_YEAR_DATE.source,
+    RELATIVE_MONTH_DATE.source,
     '本月|这个月|上个月|上月|下个月|下月|今年|去年|明年',
     String.raw`\d{4}年`,
     String.raw`\d{1,2}月(?:份)?`,
@@ -251,7 +290,7 @@ const QUERY_TIME = new RegExp(
   'iu',
 );
 const QUERY_RANGE_END = new RegExp(
-  String.raw`^\s*(?:至|到|~)\s*(?:${QUERY_TIME.source})(?!\d)`,
+  String.raw`^\s*(?:至|到|~)\s*(?:${QUERY_TIME.source}|${SHORT_WEEKDAY.source}|${SHORT_DAY.source}(?!线))(?!\d)`,
   'iu',
 );
 const CURRENT = /现在|当前|目前|如今|最新|现行|now\b|current|latest/iu;

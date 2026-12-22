@@ -1,3 +1,4 @@
+import { recordedInstructions, type AcpContentBlock } from '@hi-harness/harness-adapter/driver-acp';
 import { constants } from 'node:fs';
 import { open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import {
   formatReferenceTurn,
   referenceTurnSeparator,
 } from '@hi-harness/harness-adapter/driver';
+import { dshSessionCwd } from './history-summaries.js';
 
 const maxTranscriptBytes = 16 * 1024 * 1024;
 const maxRecordBytes = 64 * 1024 * 1024;
@@ -17,6 +19,31 @@ const separatorBytes = Buffer.byteLength(referenceTurnSeparator);
 type Message = { id: string; role: 'user' | 'assistant'; text: string };
 
 const zstdMagic = Buffer.from([0x28, 0xb5, 0x2f, 0xfd]);
+
+// DSH concatenates adjacent ACP text blocks. Mark the end of host instructions
+// and escape literal copies of either reserved prefix, including split blocks.
+const instructionPrefix = 'Runtime instructions:';
+const inputMarker = /^\[hi-harness input [0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\]\n/;
+export function dshPromptPrefix(id: string, instructions: string, content: AcpContentBlock[]) {
+  if (!instructions) {
+    let head = '';
+    for (const block of content) {
+      if (block.type !== 'text') continue;
+      head += block.text.slice(0, instructionPrefix.length - head.length);
+      if (head.length === instructionPrefix.length) break;
+    }
+    if (!head.startsWith(instructionPrefix) && !head.startsWith('[hi-harness input ')) return '';
+  }
+  return instructions + '[hi-harness input ' + id + ']\n';
+}
+
+function splitInput(text: string) {
+  const parsed = recordedInstructions(text);
+  const end = parsed?.end ?? 0;
+  const marker = inputMarker.exec(text.slice(end));
+  if (!marker) return;
+  return { hash: parsed?.hash, start: end, end: end + marker[0].length };
+}
 
 // Node 22 stops at the first Zstandard frame if a single write spans a frame boundary.
 // DSH appends standard frames. An extra split inside compressed data is harmless.
@@ -75,9 +102,37 @@ function visibleMessage(event: Record<string, unknown>, version: number): Messag
 
 async function findArchive(home: string, id: string, cwd: string) {
   const root = await realpath(home);
+  // DSH 0.2 can store the caller's spelling. DSH 0.3 resolves workspace symlinks.
+  const exact = await locateArchive(root, id, cwd);
+  if (exact) return exact;
+  const canonical = await realpath(cwd);
+  if (canonical !== cwd) {
+    const resolved = await locateArchive(root, id, canonical);
+    if (resolved) return resolved;
+  }
+  // A 0.2 archive can use a different alias of the same directory.
+  const original = await dshSessionCwd(root, id);
+  if (
+    original &&
+    original !== cwd &&
+    original !== canonical &&
+    (await realpath(original)) === canonical
+  ) {
+    const stored = await locateArchive(root, id, original);
+    if (stored) return stored;
+  }
+  throw new WorkspaceError('unavailable');
+}
+
+async function locateArchive(root: string, id: string, cwd: string) {
   const slug = segment(cwd.replace(/[/\\:]+/g, '-')).replace(/^-+/, '') || 'root';
   const dir = join(root, 'sessions', '--' + slug.slice(0, 251) + '--', segment(id));
-  if ((await realpath(dir)) !== dir) throw new WorkspaceError('unavailable');
+  try {
+    if ((await realpath(dir)) !== dir) throw new WorkspaceError('unavailable');
+  } catch (error) {
+    if (record(error) && error.code === 'ENOENT') return;
+    throw error;
+  }
   const generations = (await readdir(dir))
     .flatMap((name) => {
       const match = /^session(?:\.v([1-9]\d*))?\.jsonl(?:\.zstd)?$/.exec(name);
@@ -90,37 +145,60 @@ async function findArchive(home: string, id: string, cwd: string) {
     throw new WorkspaceError('unsupported', 'Unsupported or ambiguous DSH session log');
   const path = join(dir, latest.name);
   if ((await realpath(path)) !== path) throw new WorkspaceError('unavailable');
-  return { path, version: latest.version };
+  return { path, version: latest.version, cwd };
 }
 
-async function readArchive(home: string, id: string, cwd: string): Promise<Message[]> {
-  const { path, version } = await findArchive(home, id, cwd);
+interface ArchiveCursor {
+  path: string;
+  cwd: string;
+  dev: number;
+  ino: number;
+  size: number;
+}
+
+async function scanArchive(
+  home: string,
+  id: string,
+  cwd: string,
+  visit: (row: Record<string, unknown>, version: number) => void,
+  cursor?: ArchiveCursor,
+) {
+  const { path, version, cwd: archiveCwd } = await findArchive(home, id, cursor?.cwd ?? cwd);
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const stat = await file.stat();
     if (!stat.isFile() || !stat.size) throw new WorkspaceError('unavailable');
-    const messages: Message[] = [];
-    let header = false;
-    let size = 0;
+    const next = { path, cwd: archiveCwd, dev: stat.dev, ino: stat.ino, size: stat.size };
+    const offset =
+      cursor &&
+      cursor.path === path &&
+      cursor.dev === stat.dev &&
+      cursor.ino === stat.ino &&
+      cursor.size <= stat.size
+        ? cursor.size
+        : 0;
+    if (offset === stat.size) return next;
+    let header = offset > 0;
     function consume(bytes: Buffer) {
       const row: unknown = JSON.parse(bytes.toString('utf8'));
       if (!record(row)) throw new Error('Invalid DSH session record');
       if (!header) {
-        if (row.type !== 'session' || row.version !== version || row.id !== id || row.cwd !== cwd)
+        if (
+          row.type !== 'session' ||
+          row.version !== version ||
+          row.id !== id ||
+          row.cwd !== archiveCwd
+        )
           throw new WorkspaceError('unavailable', 'DSH session identity mismatch');
         header = true;
         return;
       }
-      const msg = visibleMessage(row, version);
-      if (!msg) return;
-      size += Buffer.byteLength(formatReferenceTurn(msg)) + (messages.length ? separatorBytes : 0);
-      if (size > maxTranscriptBytes)
-        throw new WorkspaceError('rejected', 'Session reference exceeds 16 MiB');
-      messages.push(msg);
+      visit(row, version);
     }
-    const isLikelyDialogueHead = (head: string): boolean => {
+    const isRelevantHead = (head: string): boolean => {
       const typeMatch = /"type"\s*:\s*"([^"]+)"/.exec(head);
-      if (typeMatch && typeMatch[1] !== 'user/message' && typeMatch[1] !== 'assistant/message') {
+      if (!typeMatch || typeMatch[1] === 'compaction/end') return true;
+      if (typeMatch[1] !== 'user/message' && typeMatch[1] !== 'assistant/message') {
         return false;
       }
       const opMatch = /"surfaceOp"\s*:\s*"([^"]+)"/.exec(head);
@@ -129,10 +207,10 @@ async function readArchive(home: string, id: string, cwd: string): Promise<Messa
       }
       return true;
     };
-    const isConfirmedDialogueHead = (head: string): boolean =>
-      /"type"\s*:\s*"(?:user|assistant)\/message"/.test(head);
+    const isConfirmedRelevantHead = (head: string): boolean =>
+      /"type"\s*:\s*"(?:(?:user|assistant)\/message|compaction\/end)"/.test(head);
     // Freeze the byte range at open. Parse one record at a time, including across zstd frames.
-    const source = file.createReadStream({ end: stat.size - 1 });
+    const source = file.createReadStream({ start: offset, end: stat.size - 1 });
     const collect = async (chunks: AsyncIterable<Buffer>) => {
       let fragments: Buffer[] = [];
       let length = 0;
@@ -148,11 +226,11 @@ async function readArchive(home: string, id: string, cwd: string): Promise<Messa
             if (head.length < headPreviewBytes) {
               head += slice.subarray(0, headPreviewBytes - head.length).toString('utf8');
             }
-            if (header && length > earlySkipBytes && !isLikelyDialogueHead(head)) {
+            if (header && length > earlySkipBytes && !isRelevantHead(head)) {
               skipLine = true;
               fragments = [];
             } else if (length > maxRecordBytes) {
-              if (!header || isConfirmedDialogueHead(head)) {
+              if (!header || isConfirmedRelevantHead(head)) {
                 throw new WorkspaceError('rejected', 'DSH session record exceeds 64 MiB');
               }
               skipLine = true;
@@ -177,17 +255,18 @@ async function readArchive(home: string, id: string, cwd: string): Promise<Messa
     if (path.endsWith('.zstd')) {
       const decoder = createZstdDecompress();
       await pipeline(source, splitZstdWrites, decoder, collect);
-      if (decoder.bytesWritten !== stat.size) throw new Error('Incomplete DSH session log');
+      if (decoder.bytesWritten !== stat.size - offset)
+        throw new Error('Incomplete DSH session log');
     } else await pipeline(source, collect);
-    return messages;
+    return next;
   } finally {
     await file.close();
   }
 }
 
-export async function readDshTranscript(home: string, id: string, cwd: string) {
+async function readArchive(...args: Parameters<typeof scanArchive>) {
   try {
-    return await readArchive(home, id, cwd);
+    return await scanArchive(...args);
   } catch (error) {
     if (error instanceof WorkspaceError) throw error;
     // Do not include private paths or JSON fragments in a public error.
@@ -197,4 +276,65 @@ export async function readDshTranscript(home: string, id: string, cwd: string) {
       'Cannot read the selected DSH session log',
     );
   }
+}
+
+export async function readDshTranscript(home: string, id: string, cwd: string) {
+  const messages: Message[] = [];
+  let size = 0;
+  await readArchive(home, id, cwd, (row, version) => {
+    const msg = visibleMessage(row, version);
+    if (!msg) return;
+    const boundary = msg.role === 'user' && splitInput(msg.text);
+    if (boundary) msg.text = msg.text.slice(0, boundary.start) + msg.text.slice(boundary.end);
+    size += Buffer.byteLength(formatReferenceTurn(msg)) + (messages.length ? separatorBytes : 0);
+    if (size > maxTranscriptBytes)
+      throw new WorkspaceError('rejected', 'Session reference exceeds 16 MiB');
+    messages.push(msg);
+  });
+  return messages;
+}
+
+// DSH 0.2.2 records compaction in the append-only archive but does not report it
+// over ACP. Advance only after reading a complete batch of JSONL / zstd frames.
+export function dshInstructionHistory(home: string, id: string, cwd: string) {
+  let cursor: ArchiveCursor | undefined;
+  async function scan() {
+    let hash: string | undefined;
+    let compaction: string | undefined;
+    try {
+      cursor = await readArchive(
+        home,
+        id,
+        cwd,
+        (row, version) => {
+          if (
+            row.type === 'compaction/end' &&
+            record(row.data) &&
+            row.data.error === undefined &&
+            typeof row.data.compactionId === 'string'
+          ) {
+            compaction = row.data.compactionId;
+            hash = undefined;
+          }
+          if (row.type !== 'user/message') return;
+          const text = visibleMessage(row, version)?.text;
+          if (!text) return;
+          const parsed = splitInput(text);
+          if (!parsed?.hash) return;
+          hash = parsed.hash;
+          compaction = undefined;
+        },
+        cursor,
+      );
+      return { hash, compaction };
+    } catch (error) {
+      if (!(error instanceof WorkspaceError)) throw error;
+      // A missing, unsupported or still-flushing log is not a failed prompt.
+      return undefined;
+    }
+  }
+  return {
+    restore: async () => (await scan())?.hash,
+    checkCompaction: async () => (await scan())?.compaction,
+  };
 }

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="784" height="252" viewBox="0 0 560 180" role="img" aria-labelledby="title">
+  <title id="title">A phone or browser connects to your computer directly or through Relay Hub.</title>
+  <rect width="560" height="180" fill="#fcfcfd"/>
+  <g fill="none" stroke="#3a5bc7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M112 73H126Q136 73 136 63V54Q136 44 146 44H414Q424 44 424 54V63Q424 73 434 73H448"/>
+    <path d="m118 67-6 6 6 6m324-12 6 6-6 6"/>
+    <path d="M112 97H126Q136 97 136 107V116Q136 126 146 126H217M343 126H414Q424 126 424 116V107Q424 97 434 97H448"/>
+    <path d="m118 91-6 6 6 6m324-12 6 6-6 6"/>
+    <rect x="217" y="106" width="126" height="40" rx="9" fill="#edf2fe"/>
+  </g>
+  <g fill="#edf2fe" stroke="#1f2d5c" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="42" y="59" width="54" height="41" rx="5"/>
+    <path d="M42 70H96M49 64.5H50M56 64.5H57"/>
+    <rect x="31" y="78" width="23" height="38" rx="4" fill="#fcfcfd"/>
+    <path d="M40 110H45"/>
+    <rect x="467" y="59" width="60" height="44" rx="5"/>
+    <path d="M467 103H527L532 110H462Z" fill="#fcfcfd"/>
+    <path d="M484 72H510V87H497L491 92V87H484Z" stroke="#3a5bc7" fill="#fcfcfd"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="16" font-weight="500" text-anchor="middle" fill="#1c2024">
+    <text x="68" y="143">Phone or</text>
+    <text x="68" y="162">browser</text>
+    <text x="492" y="143">Your</text>
+    <text x="492" y="162">computer</text>
+    <g font-size="18" font-weight="600" fill="#1f2d5c">
+      <text x="280" y="32">Direct · Local or public address</text>
+      <text x="280" y="132">Relay Hub</text>
+    </g>
+  </g>
+</svg>

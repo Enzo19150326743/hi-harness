@@ -793,6 +793,7 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
         principalId: context.principalId,
         plugin,
         ...(plugin.authorization && { authorization: plugin.authorization }),
+        ...(plugin.syncGroups && { syncGroups: plugin.syncGroups }),
       };
       const deployment = singleApplication({ registration, async close() {} });
       register(registration);

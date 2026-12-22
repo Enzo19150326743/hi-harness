@@ -5,12 +5,18 @@ import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { renderDeviceEnvironment } from './device-environment.js';
+import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
 import { createChatInlineImages } from './conversations/chat-inline-images.js';
-import { artifactItems, previewArtifactFile, resolveProgressMediaForOrigin } from './artifacts.js';
+import {
+  artifactItems,
+  previewArtifactFile,
+  resolveProgressMediaForOrigin,
+  verifyProgressMedia,
+} from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
-import { prepareLocalCodexLogin } from '@hi-harness/credentials';
+import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
 import { openCodePaths } from '../install/opencode-setup.js';
@@ -23,6 +29,7 @@ import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesse
 import {
   createArtifactToolService,
   createOutputToolService,
+  createVoiceCallToolService,
   createConversationHistoryToolService,
   createGoalToolService,
   combineToolServices,
@@ -40,8 +47,14 @@ import type {
   ToolInvocation,
   ToolOrigin,
 } from '@hi-harness/contracts';
-import { ApplicationError, allowsFreshBackgroundTool } from '@hi-harness/contracts';
+import {
+  ApplicationError,
+  allowsFreshBackgroundTool,
+  goalContactDenial,
+} from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
+import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
@@ -240,6 +253,7 @@ export async function assembleRuntime(
     readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
     outputChannels?: import('@hi-harness/plugin-sdk').PluginHost['outputs'];
     scheduler?(): import('@hi-harness/scheduler').SchedulerService | undefined;
+    voiceCallSecrets?: import('@hi-harness/credentials').SecretStore;
     registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
@@ -606,6 +620,8 @@ export async function assembleRuntime(
               ? { goalId: conversation.goalId! }
               : { conversationId: conversation.conversationId };
           },
+          verifyProgressMedia: (request, meta) =>
+            verifyProgressMedia(request, meta, bundle.conversations),
           resolveProgressMedia: (request, origin, callId, mediaInput) =>
             resolveProgressMediaForOrigin(request, origin, callId, mediaInput, {
               conversations: bundle.conversations,
@@ -634,6 +650,7 @@ export async function assembleRuntime(
     async (request) => (await bundle.conversations.main(request)).conversationId,
   );
   let outputs: ReturnType<typeof createUnifiedOutput>;
+  let voiceCalls: ReturnType<typeof createRuntimeVoiceCalls>;
   const { sidechatTitleSettings, outputReviewModels } = modelSettingsRoutes(
     storage,
     integration?.modelSettings,
@@ -644,6 +661,35 @@ export async function assembleRuntime(
     request: (...args) => outputs.request(...args),
     get: (...args) => outputs.get(...args),
   });
+  const voiceCallTools = createVoiceCallToolService(
+    {
+      settings: (...args) => voiceCalls.settings(...args),
+      setWatch: (...args) => voiceCalls.setWatch(...args),
+      cancelWatch: (...args) => voiceCalls.cancelWatch(...args),
+      scheduleCall: (...args) => voiceCalls.scheduleCall(...args),
+      cancelCall: (...args) => voiceCalls.cancelCall(...args),
+    },
+    {
+      async authorizeOrigin(context, origin, toolName) {
+        if (origin.freshBackground) {
+          return 'Outbound phone calls are not permitted from isolated background sessions.';
+        }
+        let isGoal = false;
+        try {
+          const conversation = await bundle.conversations.get(context, origin.conversationId);
+          isGoal = Boolean(conversation.goalId);
+        } catch {
+          return 'Conversation context could not be verified for outbound phone calls.';
+        }
+        const goalDenial = goalContactDenial(isGoal, origin.trigger);
+        if (goalDenial) return goalDenial;
+        if (origin.trigger?.kind !== 'human') {
+          return `Tool "${toolName}" requires an explicit human-initiated conversation turn.`;
+        }
+        return null;
+      },
+    },
+  );
   const artifactTools = createArtifactToolService({
     present: (ctx, input, call) =>
       bundle.conversations.presentArtifacts(ctx, { artifacts: artifactItems(input) }, call),
@@ -699,10 +745,36 @@ export async function assembleRuntime(
     ...(integration.onGoalCreated ? { onGoalCreated } : {}),
     ...(integration.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
   });
+  const sidechatDispatchTools = createSidechatDispatchToolService({
+    historySources: (ctx) => bundle.chat.historySources(ctx),
+    createDraft: (...args) => bundle.chat.createHistoryDraft(...args),
+    mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
+    rename: (ctx, conversationId, name) =>
+      bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
+    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
+    notifyMainOnComplete: async (ctx, done) => {
+      const main = await bundle.conversations.main(ctx);
+      const summary = done.replyText
+        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
+        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
+      await bundle.conversations.deliver(ctx, {
+        conversationId: main.conversationId,
+        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
+        text: summary,
+        displayText: '',
+        wake: 'now',
+      });
+    },
+    append: (ctx, input, permission) =>
+      bundle.conversations.deliver(ctx, { ...input, wake: 'now', steer: false }, permission),
+    sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
+  });
   const combined = combineToolServices(() => [
     boundTools,
     conversationTools,
+    voiceCallTools,
     artifactTools,
+    sidechatDispatchTools,
     createConversationHistoryToolService({
       history: (request, query, startedAt) => {
         const source = integration?.storage ?? storage;
@@ -757,8 +829,8 @@ export async function assembleRuntime(
         .render({ id, version, variables: {}, requestOutputAvailable })
         .then((value) => value.text);
     const [system, main, goal, goals, artifacts] = await Promise.all([
-      render('conversation.system', '1.28.0'),
-      render('conversation.main-rules', '1.23.0'),
+      render('conversation.system', '1.29.0'),
+      render('conversation.main-rules', '1.24.0'),
       render('conversation.goal-rules', '1.22.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
@@ -850,7 +922,12 @@ export async function assembleRuntime(
     previewArtifactFile: previewRuntimeFile,
     storage: integration?.storage ?? storage,
     runtimes,
-    ...(integration?.onRunEvent ? { onRunEvent: integration.onRunEvent } : {}),
+    onRunEvent(context, runId, event) {
+      integration?.onRunEvent?.(context, runId, event);
+      void voiceCalls?.onRunEvent(context, runId, event).catch(() => {
+        log.warn('runtime.voice_call_run_event_failed');
+      });
+    },
     ...(integration?.onQuery ? { onQuery: integration.onQuery } : {}),
     ...(integration?.onRuntimeSelection
       ? { onRuntimeSelection: integration.onRuntimeSelection }
@@ -1054,17 +1131,10 @@ export async function assembleRuntime(
             .join('\n\n');
         }
         const delegation = await createPromptService().render({
-          id: 'runtime.delegation-support',
-          version: '1.1.0',
+          id: 'runtime.delegation-guidance',
+          version: '1.0.0',
           variables: {
-            support:
-              profile?.kind === 'codex'
-                ? 'Codex persists subtask completion results, delivers them back to the owning conversation and wakes that conversation'
-                : runtimes
-                      .list(request)
-                      .some((item) => item.profileId === profileId && item.reportsChildSessions)
-                  ? 'OpenCode reports native subtask results to the owning conversation when the CLI advertises child session updates'
-                  : 'this runtime does not deliver native subtask results asynchronously, so do not end the parent turn expecting results to arrive automatically',
+            runtime: currentRuntimeName(profile?.kind),
           },
         });
         runtime.systemPrompt = [runtime.systemPrompt, delegation.text].filter(Boolean).join('\n');
@@ -1091,6 +1161,16 @@ export async function assembleRuntime(
     runtimes,
     scheduler: () => integration?.scheduler?.(),
     ...(integration?.modelSettings ? { models: integration.modelSettings } : {}),
+  });
+  voiceCalls = createRuntimeVoiceCalls({
+    storage,
+    secrets:
+      integration?.voiceCallSecrets ??
+      createRuntimeSecretStore(join(storage.databasePath, '..', '..', 'auth', 'voice-calls.json')),
+    conversations: bundle.conversations,
+    chat: bundle.chat,
+    outputs: () => outputs,
+    scheduler: () => integration?.scheduler?.(),
   });
   const conversationIntegration = integration?.createConversationIntegration?.({
     storage,
@@ -1209,6 +1289,7 @@ export async function assembleRuntime(
     ),
     goalWorkspace,
     outputs,
+    voiceCalls,
     sidechatTitleSettings,
     outputReviewModels,
     runtimes,
@@ -1221,6 +1302,7 @@ export async function assembleRuntime(
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
         await outputs.resume(context);
+        await voiceCalls.resume(context);
         const recoveringSubagents = subagentResults.resume(context);
         if (integration?.backgroundSubagentRecovery)
           void recoveringSubagents.catch(() => {
@@ -1235,6 +1317,7 @@ export async function assembleRuntime(
       bundle.tryPauseForRestart(
         () =>
           outputs.isIdle() &&
+          voiceCalls.isIdle() &&
           subagentResults.isIdle() &&
           (conversationIntegration?.isIdle() ?? true),
       ),
@@ -1242,6 +1325,7 @@ export async function assembleRuntime(
     followups,
     updates,
     async close() {
+      await voiceCalls.close();
       await outputs.close();
       await conversationIntegration?.close();
       await subagentResults.close();

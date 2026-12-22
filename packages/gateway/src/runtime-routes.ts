@@ -15,6 +15,7 @@ import {
   CHAT_ATTACHMENT_MAX_BYTES,
   CHAT_ATTACHMENT_MAX_PER_MESSAGE,
   SidechatCommandSchema,
+  ForkSidechatSchema,
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
@@ -1276,7 +1277,14 @@ export async function routeRuntime(
     return true;
   }
   if (url.pathname === '/v1/sidechats' && request.method === 'POST') {
-    const parsed = SidechatCommandSchema.safeParse(await input());
+    const body = await input();
+    if (body.action === 'fork') {
+      const fork = ForkSidechatSchema.safeParse(body);
+      if (!fork.success) throw new ChannelError('invalid_input');
+      send(await conversations.forkSidechat(context, fork.data));
+      return true;
+    }
+    const parsed = SidechatCommandSchema.safeParse(body);
     if (!parsed.success) throw new ChannelError('invalid_input');
     await conversations.manageSidechats(context, parsed.data);
     send({});
@@ -1366,6 +1374,14 @@ export async function routeRuntime(
     request.method === 'GET'
   ) {
     send(await conversations.models(context, text(parts[2])));
+    return true;
+  }
+  if (
+    url.pathname === '/v1/runtime-profiles/quotas' &&
+    request.method === 'GET' &&
+    services.runtimes
+  ) {
+    send(await services.runtimes.quotas(context));
     return true;
   }
   if (url.pathname === '/v1/runtime-profiles' && request.method === 'GET') {

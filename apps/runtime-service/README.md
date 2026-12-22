@@ -23,7 +23,7 @@ Runtime 在当前执行机上发现、探测和安装 CLI。Pi 的可用性探�
 
 会话准备期间，基础上下文就绪即可开始首轮提示词插件处理。续轮插件沿用首轮之后的顺序，同时用本地召回和首轮插件返回的候选执行一次记忆评估与注入。
 
-开启记忆时，点子列表在每天首次读取后于后台生成 0–2 条「为你推荐」：只用最近 7 天变更过的记忆（少于 3 条不调用模型），每条必须引用输入中的记忆，避开进行中的目标和此前推荐过的标题。模型沿用记忆生成设置，失败或回答不可用时当天不重试。推荐只出现在点子页，不发通知；开始后返回可编辑草稿并隐藏该条。
+开启记忆时，点子列表读取后于后台生成当天 0–2 条「为你推荐」。只用最近 7 天变更过的记忆：不足 3 条不调用模型，也不占用当天次数；至少间隔一分钟后，读取列表时可再次检查。每条必须引用输入中的记忆，避开进行中的目标和此前推荐过的标题。模型沿用记忆生成设置，失败、回答不可用或正常返回空推荐时当天不重试。推荐只出现在点子页，不发通知；开始后返回可编辑草稿并隐藏该条。
 
 自动召回的本地记忆附带发生或被提起的本地日期，注入时按触发消息当天换算成「2 天前」「约 3 个月前」等相对时间。模型据此把一周内的事当作近况带出，把更早的事说成当时的情况，可能已变化时先向用户确认；没有日期的记忆不推测时间。
 
@@ -105,7 +105,7 @@ Decision 各候选 Goal 保留完整职责、规则和执行状态，todo 仅提
 
 每次 Decision 快照通过 AgentDirectory 定位当前账号、当前 Agent 的 workspace，复用 Context 的记忆读取接口，将 USER.md 原文追加到 user_profile；原有外部注入的偏好和订阅保持不变。文件修改在下一次判断生效，缺失时沿用记忆模板；不读取其他账号或 Agent 的文件。
 
-内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/zh/reference/config.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，不需要 CLI 或原生桥；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护。OpenCode 1.x 使用 Agent 独占的 HTTP 服务和 hi harness 原生桥插件，2.x 使用 ACP。托管连接优先查找服务主机 `PATH` 里的 `opencode`。本地私有服务的单一设备管理员默认复用服务进程的 OpenCode 登录和配置，共享服务仍按账号和 Agent 隔离。
+内置 Runtime 链支持 Pi / Codex / OpenClaw / OpenCode，复用 hh.json 的 models.providers 或账号模型设置注册自定义执行模型，详见[配置](../../docs/zh/reference/config.md)。Pi 配置为 `{profileId:"pi",kind:"pi",cwd:"./workspace"}`，通过外部 Pi CLI 的 RPC 和 Extension 运行；Prompt、skill 和 memory 沿用 hi harness 原有上下文与工具。其他原生服务器由宿主维护。OpenCode 1.x 使用 Agent 独占的 HTTP 服务和 hi harness 原生桥插件，2.x 使用 ACP。托管连接优先查找服务主机 `PATH` 里的 `opencode`。本地私有服务的单一设备管理员默认复用服务进程的 OpenCode 登录和配置，共享服务仍按账号和 Agent 隔离。
 
 Runtime Model Settings 由 @hi-harness/runtime 提供，本应用装配 Storage、独立 auth/runtime-models.json SecretStore、账号模型发行贡献和 Conversation 引用校验。模型页面可在未配置 Harness 时管理配置；已有 hh.json 部署级模型继续只读供 Harness 使用。默认无账号模型贡献。
 

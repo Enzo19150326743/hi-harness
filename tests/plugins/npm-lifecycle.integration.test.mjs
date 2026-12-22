@@ -123,6 +123,82 @@ function channel() {
   };
 }
 
+test('channel setup scopes credentials and routes to one assistant and restores before activation', async (t) => {
+  const capabilities = ['http:register', 'secrets:manage'];
+  const permissions = ['channel:register', ...capabilities];
+  const { install, latestVersion, versions } = release(
+    t,
+    () => ({
+      manifest,
+      presentation: {
+        name: 'Feed',
+        description: 'News',
+        logo: '',
+        sources: [],
+        summary: 'News',
+        permissions: [],
+        abilities: [],
+        setupBeforeConnect: true,
+      },
+      ...(version === '4.0.0' && { authorization: { accountWide: true } }),
+      setup({ http, secrets }) {
+        http.register({
+          method: 'POST',
+          path: '/key',
+          async handle({ body }) {
+            await secrets.write('key', body.key);
+            return { body: null };
+          },
+        });
+        http.register({
+          method: 'GET',
+          path: '/key',
+          async handle() {
+            return { body: Boolean(await secrets.read('key')) };
+          },
+        });
+        return {
+          async create() {
+            return {
+              capabilities: () => ({ ingress: [], outbound: false, resumable: true }),
+              async start() {
+                if (version === '3.0.0') await secrets.delete('key');
+                if ((await secrets.read('key')) !== 'test') throw new ChannelError('unauthorized');
+              },
+              async stop() {},
+              account: () => 'Feed ' + version,
+            };
+          },
+        };
+      },
+    }),
+    () => ({ kind: 'channel', capabilities, permissions }),
+  );
+  const f = await runtime(t, install, latestVersion);
+  const a = f.chat();
+  const b = f.chat(token, (await f.gateway().createAgent('Other')).agentId);
+  const id = 'test-feed';
+  await assert.rejects(a.installPlugin(id + '@4.0.0', permissions), { status: 400 });
+  await a.installPlugin(id, permissions);
+  await b.installPlugin(id, permissions);
+  const [app] = (await a.channelApplications({ search: 'Feed' })).applications.filter(
+    (x) => x.pluginId === id,
+  );
+  const { connectionId } = await a.addChannel(app);
+  await a.pluginRequest(id, 'POST', '/key', { key: 'test' });
+  assert.equal(await b.pluginRequest(id, 'GET', '/key'), false);
+  assert.equal((await a.connectChannel(connectionId)).status, 'connected');
+  versions.latest = '2.0.0';
+  assert.equal((await a.updatePlugins())[0].status, 'updated');
+  versions.latest = '3.0.0';
+  assert.equal((await a.updatePlugins())[0].error, 'update_failed');
+  const current = (await a.connections()).find((c) => c.connectionId === connectionId);
+  assert.equal(current.account, 'Feed 2.0.0');
+  assert.equal(current.state, 'connected');
+  await a.setPluginEnabled(id, false);
+  await assert.rejects(a.pluginRequest(id, 'GET', '/key'), { status: 404 });
+});
+
 test('scoped npm channel supports approval, authorization, subscriptions, restart and exclusive reconnect rollback', async (t) => {
   const { install, latestVersion, trace, versions } = release(t, channel, () => ({
     kind: 'channel',
@@ -361,7 +437,7 @@ test('Runtime compatibility rejects a candidate before import and preserves inst
     state: 'failed',
     error: 'incompatible_runtime',
     requiredRuntimeApi: '>=2',
-    runtimeApiVersion: '1.0.0',
+    runtimeApiVersion: '1.1.0',
   });
   await assert.rejects(chat.installPlugin(name + '@3.0.0'), { status: 400 });
   assert.deepEqual(trace.log, []);
@@ -377,7 +453,7 @@ test('Runtime compatibility rejects a candidate before import and preserves inst
     assert.equal(blocked.error, 'incompatible_runtime');
     assert.equal(blocked.currentVersion, '1.0.0');
     assert.equal(blocked.requiredRuntimeApi, '>=2');
-    assert.equal(blocked.runtimeApiVersion, '1.0.0');
+    assert.equal(blocked.runtimeApiVersion, '1.1.0');
   }
   assert.equal(attempts, beforeCheck);
   versions.latest = { version: '2.0.0', runtimeApi: '^1' }; // Recheck the actual downloaded manifest.

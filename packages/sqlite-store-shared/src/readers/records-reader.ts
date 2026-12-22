@@ -177,9 +177,11 @@ function queryConversationRows(
         latest = true;
         limit = 1;
       }
-      if (query.eventDecision || query.excludeTranscriptOnly)
+      if (query.eventDecision || query.outputReview || query.excludeTranscriptOnly)
         add("json_extract(value,'$.transcriptOnly') IS NOT 1");
-      if (query.eventDecision) {
+      if (query.outputReview) {
+        add('(' + decision + " OR json_extract(value,'$.sourceRef') GLOB 'output-digest:*')");
+      } else if (query.eventDecision) {
         add(decision);
         if (query.conversationId && query.latest) index = 'records_chat_message_decision';
       }
@@ -258,6 +260,12 @@ function queryConversationRows(
       if (query.nonterminal) {
         add(nonterminal);
         index = 'records_chat_work_nonterminal';
+      }
+      if (query.unresolvedOutcome) {
+        add(
+          `(json_extract(value,'$.view.state')='unknown_outcome' OR
+            (json_extract(value,'$.outcomeUnconfirmed')=1 AND ${workRun}<>''))`,
+        );
       }
       if (query.historyExceptionsAfter !== undefined) {
         const exceptional = `json_extract(value,'$.background') IS NOT NULL OR json_extract(value,'$.outcomeUnconfirmed')=1 OR ${unfinished}`;

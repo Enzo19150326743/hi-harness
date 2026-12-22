@@ -86,6 +86,7 @@ test('organizer keeps single actions as observations without a suggested batch q
   assert.match(systemPrompt, /User ate tomatoes today/);
   assert.match(systemPrompt, /User believes eating tomatoes daily is healthy/);
   assert.equal(batches[0].request.outputSchema.type, 'array');
+  assert.match(systemPrompt, /Simultaneous-Truth Test/);
   assert.doesNotMatch(systemPrompt, /同一主题合并/);
 });
 
@@ -147,4 +148,50 @@ test('public history conversion preserves unknown outcomes and refuses partial s
     () => memoryInputFromHistory(fixture.environment, [], { ...snapshot, hasEarlier: true }),
     /incomplete_history/,
   );
+});
+
+test('prepareMemoryBatches carries bounded read-only session context without changing batchId or batch sources', async () => {
+  const { memoryGenerationPrompt } = await import('../dist/generation.js');
+  const baseInput = structuredClone(fixture);
+  const basePrepared = await prepareMemoryBatches(baseInput, config);
+
+  const withContext = structuredClone(fixture);
+  withContext.sessions[0].contextMessages = [
+    {
+      sourceId: 'prior:1',
+      role: 'user',
+      origin: 'session',
+      preferenceEligible: true,
+      sourceTime: '2026-11-11T09:00:00Z',
+      receivedAt: '2026-11-11T09:00:00Z',
+      timezone: 'Asia/Shanghai',
+      text: '我们在推进北辰项目的上线排期。',
+    },
+    {
+      sourceId: 'prior:2',
+      role: 'assistant',
+      origin: 'session',
+      sourceTime: '2026-11-11T09:01:00Z',
+      receivedAt: '2026-11-11T09:01:00Z',
+      timezone: 'Asia/Shanghai',
+      text: '收到，当前排期是下周三。',
+    },
+  ];
+  const prepared = await prepareMemoryBatches(withContext, config);
+  assert.equal(prepared.batches.length, basePrepared.batches.length);
+  assert.equal(
+    prepared.batches[0].batchId,
+    basePrepared.batches[0].batchId,
+    'optional read-only sessionContext must not alter batchId identity',
+  );
+  assert.equal(prepared.batches[0].request.sessionContext?.length, 2);
+  assert.ok(
+    prepared.batches[0].sources.every((s) => !s.sourceId.startsWith('prior:')),
+    'contextMessages must not be included in citable batch.sources',
+  );
+  const prompt = memoryGenerationPrompt(prepared.batches[0].request);
+  assert.match(prompt, /Read-only background: `session_context`/);
+  const payload = JSON.parse(prompt.split('<input>\n')[1].split('\n</input>')[0]);
+  assert.equal(payload.session_context.length, 2);
+  assert.equal(payload.session_context[0].sourceId, 'prior:1');
 });

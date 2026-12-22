@@ -44,6 +44,10 @@ export interface ChatService {
     context: RequestContext,
     page?: { limit: number; before?: string; onlyId?: string; archived?: boolean },
   ): Promise<import('@hi-harness/contracts').SidechatWorkspace>;
+  forkSidechat(
+    context: RequestContext,
+    input: import('@hi-harness/contracts').ForkSidechatInput,
+  ): Promise<ChatSnapshot>;
   manageSidechats(
     context: RequestContext,
     command: import('@hi-harness/contracts').SidechatCommand,
@@ -60,6 +64,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
     clientConversationId: string,
+    dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null,
   ): Promise<ChatSnapshot>;
   historySessions(
     context: RequestContext,
@@ -82,7 +87,7 @@ export interface ChatService {
     context: RequestContext,
     profileId: string,
   ): Promise<readonly import('@hi-harness/contracts').RuntimeModel[]>;
-  /** Update the PA's runtime/permission selection, Main/Goal's model, or this sidechat's own selection. Prepared Runs stay frozen. */
+  /** Update the PA default, pin a Goal selection, or change a sidechat model or permission. Prepared Runs stay frozen. */
   selectRuntime(
     context: RequestContext,
     conversationId: string,

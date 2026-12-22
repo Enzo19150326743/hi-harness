@@ -47,7 +47,13 @@ test(
             agent: { agentId: 'first', name: 'Test' },
           }),
         );
-      else if (req.url === '/v1/notifications') {
+      else if (req.url === '/v1/runtime-profiles/quotas') {
+        res.end(
+          JSON.stringify([
+            { profileId: 'local', kind: 'codex', limits: [{ remainingPercent: 0 }] },
+          ]),
+        );
+      } else if (req.url === '/v1/notifications') {
         count++;
         if (count === 1) res.end(snapshot(0));
         else held = res;
@@ -116,6 +122,7 @@ test(
         process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
         ...[
           'CompanionState',
+          'CompanionUsage',
           'CompanionView',
           'DesktopLanguage',
           'DesktopStorage',

@@ -36,6 +36,8 @@ export const inputSchema = z.strictObject({
     z.strictObject({
       conversationId: z.string().min(1),
       messages: z.array(sourceSchema),
+      /** Optional read-only prior turns before this incremental batch for disambiguation only. */
+      contextMessages: z.array(sourceSchema).optional(),
     }),
   ),
 });
@@ -144,6 +146,8 @@ export interface MemoryRequest {
   environment: MemoryInput['environment'];
   events: MemorySource[];
   sessions: MemorySource[];
+  /** Read-only prior turns before this incremental session batch (background only, never citable as evidence). */
+  sessionContext?: MemorySource[];
   outputSchema: Record<string, unknown>;
   existingContext?: MemoryExistingContext;
   globalMemories?: {
@@ -238,6 +242,10 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
+  profileEntries(
+    context: RequestContext,
+    profile: string,
+  ): Promise<Array<{ memoryId: string; title: string; summary: string }>>;
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
   /** Direct Main inputs, current personal checks and confirmed external observations. */
   recentFollowupSources(

@@ -67,6 +67,10 @@ const provider = new TracerProvider({
 
 依赖边界遵循 [OpenTelemetry 库接入指南](https://github.com/open-telemetry/opentelemetry-js/blob/main/api/README.md)。
 
-调度阶段的起止口径、可扩展切面和验收步骤见[调度耗时观测设计](scheduling-latency.md)。
+## 如何读调度耗时
 
-共同 Harness 执行入口记录 dispatch.accept 和 dispatch.first_text。计时均从调用 Driver 开始，接纳依据 DriverExecution.started，首文本来源标记为 text.delta、text.replace 或 final_result。无对应事件时保留 unknown。Codex 原生阶段由本地接收器补充。
+从调用 Driver 开始，`dispatch.accept` 计时到 `DriverExecution.started`，`dispatch.first_text` 计时到首段非空文本。文本可来自 `text.delta`、`text.replace` 或最终结果 `final_result`。两个区间共用起点，不能相加。缺少对应事件时保留 `unknown`。
+
+Runtime Trace 用父区间减去可见直接子区间在其中覆盖的时间，重叠部分只算一次。例如父区间为 0–100 ms，两个子区间为 10–60 ms 和 40–80 ms，合计覆盖 70 ms，未覆盖 30 ms。未覆盖时间可以帮助定位采集缺口。判断哪一步拖慢了首段文本或最终结果，还需要确认调用方在等待什么。
+
+关联原生事件时，先限定账号、助手和主体，再核对原生会话与执行时间。无法唯一匹配的事件保留在原生会话时间线上。客户端发送完成、原生执行开始和服务端收到请求各有独立的时间边界。缺少服务端时间戳时，无法分拆网络传输、服务端排队和模型处理耗时。

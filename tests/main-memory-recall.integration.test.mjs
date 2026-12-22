@@ -260,59 +260,61 @@ test('main chat reserves automatic recall for durable memory and can search and 
   const token = 'recent-memory-test-account-token-'.repeat(2);
   const assessments = [];
   let compileInput;
-  service = await startRuntimeService(
-    readConfig(
-      { HH_API_TOKEN: token },
-      {
-        version: 1,
-        logLevel: 'silent',
-        pluginCatalog,
-        runtimeConfigPath,
-        gateway: { host: '127.0.0.1', port: 0 },
-        storage: { dataRoot },
-        agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
-        memory: { enabled: true, graph: { enabled: false } },
-        models: {
-          providers: {
-            local: {
-              protocol: 'chat-completions',
-              model: 'recent-fixture',
-              baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
-              apiKey: 'fixture',
+  const startService = () =>
+    startRuntimeService(
+      readConfig(
+        { HH_API_TOKEN: token },
+        {
+          version: 1,
+          logLevel: 'silent',
+          pluginCatalog,
+          runtimeConfigPath,
+          gateway: { host: '127.0.0.1', port: 0 },
+          storage: { dataRoot },
+          agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
+          memory: { enabled: true, graph: { enabled: false } },
+          models: {
+            providers: {
+              local: {
+                protocol: 'chat-completions',
+                model: 'recent-fixture',
+                baseUrl: `http://127.0.0.1:${provider.address().port}/v1`,
+                apiKey: 'fixture',
+              },
             },
           },
         },
-      },
-    ),
-    {
-      agentDefineProviders: [localAgentDefinePlugin],
-      harnessInstallations: piInstallations,
-      context: {
-        supportsIncrementalHistory: true,
-        compile(context, input) {
-          if (input.trigger.text === query) compileInput = input;
-          return compileConversationContext(context, input);
+      ),
+      {
+        agentDefineProviders: [localAgentDefinePlugin],
+        harnessInstallations: piInstallations,
+        context: {
+          supportsIncrementalHistory: true,
+          compile(context, input) {
+            if (input.trigger.text === query) compileInput = input;
+            return compileConversationContext(context, input);
+          },
+        },
+        memoryReranker: {
+          profile: 'recent-fixture',
+          async close() {},
+          async assess(_context, { query: text, candidates }) {
+            if (text === query) {
+              assessments.push(
+                candidates.flatMap(({ snippets }) => snippets.map(({ content }) => content)),
+              );
+            }
+            return candidates.map(({ id }) => ({ id, relevant: text === query }));
+          },
         },
       },
-      memoryReranker: {
-        profile: 'recent-fixture',
-        async close() {},
-        async assess(_context, { query: text, candidates }) {
-          if (text === query) {
-            assessments.push(
-              candidates.flatMap(({ snippets }) => snippets.map(({ content }) => content)),
-            );
-          }
-          return candidates.map(({ id }) => ({ id, relevant: text === query }));
-        },
-      },
-    },
-  );
-  const gateway = createGatewayClient({ baseUrl: service.url, token });
-  const transport = {
+    );
+  service = await startService();
+  let gateway = createGatewayClient({ baseUrl: service.url, token });
+  let transport = {
     request: (path, method = 'GET', body) => gateway.request(method, path, body),
   };
-  const chat = createChatClient(transport);
+  let chat = createChatClient(transport);
   const memory = createMemoryClient(transport);
   const { conversationId } = await chat.main('pi');
   await chat.selectRuntime(conversationId, {
@@ -382,6 +384,59 @@ test('main chat reserves automatic recall for durable memory and can search and 
       excerpt: keyword.content,
     },
   ]);
+
+  // Immediately repeating the same query in the next turn suppresses duplicate recall and skips
+  // re-assessing the already-windowed memory.
+  await send(query, 'ask-repeat-within-window');
+  assert.equal(inputs.length, 4);
+  assert.ok(!inputs[3].includes('local/' + keyword.memoryId));
+  assert.equal(assessments.length, 1);
+  const afterRepeat = (await chat.get(conversationId)).messages.filter(
+    ({ role }) => role === 'assistant',
+  );
+  assert.equal(afterRepeat[3].recalledMemories, undefined);
+
+  // Restart the full Runtime Service; the persisted conversation window still deduplicates
+  // across the newly created native session.
+  await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
+    timeout: 10_000,
+  });
+  await service.stop();
+  service = await startService();
+  gateway = createGatewayClient({ baseUrl: service.url, token });
+  transport = {
+    request: (path, method = 'GET', body) => gateway.request(method, path, body),
+  };
+  chat = createChatClient(transport);
+
+  await send(query, 'ask-after-restart-still-in-window');
+  assert.equal(inputs.length, 5);
+  assert.ok(!inputs[4].includes('local/' + keyword.memoryId));
+  assert.equal(assessments.length, 1);
+  const afterRestart = (await chat.get(conversationId)).messages.filter(
+    ({ role }) => role === 'assistant',
+  );
+  assert.equal(afterRestart[4].recalledMemories, undefined);
+
+  // Advance 4 more turns (total 6 turns since injection: within 6-turn window, never refreshed),
+  // then the 7th turn after injection ages the memory out and recalls it again.
+  for (let i = 1; i <= 4; i++) {
+    await send(`Unrelated follow-up turn ${i}.`, `intervening-turn-${i}`);
+  }
+  await send(query, 'ask-after-window-expires');
+  assert.ok(inputs.at(-1).includes('local/' + keyword.memoryId));
+  assert.equal(assessments.length, 2);
+  const afterExpiry = (await chat.get(conversationId)).messages.filter(
+    ({ role }) => role === 'assistant',
+  );
+  assert.deepEqual(afterExpiry.at(-1).recalledMemories, [
+    {
+      source: 'local',
+      path: `local/${keyword.memoryId}`,
+      excerpt: keyword.content,
+    },
+  ]);
+
   // A persisted turn can finish before the native session releases its work.
   await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
     timeout: 10_000,

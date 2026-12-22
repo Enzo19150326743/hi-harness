@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   AcpDriver,
   type AcpClientApp,
+  type AcpSessionUpdate,
   type AcpTurnUsage,
   type AcpContentBlock,
 } from '@hi-harness/harness-adapter/driver-acp';
@@ -21,6 +22,7 @@ import {
   historyReference,
   historyPage as readPage,
   turnReceipt,
+  restoredInstructions,
   receiptHeader,
   inputHeader,
 } from './acp-history.js';
@@ -114,6 +116,20 @@ export class OpenCodeAcpDriver extends AcpDriver {
     return childResult(this.nativeOptions, id);
   }
 
+  protected override instructionHistory(id: string) {
+    return { restore: () => restoredInstructions(this.nativeOptions, id) };
+  }
+
+  protected override completedCompaction(update: AcpSessionUpdate) {
+    if (update.sessionUpdate === 'session_info_update') {
+      const result = z
+        .object({ status: z.literal('completed'), messageId: z.string() })
+        .safeParse(update._meta?.['opencode/compaction']);
+      if (result.success) return result.data.messageId;
+    }
+    return super.completedCompaction(update);
+  }
+
   protected override promptBlocks(
     id: string,
     instructions: string,
@@ -205,7 +221,15 @@ export class OpenCodeAcpDriver extends AcpDriver {
 
   async reconcilePersisted(id: string, runId: string) {
     try {
-      return await turnReceipt(this.nativeOptions, id, runId);
+      const { result, compactedAfterTurn, compactionId } = await turnReceipt(
+        this.nativeOptions,
+        id,
+        runId,
+      );
+      if (compactionId) this.invalidateInstructions(id, compactionId);
+      else if (!compactedAfterTurn && result.status !== 'unknown')
+        this.confirmInstructions(id, runId);
+      return result;
     } catch (error) {
       if (!(error instanceof WorkspaceError)) throw error;
       return { nativeId: runId, status: 'unknown' as const, text: '' };

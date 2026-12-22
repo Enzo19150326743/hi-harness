@@ -249,6 +249,7 @@ function parseProgressMetaSafe(
       if (source) {
         cover = {
           source,
+          ...(typeof c['sha256'] === 'string' ? { sha256: c['sha256'] } : {}),
           ...(typeof c['alt'] === 'string' && c['alt'] ? { alt: c['alt'] } : {}),
         };
       }
@@ -271,6 +272,7 @@ function parseProgressMetaSafe(
         }
         list.push({
           ref: a['ref'],
+          ...(typeof a['sha256'] === 'string' ? { sha256: a['sha256'] } : {}),
           name: a['name'],
           ...(typeof a['mediaType'] === 'string' && a['mediaType']
             ? { mediaType: a['mediaType'] }
@@ -777,6 +779,23 @@ export function createSqlitePlanningReader(
         return { items: [] };
       }
       return listTasksQuery(db, scopeValues(scope), query);
+    },
+
+    async goalTaskStatus(scope, goalId) {
+      const db = resolveDb(scope);
+      const row =
+        db &&
+        prepareCached(
+          db,
+          `
+        SELECT MAX(state NOT IN ('done','closed')) AS unfinished, MAX(updated_at) AS last_change
+        FROM tasks WHERE tenant_id=? AND account_id=? AND agent_id=? AND goal_id=?
+      `,
+        ).get(...scopeValues(scope), goalId);
+      return {
+        unfinished: Boolean(row?.['unfinished']),
+        lastChange: typeof row?.['last_change'] === 'string' ? row['last_change'] : null,
+      };
     },
 
     async listGoalTasksAll(scope: GoalStorageScope, goalId: string): Promise<Task[]> {

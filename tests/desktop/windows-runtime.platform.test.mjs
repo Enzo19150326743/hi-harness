@@ -88,30 +88,37 @@ test(
   },
 );
 
-test('Windows pet limits one-time approval to fully displayed native requests', async (t) => {
-  const sdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' });
-  if (process.platform !== 'win32' && !(Number.parseInt(sdk.stdout, 10) >= 10))
-    return t.skip('Requires .NET SDK 10 or newer');
-  const dir = await mkdtemp(join(tmpdir(), 'hh-windows-pet-'));
-  t.after(() => rm(dir, { recursive: true, force: true }));
-  await copyFile('tests/desktop/windows-pet-approval.cs', join(dir, 'Program.cs'));
-  await copyFile(
-    'apps/desktop/native-windows/HH.Desktop.Windows/PetApproval.cs',
-    join(dir, 'PetApproval.cs'),
-  );
-  const project = join(dir, 'Check.csproj');
-  await writeFile(
-    project,
-    `<Project Sdk="Microsoft.NET.Sdk">
+for (const [feature, description] of [
+  ['Approval', 'limits one-time approval to fully displayed native requests'],
+  ['Quota', 'distinguishes missing balances from zero and formats reset times'],
+])
+  test('Windows pet ' + description, async (t) => {
+    const sdk = spawnSync('dotnet', ['--version'], { encoding: 'utf8' });
+    if (process.platform !== 'win32' && !(Number.parseInt(sdk.stdout, 10) >= 10))
+      return t.skip('Requires .NET SDK 10 or newer');
+    const dir = await mkdtemp(join(tmpdir(), 'hh-windows-pet-'));
+    t.after(() => rm(dir, { recursive: true, force: true }));
+    await copyFile(
+      'tests/desktop/windows-pet-' + feature.toLowerCase() + '.cs',
+      join(dir, 'Program.cs'),
+    );
+    await copyFile(
+      'apps/desktop/native-windows/HH.Desktop.Windows/Pet' + feature + '.cs',
+      join(dir, 'Pet' + feature + '.cs'),
+    );
+    const project = join(dir, 'Check.csproj');
+    await writeFile(
+      project,
+      `<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <OutputType>Exe</OutputType>
     <Nullable>enable</Nullable>
   </PropertyGroup>
 </Project>`,
-  );
-  execFileSync('dotnet', ['run', '--project', project], { stdio: 'inherit' });
-});
+    );
+    execFileSync('dotnet', ['run', '--project', project], { stdio: 'inherit' });
+  });
 
 test('Windows client bridge preserves large plugin trials and limits unrelated requests', async (t) => {
   if (

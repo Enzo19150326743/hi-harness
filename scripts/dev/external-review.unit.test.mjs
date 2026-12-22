@@ -4,7 +4,7 @@ import { requestReview } from './external-review.mjs';
 
 const repo = 'org/repo';
 const path = 'repos/org/repo/pulls/42';
-const pool = ['CharlesCheung96', 'Xinyang-S', 'fan-pengcheng', 'doer20', 'a9ia', 'GenerousMan'];
+const pool = ['CharlesCheung96', 'Xinyang-S', 'fan-pengcheng', 'a9ia', 'GenerousMan'];
 const issue = (login, nameWithOwner = repo) => ({
   number: 12,
   repository: { nameWithOwner },
@@ -87,12 +87,12 @@ test('manual previews select the same reviewer without posting a request', async
 });
 
 test('private membership is respected for PR authors, issue authors and the rotation', async () => {
-  const hidden = ['reporter', pool[0], pool[5]];
+  const hidden = ['reporter', pool[0], pool[4]];
   const internal = fixture({ hidden, pr: { user: { login: 'reporter' } } });
   await internal.run();
   assert.deepEqual(internal.requests, []);
   const external = { hidden, pr: { user: { login: 'guest' } } };
-  for (const login of ['reporter', pool[5]]) {
+  for (const login of ['reporter', pool[4]]) {
     const { run } = fixture({ ...external, issues: [issue('guest'), issue(login)] });
     assert.deepEqual(await run(), { reviewer: login, issue: 12 });
   }
@@ -102,7 +102,7 @@ test('private membership is respected for PR authors, issue authors and the rota
 
 test('round robin skips Busy users and accounts for earlier requests across pages', async () => {
   const events = Array(100).fill({ event: 'labeled' });
-  for (const login of ['GenerousMan', 'a9ia', 'doer20', 'fan-pengcheng']) {
+  for (const login of ['GenerousMan', 'a9ia', 'fan-pengcheng']) {
     events.push({ event: 'review_requested', requested_reviewer: { login } });
   }
   const { run, requests } = fixture({

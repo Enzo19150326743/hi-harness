@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { isAbsolute } from 'node:path';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { isAbsolute, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import {
   ClientApp,
@@ -19,6 +19,7 @@ import {
   type LoadSessionResponse,
   type SessionConfigOption,
   type SessionInfo,
+  type SessionUpdate,
 } from '@agentclientprotocol/sdk/unstable';
 import type {
   CapabilityContext,
@@ -34,10 +35,16 @@ import type {
   Snapshot,
 } from './api.js';
 import { serveAcpTools } from './driver-acp-tools.js';
+import {
+  AcpInstructions,
+  confirmInstructions,
+  type InstructionReceipt,
+} from './driver-acp-instructions.js';
 import { AcpTurn } from './driver-acp-turn.js';
 import { ModelSwitchBusyError, modelSelectionSchema } from './models.js';
 
-export type { ContentBlock as AcpContentBlock };
+export { recordedInstructions } from './driver-acp-instructions.js';
+export type { ContentBlock as AcpContentBlock, SessionUpdate as AcpSessionUpdate };
 export type AcpTurnUsage = NonNullable<PromptResponse['usage']>;
 
 export { fetchGeminiApiModels } from './gemini-models.js';
@@ -69,6 +76,39 @@ export type {
   ClientApp as AcpClientApp,
 } from '@agentclientprotocol/sdk/unstable';
 
+/** Windows batch launchers (.cmd/.bat) only run through cmd.exe; quote paths with spaces. */
+function windowsShellCommand(command: string) {
+  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(command))
+    return { command, shell: false };
+  return { command: `"${command}"`, shell: true };
+}
+
+/** cmd.exe does not exit its children when terminated; kill the whole tree and await taskkill. */
+function killWindowsProcessTree(child: ChildProcess) {
+  const pid = child.pid;
+  const systemRoot = process.env.SystemRoot;
+  if (process.platform !== 'win32' || !pid || !systemRoot) {
+    child.kill();
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve) => {
+    const killer = spawn(
+      join(systemRoot, 'System32', 'taskkill.exe'),
+      ['/pid', String(pid), '/t', '/f'],
+      { stdio: 'ignore', windowsHide: true },
+    );
+    const done = () => resolve();
+    killer.once('error', () => {
+      child.kill();
+      done();
+    });
+    killer.once('exit', (code) => {
+      if (code !== 0) child.kill();
+      done();
+    });
+  });
+}
+
 export interface AcpDriverOptions {
   cwd: string;
   command?: string;
@@ -90,7 +130,9 @@ interface AcpProcess {
 
 interface NativeSession {
   process: AcpProcess;
-  instructions: string;
+  instructions: AcpInstructions;
+  compactionId?: string;
+  checkCompaction?: () => Promise<string | undefined>;
   tools?: Awaited<ReturnType<typeof serveAcpTools>>;
   configOptions?: readonly SessionConfigOption[];
   defaultSelection?: ModelSelection;
@@ -100,7 +142,8 @@ interface NativeSession {
 }
 
 const instructionConstraint =
-  'Instructions are delivered as a separate text block in each user prompt.';
+  'Instructions are sent as text on first use, after changes or compaction, or when delivery cannot be verified. Replacing or clearing them does not erase earlier messages.';
+const maxClosedReceipts = 128;
 
 type SelectConfig = Extract<SessionConfigOption, { type: 'select' }>;
 
@@ -178,6 +221,7 @@ export class AcpDriver implements DriverPort {
   protected readonly modelSpecificEfforts: boolean = false;
   // A null entry reserves the ID until native setup or its cleanup has finished.
   private readonly sessions = new Map<string, NativeSession | null>();
+  private readonly closedReceipts = new Map<string, InstructionReceipt>();
   private readonly pendingPrompts = new Set<string>();
   private readonly timeoutMs: number;
   private native?: AcpProcess;
@@ -210,18 +254,48 @@ export class AcpDriver implements DriverPort {
     return (this.native = this.startProcess());
   }
 
+  protected completedCompaction(update: SessionUpdate): string | undefined {
+    if (update.sessionUpdate === 'compaction_update' && update.status === 'completed')
+      return update.compactionId;
+  }
+
+  private compacted(session: NativeSession, id: string) {
+    if (session.compactionId === id) return;
+    session.compactionId = id;
+    session.instructions.compact();
+    session.turn?.compacted();
+  }
+
+  protected confirmInstructions(id: string, runId: string) {
+    confirmInstructions(
+      this.sessions.get(id)?.instructions.receipt ?? this.closedReceipts.get(id),
+      runId,
+    );
+  }
+
+  protected invalidateInstructions(id: string, compactionId?: string) {
+    const session = this.sessions.get(id);
+    if (session) {
+      if (compactionId !== undefined) {
+        if (session.compactionId === compactionId) return;
+        session.compactionId = compactionId;
+      }
+      session.instructions.compact();
+      return;
+    }
+    this.closedReceipts.delete(id);
+  }
+
   private startProcess() {
     if (this.disposed) throw new Error('Driver disposed');
-    const child = spawn(
-      this.options.command ?? this.name,
-      [...(this.options.commandArgs ?? []), ...this.launchArgs],
-      {
-        cwd: this.options.cwd,
-        env: this.options.env ?? process.env,
-        stdio: ['pipe', 'pipe', 'ignore'],
-        windowsHide: true,
-      },
-    );
+    const shim = windowsShellCommand(this.options.command ?? this.name);
+    const child = spawn(shim.command, [...(this.options.commandArgs ?? []), ...this.launchArgs], {
+      cwd: this.options.cwd,
+      env: this.options.env ?? process.env,
+      stdio: ['pipe', 'pipe', 'ignore'],
+      windowsHide: true,
+      ...(shim.shell ? { shell: true } : {}),
+    });
     const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
     const activeTurn = (id: string): AcpTurn | undefined => {
       const session = this.sessions.get(id);
@@ -229,7 +303,11 @@ export class AcpDriver implements DriverPort {
     };
     const app = new ClientApp()
       .onNotification('session/update', ({ params }) => {
-        activeTurn(params.sessionId)?.update(params.update);
+        const session = this.sessions.get(params.sessionId);
+        if (!session || session.process.connection !== connection) return;
+        const compaction = this.completedCompaction(params.update);
+        if (compaction) this.compacted(session, compaction);
+        session.turn?.update(params.update);
       })
       .onRequest('session/request_permission', ({ requestId, params, signal }) => {
         const turn = activeTurn(params.sessionId);
@@ -247,9 +325,18 @@ export class AcpDriver implements DriverPort {
     const stop = () => {
       if (!stopping) {
         connection.close();
-        child.kill();
-        const force = setTimeout(() => child.kill('SIGKILL'), 1000);
-        stopping = exited.finally(() => clearTimeout(force));
+        let killed: Promise<void>;
+        if (shim.shell) {
+          killed = killWindowsProcessTree(child);
+        } else {
+          child.kill();
+          killed = Promise.resolve();
+        }
+        const force = setTimeout(() => {
+          if (shim.shell) void killWindowsProcessTree(child);
+          else child.kill('SIGKILL');
+        }, 1000);
+        stopping = Promise.all([exited, killed]).then(() => clearTimeout(force));
       }
       return stopping;
     };
@@ -259,7 +346,10 @@ export class AcpDriver implements DriverPort {
         'initialize',
         {
           protocolVersion: PROTOCOL_VERSION,
-          clientCapabilities: this.clientCapabilities,
+          clientCapabilities: {
+            ...this.clientCapabilities,
+            session: { ...this.clientCapabilities.session, compaction: {} },
+          },
           clientInfo: { name: 'hi-harness', version: '1' },
         },
         this.deadline(),
@@ -536,9 +626,7 @@ export class AcpDriver implements DriverPort {
     content: ContentBlock[],
     _userText?: string,
   ): ContentBlock[] {
-    return instructions
-      ? [{ type: 'text', text: 'Runtime instructions:\n' + instructions + '\n\n' }, ...content]
-      : content;
+    return instructions ? [{ type: 'text', text: instructions }, ...content] : content;
   }
   protected turnUsage(usage: AcpTurnUsage) {
     return {
@@ -644,17 +732,34 @@ export class AcpDriver implements DriverPort {
     delete session.modelSelectionUnconfirmed;
   }
 
+  protected instructionHistory(
+    _id: string,
+    _cwd: string,
+  ):
+    | {
+        restore(): Promise<string | undefined>;
+        checkCompaction?(): Promise<string | undefined>;
+      }
+    | undefined {
+    return undefined;
+  }
+
   private async bindSession(
     native: AcpProcess,
     id: string,
     snapshot: Snapshot,
     options: readonly SessionConfigOption[] | null | undefined,
     tools?: NativeSession['tools'],
+    prior?: InstructionReceipt,
   ) {
     const defaultSelection = defaultSelectionFromOptions(options);
+    const history = this.instructionHistory(id, snapshot.cwd ?? this.options.cwd);
+    // Another client may have compacted or revised the context while detached.
+    const recheckClosedReceipt = history && this.closedReceipts.has(id);
     const session: NativeSession = {
       process: native,
-      instructions: snapshot.systemPrompt,
+      instructions: new AcpInstructions(snapshot.systemPrompt, prior),
+      ...(history?.checkCompaction && { checkCompaction: history.checkCompaction }),
       ...(snapshot.permission && { permission: snapshot.permission }),
       ...(tools ? { tools } : {}),
       ...(options ? { configOptions: options } : {}),
@@ -662,14 +767,18 @@ export class AcpDriver implements DriverPort {
     };
     try {
       if (snapshot.model) await this.updateModelSelection(id, session, snapshot.model);
+      if (prior && (recheckClosedReceipt || !prior.delivered || prior.pending)) {
+        const hash = await history?.restore();
+        if (hash) {
+          prior.delivered = hash;
+          if (prior.pending?.hash === hash) delete prior.pending;
+        } else delete prior.delivered;
+      }
     } catch (error) {
       try {
         await this.closeNativeSession(native, id);
       } catch (closeError) {
-        throw new AggregateError(
-          [error, closeError],
-          'ACP model selection and session close failed',
-        );
+        throw new AggregateError([error, closeError], 'ACP session setup and close failed');
       } finally {
         this.sessions.delete(id);
       }
@@ -683,6 +792,7 @@ export class AcpDriver implements DriverPort {
       }
       signal.addEventListener('abort', tools.close, { once: true });
     }
+    this.closedReceipts.delete(id);
     this.sessions.set(id, session);
   }
 
@@ -712,6 +822,10 @@ export class AcpDriver implements DriverPort {
       throw new Error('ACP session fork unavailable');
     const tools = await this.mountTools(native, snapshot);
     try {
+      // The parent may have started a prompt while we were mounting tools.
+      this.requireSettledPrompt(id);
+      const parent = this.sessions.get(id)?.instructions.receipt;
+      const delivered = parent?.pending ? undefined : parent?.delivered;
       const result = await native.connection.agent.request<ForkSessionResponse, ForkSessionRequest>(
         'session/fork',
         {
@@ -724,7 +838,20 @@ export class AcpDriver implements DriverPort {
       if (!result.sessionId || result.sessionId === id)
         throw new Error('Invalid ACP fork identity');
       this.reserveSession(result.sessionId);
-      await this.bindSession(native, result.sessionId, snapshot, result.configOptions, tools);
+      // Check the child's history unless the parent stayed open and unchanged.
+      const current = this.sessions.get(id)?.instructions.receipt;
+      const inherited =
+        delivered && current === parent && delivered === current?.delivered && !current.pending
+          ? { delivered }
+          : {};
+      await this.bindSession(
+        native,
+        result.sessionId,
+        snapshot,
+        result.configOptions,
+        tools,
+        inherited,
+      );
       return result.sessionId;
     } catch (error) {
       tools?.close();
@@ -755,7 +882,14 @@ export class AcpDriver implements DriverPort {
         },
         this.deadline(),
       );
-      await this.bindSession(native, id, snapshot, result?.configOptions, tools);
+      await this.bindSession(
+        native,
+        id,
+        snapshot,
+        result?.configOptions,
+        tools,
+        this.closedReceipts.get(id) ?? {},
+      );
     } catch (error) {
       tools?.close();
       this.sessions.delete(id);
@@ -770,7 +904,8 @@ export class AcpDriver implements DriverPort {
   }
 
   private requireSettledPrompt(id: string) {
-    if (this.pendingPrompts.has(id)) throw new Error('ACP session has a pending prompt');
+    if (this.pendingPrompts.has(id) || this.sessions.get(id)?.turn)
+      throw new Error('ACP session has a pending prompt');
   }
 
   async prepareRun(id: string) {
@@ -781,7 +916,9 @@ export class AcpDriver implements DriverPort {
   }
 
   async setSystemPrompt(id: string, instructions: string) {
-    this.session(id).instructions = instructions;
+    const session = this.session(id);
+    this.requireSettledPrompt(id);
+    session.instructions.set(instructions);
   }
 
   async setModel(id: string, model?: ModelSelection) {
@@ -840,7 +977,7 @@ export class AcpDriver implements DriverPort {
     const session = this.session(id);
     const { connection } = session.process;
     this.requireSettledPrompt(id);
-    if (session.turn || connection.signal.aborted) throw new Error('ACP session unavailable');
+    if (connection.signal.aborted) throw new Error('ACP session unavailable');
     if (session.modelSelectionUnconfirmed) throw new Error('ACP session configuration unconfirmed');
     signal?.throwIfAborted();
     const turn = new AcpTurn(
@@ -886,12 +1023,25 @@ export class AcpDriver implements DriverPort {
       session.tools?.setTurn();
       void turn.cancel().catch(() => turn.observation.abort());
     };
+    const outcome = (status: RunResult['status'], failureReason?: RunFailureReason): RunResult => {
+      // Streaming output proves receipt, but an interrupted write may be missing
+      // from native history. Leave unknown turns pending for reconciliation or resume.
+      if (status !== 'unknown' && turn.received)
+        confirmInstructions(session.instructions.receipt, turn.id);
+      return {
+        nativeId: turn.id,
+        text: turn.output.join(''),
+        status,
+        ...(failureReason && { failureReason }),
+      };
+    };
     signal?.addEventListener('abort', abort, { once: true });
     try {
       const observationEnded = new Promise<void>((resolve) => {
         turn.observation.signal.onabort = () => resolve();
       });
       // ACP updates identify only the session. Reserve it until the peer actually replies.
+      const instructions = session.instructions.begin(turn.id);
       const result = connection.agent
         .request(
           'session/prompt',
@@ -899,7 +1049,7 @@ export class AcpDriver implements DriverPort {
             sessionId: id,
             prompt: this.promptBlocks(
               turn.id,
-              session.instructions,
+              instructions,
               contentBlocks,
               execution?.historyUserText,
             ),
@@ -910,45 +1060,40 @@ export class AcpDriver implements DriverPort {
       this.pendingPrompts.add(id);
       execution?.admitted(turn.id);
       const response = await Promise.race([result, observationEnded]);
-      if (!response)
-        return {
-          nativeId: turn.id,
-          text: turn.output.join(''),
-          status: 'unknown',
-          failureReason: 'runtime_timeout',
-        };
+      if (!response) return outcome('unknown', 'runtime_timeout');
       const { stopReason, usage } = response;
+      if (usage || ['end_turn', 'max_tokens', 'max_turn_requests', 'refusal'].includes(stopReason))
+        turn.received = true;
       if (usage)
         execution?.emit({
           type: 'usage.updated',
           usage: this.turnUsage(usage),
         });
-      const text = turn.output.join('');
-      if (stopReason === 'cancelled') return { nativeId: turn.id, text, status: 'cancelled' };
+      if (stopReason === 'cancelled') return outcome('cancelled');
       execution?.started(turn.id);
-      if (stopReason === 'end_turn') return { nativeId: turn.id, text, status: 'completed' };
-      return { nativeId: turn.id, text, status: 'failed', failureReason: 'runtime_rejected' };
+      if (stopReason === 'end_turn') return outcome('completed');
+      return outcome('failed', 'runtime_rejected');
     } catch (error) {
-      const text = turn.output.join('');
-      if (error instanceof RequestError && error.code === -32800)
-        return { nativeId: turn.id, text, status: 'cancelled' };
       if (error instanceof RequestError) {
+        if (error.code === -32800) return outcome('cancelled');
         const failureReason = this.requestFailureReason(error.code, error.data);
-        if (failureReason) return { nativeId: turn.id, text, status: 'failed', failureReason };
+        if (failureReason) return outcome('failed', failureReason);
       }
-      // No durable ACP turn receipt. A disconnected/rejected prompt may already have run.
-      return {
-        nativeId: turn.id,
-        text,
-        status: 'unknown',
-        failureReason: connection.signal.aborted ? 'runtime_connection_lost' : 'runtime_failed',
-      };
+      return outcome(
+        'unknown',
+        connection.signal.aborted ? 'runtime_connection_lost' : 'runtime_failed',
+      );
     } finally {
       signal?.removeEventListener('abort', abort);
       turn.observation.signal.onabort = null;
       session.tools?.setTurn();
-      turn.finish();
-      delete session.turn;
+      try {
+        const compacted = await session.checkCompaction?.();
+        if (compacted) this.compacted(session, compacted);
+      } finally {
+        turn.finish();
+        delete session.turn;
+      }
     }
   }
 
@@ -967,6 +1112,13 @@ export class AcpDriver implements DriverPort {
       session.process.connection.signal.removeEventListener('abort', session.tools.close);
       session.tools.close();
     }
+    // The native archive outlives the ACP process. Cache only digests and an unresolved run ID.
+    const receipt = session.instructions.receipt;
+    if (!this.ephemeral.has(id) && (receipt.delivered || receipt.pending)) {
+      this.closedReceipts.set(id, receipt);
+      if (this.closedReceipts.size > maxClosedReceipts)
+        this.closedReceipts.delete(this.closedReceipts.keys().next().value!);
+    }
     this.sessions.delete(id);
   }
 
@@ -982,6 +1134,7 @@ export class AcpDriver implements DriverPort {
       this.ephemeral.clear();
       await Promise.all([...this.processes].map((native) => native.stop()));
       this.sessions.clear();
+      this.closedReceipts.clear();
     }
   }
 }

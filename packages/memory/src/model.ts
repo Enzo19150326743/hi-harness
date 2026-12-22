@@ -10,6 +10,7 @@ import {
   estimateMemoryInputTokens,
   maxInputTokens,
   memoryInputBudget,
+  sessionContextGuidance,
 } from './generation-request.js';
 
 async function createIsolatedCodexHome(directory: string) {
@@ -82,7 +83,12 @@ export function createCodexMemoryModel(
         const instructions = path.join(directory, 'instructions.md');
         const schema = path.join(directory, 'schema.json');
         const output = path.join(directory, 'result.json');
-        await writePrivateTextFile(instructions, request.systemPrompt);
+        await writePrivateTextFile(
+          instructions,
+          request.sessionContext?.length
+            ? `${request.systemPrompt}\n\n${sessionContextGuidance}`
+            : request.systemPrompt,
+        );
         const operations = request.outputSchema.type === 'array';
         // Codex structured outputs require an object at the root and all keys required.
         const wireSchema = operations
@@ -195,6 +201,9 @@ export function createCodexMemoryModel(
                 : { existingContext: request.existingContext }),
               ...(request.globalMemories ? { global_memories: request.globalMemories } : {}),
               events: request.events,
+              ...(request.sessionContext?.length
+                ? { session_context: request.sessionContext }
+                : {}),
               sessions: request.sessions,
               ...(request.adjudication ? { adjudication: request.adjudication } : {}),
             }),

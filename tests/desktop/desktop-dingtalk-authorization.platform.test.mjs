@@ -26,6 +26,7 @@ test('DingTalk can reauthorize a saved account before its recorded expiry and re
     outfile: 'check.js',
     write: false,
     jsx: 'automatic',
+    loader: { '.svg': 'dataurl' },
     define: {
       'process.env.NODE_ENV': '"development"',
       __HH_DEFAULT_PET__: await readFile('apps/desktop/public/hh-default-pet/pet.json', 'utf8'),

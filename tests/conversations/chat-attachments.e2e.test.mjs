@@ -414,12 +414,9 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.equal(reuse.status, 403);
 
   // Loopback Desktop still gets full attachmentMarkdown + structured attachments
-  const desktopSnap = await localApi(
-    `/v1/chat/conversations/${encodeURIComponent(conversationId)}`,
-    {
-      bearer: tokenA,
-    },
-  );
+  const readDesktop = () =>
+    localApi(`/v1/chat/conversations/${encodeURIComponent(conversationId)}`, { bearer: tokenA });
+  const desktopSnap = await readDesktop();
   assert.equal(desktopSnap.status, 200);
   const userDesktopMsg = desktopSnap.json.messages.find(
     (m) => m.clientMessageId === 'attach-msg-1',
@@ -464,6 +461,17 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   );
   assert.equal(desktopInteropRead.status, 200);
   assert.equal(desktopInteropRead.buffer.toString('utf8'), 'Written by Desktop native bridge');
+
+  // Both sends can return before execution finishes. Avoid racing shutdown with the second turn.
+  await t.waitFor(
+    async () => {
+      const current = await readDesktop();
+      assert.equal(current.status, 200);
+      assert.equal(current.json.turnMessageId, userDesktopMsg.id);
+      assert.equal(current.json.status, 'succeeded');
+    },
+    { timeout: 15_000 },
+  );
 });
 
 test('B8: orphan attachment cleanup deletes disk before SQLite index and retries after transient disk errors', async (t) => {

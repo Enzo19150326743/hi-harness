@@ -20,7 +20,7 @@ using Forms = System.Windows.Forms;
 
 namespace HH.Desktop.Windows;
 
-internal sealed class CompanionWindow : Window
+internal sealed partial class CompanionWindow : Window
 {
     private static readonly Brush PanelInk = new SolidColorBrush(Color.FromRgb(43, 54, 71));
     private static readonly Brush PanelMuted = new SolidColorBrush(Color.FromRgb(122, 130, 143));
@@ -200,6 +200,16 @@ internal sealed class CompanionWindow : Window
     {
         // The open WPF popup captures the second press even when it lands on the pet.
         const int leftButtonDown = 0x0201, leftButtonDoubleClick = 0x0203;
+        if (usage.IsVisible && message is leftButtonDown or 0x0204 or 0x0207) {
+            // A captured press outside the WPF popup dismisses just the quota card.
+            var cursor = Forms.Cursor.Position;
+            var position = panel.Child.PointFromScreen(new Point(cursor.X, cursor.Y));
+            if (!new Rect(panel.Child.RenderSize).Contains(position)) {
+                HideUsage();
+                handled = true;
+                return IntPtr.Zero;
+            }
+        }
         if (message is not (leftButtonDown or leftButtonDoubleClick)) return IntPtr.Zero;
         var point = Forms.Cursor.Position;
         if (GetAncestor(WindowFromPoint(point), 2) != handle || !IsDoubleClick(point)) return IntPtr.Zero;
@@ -233,8 +243,10 @@ internal sealed class CompanionWindow : Window
         close.Click += (_, _) => panel.IsOpen = false;
         var header = new DockPanel { Margin = new Thickness(23, 19, 23, 17) };
         DockPanel.SetDock(close, Dock.Right);
+        DockPanel.SetDock(usageButton, Dock.Right);
         DockPanel.SetDock(more, Dock.Right);
         header.Children.Add(close);
+        header.Children.Add(usageButton);
         header.Children.Add(more);
         header.Children.Add(avatar);
         header.Children.Add(heading);
@@ -271,12 +283,14 @@ internal sealed class CompanionWindow : Window
                 Center = new Point(1, 0), GradientOrigin = new Point(1, 0), RadiusX = 0.8, RadiusY = 0.65
             },
             BorderBrush = Brushes.White, BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(23),
-            Child = body, Focusable = true, FocusVisualStyle = null
+            Child = new Grid { Children = { body, usage } }, Focusable = true, FocusVisualStyle = null
         };
         panel.Opened += (_, _) => {
             heading.Text = appearance?.Name(main.PetLanguage) ?? main.PetText("pet.title");
             openLabel.Text = string.Format(main.PetText("pet.chatWith"), heading.Text);
             close.ToolTip = main.PetText("pet.closePanel");
+            usageButton.ToolTip = main.PetText("pet.usage");
+            System.Windows.Automation.AutomationProperties.SetName(usageButton, (string)usageButton.ToolTip);
             more.ToolTip = main.PetText("pet.panelSettings");
             System.Windows.Automation.AutomationProperties.SetName(close, (string)close.ToolTip);
             System.Windows.Automation.AutomationProperties.SetName(more, (string)more.ToolTip);
@@ -284,7 +298,7 @@ internal sealed class CompanionWindow : Window
             RenderPanel();
             card.Focus();
         };
-        card.PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape) { panel.IsOpen = false; e.Handled = true; } };
+        SetupUsage(card);
         return card;
     }
 
@@ -318,6 +332,7 @@ internal sealed class CompanionWindow : Window
 
     internal void RefreshAppearance()
     {
+        if (usage.IsVisible && usageIdentity != pets.Identity) HideUsage();
         Title = main.PetText("pet.title");
         var size = 104 * pets.Scale;
         var textScale = Math.Min(1, pets.Scale);

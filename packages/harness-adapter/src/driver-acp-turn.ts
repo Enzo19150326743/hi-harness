@@ -20,6 +20,7 @@ export class AcpTurn {
   private cancellation?: Promise<void>;
   private deadline?: NodeJS.Timeout;
   private finished = false;
+  received = false;
 
   constructor(
     private readonly connection: ClientConnection,
@@ -41,7 +42,23 @@ export class AcpTurn {
     return this.cancellation;
   }
 
+  compacted() {
+    this.execution?.emit({ type: 'context.compacted' });
+  }
+
   update(update: SessionUpdate): void {
+    // Configuration and session metadata alone do not acknowledge a prompt.
+    if (
+      [
+        'usage_update',
+        'agent_message_chunk',
+        'agent_thought_chunk',
+        'plan',
+        'tool_call',
+        'tool_call_update',
+      ].includes(update.sessionUpdate)
+    )
+      this.received = true;
     if (update.sessionUpdate === 'agent_thought_chunk' || update.sessionUpdate === 'plan') {
       this.execution?.started(this.id);
       return;
@@ -89,6 +106,7 @@ export class AcpTurn {
   ): Promise<RequestPermissionResponse> {
     const cancelled = { outcome: { outcome: 'cancelled' as const } };
     if (!this.execution || this.cancellation || signal.aborted || this.finished) return cancelled;
+    this.received = true;
     if (this.permissionMode === 'full') {
       const once = params.options.find((option) => option.kind === 'allow_once');
       return once ? { outcome: { outcome: 'selected', optionId: once.optionId } } : cancelled;

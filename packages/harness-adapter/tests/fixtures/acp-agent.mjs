@@ -48,6 +48,7 @@ const efforts = [
   { value: 'max', name: 'Max' },
 ];
 let next = 0;
+let compaction = false;
 let neighborPrompt;
 function send(message) {
   process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
@@ -80,6 +81,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (method && process.env.ACP_FIXTURE_REQUEST_LOG)
     appendFileSync(process.env.ACP_FIXTURE_REQUEST_LOG, method + '\n');
   if (method === 'initialize') {
+    compaction = !!params.clientCapabilities?.session?.compaction;
     send({
       id,
       result: {
@@ -95,12 +97,18 @@ for await (const line of createInterface({ input: process.stdin })) {
             audio: false,
             embeddedContext: false,
           },
-          sessionCapabilities: { resume: {}, close: {}, list: {} },
+          sessionCapabilities: {
+            resume: {},
+            close: {},
+            list: {},
+            ...(peerName === 'OpenCode' && { fork: {} }),
+          },
         },
       },
     });
-  } else if (method === 'session/new') {
-    const sessionId = 'session-' + process.pid + '-' + ++next;
+  } else if (method === 'session/new' || method === 'session/fork') {
+    const sessionId =
+      method === 'session/fork' ? 'ses_fork_' + ++next : 'session-' + process.pid + '-' + ++next;
     servers.set(sessionId, params.mcpServers?.[0]);
     send({ id, result: { sessionId, configOptions: configuration(sessionId) } });
   } else if (method === 'session/list') {
@@ -282,6 +290,60 @@ for await (const line of createInterface({ input: process.stdin })) {
       send({ id, result: { stopReason: 'end_turn' } });
       continue;
     }
+    if (['max_tokens', 'refusal', 'max_turn_requests'].includes(input)) {
+      send({ id, result: { stopReason: input } });
+      continue;
+    }
+    if (input === 'cancel-after-usage') {
+      update(sessionId, { sessionUpdate: 'usage_update', used: 15, size: 4000 });
+      send({ id, result: { stopReason: 'cancelled' } });
+      continue;
+    }
+    if (input === 'compact' || input === 'compact-failed') {
+      const status = input === 'compact' ? 'completed' : 'failed';
+      const compactionId = 'compact-' + id;
+      if (peerName === 'OpenCode') {
+        update(sessionId, {
+          sessionUpdate: 'session_info_update',
+          _meta: { 'opencode/compaction': { status, messageId: compactionId } },
+        });
+      } else if (compaction) {
+        update(sessionId, {
+          sessionUpdate: 'compaction_update',
+          compactionId,
+          status: 'in_progress',
+        });
+        update(sessionId, { sessionUpdate: 'compaction_update', compactionId, status });
+      }
+      send({ id, result: { stopReason: 'end_turn' } });
+      continue;
+    }
+    if (input === 'partial-disconnect' || input === 'partial-lost-response') {
+      update(sessionId, {
+        sessionUpdate: 'agent_message_chunk',
+        content: { type: 'text', text: 'Partial reply' },
+      });
+      if (input === 'partial-disconnect') {
+        await new Promise((resolve) => process.stdout.end(resolve));
+        process.exit(0);
+      }
+    }
+    if (input === 'lost-response' || input === 'partial-lost-response') {
+      send({ id, error: { code: -32603, message: 'Lost response' } });
+      continue;
+    }
+    if (input === 'permission-before-cancel') {
+      send({
+        id: 'permission-' + sessionId,
+        method: 'session/request_permission',
+        params: {
+          sessionId,
+          toolCall: { toolCallId: 'first', title: 'Read file' },
+          options: [{ optionId: 'one', kind: 'allow_once', name: 'Allow once' }],
+        },
+      });
+      continue;
+    }
     if (input === 'disconnect') process.exit(0);
     if (input === 'wait-before-update') continue;
     if (input.includes('inspect-selection')) {
@@ -385,6 +447,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     if (cancelWithError.delete(params.sessionId))
       send({ id: promptId, error: { code: -32800, message: 'Request cancelled' } });
     else send({ id: promptId, result: { stopReason: 'cancelled' } });
+  } else if (!method && typeof id === 'string' && id.startsWith('permission-')) {
+    const promptId = start.get(id.slice('permission-'.length));
+    send({
+      id: promptId,
+      result: { stopReason: result?.outcome?.optionId === 'one' ? 'cancelled' : 'refusal' },
+    });
   } else if (!method && id === 'late-permission') {
     const [stalled] = unresponsive;
     unresponsive.delete(stalled);

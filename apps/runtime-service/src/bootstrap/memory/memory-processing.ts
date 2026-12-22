@@ -32,6 +32,11 @@ const DEFAULTS = {
 };
 /** 事件信源每批最大条数。 */
 const EVENT_BATCH_LIMIT = 20;
+/** 增量会话生成时附带的只读前文轮次上限（位于 batchedSeq 之前，仅作指代消歧背景）。 */
+const SESSION_CONTEXT_LOOKBACK_LIMIT = 12;
+const SESSION_CONTEXT_PAGE_LIMIT = 24;
+const SESSION_CONTEXT_MAX_PAGES = 4;
+const SESSION_CONTEXT_MAX_CHARS = 8_000;
 const STATE_ID = 'current';
 
 /**
@@ -165,7 +170,8 @@ export function createMemoryProcessing(deps: {
   flushProfileProjections?(context: RequestContext, allowOrganization: boolean): Promise<void>;
   canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
   storage: StorageService;
-  conversations: Pick<ConversationService, 'changes' | 'history' | 'syncCursor' | 'list' | 'get'>;
+  conversations: Pick<ConversationService, 'changes' | 'history' | 'syncCursor' | 'list' | 'get'> &
+    Partial<Pick<ConversationService, 'snapshot'>>;
   username?: (context: RequestContext) => Promise<string | undefined>;
   model: MemoryModel;
   /** Live account/Agent relevance data; it is background, never extraction evidence. */
@@ -483,10 +489,70 @@ export function createMemoryProcessing(deps: {
     try {
       if (messages.length) {
         const sourceIds = messages.map((message) => `message:${message.messageId}`);
+        const toMemorySource = (m: MessageView, goalId?: string) => ({
+          sourceId: `message:${m.messageId}`,
+          conversationId,
+          role: (m.origin === 'event' ? 'event' : m.role === 'assistant' ? 'assistant' : 'user') as
+            | 'event'
+            | 'assistant'
+            | 'user',
+          sourceTime: m.createdAt,
+          receivedAt: m.createdAt,
+          timezone: hostTimezone(),
+          text: m.text,
+          // 对话消息标记为 session 信源，事件消息保留 event，供 wiki 溯源 frontmatter 使用。
+          origin: (m.origin ?? 'session') as 'event' | 'session' | 'platform',
+          preferenceEligible:
+            m.role === 'user' && !m.origin && !m.cardResponse && !m.userInputReply,
+          ...(m.sourceRef ? { sourceRef: m.sourceRef } : {}),
+          ...(goalId ? { goalId } : {}),
+        });
+        let priorMessages: MessageView[] = [];
+        if (pending.batchedSeq > 0 && deps.conversations.snapshot) {
+          const collected: MessageView[] = [];
+          let chars = 0;
+          let cursorBeforeSeq = pending.batchedSeq + 1;
+          for (let pageIndex = 0; pageIndex < SESSION_CONTEXT_MAX_PAGES; pageIndex += 1) {
+            if (cursorBeforeSeq <= 1) break;
+            const prior = await deps.conversations.snapshot(context, conversationId, {
+              beforeSeq: cursorBeforeSeq,
+              messageLimit: SESSION_CONTEXT_PAGE_LIMIT,
+              includeRunDetails: false,
+            });
+            if (!prior.messages.length) break;
+            let oldestSeq = cursorBeforeSeq;
+            let hitCharBudget = false;
+            for (let i = prior.messages.length - 1; i >= 0; i -= 1) {
+              const item = prior.messages[i]!;
+              if (item.seq < oldestSeq) oldestSeq = item.seq;
+              if (item.seq >= cursorBeforeSeq || item.seq > pending.batchedSeq) continue;
+              if (!isMemorySource(item, !deps.rawEvents)) continue;
+              if (collected.length >= SESSION_CONTEXT_LOOKBACK_LIMIT) break;
+              if (collected.length > 0 && chars + item.text.length > SESSION_CONTEXT_MAX_CHARS) {
+                hitCharBudget = true;
+                break;
+              }
+              collected.push(item);
+              chars += item.text.length;
+            }
+            if (
+              hitCharBudget ||
+              collected.length >= SESSION_CONTEXT_LOOKBACK_LIMIT ||
+              !prior.hasEarlier ||
+              oldestSeq >= cursorBeforeSeq
+            ) {
+              break;
+            }
+            cursorBeforeSeq = oldestSeq;
+          }
+          collected.reverse();
+          priorMessages = collected;
+        }
         log.info('memory_processing.generation_started', {
           source: 'session',
           conversationId,
           messageCount: messages.length,
+          contextMessageCount: priorMessages.length,
           sourceIds,
           batchedSeq: pending.batchedSeq,
           batchEndSeq,
@@ -504,28 +570,12 @@ export function createMemoryProcessing(deps: {
           ...(projection ? { recallProjection: projection } : {}),
         });
         const conversation = await deps.conversations.get(context, conversationId);
+        const contextMessages = priorMessages.map((m) => toMemorySource(m, conversation.goalId));
         const sessions = [
           {
             conversationId,
-            messages: messages.map((m) => ({
-              sourceId: `message:${m.messageId}`,
-              conversationId,
-              role: (m.origin === 'event'
-                ? 'event'
-                : m.role === 'assistant'
-                  ? 'assistant'
-                  : 'user') as 'event' | 'assistant' | 'user',
-              sourceTime: m.createdAt,
-              receivedAt: m.createdAt,
-              timezone: hostTimezone(),
-              text: m.text,
-              // 对话消息标记为 session 信源，事件消息保留 event，供 wiki 溯源 frontmatter 使用。
-              origin: (m.origin ?? 'session') as 'event' | 'session' | 'platform',
-              preferenceEligible:
-                m.role === 'user' && !m.origin && !m.cardResponse && !m.userInputReply,
-              ...(m.sourceRef ? { sourceRef: m.sourceRef } : {}),
-              ...(conversation.goalId ? { goalId: conversation.goalId } : {}),
-            })),
+            messages: messages.map((m) => toMemorySource(m, conversation.goalId)),
+            ...(contextMessages.length ? { contextMessages } : {}),
           },
         ];
         if (shutdown.signal.aborted) return;

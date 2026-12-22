@@ -6,11 +6,7 @@ import type {
 } from '@hi-harness/contracts';
 import type { StorageTransaction } from '@hi-harness/storage';
 
-/**
- * One Runtime/permission selection per PA, with per-Goal model overrides and per-sidechat
- * selections. Frozen Run requests retain the settings under which they were prepared.
- * Legacy main settings seed the upgrade.
- */
+// Main owns the PA default. Only an explicit choice creates a Goal override.
 const collection = 'conversation-runtime-selection';
 const sharedCollection = 'agent-runtime-selection';
 const goalModelCollection = 'goal-runtime-model';
@@ -22,10 +18,7 @@ export interface RuntimeSelection {
   permission?: RuntimePermission;
 }
 
-export interface GoalModelSelection {
-  profileId: string;
-  model?: RuntimeModelSelection;
-}
+type GoalModelSelection = Pick<RuntimeSelection, 'profileId' | 'model'>;
 
 /** 当前权限随统一选择保存。切换时在同一事务中换出旧 Profile 的权限并取回新 Profile 的权限。 */
 export async function selectRuntimePermission(
@@ -37,16 +30,19 @@ export async function selectRuntimePermission(
   if (previous.runtimeProfileId === profileId)
     return requested === undefined ? previous.runtimePermission : (requested ?? undefined);
 
+  const goal = previous.purpose === 'goal';
+  const store = goal ? 'goal-inactive-runtime-permissions' : inactivePermissions;
+  const key = (id: string) => (goal ? JSON.stringify([previous.conversationId, id]) : id);
   if (previous.runtimeProfileId && previous.runtimePermission) {
-    const saved = await tx.get(inactivePermissions, previous.runtimeProfileId);
-    await tx.put(inactivePermissions, {
-      id: previous.runtimeProfileId,
+    const saved = await tx.get(store, key(previous.runtimeProfileId));
+    await tx.put(store, {
+      id: key(previous.runtimeProfileId),
       expectedRevision: saved?.revision ?? null,
       value: previous.runtimePermission,
     });
   }
-  const saved = await tx.get<RuntimePermission>(inactivePermissions, profileId);
-  if (saved) await tx.delete(inactivePermissions, profileId);
+  const saved = await tx.get<RuntimePermission>(store, key(profileId));
+  if (saved) await tx.delete(store, key(profileId));
   return requested === undefined ? saved?.value : (requested ?? undefined);
 }
 
@@ -96,20 +92,6 @@ export async function deleteGoalModelSelection(
     await tx.delete(goalModelCollection, conversationId);
 }
 
-/** Snapshot the current main-chat model (including runtime default) when a Goal conversation is first created. */
-export async function seedGoalModelSelection(
-  tx: StorageTransaction,
-  conversationId: string,
-  main?: ConversationView,
-): Promise<void> {
-  const current = await readAgentRuntimeSelection(tx, main);
-  if (!current) return;
-  await writeGoalModelSelection(tx, conversationId, {
-    profileId: current.profileId,
-    ...(current.model ? { model: structuredClone(current.model) } : {}),
-  });
-}
-
 export async function readAgentRuntimeSelection(
   tx: StorageTransaction,
   main?: ConversationView,
@@ -131,20 +113,26 @@ export async function withRuntimeSelection(
   view: ConversationView,
   main?: ConversationView,
 ): Promise<ConversationView> {
+  const { runtimeProfileId: _p, runtimeModel: _m, runtimePermission: _l, ...rest } = view;
+  const independent =
+    view.purpose === 'goal' || view.purpose === 'history'
+      ? await readRuntimeSelection(tx, view.conversationId)
+      : undefined;
   if (view.purpose === 'history') {
-    const selection = await readRuntimeSelection(tx, view.conversationId);
+    const selection = independent;
     return {
-      ...view,
+      ...(selection ? rest : view),
       runtimeProfileId: (view.historySession?.profileId ?? view.runtimeProfileId)!,
       ...(selection?.model ? { runtimeModel: selection.model } : {}),
       ...(selection?.permission ? { runtimePermission: selection.permission } : {}),
     };
   }
-  const selection = await readAgentRuntimeSelection(tx, main ?? view);
-  const { runtimeProfileId: _p, runtimeModel: _m, runtimePermission: _l, ...rest } = view;
+  const selection = independent ?? (await readAgentRuntimeSelection(tx, main ?? view));
   if (!selection) return rest;
   const goalSelection =
-    view.purpose === 'goal' ? await readGoalModelSelection(tx, view.conversationId) : undefined;
+    view.purpose === 'goal' && !independent
+      ? await readGoalModelSelection(tx, view.conversationId)
+      : undefined;
   const model =
     goalSelection && goalSelection.profileId === selection.profileId
       ? goalSelection.model

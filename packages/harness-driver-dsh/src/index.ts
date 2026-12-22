@@ -1,12 +1,17 @@
 import {
   AcpDriver,
+  type AcpContentBlock,
   type AcpInitializeResponse,
   type AcpSessionInfo,
 } from '@hi-harness/harness-adapter/driver-acp';
 import type { DshOptions } from '@hi-harness/harness-driver-dsh/contract';
-import { WorkspaceError, type HarnessInfo } from '@hi-harness/harness-adapter/driver';
-import { readDshTranscript } from './history-transcript.js';
-import { dshHome, dshHistorySummaries } from './history-summaries.js';
+import {
+  WorkspaceError,
+  type HarnessInfo,
+  type Snapshot,
+} from '@hi-harness/harness-adapter/driver';
+import { dshInstructionHistory, dshPromptPrefix, readDshTranscript } from './history-transcript.js';
+import { dshHome, dshHistorySummaries, dshSessionCwd } from './history-summaries.js';
 
 export type { DshOptions } from '@hi-harness/harness-driver-dsh/contract';
 
@@ -53,6 +58,26 @@ export class DshDriver extends AcpDriver {
 
   constructor(private readonly dshOptions: DshOptions) {
     super('dsh', dshOptions, 'deepseek-harness-acp', ['--profile', 'acp']);
+  }
+
+  override async resume(id: string, snapshot: Snapshot) {
+    // DSH validates the working directory before it returns a resumed session.
+    const cwd =
+      snapshot.cwd ??
+      this.getCachedSession(id)?.cwd ??
+      (snapshot.purpose === 'sidechat'
+        ? await dshSessionCwd(dshHome(this.options), id)
+        : undefined);
+    return super.resume(id, cwd ? { ...snapshot, cwd } : snapshot);
+  }
+
+  protected override instructionHistory(id: string, cwd: string) {
+    const nativeCwd = this.sessionCache.get(id)?.cwd ?? cwd;
+    return dshInstructionHistory(dshHome(this.options), id, nativeCwd);
+  }
+
+  protected override promptBlocks(id: string, instructions: string, content: AcpContentBlock[]) {
+    return super.promptBlocks(id, dshPromptPrefix(id, instructions, content), content);
   }
 
   private canReadImage(initialized: AcpInitializeResponse | undefined): boolean {

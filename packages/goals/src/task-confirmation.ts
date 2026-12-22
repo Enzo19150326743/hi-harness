@@ -1,6 +1,7 @@
 import { observeGoalEffect } from './mutation-effects.js';
 import {
   ApplicationError,
+  dataScopeKey,
   type RequestContext,
   type TaskConfirmationReceipt,
   type TaskConfirmationReply,
@@ -19,6 +20,14 @@ export function createTaskConfirmationService(
   } = {},
 ) {
   const prompts = createPromptService();
+  const owner = (context: RequestContext) =>
+    JSON.stringify([dataScopeKey(context.scope), context.principalId]);
+  const identity = (context: RequestContext, receipt: TaskConfirmationReceipt) =>
+    JSON.stringify([owner(context), receipt.confirmationId]);
+  const deliveries = new Map<string, Promise<TaskConfirmationReceipt>>();
+  const dispatching = new Set<string>();
+  const recovering = new Map<string, { next?: RequestContext }>();
+
   async function send(context: RequestContext, receipt: TaskConfirmationReceipt) {
     let conversationId = receipt.conversationId;
     if (receipt.goalId) {
@@ -38,6 +47,8 @@ export function createTaskConfirmationService(
         variables: { receipt: JSON.stringify(receipt) },
       })
     ).text;
+    // For an active platform turn this can wait on a native steering receipt.
+    dispatching.add(identity(context, receipt));
     await conversations.deliver(context, {
       conversationId,
       clientMessageId: `task-confirmation:${receipt.confirmationId}`,
@@ -55,16 +66,67 @@ export function createTaskConfirmationService(
     await storage.tasks.markConfirmationDelivered(context.scope, receipt.confirmationId);
     return { ...receipt, delivery: 'delivered' as const };
   }
-  async function deliver(context: RequestContext, receipt: TaskConfirmationReceipt) {
-    try {
-      return await send(context, receipt);
-    } catch (error) {
-      options.onPending?.(context, receipt.confirmationId, async () => {
-        await deliver(context, receipt);
-      });
-      throw error;
-    }
+
+  function deliver(context: RequestContext, receipt: TaskConfirmationReceipt) {
+    const key = identity(context, receipt);
+    const active = deliveries.get(key);
+    if (active) return active;
+    const work = (async () => {
+      try {
+        // A timer and a startup scan can outlive another successful attempt.
+        const current = await storage.tasks.getConfirmationReceipt(
+          context.scope,
+          receipt.confirmationId,
+          context.principalId,
+        );
+        if (!current) throw new ApplicationError('not_found', 'Confirmation not found');
+        if (current.delivery === 'delivered') return current;
+        return await send(context, current);
+      } catch (error) {
+        options.onPending?.(context, receipt.confirmationId, async () => {
+          await deliver(context, receipt);
+        });
+        throw error;
+      }
+    })().finally(() => {
+      dispatching.delete(key);
+      deliveries.delete(key);
+    });
+    deliveries.set(key, work);
+    return work;
   }
+
+  async function recover(context: RequestContext) {
+    const pending = await storage.tasks.pendingConfirmations(context.scope, context.principalId);
+    // Retain the ledger order within a destination while unrelated conversations
+    // can make progress even if one delivery stalls.
+    const groups = new Map<string, TaskConfirmationReceipt[]>();
+    for (const item of pending) {
+      const key = item.goalId ? 'goal:' + item.goalId : 'conversation:' + item.conversationId;
+      const group = groups.get(key) ?? [];
+      group.push(item);
+      groups.set(key, group);
+    }
+    const queue = groups.values();
+    const errors: unknown[] = [];
+    const worker = async () => {
+      for (const group of queue) {
+        for (const receipt of group) {
+          // Authentication also flushes. Do not hold an unrelated HTTP request
+          // behind a live send unless its successor here needs ordered delivery.
+          if (receipt === group.at(-1) && dispatching.has(identity(context, receipt))) continue;
+          try {
+            await deliver(context, receipt);
+          } catch (error) {
+            if (!options.onPending) errors.push(error);
+          }
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, groups.size) }, worker));
+    if (errors.length) throw errors[0];
+  }
+
   return {
     async respond(context: RequestContext, taskId: string, reply: TaskConfirmationReply) {
       const task = await storage.tasks.get(context.scope, taskId);
@@ -100,15 +162,24 @@ export function createTaskConfirmationService(
       }
     },
     async flush(context: RequestContext) {
-      for (const receipt of await storage.tasks.pendingConfirmations(
-        context.scope,
-        context.principalId,
-      ))
-        try {
-          await deliver(context, receipt);
-        } catch (error) {
-          if (!options.onPending) throw error;
+      const key = owner(context);
+      const active = recovering.get(key);
+      if (active) {
+        // A concurrent wake requests a fresh pass without waiting on a busy executor.
+        active.next = context;
+        return;
+      }
+      const scan: { next?: RequestContext } = { next: context };
+      recovering.set(key, scan);
+      try {
+        while (scan.next) {
+          const current = scan.next;
+          delete scan.next;
+          await recover(current);
         }
+      } finally {
+        recovering.delete(key);
+      }
     },
   };
 }

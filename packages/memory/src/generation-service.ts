@@ -53,6 +53,7 @@ import {
   initialConfidence,
   updateConfidence,
   independentSources,
+  untrustedMaxConfidence,
 } from './confidence.js';
 import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
@@ -165,12 +166,19 @@ function followupSource(
   now: number,
   direct: (source: MemorySource) => boolean,
 ) {
+  const reliableConfirmed =
+    memory.certainty === 'confirmed' &&
+    (memory.confidence === undefined || memory.confidence >= 0.8);
+  const reliableEventObservation =
+    memory.type === 'observation' &&
+    memory.certainty === 'reported' &&
+    memory.confidence !== undefined &&
+    memory.confidence >= untrustedMaxConfidence;
   if (
     (memory.type !== 'observation' && memory.type !== 'user') ||
     memory.origin !== 'memory-compress' ||
     memory.applicability !== 'user' ||
-    memory.certainty !== 'confirmed' ||
-    (memory.confidence !== undefined && memory.confidence < 0.8) ||
+    (!reliableConfirmed && !reliableEventObservation) ||
     memory.uncertainty ||
     (memory.validFrom && Date.parse(memory.validFrom) > now) ||
     (memory.validTo && Date.parse(memory.validTo) <= now) ||
@@ -317,31 +325,111 @@ function compactExistingContextWithStats(
   };
 }
 
-/** Split recent user messages or events into bounded clauses for per-clause pre-recall. */
+function splitPreRecallClauses(text: string): string[] {
+  const seen = new Set<string>();
+  const clauses: string[] = [];
+  const parts = text
+    .split(/\r?\n+|(?<=[.!?。！？])\s+/)
+    .map((part) => Array.from(part.trim()).slice(0, 360).join(''))
+    .filter((part) => part.length >= 3);
+  for (const part of parts) {
+    if (seen.has(part)) continue;
+    seen.add(part);
+    clauses.push(part);
+  }
+  return clauses;
+}
+
+/** Pick evenly-spaced items across [0, items.length - 1], preserving first and last. */
+function pickEvenly<T>(items: readonly T[], limit: number): T[] {
+  if (limit <= 0 || items.length === 0) return [];
+  if (items.length <= limit) return [...items];
+  if (limit === 1) return [items[items.length - 1]!];
+  const picked: T[] = [];
+  for (let i = 0; i < limit; i++) {
+    const idx = Math.round((i * (items.length - 1)) / (limit - 1));
+    picked.push(items[idx]!);
+  }
+  return picked;
+}
+
+/** Interleave per-group clause lists round-robin up to limit with global deduplication. */
+function interleaveClauses(lists: readonly (readonly string[])[], limit: number): string[] {
+  if (limit <= 0 || lists.length === 0) return [];
+  const selected = lists.length > limit ? pickEvenly(lists, limit) : lists;
+  const merged: string[] = [];
+  const seen = new Set<string>();
+  const maxLen = Math.max(0, ...selected.map((list) => list.length));
+  for (let rank = 0; rank < maxLen && merged.length < limit; rank++) {
+    for (const list of selected) {
+      const clause = list[rank];
+      if (!clause || seen.has(clause)) continue;
+      seen.add(clause);
+      merged.push(clause);
+      if (merged.length >= limit) break;
+    }
+  }
+  return merged;
+}
+
+function groupBatchSessions(
+  messages: readonly MemorySource[],
+  contextMessages?: readonly MemorySource[],
+): { messages: MemorySource[]; contextMessages?: MemorySource[] }[] {
+  const byConversation = new Map<string, MemorySource[]>();
+  for (const message of messages) {
+    const key = message.conversationId ?? '';
+    const list = byConversation.get(key) ?? [];
+    list.push(message);
+    byConversation.set(key, list);
+  }
+  const contextByConversation = new Map<string, MemorySource[]>();
+  for (const message of contextMessages ?? []) {
+    const key = message.conversationId ?? '';
+    const list = contextByConversation.get(key) ?? [];
+    list.push(message);
+    contextByConversation.set(key, list);
+  }
+  return [...byConversation.entries()].map(([key, group]) => {
+    const ctx = contextByConversation.get(key);
+    return ctx?.length ? { messages: group, contextMessages: ctx } : { messages: group };
+  });
+}
+
+/** Split all incremental user turns and admitted events into balanced clauses for per-clause pre-recall. */
 export function extractPreRecallClauses(
   sessions: readonly { messages: readonly MemorySource[] }[],
   events: readonly MemorySource[],
   maxClauses = 24,
 ): string[] {
-  const newest = sessions
-    .flatMap(({ messages }) => messages)
-    .filter(({ role }) => role === 'user')
-    .slice(-4);
-  const sources = newest.length ? newest : events.slice(-2);
-  const seen = new Set<string>();
-  const clauses: string[] = [];
-  for (const source of sources) {
-    const parts = source.text
-      .split(/\r?\n+|(?<=[.!?。！？])\s+/)
-      .map((part) => Array.from(part.trim()).slice(0, 360).join(''))
-      .filter((part) => part.length >= 3);
-    for (const part of parts) {
-      if (seen.has(part)) continue;
-      seen.add(part);
-      clauses.push(part);
-    }
+  if (maxClauses <= 0) return [];
+  const rawSessionTurnLists: string[][][] = [];
+  for (const session of sessions) {
+    const turnLists = session.messages
+      .filter(({ role }) => role === 'user')
+      .map((message) => splitPreRecallClauses(message.text))
+      .filter((clauses) => clauses.length > 0);
+    if (turnLists.length > 0) rawSessionTurnLists.push(turnLists);
   }
-  return clauses.slice(-maxClauses);
+  const eventGroups = events
+    .map((event) => splitPreRecallClauses(event.text))
+    .filter((clauses) => clauses.length > 0);
+  const totalGroups = rawSessionTurnLists.length + eventGroups.length;
+  if (totalGroups === 0) return [];
+
+  const perGroupShare = Math.max(1, Math.ceil(maxClauses / totalGroups));
+  const sessionGroups = rawSessionTurnLists.map((turnLists) => {
+    const bounded = turnLists.length > maxClauses ? pickEvenly(turnLists, maxClauses) : turnLists;
+    if (bounded.length <= perGroupShare) {
+      return interleaveClauses(bounded, maxClauses);
+    }
+    const prioritized = pickEvenly(bounded, perGroupShare);
+    const prioritizedSet = new Set(prioritized);
+    const ordered = [...prioritized, ...bounded.filter((list) => !prioritizedSet.has(list))];
+    return interleaveClauses(ordered, maxClauses);
+  });
+
+  return interleaveClauses([...sessionGroups, ...eventGroups], maxClauses);
 }
 
 /** Interleave per-clause recall lists round-robin so no single noisy clause crowds out others. */
@@ -991,6 +1079,37 @@ export function createMemoryService(
     return { ...saved, user, existingContext };
   }
   return {
+    async profileEntries(context, profile) {
+      const block = profile.match(/<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/)?.[0];
+      if (!block) return [];
+      return storage.transaction(context, async (tx) => {
+        const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
+        // Never attach edit actions to a stale or externally replaced projection.
+        if (!state || state.pending || state.managedText !== block) return [];
+        const entries = [];
+        for (const memoryId of residentIds(state)) {
+          const record = await tx.get<MemoryDocument>('memory-documents', memoryId);
+          if (
+            !record ||
+            state.removed[memoryId] ||
+            state.superseded[memoryId] ||
+            !isMemoryRecallEligible(record.value)
+          )
+            return [];
+          const entry = record.value;
+          const text = corePreferenceText(entry) ?? '';
+          const note = entry.type === 'reflection' ? '（推断）' : '';
+          entries.push({
+            memoryId,
+            title: entry.title,
+            summary: entry.global
+              ? (entry.description ?? text) + note
+              : (text.split(/\r?\n/, 1)[0] ?? ''),
+          });
+        }
+        return entries;
+      });
+    },
     async flushProfileProjections(context, allowOrganization = true) {
       try {
         await publish(context);
@@ -1143,37 +1262,78 @@ export function createMemoryService(
       );
       const goalId = goalIds.size === 1 ? [...goalIds][0] : undefined;
       const recallForSources = async (
-        sessions: readonly { messages: readonly MemorySource[] }[],
+        sessions: readonly {
+          messages: readonly MemorySource[];
+          contextMessages?: readonly MemorySource[] | undefined;
+        }[],
         events: readonly MemorySource[],
       ) => {
-        const clauses = extractPreRecallClauses(sessions, events);
-        const queryText = clauses.join('\n');
-        if (!projection || clauses.length === 0) {
+        const primaryClauses = extractPreRecallClauses(sessions, events);
+        const primarySet = new Set(primaryClauses);
+        const recentContextSessions = sessions
+          .map((session) => ({
+            messages: (session.contextMessages ?? [])
+              .filter(({ role }) => role === 'user')
+              .slice(-4),
+          }))
+          .filter((session) => session.messages.length > 0);
+        const contextClauses = extractPreRecallClauses(recentContextSessions, [], 4).filter(
+          (clause) => !primarySet.has(clause),
+        );
+        const queryText = [...primaryClauses, ...contextClauses].join('\n');
+        if (!projection || (primaryClauses.length === 0 && contextClauses.length === 0)) {
           return { query: queryText, related: [] as string[], effectiveLimit: preRecallLimit };
         }
-        if (clauses.length === 1) {
-          const single = await projection.recallIds(
-            context,
-            clauses[0]!,
-            preRecallLimit,
-            preRecallMode,
-            undefined,
-            goalId,
+        const runClauseRecall = async (clauses: readonly string[], limit: number) => {
+          if (clauses.length === 0 || limit <= 0) return [] as string[];
+          if (clauses.length === 1) {
+            return projection.recallIds(
+              context,
+              clauses[0]!,
+              limit,
+              preRecallMode,
+              undefined,
+              goalId,
+            );
+          }
+          const perClauseLimit = Math.max(3, Math.ceil(limit / clauses.length) + 1);
+          const lists = await Promise.all(
+            clauses.map((clause) =>
+              projection.recallIds(
+                context,
+                clause,
+                perClauseLimit,
+                preRecallMode,
+                undefined,
+                goalId,
+              ),
+            ),
           );
-          return { query: queryText, related: single, effectiveLimit: preRecallLimit };
-        }
-        const effectiveLimit = Math.min(48, Math.max(preRecallLimit, clauses.length * 2));
-        const perClauseLimit = Math.max(3, Math.ceil(effectiveLimit / clauses.length) + 1);
-        const lists = await Promise.all(
-          clauses.map((clause) =>
-            projection.recallIds(context, clause, perClauseLimit, preRecallMode, undefined, goalId),
-          ),
-        );
-        return {
-          query: queryText,
-          related: roundRobinMergeIds(lists, effectiveLimit),
-          effectiveLimit,
+          return roundRobinMergeIds(lists, limit);
         };
+        const primaryLimit =
+          primaryClauses.length <= 1
+            ? preRecallLimit
+            : Math.min(48, Math.max(preRecallLimit, primaryClauses.length * 2));
+        const primaryRelated = await runClauseRecall(primaryClauses, primaryLimit);
+        if (contextClauses.length === 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: primaryLimit };
+        }
+        const totalLimit = Math.min(48, Math.max(primaryLimit, primaryRelated.length + 6));
+        const remaining = totalLimit - primaryRelated.length;
+        if (remaining <= 0) {
+          return { query: queryText, related: primaryRelated, effectiveLimit: totalLimit };
+        }
+        const secondaryRelated = await runClauseRecall(contextClauses, Math.min(remaining, 8));
+        const merged = [...primaryRelated];
+        const seen = new Set(primaryRelated);
+        for (const id of secondaryRelated) {
+          if (seen.has(id)) continue;
+          seen.add(id);
+          merged.push(id);
+          if (merged.length >= totalLimit) break;
+        }
+        return { query: queryText, related: merged, effectiveLimit: totalLimit };
       };
       const initialRecall = await recallForSources(parsedInput.sessions, parsedInput.events);
       const related = initialRecall.related;
@@ -1224,7 +1384,10 @@ export function createMemoryService(
         const hasForgetting = originals.some((s) => forgetSubject(s));
         const batchRecall =
           batches.length > 1
-            ? await recallForSources([{ messages: batch.request.sessions }], batch.request.events)
+            ? await recallForSources(
+                groupBatchSessions(batch.request.sessions, batch.request.sessionContext),
+                batch.request.events,
+              )
             : initialRecall;
         const batchQuery = batchRecall.query;
         const batchRelated = batchRecall.related;

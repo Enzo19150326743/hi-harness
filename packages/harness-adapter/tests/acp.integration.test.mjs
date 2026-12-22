@@ -38,7 +38,10 @@ test('ACP routes ordered text, tool updates and native approval to the pending t
   }
   const { status, text } = await run.result;
   assert.equal(status, 'completed');
-  assert.equal(text, 'Runtime instructions:\nUse these revisions\n\n one');
+  assert.equal(
+    text,
+    'Runtime instructions:\n[hi-harness instructions chars 19]\nUse these revisions\n\n one',
+  );
   assert.equal(
     text,
     events
@@ -55,6 +58,195 @@ test('ACP routes ordered text, tool updates and native approval to the pending t
   await harness.closeSession(session.id);
   const resumed = await harness.continueConversation(session.nativeId);
   assert.equal(resumed.nativeId, session.nativeId);
+});
+
+async function recordedPrompts(t) {
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-acp-instructions-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const wire = join(cwd, 'prompts.jsonl');
+  const driver = new AcpDriver(
+    'fixture',
+    { ...options, cwd, commandArgs: [options.commandArgs[0], 'test-acp', wire] },
+    'test-acp',
+  );
+  const harness = new Harness(driver);
+  t.after(() => harness.dispose());
+  async function prompts() {
+    return (await readFile(wire, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) =>
+        JSON.parse(line)
+          .slice(0, -1)
+          .map((block) => block.text),
+      );
+  }
+  return { driver, harness, prompts };
+}
+
+test('ACP retries an unconfirmed prompt and preserves the last delivery through unsent changes', async (t) => {
+  const { harness, prompts } = await recordedPrompts(t);
+  const session = await harness.createConversation({ systemPrompt: 'First' });
+  const cancelled = harness.startRun(session.id, 'wait-before-update');
+  await cancelled.accepted;
+  await harness.interrupt(cancelled.id);
+  assert.equal((await cancelled.result).status, 'cancelled');
+
+  const send = async (id) => {
+    assert.equal((await harness.run(id, 'inspect-selection')).status, 'completed');
+  };
+  await send(session.id);
+  await harness.setSessionSystemPrompt(session.id, 'Unsent');
+  await harness.setSessionSystemPrompt(session.id, 'First');
+  await send(session.id);
+  await harness.setSessionSystemPrompt(session.id, 'Revised');
+  await harness.setSessionSystemPrompt(session.id, 'Revised');
+  await send(session.id);
+  await send(session.id);
+  await harness.setSessionSystemPrompt(session.id, 'Unsent');
+  await harness.closeSession(session.id);
+  const unused = await harness.continueConversation(session.nativeId, { systemPrompt: 'Unsent' });
+  await harness.closeSession(unused.id);
+
+  const same = await harness.continueConversation(session.nativeId, { systemPrompt: 'Revised' });
+  await send(same.id);
+  await harness.closeSession(same.id);
+  const changed = await harness.continueConversation(session.nativeId, { systemPrompt: 'New' });
+  await send(changed.id);
+  await send(changed.id);
+  await harness.setSessionSystemPrompt(changed.id, '');
+  await send(changed.id);
+  await send(changed.id);
+  const first = 'Runtime instructions:\n[hi-harness instructions chars 5]\nFirst\n\n';
+  const replace =
+    'Runtime instructions:\nReplace the previous runtime instructions with the following.\n';
+  const revised = replace + '[hi-harness instructions chars 7]\nRevised\n\n';
+  const next = replace + '[hi-harness instructions chars 3]\nNew\n\n';
+  const clear = 'Runtime instructions:\nThe previous runtime instructions no longer apply.\n\n';
+  assert.deepEqual(await prompts(), [
+    [first],
+    [first],
+    [],
+    [revised],
+    [],
+    [],
+    [next],
+    [],
+    [clear],
+    [],
+  ]);
+});
+
+test('ACP resends reverted instructions after an unconfirmed change or withdrawal', async (t) => {
+  const { driver, harness, prompts } = await recordedPrompts(t);
+  const session = await harness.createConversation({ systemPrompt: 'First' });
+  const send = async () => {
+    assert.equal((await harness.run(session.id, 'inspect-selection')).status, 'completed');
+  };
+  const cancelBeforeUpdate = async () => {
+    const run = harness.startRun(session.id, 'wait-before-update');
+    await run.accepted;
+    await harness.interrupt(run.id);
+    assert.equal((await run.result).status, 'cancelled');
+  };
+
+  await send();
+
+  // Revert after an unconfirmed revision while the session stays open.
+  await harness.setSessionSystemPrompt(session.id, 'Revised');
+  await cancelBeforeUpdate();
+  await harness.setSessionSystemPrompt(session.id, 'First');
+  await send();
+  await send();
+
+  // Revert back to empty after an unconfirmed non-empty revision.
+  await harness.setSessionSystemPrompt(session.id, '');
+  await send();
+  await harness.setSessionSystemPrompt(session.id, 'Temporary');
+  await cancelBeforeUpdate();
+  await harness.setSessionSystemPrompt(session.id, '');
+  await send();
+  await send();
+
+  // Revert after an unconfirmed withdrawal that ended with an unknown outcome while open.
+  const open = await driver.create({ systemPrompt: 'First', tools: [] });
+  assert.equal((await driver.run(open, 'inspect-selection', async () => '')).status, 'completed');
+  await driver.setSystemPrompt(open, '');
+  assert.equal((await driver.run(open, 'lost-response', async () => '')).status, 'unknown');
+  await driver.setSystemPrompt(open, 'First');
+  assert.equal((await driver.run(open, 'inspect-selection', async () => '')).status, 'completed');
+  assert.equal((await driver.run(open, 'inspect-selection', async () => '')).status, 'completed');
+
+  const first = 'Runtime instructions:\n[hi-harness instructions chars 5]\nFirst\n\n';
+  const replace =
+    'Runtime instructions:\nReplace the previous runtime instructions with the following.\n';
+  const replaceFirst = replace + '[hi-harness instructions chars 5]\nFirst\n\n';
+  const revised = replace + '[hi-harness instructions chars 7]\nRevised\n\n';
+  const temporary = 'Runtime instructions:\n[hi-harness instructions chars 9]\nTemporary\n\n';
+  const clear = 'Runtime instructions:\nThe previous runtime instructions no longer apply.\n\n';
+  assert.deepEqual(await prompts(), [
+    [first],
+    [revised],
+    [replaceFirst],
+    [],
+    [clear],
+    [temporary],
+    [clear],
+    [],
+    [first],
+    [clear],
+    [replaceFirst],
+    [],
+  ]);
+});
+
+test('ACP recognizes terminal stops, usage and partial output as delivery', async (t) => {
+  const { harness, prompts } = await recordedPrompts(t);
+  for (const reason of [
+    'max_tokens',
+    'refusal',
+    'max_turn_requests',
+    'cancel-after-usage',
+    'wait-cancel-error',
+  ]) {
+    const session = await harness.createConversation({ systemPrompt: 'Guidance' });
+    const run = harness.startRun(session.id, reason);
+    if (reason === 'wait-cancel-error') {
+      await run.accepted;
+      await harness.interrupt(run.id);
+    }
+    const result = await run.result;
+    assert.equal(result.status, reason.includes('cancel') ? 'cancelled' : 'failed');
+    assert.equal((await harness.run(session.id, 'inspect-selection')).status, 'completed');
+    const [initial, next] = (await prompts()).slice(-2);
+    assert.equal(initial.length, 1);
+    assert.deepEqual(next, [], reason);
+    await harness.closeSession(session.id);
+  }
+});
+
+test('ACP replays instructions once after completed compaction and keeps delivery across process loss', async (t) => {
+  const { harness, prompts } = await recordedPrompts(t);
+  const opts = { systemPrompt: 'Do not lose this' };
+  const session = await harness.createConversation(opts);
+  for (const input of ['compact', 'inspect-selection', 'compact-failed', 'inspect-selection']) {
+    const run = harness.startRun(session.id, input);
+    const events = await Array.fromAsync(run.events());
+    assert.equal((await run.result).status, 'completed');
+    assert.equal(
+      events.filter((e) => e.type === 'context.compacted').length,
+      input === 'compact' ? 1 : 0,
+    );
+  }
+  const other = await harness.createConversation();
+  assert.equal((await harness.run(other.id, 'disconnect')).status, 'unknown');
+  await harness.closeSession(session.id);
+  const resumed = await harness.continueConversation(session.nativeId, opts);
+  assert.equal((await harness.run(resumed.id, 'inspect-selection')).status, 'completed');
+  assert.deepEqual(
+    (await prompts()).map((parts) => parts.length),
+    [1, 1, 0, 0, 0, 0],
+  );
 });
 
 test('ACP can interrupt before the first update, and transport loss leaves outcome unknown', async (t) => {
@@ -163,6 +355,10 @@ test('a timed-out cancellation isolates its session until the peer settles the p
     name: 'ModelSwitchBusyError',
   });
   await assert.rejects(harness.setSessionModel(stalled.id, model), /Session busy/);
+  await assert.rejects(
+    driver.setSystemPrompt(stalled.nativeId, 'busy'),
+    /pending prompt|unavailable/,
+  );
   await harness.interrupt(pending.id);
   const result = await pending.result;
   assert.equal(result.status, 'unknown');
@@ -170,6 +366,7 @@ test('a timed-out cancellation isolates its session until the peer settles the p
   assert.throws(() => driver.canSetModel(stalled.nativeId, model), {
     name: 'ModelSwitchBusyError',
   });
+  await assert.rejects(driver.setSystemPrompt(stalled.nativeId, 'later'), /pending prompt/);
   await assert.rejects(driver.prepareRun(stalled.nativeId), /pending prompt/);
   await assert.rejects(driver.run(stalled.nativeId, 'do not dispatch'), /pending prompt/);
   await driver.close(stalled.nativeId);

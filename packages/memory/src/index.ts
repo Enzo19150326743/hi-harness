@@ -7,3 +7,4 @@ export { requestModelJson } from './llm.js';
 export { createGraphExtractor } from './graph-extraction.js';
 export { createMemoryService } from './service.js';
 export { createRecentMemoryService, type RecentMemoryService } from './recent.js';
+export { clipMemoryPreview, findHanPreviewAnchor } from './preview.js';

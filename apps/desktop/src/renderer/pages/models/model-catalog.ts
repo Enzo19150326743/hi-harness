@@ -1,6 +1,10 @@
 import { t } from '../../i18n/locale.js';
 import type { RuntimeModel, RuntimeModelSelection } from '@hi-harness/contracts';
 
+export const modelBaseKey = (model: RuntimeModelSelection) =>
+  model.configurationId ??
+  JSON.stringify([model.accountProviderId ?? null, model.provider ?? null, model.id]);
+
 export const modelKey = (model: RuntimeModelSelection) =>
   model.configurationId ??
   JSON.stringify([
@@ -27,9 +31,9 @@ function effortLabel(level: string) {
   return Object.hasOwn(effortKeys, level) ? t(effortKeys[level as keyof typeof effortKeys]) : level;
 }
 
-export function runtimeModelChoices(
+export function groupAntigravityModels(
   models: readonly RuntimeModel[],
-  kind?: import('@hi-harness/contracts').RuntimeKind,
+  kind?: string,
 ): RuntimeModel[] {
   // ACP exposes each Antigravity effort as a distinct model ID. Group only IDs
   // actually returned by the runtime and keep each ID as the execution identity.
@@ -64,18 +68,25 @@ export function runtimeModelChoices(
       variants.set(entry.key, ids);
     }
   }
-  return models.flatMap((original) => {
+  return models.map((original) => {
     const entry = variant(original);
-    const model =
-      entry && (variants.get(entry.key)?.size ?? 0) > 1
-        ? {
-            ...original,
-            groupKey: `antigravity:${entry.key}`,
-            groupLabel: entry.label,
-            levelKey: entry.level,
-            levelLabel: effortLabel(entry.level),
-          }
-        : original;
+    return entry && (variants.get(entry.key)?.size ?? 0) > 1
+      ? {
+          ...original,
+          groupKey: `antigravity:${entry.key}`,
+          groupLabel: entry.label,
+          levelKey: entry.level,
+          levelLabel: effortLabel(entry.level),
+        }
+      : original;
+  });
+}
+
+export function runtimeModelChoices(
+  models: readonly RuntimeModel[],
+  kind?: import('@hi-harness/contracts').RuntimeKind,
+): RuntimeModel[] {
+  return groupAntigravityModels(models, kind).flatMap((model) => {
     if (!model.reasoningEfforts?.length) return [model];
     const group = {
       groupKey: model.groupKey ?? modelKey(model),
@@ -136,4 +147,36 @@ export interface ModelCatalog {
   profileId: string;
   items: RuntimeModel[];
   error?: string;
+}
+
+export const modelSelectionKey = (model: RuntimeModelSelection) =>
+  JSON.stringify([modelBaseKey(model), model.reasoningEffort ?? '']);
+
+export const EFFORT_ORDER = [
+  'default',
+  'off',
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+] as const;
+
+export function resolveEffectiveEffort(model: RuntimeModel, selected?: RuntimeModelSelection) {
+  const supported = model.reasoningEfforts;
+  if (selected?.reasoningEffort && supported?.includes(selected.reasoningEffort))
+    return selected.reasoningEffort;
+  return model.defaultReasoningEffort && supported?.includes(model.defaultReasoningEffort)
+    ? model.defaultReasoningEffort
+    : undefined;
+}
+
+export function formatEffortLabel(effort: string) {
+  const key = EFFORT_ORDER.find((item) => item === effort);
+  return key
+    ? t(`desktop.modelPicker.effort.${key}`)
+    : effort.charAt(0).toUpperCase() + effort.slice(1);
 }

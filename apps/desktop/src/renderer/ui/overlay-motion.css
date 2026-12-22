@@ -48,7 +48,6 @@ dialog[data-overlay-closing]::backdrop,
 :is(
   .ui-select-menu,
   .account-dropdown-card,
-  .model-picker-panel,
   .sidechat-create-menu,
   .session-pin-menu,
   .goal-action-list,

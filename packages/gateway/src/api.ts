@@ -49,6 +49,7 @@ export interface DirectAccessGatewayPort {
 
 export interface GatewayDependencies {
   outputs?: import('@hi-harness/contracts').OutputService;
+  voiceCalls?: import('@hi-harness/contracts').VoiceCallService;
   attentionReads?: Pick<
     ReturnType<typeof import('@hi-harness/notifications').createAttentionReadReceipts>,
     'annotate' | 'subscribe' | 'mark'
@@ -120,6 +121,7 @@ export interface GatewayDependencies {
     input: { conversationId: string; clientMessageId: string; text: string },
     action: 'install' | 'update' | 'uninstall',
   ): Promise<void>;
+  themes?: import('@hi-harness/plugin-sdk').ThemeCatalogPort;
   pets?: import('@hi-harness/plugin-sdk').PetCatalogPort;
   resolvePetArchive?(
     context: RequestContext,

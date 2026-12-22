@@ -205,3 +205,46 @@ test('graph accepts open daily-life subtypes and normalizes casing', async (t) =
   assert.equal(results[2].subject.subtype, 'other');
   assert.equal(results[0].quotes[0].text, content);
 });
+
+test('graph normalizes entity type casing, fine-grained predicate aliases, and long statements', async (t) => {
+  const content = 'Alice owns Project Atlas which belongs to Platform Org.';
+  const longStatement =
+    'Alice is responsible for leading Project Atlas within Platform Org, coordinating cross-team milestones, technical reviews, architecture decisions, and release readiness across multiple quarters without dropping any core reliability requirements, incident response playbooks, or SLA commitments for production users.';
+  assert(longStatement.length > 300);
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      {
+        statement: longStatement,
+        subject: 'a',
+        predicate: 'OWNS',
+        object: 'p',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+      {
+        statement: 'Project Atlas belongs to Platform Org.',
+        subject: 'p',
+        predicate: 'BELONGS_TO',
+        object: 'o',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+    ],
+    [
+      { id: 'a', name: 'Alice', type: 'actor', subtype: 'person' },
+      { id: 'p', name: 'Project Atlas', type: 'Concept', subtype: 'project' },
+      { id: 'o', name: 'Platform Org', type: 'actor', subtype: 'organization' },
+    ],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const results = await extractor.extract(job(content));
+  assert.equal(results.length, 2);
+  assert.equal(results[0].predicate, 'responsible_for');
+  assert.equal(results[0].subject.type, 'ACTOR');
+  assert.equal(results[0].object.type, 'CONCEPT');
+  assert.equal(results[1].predicate, 'part_of');
+});

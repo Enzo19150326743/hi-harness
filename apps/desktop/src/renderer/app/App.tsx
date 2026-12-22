@@ -22,8 +22,12 @@ import { AssistantStyleSettings } from '../pages/settings/assistant-style.js';
 import { OnboardingGate, OnboardingCard } from '../pages/onboarding/onboarding.js';
 import { onboardingKey, readOnboarding } from '../pages/onboarding/onboarding-state.js';
 import { DeveloperTools } from '../pages/diagnostics/developer-tools.js';
+import { updateUnread, type Unread } from './unread.js';
 import { useLaunchContent } from './launch-content.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
+import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
+import { ConversationSearchPalette } from '../pages/chat/conversation-search-palette.js';
+import { createNavigationIntentGuard } from '../pages/chat/conversation-search.js';
 import { UiTooltip } from '../ui/ui-tooltip.js';
 import {
   SettingsDialog,
@@ -36,14 +40,11 @@ import { StorageSpacePanel, useStorageSpace } from '../pages/settings/storage/st
 import { chatPages, useScreenView } from '../host/analytics.js';
 import { recordMonitoringView } from '../host/monitoring.js';
 import { LanguageSettings } from '../pages/settings/language-settings.js';
+import { connectThemes, useMainChatColor } from './themes/desktop-theme.js';
+import { isWorkbenchPagePreview } from './desktop-color-mode.js';
+import { ThemePicker } from './themes/theme-picker.js';
 import { AppearanceSettings } from '../pages/settings/appearance-settings.js';
-import {
-  MainChatAppearanceSettings,
-  MainChatCardContent,
-  mainChatColorKey,
-  mainChatColorStyle,
-  readMainChatColor,
-} from '../pages/settings/main-chat-appearance.js';
+import { MainChatCardContent, mainChatColorStyle } from '../pages/settings/main-chat-appearance.js';
 import { desktopAgentName, desktopLanguage, t, useDesktopLanguage } from '../i18n/locale.js';
 import { AutoDownloadUpdateSetting, BuildInfo } from '../pages/settings/build-info.js';
 import { DesktopUpdateButton, DesktopUpdateProvider } from '../pages/settings/desktop-update.js';
@@ -81,7 +82,7 @@ import { MultiDeviceAccessSettings } from '../pages/settings/multi-device-access
 import { MemorySettingsPage } from '../pages/memory/memory-settings.js';
 import { useGoalPages, useGoalVersions } from '../pages/goals/goal-pages.js';
 import { EvidenceLinks } from '../pages/chat/followup-links.js';
-import { client } from '../host/chat-client.js';
+import { client, subscribeThemeChanges, runtimeConnection } from '../host/chat-client.js';
 import type {
   Goal as FullGoal,
   ChatEvidenceSource,
@@ -144,6 +145,12 @@ type ChatTarget =
   | {
       kind: 'history';
       snapshot: ChatSnapshot;
+    }
+  | {
+      kind: 'new-sidechat';
+      projectId: string | null;
+      projectName?: string | undefined;
+      sources: import('@hi-harness/contracts').SidechatWorkspace['sources'];
     };
 const pageFromHash = (): Page => {
   const value = normalizeAppPage(location.hash.slice(1));
@@ -1056,7 +1063,12 @@ function PersonalAgentApp({
   const agentName = desktopAgentName(agent);
   const [mainGreeting, setMainGreeting] = useState(0);
   const [mainReplyPreview, setMainReplyPreview] = useState('');
-  const [mainChatColor, setMainChatColor] = useState(() => readMainChatColor(localStorage));
+  const mainChatColor = useMainChatColor();
+  const themeScope = JSON.stringify([session.account.tenantId, session.account.accountId]);
+  useEffect(() => {
+    if (!isWorkbenchPagePreview())
+      return connectThemes({ client, subscribeThemeChanges, runtimeConnection });
+  }, [themeScope]);
   const mainChatPreview = mainReplyPreview || t('chat.greeting', { agent: agentName });
   const mainChatLabel = t('settings.App.chatWithAgent', { agent: agentName });
   const [account, setAccount] = useState(session.account);
@@ -1260,7 +1272,7 @@ function PersonalAgentApp({
         id,
         label: t(label),
         order,
-        replaceable: ['connections', 'activity', 'about'].includes(id),
+        replaceable: ['connections', 'activity', 'about', 'appearance'].includes(id),
       };
     }),
     ui.items,
@@ -1299,7 +1311,7 @@ function PersonalAgentApp({
     }
   }
 
-  const [unread, setUnread] = useState<{ main: boolean; goalIds: string[] }>({
+  const [unread, setUnread] = useState<Unread>({
     main: false,
     goalIds: [],
   });
@@ -1372,6 +1384,21 @@ function PersonalAgentApp({
   }, []);
   const [mainChatOpened, setMainChatOpened] = useState(page === 'chat');
   const [chatTarget, setChatTarget] = useState<ChatTarget>({ kind: 'main' });
+  const navigationGuard = useRef(createNavigationIntentGuard());
+  const navigateChatTarget = (target: ChatTarget) => {
+    navigationGuard.current.advance();
+    setChatTarget(target);
+  };
+  useEffect(() => {
+    const onOpenSidechat = (event: Event) => {
+      const snapshot = (event as CustomEvent<ChatSnapshot>).detail;
+      if (!snapshot) return;
+      navigateChatTarget({ kind: 'history', snapshot });
+      setPage('chat');
+    };
+    window.addEventListener('hh-open-sidechat', onOpenSidechat);
+    return () => window.removeEventListener('hh-open-sidechat', onOpenSidechat);
+  }, []);
   const configuringGoalModel = page === 'chat' && chatTarget.kind === 'goal';
   const mainChatRequired =
     mainChatOpened ||
@@ -1381,6 +1408,17 @@ function PersonalAgentApp({
   const [itemsOpened, setItemsOpened] = useState(page === 'todo');
   const currentChatTarget = useRef(chatTarget);
   currentChatTarget.current = chatTarget;
+  const [searchPaletteOpen, setSearchPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setSearchPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onShortcut);
+    return () => window.removeEventListener('keydown', onShortcut);
+  }, []);
   const [sessionQuery, setSessionQuery] = useState('');
   const scopeKey = dataScopeKey(scope);
   useEffect(() => {
@@ -1390,6 +1428,24 @@ function PersonalAgentApp({
   const [attention, setAttention] = useState<AttentionNavigation>();
   const [attentionOpenError, setAttentionOpenError] = useState('');
   const attentionVersion = useRef(0);
+  type Delivery = { identity: string; deliveryId: string };
+  const pendingDelivery = useRef<Delivery | undefined>(undefined);
+  const [handledDelivery, setHandledDelivery] = useState<Delivery>();
+  // A navigation can also supersede a pending lookup. Acknowledge only after
+  // React commits the destination (or the terminal error) to this page.
+  function finishNavigation() {
+    attentionVersion.current++;
+    if (pendingDelivery.current) {
+      setHandledDelivery(pendingDelivery.current);
+      pendingDelivery.current = undefined;
+    }
+  }
+  useEffect(() => {
+    if (!handledDelivery || handledDelivery.identity !== desktopIdentity()) return;
+    void desktopBridge()
+      ?.postMessage({ method: 'companionNavigationHandled', ...handledDelivery })
+      .catch(() => {});
+  }, [handledDelivery]);
   const clearAttention = useCallback((target: AttentionNavigation) => {
     setAttention((current) => (current === target ? undefined : current));
   }, []);
@@ -1437,13 +1493,21 @@ function PersonalAgentApp({
   const selectedGoal = navigationGoals.find((g) => g.goalId === selectedId);
   const endingGoal = navigationGoals.find((g) => g.goalId === endingGoalId);
   const chatGoal = navigationGoals.find((g) => g.goalId === chatGoalId);
-  const screen = settingsPage ?? (page === 'chat' ? chatPages[chatTarget.kind] : page);
+  const screen =
+    settingsPage ??
+    (page === 'chat'
+      ? chatPages[chatTarget.kind === 'new-sidechat' ? 'history' : chatTarget.kind]
+      : page);
   useScreenView(
     screen.includes(':') ? 'settings_plugin' : screen,
     !settingsPage && page === 'chat' && chatTarget.kind !== 'main'
       ? screen +
           ':' +
-          (chatTarget.kind === 'goal' ? chatTarget.goalId : chatTarget.snapshot.conversationId)
+          (chatTarget.kind === 'goal'
+            ? chatTarget.goalId
+            : chatTarget.kind === 'new-sidechat'
+              ? 'new'
+              : chatTarget.snapshot.conversationId)
       : screen,
   );
   useEffect(() => {
@@ -1462,10 +1526,11 @@ function PersonalAgentApp({
   ]);
 
   function show(next: Page) {
+    if (next !== 'chat') navigationGuard.current.advance();
     if (!chatsPinned && sessionDrawerRef.current?.contains(document.activeElement)) {
       sessionToggleRef.current?.focus();
     }
-    attentionVersion.current++;
+    finishNavigation();
     setAttention(undefined);
     setAttentionOpenError('');
     setSettingsPage(null);
@@ -1485,7 +1550,7 @@ function PersonalAgentApp({
       return;
     }
     if (isSettingsPage(next)) {
-      attentionVersion.current++;
+      finishNavigation();
       setAttention(undefined);
       setAttentionOpenError('');
       if (next === 'runtime' || (next === 'models' && !configuringGoalModel))
@@ -1510,7 +1575,7 @@ function PersonalAgentApp({
           return { text: message, submitId, contextText };
         });
       }
-      setChatTarget({ kind: 'main' });
+      navigateChatTarget({ kind: 'main' });
       setMainChatOpened(true);
     }
     show(next);
@@ -1722,7 +1787,7 @@ function PersonalAgentApp({
     }
   }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
-    setChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
+    navigateChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
     if (request) setAdditions((pending) => [...pending, { goalId: goal.goalId, text: request }]);
     show('chat');
   }
@@ -1765,13 +1830,14 @@ function PersonalAgentApp({
         !value.goalIds.every((id: unknown) => typeof id === 'string')
       )
         return;
-      setUnread({ main: value.main, goalIds: value.goalIds });
+      setUnread((previous) => updateUnread(previous, value));
     };
     const open = (event: Event) => {
       const target = (
         event as CustomEvent<
           Partial<AttentionNavigation> & {
             identity: string;
+            deliveryId?: string;
             goalId?: string;
             conversationPurpose?: 'history';
             observedConversation?: boolean;
@@ -1779,10 +1845,18 @@ function PersonalAgentApp({
         >
       ).detail;
       if (target?.identity !== desktopIdentity()) return;
+      if (target.deliveryId)
+        pendingDelivery.current = { identity: target.identity, deliveryId: target.deliveryId };
       const version = ++attentionVersion.current;
       setAttentionOpenError('');
       const current = () =>
         version === attentionVersion.current && target.identity === desktopIdentity();
+      const failed = (error: unknown, message: string) => {
+        if (!current()) return;
+        setAttentionOpenError(message);
+        if (error instanceof Error && ['not_found', 'gateway_http_404'].includes(error.message))
+          finishNavigation();
+      };
       const focus = () => {
         if (target.kind && target.conversationId)
           setAttention({ ...target, kind: target.kind, conversationId: target.conversationId });
@@ -1798,7 +1872,7 @@ function PersonalAgentApp({
                 active.kind !== 'history' ||
                 active.snapshot.conversationId !== snapshot.conversationId
               )
-                setChatTarget({ kind: 'history', snapshot });
+                navigateChatTarget({ kind: 'history', snapshot });
               show('chat');
             } else if (snapshot.goalId) {
               if (active.kind === 'goal' && active.goalId === snapshot.goalId) show('chat');
@@ -1824,14 +1898,11 @@ function PersonalAgentApp({
               active.kind !== 'history' ||
               active.snapshot.conversationId !== snapshot.conversationId
             )
-              setChatTarget({ kind: 'history', snapshot });
+              navigateChatTarget({ kind: 'history', snapshot });
             show('chat');
             focus();
           })
-          .catch(() => {
-            if (!current()) return;
-            setAttentionOpenError(t('settings.App.couldNotOpenTheSide'));
-          });
+          .catch((error) => failed(error, t('settings.App.couldNotOpenTheSide')));
       } else if (target.goalId && /^[A-Za-z0-9_-]{1,160}$/.test(target.goalId)) {
         void client
           .goal(target.goalId)
@@ -1842,10 +1913,7 @@ function PersonalAgentApp({
             else openGoalChat(goal);
             focus();
           })
-          .catch(() => {
-            if (!current()) return;
-            setAttentionOpenError(t('settings.App.couldNotOpenTheGoal'));
-          });
+          .catch((error) => failed(error, t('settings.App.couldNotOpenTheGoal')));
       } else {
         navigate('chat');
         focus();
@@ -1926,7 +1994,7 @@ function PersonalAgentApp({
       modelSettingsRevision={modelSettingsRevision}
       hidden={page !== 'chat' || chatTarget.kind !== 'main'}
       onLatestAssistantMessageChange={
-        showChatSessions || settingsPage === 'about' ? setMainReplyPreview : undefined
+        showChatSessions || settingsPage === 'appearance' ? setMainReplyPreview : undefined
       }
       initialDraft={mainDraft}
       draftAddition={additions.find((item) => item.goalId === null)}
@@ -2033,6 +2101,68 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
+          navigationGuard={navigationGuard.current}
+          onOpenSidechat={(snapshot) => {
+            setSessionQuery('');
+            navigateChatTarget({ kind: 'history', snapshot });
+          }}
+        />
+      )}
+      <ConversationSearchPalette
+        open={searchPaletteOpen}
+        onClose={() => setSearchPaletteOpen(false)}
+        client={client}
+        agentName={agentName}
+        mainPreview={mainChatPreview}
+        goals={navigationGoals}
+        onOpenMain={() => {
+          navigateChatTarget({ kind: 'main' });
+          show('chat');
+        }}
+        onOpenGoal={(goal) => {
+          navigateChatTarget({ kind: 'goal', goalId: goal.goalId, title: goal.title });
+          show('chat');
+        }}
+        onOpenSidechat={async (conversationId) => {
+          try {
+            await navigationGuard.current.openLatest(
+              () => client.get(conversationId),
+              (snapshot) => {
+                setChatTarget({ kind: 'history', snapshot });
+                show('chat');
+              },
+            );
+          } catch {
+            // ignore open failure
+          }
+        }}
+        onNewSidechat={(sources) => {
+          navigateChatTarget({ kind: 'new-sidechat', projectId: null, sources });
+          show('chat');
+        }}
+      />
+      {page === 'chat' && chatTarget.kind === 'new-sidechat' && (
+        <NewSidechatPage
+          client={client}
+          scopeKey={scopeKey}
+          agentName={agentName}
+          projectId={chatTarget.projectId}
+          projectName={chatTarget.projectName}
+          sources={chatTarget.sources}
+          harnessRevision={harnessRevision}
+          modelSettingsRevision={modelSettingsRevision}
+          onCreated={(snapshot) => {
+            navigateChatTarget({ kind: 'history', snapshot });
+            show('chat');
+          }}
+          onClearProject={() =>
+            setChatTarget((current) =>
+              current.kind === 'new-sidechat'
+                ? { ...current, projectId: null, projectName: undefined }
+                : current,
+            )
+          }
+          onOpenSettings={(settings) => navigate(settings)}
         />
       )}
       {page === 'updates' && (
@@ -2096,6 +2226,21 @@ function PersonalAgentApp({
 
   const settingsContent = (
     <>
+      {settingsPage === 'appearance' && (
+        <section className="page settings-general appearance-page">
+          {isWorkbenchPagePreview() ? (
+            <AppearanceSettings />
+          ) : (
+            <ThemePicker
+              key={themeScope}
+              onCreate={() => composeMainDraft(t('skin.createDraft'))}
+              avatar={<Avatar />}
+              agentName={agentName}
+              message={mainChatPreview}
+            />
+          )}
+        </section>
+      )}
       {settingsPage === 'about' && (
         <section className="page settings-general">
           <GeneralSettingsAccount
@@ -2110,18 +2255,7 @@ function PersonalAgentApp({
             {windowsHost() && !installedWindows() && <WindowsEgoLiteNotice inGeneralSettings />}
             <ComputerUseAccessPanel key={connectionScope} />
           </SettingsFormGroup>
-          <MainChatAppearanceSettings
-            avatar={<Avatar />}
-            agentName={agentName}
-            message={mainChatPreview}
-            color={mainChatColor}
-            onChange={(color) => {
-              localStorage.setItem(mainChatColorKey, color);
-              setMainChatColor(color);
-            }}
-          />
           <SettingsFormGroup className="settings-general-group settings-preferences">
-            <AppearanceSettings />
             <LanguageSettings />
             <AssistantStyleSettings key={connectionScope} />
             <GeneralSettingsFeedback />
@@ -2324,22 +2458,29 @@ function PersonalAgentApp({
             onKeyDown={handleSessionEscape}
           >
             <Sidechats
+              navigationGuard={navigationGuard.current}
               key={scopeKey + ':' + harnessRevision}
+              scopeKey={scopeKey}
               client={client}
               visible={showChatSessions}
               query={sessionQuery}
               onQueryChange={setSessionQuery}
+              onOpenSearch={() => setSearchPaletteOpen(true)}
               onConfigureRuntime={() => navigate('runtime')}
               selectedId={
                 chatTarget.kind === 'history' ? chatTarget.snapshot.conversationId : undefined
               }
               onOpen={(snapshot) => {
-                setChatTarget({ kind: 'history', snapshot });
+                navigateChatTarget({ kind: 'history', snapshot });
+                show('chat');
+              }}
+              onNewSidechat={(draft) => {
+                navigateChatTarget({ kind: 'new-sidechat', ...draft });
                 show('chat');
               }}
               onArchived={(id) => {
                 if (chatTarget.kind === 'history' && chatTarget.snapshot.conversationId === id)
-                  setChatTarget({ kind: 'main' });
+                  navigateChatTarget({ kind: 'main' });
               }}
             >
               <button

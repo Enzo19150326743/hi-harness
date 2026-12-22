@@ -150,6 +150,11 @@ test('named desktop destinations and brand labels use their canonical spelling',
   assert.equal(en['settings.decisionSettings.apiKey'], 'API key');
   assert.equal(en['settings.harnessSettings.currentRuntime'], 'Current runtime');
   assert.equal(en['settings.harnessSettings.setRuntime'], 'Set as runtime');
+  assert.doesNotMatch(
+    en['settings.harnessSettings.usesInstalledPi'],
+    /\b(?:includes|built-in|bundled)\b/i,
+  );
+  assert.doesNotMatch(zhCN['settings.harnessSettings.usesInstalledPi'], /内置/);
 });
 
 test('device and usage labels follow the app language while external titles remain unchanged', (context) => {

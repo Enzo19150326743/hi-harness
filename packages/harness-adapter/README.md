@@ -86,8 +86,6 @@ export async function describeProject(adapter: Harness) {
 - [Driver 差异](adapters/README.md)：原生接口、配置约束与支持范围。
 - [扩展与原生插件](extension-adapter/README.md)：工具、指令、Hook 和安装入口。
 - [观测](observability/README.md)：只读诊断和 OpenTelemetry；不作为业务账本。
-- [已知限制与待验收](TODO.md)：未完成路径，不计为通过。
-- [架构决策](../../docs/adr/20261125-harness-domain-boundary.md)：职责、依赖与接口迁移。
 
 ### 共同验收
 
