@@ -90,6 +90,12 @@ To check desktop appearance, confirm that Blue is selected on a fresh install. I
 
 In **Tasks**, use an agent named Nova and check that the filter, task cards, and task details show **Nova负责** in Chinese and **Assigned to Nova** in English. Select the filter and verify that it shows only agent tasks. Expand a status group and check that goal headings and task cards indent one level at a time. Collapse adjacent status groups and check the spacing around their dividers. In both languages, focus **Search chats** and check for one outer focus ring with a visible text caret. Open a goal’s **More → View rules, tasks, and schedules** dialog and dismiss it with the mouse: focus should return to More without a ring. Tab navigation must still show the button’s focus indicator.
 
+## Verify profile edits
+
+In a test account with a learned preference, open the user profile in the desktop archive. Type a manual note, then edit a preference and save it. The note stays in the editor until you save or cancel it separately. Open a preference to see its source and confirm deletion.
+
+The user profile response includes `profileEntries` when the Runtime can match the generated section of `USER.md` to stored memories. Use the entry ID and the latest record revision for edits. If the section is out of sync, reload before editing.
+
 ## Desktop analytics
 
 Public production builds initialize Mixpanel on launch and send events to the EU endpoint. The desktop uses a random device ID stored locally. A second account on the same device shares that ID. The app never associates it with a signed-in account. It disables automatic page views, autocapture, session replay and IP-based geolocation.
