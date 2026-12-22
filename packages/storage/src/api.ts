@@ -206,6 +206,7 @@ export type ConversationRowQuery =
       human?: boolean;
       latestHumanAt?: boolean;
       eventDecision?: boolean;
+      outputReview?: boolean;
       excludeTranscriptOnly?: boolean;
       cardResponses?: boolean;
       cardResponseRunIds?: readonly string[];

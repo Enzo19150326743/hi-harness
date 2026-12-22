@@ -20,6 +20,8 @@ import type {
 import type { ConversationRunUpdate } from './ports.js';
 
 export interface ExternalMessageInput {
+  /** Host-only reservation check. Runs atomically with a new external message, never on replay. */
+  beforeCommit?: (tx: import('@hi-harness/storage').StorageTransaction) => Promise<void>;
   conversationId: string;
   messageKey: string;
   text: string;

@@ -3543,6 +3543,7 @@ export function createManagedConversationService(
             sourceRef: input.sourceRef,
             ...(input.transcriptOnly && { transcriptOnly: true }),
           });
+          await input.beforeCommit?.(state.tx);
           await state.insert('conversation-external', externalKey, {
             digest: digest(input),
             messageId: message.messageId,

@@ -1225,6 +1225,13 @@ export const promptManifest = [
   },
   {
     id: 'output.review',
+    version: '1.6.0',
+    status: 'draft',
+    templatePath: 'templates/output/review.v1.6.md',
+    variables: ['evidence'],
+  },
+  {
+    id: 'output.review',
     version: '1.5.0',
     status: 'draft',
     templatePath: 'templates/output/review.v1.5.md',

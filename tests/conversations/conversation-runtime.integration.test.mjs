@@ -2403,3 +2403,81 @@ test('dispatch respects frozen ask and never falls back to a more permissive wor
   assert.equal((await conversations.main(owner)).runtimePermission, 'full');
   assert.equal(runtimes.calls.length, 3);
 });
+
+test('digest review regression: live Main receives a digest once', async (t) => {
+  const runtimes = fakeRuntimes();
+  const packs = [];
+  const { conversations } = await titleFixture(t, {
+    runtimes,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(ctx, input) {
+        const pack = await compileConversationContext(ctx, input);
+        packs.push(pack);
+        return pack;
+      },
+    },
+  });
+  const { conversationId } = await conversations.main(owner);
+  async function ask(text) {
+    const { turn } = await conversations.send(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+    });
+    await eventually(async () =>
+      (await conversations.snapshot(owner)).turns.some(
+        (x) => x.turnId === turn.turnId && x.state === 'succeeded',
+      ),
+    );
+  }
+  await ask('Hello');
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'batch',
+    sourceRef: 'output-digest:batch',
+    text: '- orchard update',
+  });
+  await conversations.appendExternalMessage(owner, {
+    conversationId,
+    messageKey: 'hidden',
+    sourceRef: 'private:hidden',
+    text: 'hidden receipt',
+  });
+  await ask('Tell me more about the first item');
+  const next = packs.at(-1).continuation;
+  assert.equal(next.split('orchard update').length, 2);
+  assert.doesNotMatch(next, /hidden receipt/);
+  await ask('Thanks');
+  assert.doesNotMatch(packs.at(-1).continuation, /orchard update/);
+});
+
+test('digest review regression: reviewer lists and expands only eligible digests', async (t) => {
+  const side = await titleFixture(t, {});
+  const { conversations } = side;
+  const { conversationId } = await conversations.main(owner);
+  assert.notEqual(conversationId, side.conversationId);
+  const append = (key, id = conversationId, source = 'output-digest:') =>
+    conversations.appendExternalMessage(owner, {
+      conversationId: id,
+      messageKey: key,
+      sourceRef: source + key,
+      text: '- ' + key,
+    });
+  const digest = await append('batch');
+  assert.equal(digest.role, 'system');
+  assert.equal(digest.origin, undefined);
+  const hidden = await append('hidden', conversationId, 'private:');
+  const other = await append('other', side.conversationId);
+  const list = async (refs) =>
+    (await conversations.outputMessages(owner, { conversationId, refs })).map((m) => m.messageId);
+  const refs = [digest.messageId, other.messageId];
+  assert.deepEqual(await list([]), [digest.messageId]);
+  assert.deepEqual(await list(refs), [digest.messageId]);
+  assert.deepEqual(await list([hidden.messageId]), [digest.messageId]);
+  for (let i = 0; i < 14; i++) await append('later' + i);
+  assert.ok(!(await list([])).includes(digest.messageId));
+  const expanded = await list(refs);
+  assert.equal(expanded.filter((id) => id === digest.messageId).length, 1);
+  assert.ok(!expanded.includes(other.messageId));
+});
