@@ -1764,10 +1764,13 @@ function PersonalAgentApp({
   }
   async function openEvidenceMessage(source: ChatEvidenceSource) {
     const version = ++attentionVersion.current;
+    const intent = navigationGuard.current.advance();
+    const current = () =>
+      version === attentionVersion.current && navigationGuard.current.isCurrent(intent);
     try {
       if (source.purpose === 'history') {
         const snapshot = await client.get(source.conversationId, 1);
-        if (version !== attentionVersion.current) return;
+        if (!current()) return;
         setChatTarget({ kind: 'history', snapshot });
         show('chat');
       } else if (source.goalId) {
@@ -1782,8 +1785,7 @@ function PersonalAgentApp({
         evidenceSeq: source.seq,
       });
     } catch {
-      if (version === attentionVersion.current)
-        setAttentionOpenError(t('desktop.evidence.unavailable'));
+      if (current()) setAttentionOpenError(t('desktop.evidence.unavailable'));
     }
   }
   function openGoalChat(goal: Pick<GoalSummary, 'goalId' | 'title'>, request = '') {
