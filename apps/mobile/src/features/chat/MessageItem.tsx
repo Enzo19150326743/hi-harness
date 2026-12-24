@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import type {
   ChatMessage,
@@ -145,34 +145,42 @@ export function UserMessageBubble({
 export function AssistantMessage({
   message,
   imageScope,
+  related,
+  onFile,
   onLayout,
   assistantName,
   artifacts = [],
   onOpenArtifact,
   onViewSteps,
   onCopy,
-  onLongPress,
+  onLongPressMessage,
 }: {
   message: ChatMessage;
   imageScope?: ChatImageScope | undefined;
+  related?: ReactNode;
+  onFile?: ((path: string) => boolean) | undefined;
   onLayout?: (event: LayoutChangeEvent) => void;
   assistantName: string;
   artifacts?: readonly ConversationArtifact[];
   onOpenArtifact?: ((artifact: ConversationArtifact) => void) | undefined;
   onViewSteps?: (() => void) | undefined;
   onCopy?: (() => void) | undefined;
-  onLongPress?: (() => void) | undefined;
+  onLongPressMessage?: ((message: ChatMessage) => void) | undefined;
 }) {
+  const showActions = useCallback(
+    () => onLongPressMessage?.(message),
+    [message, onLongPressMessage],
+  );
+  const onLongPress = onLongPressMessage ? showActions : undefined;
   const { theme } = useTheme();
   const { t } = useLocale();
 
   return (
-    <Pressable
-      onLayout={onLayout}
-      onLongPress={onLongPress}
-      style={[styles.assistantBlock, { gap: theme.spacing.xs }]}
-    >
-      <View style={[styles.assistantMeta, { gap: theme.spacing.xs }]}>
+    <View onLayout={onLayout} style={[styles.assistantBlock, { gap: theme.spacing.xs }]}>
+      <Pressable
+        onLongPress={onLongPress}
+        style={[styles.assistantMeta, { gap: theme.spacing.xs }]}
+      >
         <HaiAvatar size={22} />
         <Text
           style={[theme.typography.subtext, { fontWeight: '600', color: theme.colors.inkStrong }]}
@@ -184,10 +192,12 @@ export function AssistantMessage({
             {formatShortTime(message.createdAt)}
           </Text>
         ) : null}
-      </View>
+      </Pressable>
 
       {message.text ? (
         <ChatMarkdown
+          onLongPress={onLongPress}
+          onFile={onFile}
           content={message.text}
           source={imageScope && { ...imageScope, messageId: message.id }}
         />
@@ -196,6 +206,7 @@ export function AssistantMessage({
         <MessageAttachmentsRow attachments={message.attachments} />
       ) : null}
 
+      {related}
       {artifacts.length > 0 ? (
         <View style={[styles.artifactList, { gap: theme.spacing.xs, marginTop: theme.spacing.xs }]}>
           {artifacts.map((artifact) => (
@@ -263,7 +274,7 @@ export function AssistantMessage({
           />
         ) : null}
       </View>
-    </Pressable>
+    </View>
   );
 }
 

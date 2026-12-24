@@ -1,5 +1,10 @@
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import QRCode from 'qrcode';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DeviceReminderActions,
+  MobileReminderSettingsPanel,
+  phonePreferences,
+  useMobileReminders,
+} from './mobile-reminder-settings.js';
 import { Button } from '@heroui/react/button';
 import type {
   AccountView,
@@ -9,17 +14,24 @@ import type {
   DirectAccessStatusView,
   DirectAccessSettingsUpdate,
   HubAccessSettingsUpdate,
-  PairingTicketView,
 } from '@hi-harness/contracts';
 import { deviceClient } from '../../host/chat-client.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
-import { UiSelect } from '../../ui/ui-select.js';
-import { DirectSettingsForm, HubSettingsForm, ServiceNameForm } from './multi-device-forms.js';
+import { desktopBridge } from '../../host/desktop-bridge.js';
+import { desktopIdentity } from '../../host/account-client.js';
+import { Icon, IconButton } from '../../ui/components.js';
+import { UiEmptyState } from '../../ui/ui-empty-state.js';
+import { deviceLabels, labeledDevices } from './multi-device-labels.js';
+import { PairingDialog, type Channel } from './multi-device-pairing.js';
+import {
+  ChannelActions,
+  DirectSettingsForm,
+  HubSettingsForm,
+  ServiceNameForm,
+} from './multi-device-forms.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
-import { UiSwitch } from '../../ui/ui-switch.js';
 import { GuestUpgradeDialog } from '../accounts/guest-upgrade-drawer.js';
-import { SelfSignedRoot } from './self-signed-root.js';
 import { SettingsFieldGroup } from './settings-field-group.js';
 import { SettingsFormDialog } from './settings-form-dialog.js';
 import { SettingsFormCopy, SettingsFormRow } from './settings-form-row.js';
@@ -75,15 +87,6 @@ function formatLastActive(iso: string, nowMs: number): string {
   }).format(new Date(time));
 }
 
-function formatCountdown(remainingMs: number): string {
-  const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
-}
-
-type Transport = 'tls' | 'direct-e2ee' | 'hub';
-
 export function MultiDeviceAccessSettings(props: MultiDeviceAccessSettingsProps) {
   const { session } = props;
   return (
@@ -95,9 +98,9 @@ export function MultiDeviceAccessSettings(props: MultiDeviceAccessSettingsProps)
 }
 function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const isLocalGuest = session.account.kind === 'local';
-  const toggleLabelId = useId();
-  const hubLabelId = useId();
-  const legacyHintId = useId();
+  const [panel, setPanel] = useState<'name' | 'pair' | Channel>();
+  const [returnChannel, setReturnChannel] = useState<Channel>();
+  const authGeneration = useRef(0);
   const [accountModalOpen, setAccountModalOpen] = useState(false);
 
   const [status, setStatus] = useState<DirectAccessStatusView>();
@@ -111,13 +114,6 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const [renaming, setRenaming] = useState<DeviceGrantView>();
   const [refreshFailed, setRefreshFailed] = useState(false);
 
-  const [ticket, setTicket] = useState<
-    Pick<PairingTicketView, 'pairingUri' | 'expiresAt'> & {
-      transport: Transport;
-    }
-  >();
-  const [qrDataUrl, setQrDataUrl] = useState('');
-  const [pairingBusy, setPairingBusy] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   const [confirmRevoke, setConfirmRevoke] = useState<DeviceGrantView>();
@@ -133,6 +129,13 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const showError = useCallback((text: string) => {
     setErrorMessage({ id: Date.now(), text });
   }, []);
+
+  const reminders = useMobileReminders(
+    !isLocalGuest && status ? session.agent.agentId : undefined,
+    devices,
+    showError,
+    showNotice,
+  );
 
   useEffect(() => {
     if (isLocalGuest) {
@@ -162,49 +165,37 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   }, [isLocalGuest, reloadCount]);
 
   useEffect(() => {
-    if (!ticket) {
-      setQrDataUrl('');
-      return;
+    function lock() {
+      authGeneration.current++;
+      setPanel((current) => (current === 'name' ? current : undefined));
+      setReturnChannel(undefined);
     }
-    let active = true;
-    setQrDataUrl('');
-    QRCode.toDataURL(ticket.pairingUri, {
-      width: 640,
-      margin: 4,
-      errorCorrectionLevel: 'M',
-    }).then(
-      (url) => {
-        if (active) setQrDataUrl(url);
-      },
-      () => {
-        if (active) showError(t('settings.devices.qrFailed'));
-      },
-    );
+    window.addEventListener('hh-device-access-locked', lock);
     return () => {
-      active = false;
+      authGeneration.current++;
+      window.removeEventListener('hh-device-access-locked', lock);
     };
-  }, [ticket, showError]);
+  }, []);
 
-  useEffect(() => {
-    if (!ticket) return;
-    setNowMs(Date.now());
-    const timer = window.setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      window.clearInterval(timer);
-    };
-  }, [ticket]);
+  async function authorize() {
+    const native = desktopBridge();
+    if (!native) return true;
+    const generation = authGeneration.current;
+    const identity = desktopIdentity();
+    try {
+      const result = await native.postMessage({ method: 'authorizeDeviceAccess', identity });
+      if (generation !== authGeneration.current || identity !== desktopIdentity()) return false;
+      if (result === true || result === false) return result;
+    } catch {
+      if (generation !== authGeneration.current) return false;
+    }
+    showError(t('settings.devices.authFailed'));
+    return false;
+  }
 
-  const remainingMs = useMemo(() => {
-    if (!ticket) return 0;
-    const expires = Date.parse(ticket.expiresAt);
-    if (!Number.isFinite(expires)) return 0;
-    return Math.max(0, expires - nowMs);
-  }, [ticket, nowMs]);
-
-  const busy = savingSettings || pairingBusy || Boolean(revokingId);
-  const watching = Boolean(status?.hub?.enabled || status?.listening || ticket);
+  const busy = savingSettings || Boolean(revokingId);
+  const pairing = panel === 'pair';
+  const watching = Boolean(status?.hub?.enabled || status?.enabled || pairing);
   useEffect(() => {
     if (isLocalGuest || busy || !watching) return;
     let active = true;
@@ -221,25 +212,18 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
           setStatus(next);
           setDevices([...list.items]);
           setNowMs(Date.now());
-          if (
-            ticket &&
-            (ticket.transport === 'hub'
-              ? next.hub?.state !== 'connected'
-              : !next.listening && !next.publicUrl)
-          )
-            setTicket(undefined);
         }
       } catch {
         if (active) setRefreshFailed(true);
       }
-      if (active) timer = window.setTimeout(refresh, 3000);
+      if (active) timer = window.setTimeout(refresh, pairing ? 1000 : 3000);
     }
-    timer = window.setTimeout(refresh, 1800);
+    timer = window.setTimeout(refresh, pairing ? 1000 : 1800);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [isLocalGuest, busy, watching, ticket]);
+  }, [isLocalGuest, busy, watching, pairing]);
 
   if (isLocalGuest) {
     return (
@@ -270,16 +254,20 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
 
   if (loadFailed) {
     return (
-      <FeedbackToast
-        tone="danger"
-        timeout={0}
-        action={{
-          children: t('settings.connections.retry'),
-          onPress: () => setReloadCount((count) => count + 1),
-        }}
+      <UiEmptyState
+        className="multi-device-load-error"
+        media={<Icon name="shield-alert" />}
+        title={t('settings.devices.loadErrorTitle')}
+        description={t('settings.devices.loadFailed')}
       >
-        {t('settings.devices.loadFailed')}
-      </FeedbackToast>
+        <Button
+          className="ui-empty-action"
+          variant="secondary"
+          onPress={() => setReloadCount((count) => count + 1)}
+        >
+          {t('settings.connections.retry')}
+        </Button>
+      </UiEmptyState>
     );
   }
 
@@ -296,16 +284,10 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
   const endpoints = (
     status.listening ? status.endpoints : status.publicUrl ? [status.publicUrl] : []
   ).filter((url) => url !== relayOrigin);
-  const endpoint = endpoints.includes(selectedEndpoint) ? selectedEndpoint : endpoints[0];
-  const canPair = Boolean(endpoint) && !refreshFailed;
-  const legacyHint = refreshFailed
-    ? t('settings.devices.loadFailed')
-    : conflict
-      ? t('settings.devices.tlsConflict')
-      : !endpoint
-        ? t(status.enabled ? 'settings.devices.tlsNotReady' : 'settings.devices.tlsEnableDirect')
-        : undefined;
-  const connected = hub?.state === 'connected' && !refreshFailed;
+  const endpoint = (endpoints.includes(selectedEndpoint) ? selectedEndpoint : endpoints[0]) ?? '';
+  const canPair = status.enabled && Boolean(endpoint) && !refreshFailed;
+  const connected = Boolean(hub?.enabled && hub.state === 'connected') && !refreshFailed;
+  const canAdd = connected || canPair;
   const tlsLabel =
     status.tlsSource === 'imported'
       ? t('settings.devices.imported')
@@ -313,27 +295,38 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
         ? t('settings.devices.configured')
         : t('settings.devices.selfSigned');
 
+  async function openPanel(next: 'pair' | Channel, back?: Channel) {
+    if (busy || !(await authorize())) return;
+    setErrorMessage(undefined);
+    setNotice(undefined);
+    setReturnChannel(back);
+    setPanel(next);
+  }
+  function closePanel() {
+    setErrorMessage(undefined);
+    setNotice(undefined);
+    setPanel(returnChannel && panel !== 'pair' ? 'pair' : undefined);
+    if (panel === 'pair') setReturnChannel(undefined);
+  }
   async function updateSettings(
     change: () => Promise<DirectAccessStatusView>,
     failure: string,
     path: 'direct' | 'hub' | 'name',
   ) {
-    if (busy) return false;
+    if (busy || (path !== 'name' && !(await authorize()))) return false;
+    const generation = authGeneration.current;
     setSavingSettings(true);
     setErrorMessage(undefined);
     try {
       const updated = await change();
+      if (path !== 'name' && generation !== authGeneration.current) return false;
       setStatus(updated);
       setRefreshFailed(false);
-      if (
-        path === 'name' ||
-        (path === 'hub' && updated.hub?.relayUrl !== hub?.relayUrl) ||
-        (ticket && (ticket.transport === 'hub') === (path === 'hub'))
-      )
-        setTicket(undefined);
-      showNotice(t('settings.devices.saved'));
+      if (panel && panel !== 'pair') closePanel();
+      if (panel !== 'pair' && !returnChannel) showNotice(t('settings.devices.saved'));
       return true;
     } catch {
+      if (path !== 'name' && generation !== authGeneration.current) return false;
       showError(failure);
       try {
         setStatus(await deviceClient.directAccessStatus());
@@ -364,50 +357,9 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
     );
   }
 
-  async function handleGeneratePairing(transport: Transport) {
-    if (pairingBusy) return;
-    // Issuing a new code retires the old one even if the reply never reaches us.
-    setTicket(undefined);
-    setQrDataUrl('');
-    setPairingBusy(true);
-    try {
-      const issued = await deviceClient.createPairing(
-        transport === 'tls'
-          ? undefined
-          : transport === 'hub'
-            ? { transport }
-            : {
-                transport,
-                ...(endpoint && (endpoints.length > 1 || conflict) ? { endpoint } : {}),
-              },
-      );
-      setNowMs(Date.now());
-      setTicket({ ...issued, transport });
-      if (transport === 'tls' && ticket?.transport === 'tls')
-        showNotice(t('settings.devices.tlsRefreshed'));
-    } catch {
-      showError(t('settings.devices.pairingFailed'));
-    } finally {
-      setPairingBusy(false);
-    }
-  }
-
-  async function handleClearPairing() {
-    if (pairingBusy) return;
-    setPairingBusy(true);
-    try {
-      await deviceClient.clearPairing();
-      setTicket(undefined);
-      showNotice(t('settings.devices.pairingCleared'));
-    } catch {
-      showError(t('settings.devices.pairingClearFailed'));
-    } finally {
-      setPairingBusy(false);
-    }
-  }
-
   async function handleCopyText(text: string, message: string) {
     try {
+      if (!(await authorize())) return;
       await navigator.clipboard.writeText(text);
       showNotice(message);
     } catch {
@@ -423,7 +375,7 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
       if (!result.revoked) throw new Error('Device unavailable');
       setDevices((items) => items.filter((item) => item.deviceId !== device.deviceId));
       setConfirmRevoke(undefined);
-      showNotice(t('settings.devices.revokedToast', { name: device.deviceName }));
+      showNotice(t('settings.devices.revokedToast', { name: deviceLabels(device).name }));
     } catch {
       showError(t('settings.devices.revokeFailed'));
     } finally {
@@ -431,308 +383,272 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
     }
   }
 
-  const expired = Boolean(ticket) && remainingMs <= 0;
-  const qrPanel = ticket && (
-    <div className="multi-device-qr-panel">
-      <h4 className="settings-form-label">{t(`settings.devices.qrTitle.${ticket.transport}`)}</h4>
-      <div className="multi-device-qr-body">
-        {qrDataUrl && !expired && (
-          <div className="multi-device-qr-frame">
-            <img
-              src={qrDataUrl}
-              alt={t(`settings.devices.qrTitle.${ticket.transport}`)}
-              onLoad={(event) =>
-                event.currentTarget
-                  .closest('.multi-device-qr-panel')
-                  ?.scrollIntoView({ block: 'nearest' })
-              }
-            />
-          </div>
-        )}
-        <div className="multi-device-qr-info">
-          <div
-            className="multi-device-countdown"
-            data-expired={expired ? 'true' : 'false'}
-            role="status"
-          >
-            {expired
-              ? t('settings.devices.pairingExpired')
-              : t('settings.devices.pairingCountdown', {
-                  time: formatCountdown(remainingMs),
-                })}
-          </div>
-          <p className="settings-form-description">{t('settings.devices.qrHint')}</p>
-          <div className="multi-device-actions">
-            <Button
-              className="pill primary"
-              variant="primary"
-              size="sm"
-              isDisabled={expired}
-              onPress={() =>
-                void handleCopyText(ticket.pairingUri, t('settings.devices.pairingCopied'))
-              }
-            >
-              {t('settings.devices.copyPairingUri')}
-            </Button>
-            <Button
-              className="pill"
-              variant="secondary"
-              size="sm"
-              isDisabled={busy || refreshFailed}
-              onPress={() => void handleGeneratePairing(ticket.transport)}
-            >
-              {t('settings.devices.refreshQr')}
-            </Button>
-          </div>
-          <div className="multi-device-quiet-actions">
-            <button
-              type="button"
-              className="multi-device-text-action"
-              disabled={busy}
-              onClick={() => setTicket(undefined)}
-            >
-              {t('settings.devices.hideQr')}
-            </button>
-            <button
-              type="button"
-              className="multi-device-text-action"
-              data-tone="danger"
-              disabled={busy}
-              onClick={() => void handleClearPairing()}
-            >
-              {t('settings.devices.revokeQrAndHide')}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
-  function pairButton(transport: Exclude<Transport, 'tls'>, available: boolean) {
-    return (
-      <Button
-        className="pill primary"
-        variant="primary"
-        size="sm"
-        isDisabled={!available || busy}
-        onPress={() => void handleGeneratePairing(transport)}
-      >
-        {t('settings.devices.showQr')}
-      </Button>
-    );
-  }
-  const forms = { status, busy, save: saveDirect, error: showError };
   const hubState = !hub?.relayUrl
     ? t('settings.devices.unconfigured')
     : !hub.enabled
       ? t('settings.devices.off')
       : t(`settings.devices.hub.${hub.state}`);
+
+  const feedback = (
+    <>
+      {notice && (
+        <FeedbackToast key={notice.id} onDismiss={() => setNotice(undefined)}>
+          {notice.text}
+        </FeedbackToast>
+      )}
+      {errorMessage && (
+        <FeedbackToast
+          key={errorMessage.id}
+          tone="danger"
+          onDismiss={() => setErrorMessage(undefined)}
+        >
+          {errorMessage.text}
+        </FeedbackToast>
+      )}
+    </>
+  );
+  const forms = { status, busy, save: saveDirect, error: showError, onClose: closePanel, feedback };
+  const directState = refreshFailed
+    ? t('settings.devices.unknown')
+    : status.listening && status.listenAddress
+      ? t('settings.devices.listeningAt', { address: status.listenAddress })
+      : status.enabled && status.publicUrl && !conflict
+        ? status.publicUrl
+        : t(status.enabled ? 'settings.devices.tlsNotReady' : 'settings.devices.off');
+  const name = status.serviceName || status.computerName || status.hostName;
+  const summary = refreshFailed
+    ? t('settings.devices.unknown')
+    : connected && canPair
+      ? t('settings.devices.bothReady')
+      : canPair
+        ? t('settings.devices.directReady')
+        : connected
+          ? t('settings.devices.hubReady')
+          : t('settings.devices.noneReady');
+  const toggle = (channel: Channel) =>
+    channel === 'direct'
+      ? saveDirect({ enabled: !status.enabled })
+      : saveHub({ enabled: !hub?.enabled });
+  function connection(
+    channel: Channel,
+    label: string,
+    summary: string,
+    ready: boolean,
+    checked: boolean,
+  ) {
+    return (
+      <SettingsFormRow
+        className="multi-device-channel"
+        label={label}
+        description={
+          <span className="multi-device-status-inline" data-listening={ready}>
+            <span className="multi-device-status-dot" aria-hidden="true" />
+            {summary}
+          </span>
+        }
+        action={
+          <ChannelActions
+            label={label}
+            checked={checked}
+            toggle={
+              busy || (channel === 'hub' && !hub?.relayUrl) ? undefined : () => void toggle(channel)
+            }
+            configure={
+              busy || (channel === 'hub' && !hub) ? undefined : () => void openPanel(channel)
+            }
+          />
+        }
+      />
+    );
+  }
   return (
     <div className="multi-device-access grouped-settings">
-      <SettingsFieldGroup
-        title={t('settings.devices.serviceName')}
-        description={t('settings.devices.nameHint')}
-        cardClassName="settings-rows-card"
-      >
-        <ServiceNameForm {...forms} />
-      </SettingsFieldGroup>
-      <SettingsFieldGroup
-        title={t('settings.devices.directAccessTitle')}
-        description={t('settings.devices.directAccessDescription')}
-        cardClassName="settings-rows-card"
-      >
-        <SettingsFormRow
-          label={t('settings.devices.encryptedPair')}
-          labelId={toggleLabelId}
-          description={
-            <span
-              className="multi-device-status-inline"
-              data-listening={status.listening && !refreshFailed}
-            >
-              <span className="multi-device-status-dot" aria-hidden="true" />
-              {refreshFailed
-                ? t('settings.devices.unknown')
-                : status.listening && status.listenAddress
-                  ? t('settings.devices.listeningAt', { address: status.listenAddress })
-                  : t('settings.devices.notListening')}{' '}
-              · {tlsLabel}
-            </span>
-          }
-          action={
-            <div className="multi-device-actions">
-              {pairButton('direct-e2ee', canPair)}
-              <UiSwitch
-                checked={status.enabled}
-                disabled={busy}
-                aria-labelledby={toggleLabelId}
-                onClick={() => void saveDirect({ enabled: !status.enabled })}
-              />
-            </div>
-          }
-        />
-        {conflict && (
-          <p className="multi-device-warning" role="alert">
-            {t('settings.devices.conflict', { address: relayOrigin! })}
-          </p>
-        )}
-        {endpoint && (
-          <div className="multi-device-target">
-            {endpoints.length > 1 ? (
-              <UiSelect
-                label={t('settings.devices.pairAddress')}
-                value={endpoint}
-                options={endpoints.map((value) => ({
-                  value,
-                  label: value,
-                  detail: t(
-                    status.customEndpoints.includes(value)
-                      ? 'settings.devices.endpointCustom'
-                      : 'settings.devices.endpointAuto',
-                  ),
-                }))}
-                disabled={busy}
-                onChange={(value) => {
-                  setSelectedEndpoint(value);
-                  if (ticket?.transport === 'direct-e2ee') setTicket(undefined);
-                }}
-              />
-            ) : (
-              <small>
-                {t('settings.devices.pairAddress')} · {endpoint}
-              </small>
-            )}
-          </div>
-        )}
-        {ticket?.transport === 'direct-e2ee' && qrPanel}
-        <DirectSettingsForm {...forms} copy={handleCopyText} />
-        <div className="multi-device-legacy">
+      <div className="settings-group multi-device-host">
+        <div className="multi-device-host-info">
           <button
-            className="multi-device-text-action"
             type="button"
-            disabled={busy || !canPair || conflict}
-            aria-describedby={legacyHint ? legacyHintId : undefined}
-            onClick={() => void handleGeneratePairing('tls')}
+            className="multi-device-name"
+            aria-label={t('settings.devices.editName', { name })}
+            disabled={busy}
+            onClick={() => setPanel('name')}
           >
-            {t('settings.devices.tlsPair')}
+            {name}
+            <Icon name="edit" />
           </button>
-          {legacyHint && (
-            <div className="settings-form-description" id={legacyHintId}>
-              {legacyHint}
-            </div>
-          )}
+          <span
+            className="multi-device-status-inline settings-form-description"
+            data-listening={canAdd}
+          >
+            <span aria-hidden="true" className="multi-device-status-dot" />
+            {summary}
+          </span>
         </div>
-        {ticket?.transport === 'tls' && qrPanel}
-        {endpoint &&
-          !conflict &&
-          !refreshFailed &&
-          !status.error &&
-          status.enabled &&
-          status.listening &&
-          status.tlsMode === 'self_signed' &&
-          status.tlsSource === 'self_signed' &&
-          status.selfSignedRoot && (
-            <SelfSignedRoot
-              root={status.selfSignedRoot}
-              endpoint={endpoint}
-              copy={handleCopyText}
-            />
-          )}
-      </SettingsFieldGroup>
+        <Button
+          variant="primary"
+          className="pill primary multi-device-add"
+          isDisabled={busy || !canAdd}
+          onPress={() => void openPanel('pair')}
+        >
+          <Icon name="plus" />
+          {t('settings.devices.add')}
+        </Button>
+      </div>
       <SettingsFieldGroup
-        title={t('settings.devices.hubTitle')}
-        description={t('settings.devices.hubHint')}
-        cardClassName="settings-rows-card"
+        title={t('settings.devices.channels')}
+        cardClassName="settings-rows-card settings-form-group multi-device-channels"
       >
-        <SettingsFormRow
-          label={t('settings.devices.hubPair')}
-          labelId={hubLabelId}
-          description={
-            <span className="multi-device-status-inline" data-listening={connected}>
-              <span className="multi-device-status-dot" aria-hidden="true" />
-              {refreshFailed ? t('settings.devices.unknown') : hubState}
-              {hub?.relayUrl && ' · ' + hub.relayUrl}
-            </span>
-          }
-          action={
-            <div className="multi-device-actions">
-              {pairButton('hub', connected)}
-              <UiSwitch
-                checked={Boolean(hub?.enabled)}
-                disabled={busy || !hub?.relayUrl}
-                aria-labelledby={hubLabelId}
-                onClick={() => void saveHub({ enabled: !hub?.enabled })}
-              />
-            </div>
-          }
-        />
-        {ticket?.transport === 'hub' && qrPanel}
-        {hub ? (
-          <details className="multi-device-hub" key={hub.relayUrl} open={!hub.relayUrl}>
-            <summary>{t('settings.devices.hubSetup')}</summary>
-            <HubSettingsForm hub={hub} busy={busy} save={saveHub} error={showError} />
-          </details>
-        ) : (
-          <p className="multi-device-empty">{t('settings.devices.upgrade')}</p>
+        {connection(
+          'direct',
+          t('settings.devices.encryptedPair'),
+          directState + ' · ' + tlsLabel,
+          canPair,
+          status.enabled,
+        )}
+        {connection(
+          'hub',
+          t('settings.devices.hubPair'),
+          !hub
+            ? t('settings.devices.upgrade')
+            : (refreshFailed ? t('settings.devices.unknown') : hubState) +
+                (hub.relayUrl ? ' · ' + hub.relayUrl : ''),
+          connected,
+          Boolean(hub?.enabled),
         )}
       </SettingsFieldGroup>
-      {refreshFailed && (
+      {conflict && (
+        <p className="multi-device-warning" role="alert">
+          {t('settings.devices.conflict', { address: relayOrigin! })}
+        </p>
+      )}
+      {refreshFailed && !panel && (
         <FeedbackToast tone="danger" timeout={0}>
           {t('settings.devices.loadFailed')}
         </FeedbackToast>
       )}
+      {panel === 'name' && <ServiceNameForm {...forms} />}
+      {panel === 'direct' && (
+        <DirectSettingsForm
+          {...forms}
+          copy={handleCopyText}
+          endpoint={endpoint}
+          endpoints={endpoints}
+          onSelect={setSelectedEndpoint}
+          showRoot={Boolean(
+            endpoint &&
+              !conflict &&
+              !refreshFailed &&
+              !status.error &&
+              status.enabled &&
+              status.listening &&
+              status.tlsMode === 'self_signed' &&
+              status.tlsSource === 'self_signed' &&
+              status.selfSignedRoot,
+          )}
+        />
+      )}
+      {panel === 'hub' && hub && (
+        <HubSettingsForm
+          hub={hub}
+          busy={busy}
+          onClose={closePanel}
+          feedback={feedback}
+          save={saveHub}
+          error={showError}
+        />
+      )}
+      {panel === 'pair' && (
+        <PairingDialog
+          status={status}
+          devices={devices}
+          initial={returnChannel ?? (!canPair && connected ? 'hub' : 'direct')}
+          onClose={closePanel}
+          onConfigure={(channel) => void openPanel(channel, channel)}
+          onEnable={(channel) => void toggle(channel)}
+          endpoint={endpoint}
+          endpoints={endpoints}
+          onSelect={setSelectedEndpoint}
+          copy={handleCopyText}
+          conflict={conflict}
+          refreshFailed={refreshFailed}
+          busy={busy}
+          hubState={hubState}
+          feedback={feedback}
+        />
+      )}
+      <MobileReminderSettingsPanel key={session.agent.agentId} reminders={reminders} />
       <SettingsFieldGroup
         title={t('settings.devices.authorizedTitle')}
-        description={t('settings.devices.authorizedDescription')}
         cardClassName="settings-rows-card"
       >
         {devices.length === 0 ? (
-          <p className="multi-device-empty">{t('settings.devices.noDevices')}</p>
+          <UiEmptyState
+            size="sm"
+            media={<Icon name="smartphone" />}
+            title={t('settings.devices.noDevices')}
+            description={canAdd && t('settings.devices.noDevicesHint')}
+          />
         ) : (
           <ul className="multi-device-list">
-            {devices.map((device) => (
+            {labeledDevices(devices).map(({ device, label }) => (
               <li key={device.deviceId} className="multi-device-row">
+                <span className="multi-device-icon">
+                  <Icon
+                    name={
+                      device.platform === 'web'
+                        ? 'globe'
+                        : device.platform === 'desktop'
+                          ? 'computer'
+                          : 'smartphone'
+                    }
+                  />
+                </span>
                 <SettingsFormCopy
                   label={
                     <>
-                      {device.alias || device.deviceName}
+                      {label}
                       <DeviceStatusDot online={device.online} />
-                      {device.deviceModel &&
-                        device.deviceModel !== (device.alias || device.deviceName) &&
-                        ` · ${device.deviceModel}`}
                     </>
                   }
-                  description={t(
-                    device.grantSource === 'password'
-                      ? 'settings.devices.deviceMeta.password'
-                      : 'settings.devices.deviceMeta',
-                    {
-                      platform: formatPlatform(device.platform),
-                      lastSeen: formatLastActive(device.lastSeenAt, nowMs),
-                    },
-                  )}
+                  description={
+                    <>
+                      {t(
+                        device.grantSource === 'password'
+                          ? 'settings.devices.deviceMeta.password'
+                          : 'settings.devices.deviceMeta',
+                        {
+                          platform: formatPlatform(device.platform),
+                          lastSeen: formatLastActive(device.lastSeenAt, nowMs),
+                        },
+                      )}
+                      {device.platform === 'ios' && (
+                        <span className="mobile-reminder-preferences">
+                          {phonePreferences(device, reminders.settings)}
+                        </span>
+                      )}
+                    </>
+                  }
                 />
                 <div className="multi-device-actions">
+                  <DeviceReminderActions device={device} reminders={reminders} label={label} />
                   {device.online !== undefined && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      isDisabled={busy}
-                      onPress={() => setRenaming(device)}
-                    >
-                      {t('settings.devices.rename')}
-                    </Button>
+                    <IconButton
+                      icon="edit"
+                      label={t('settings.devices.rename')}
+                      disabled={busy}
+                      onClick={() => setRenaming(device)}
+                    />
                   )}
-                  <Button
-                    className="pill multi-device-danger-btn"
-                    variant="danger-soft"
-                    size="sm"
-                    isDisabled={Boolean(revokingId)}
-                    onPress={() => setConfirmRevoke(device)}
-                  >
-                    {revokingId === device.deviceId && !renaming
-                      ? t('settings.devices.revoking')
-                      : t('settings.devices.revoke')}
-                  </Button>
+                  <IconButton
+                    icon="trash"
+                    className="multi-device-danger-btn"
+                    disabled={Boolean(revokingId)}
+                    onClick={() => setConfirmRevoke(device)}
+                    label={
+                      revokingId === device.deviceId && !renaming
+                        ? t('settings.devices.revoking')
+                        : t('settings.devices.revoke')
+                    }
+                  />
                 </div>
               </li>
             ))}
@@ -769,44 +685,34 @@ function AccountDeviceSettings({ session }: MultiDeviceAccessSettingsProps) {
             name="alias"
             maxLength={64}
             required
-            defaultValue={renaming.alias ?? renaming.deviceName}
+            defaultValue={deviceLabels(renaming).name}
             aria-label={t('settings.devices.rename')}
           />
+          {feedback}
         </SettingsFormDialog>
       )}
 
       {confirmRevoke && (
         <SettingsFormDialog
           title={t('settings.devices.revokeConfirmTitle', {
-            name: confirmRevoke.alias || confirmRevoke.deviceName,
+            name: deviceLabels(confirmRevoke).name,
           })}
           onClose={() => setConfirmRevoke(undefined)}
+          submitVariant="danger"
           submitLabel={t('settings.devices.revokeConfirmAction')}
           busy={revokingId === confirmRevoke.deviceId}
           onSubmit={() => handleRevokeDevice(confirmRevoke)}
         >
           <p>
             {t('settings.devices.revokeConfirmBody', {
-              name: confirmRevoke.alias || confirmRevoke.deviceName,
+              name: deviceLabels(confirmRevoke).name,
             })}
           </p>
+          {feedback}
         </SettingsFormDialog>
       )}
 
-      {notice && (
-        <FeedbackToast key={notice.id} onDismiss={() => setNotice(undefined)}>
-          {notice.text}
-        </FeedbackToast>
-      )}
-      {errorMessage && (
-        <FeedbackToast
-          key={errorMessage.id}
-          tone="danger"
-          onDismiss={() => setErrorMessage(undefined)}
-        >
-          {errorMessage.text}
-        </FeedbackToast>
-      )}
+      {!panel && !renaming && !confirmRevoke && feedback}
     </div>
   );
 }

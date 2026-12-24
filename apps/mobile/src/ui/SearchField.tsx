@@ -1,5 +1,6 @@
-import { StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useTheme } from '../theme/theme';
+import { FieldInput } from './FieldInput';
 
 export function SearchField({
   value,
@@ -22,7 +23,7 @@ export function SearchField({
         },
       ]}
     >
-      <TextInput
+      <FieldInput
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}

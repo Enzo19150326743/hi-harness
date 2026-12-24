@@ -273,13 +273,49 @@ test('Mobile connection lifecycle, saved logins and device metadata', async (t) 
         ? { items: [{ agentId: 'a' }] }
         : { runtimeId: 'local', account: { accountId: 'a' }, accountId: 'a' },
     );
+  let registration;
+  const cleared = [];
+  globalThis.expo = {
+    modules: {
+      HhPush: {
+        async permission() {
+          return 'allowed';
+        },
+        addListener(_name, fn) {
+          registration = fn;
+          return {
+            remove() {
+              registration = undefined;
+            },
+          };
+        },
+        async register() {
+          registration({ token: '01'.repeat(32), fingerprint: 'a'.repeat(64) });
+        },
+        async clearDelivered(id) {
+          cleared.push(id);
+        },
+      },
+    },
+  };
+  t.after(() => delete globalThis.expo);
   await reconnect();
   assert.equal(state.phase, 'connected');
+  // A standalone TLS login has no verified host signing key.
+  assert.equal(state.iosPush, null);
+  const connected = respond;
+  assert.equal(await loadDeviceToken(saved.profileId), 'fixture');
   const count = calls.length;
   await reconnect();
   assert.equal(state.phase, 'connected');
   assert.ok(calls.slice(count).some((req) => req.url.endsWith('/auth/session')));
+  assert.ok(!calls.slice(count).some((req) => req.url.endsWith('/devices/push')));
   await act(async () => state.signOut());
+  assert.deepEqual(cleared, ['phone']);
+  assert.equal(state.iosPush, null);
+  assert.equal(registration, undefined);
+  delete globalThis.expo;
+  respond = connected;
   assert.ok(calls.at(-1).url.endsWith('/auth/logout'));
   assert.equal(state.phase, 'unauthenticated');
   assert.equal(await loadDeviceToken(saved.profileId), null);

@@ -1,3 +1,4 @@
+.settings-page-actions:empty,
 .settings-detail-host:empty,
 .settings-content:has(> .settings-detail-host > section) > :is(.settings-heading, .settings-body),
 .settings-detail-host > section:not(:last-child) {

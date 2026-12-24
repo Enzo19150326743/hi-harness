@@ -17,7 +17,7 @@
       },
       "permissions": {
         "title": "Device permissions",
-        "body": "The camera scans pairing codes. You can choose a photo to scan a code or attach to a chat, select a file to send, or paste a pairing link. Local network access lets you reach a nearby Runtime. You can change permissions in your device settings."
+        "body": "The camera scans pairing codes. You can choose a photo to scan a code or attach to a chat, select a file to send, or paste a pairing link. You can also save individual chat images to Photos. iOS dictation uses the microphone and prefers on-device recognition. If the language is unavailable locally, Apple may receive audio for online recognition by default. Turn off “Allow Apple online recognition” in Settings → General to keep dictation audio on this device. Only text you choose to send goes to your Runtime. Local network access lets you reach a nearby Runtime. You can change permissions in your device settings."
       },
       "retention": {
         "title": "Storage and deletion",
@@ -47,7 +47,7 @@
       },
       "permissions": {
         "title": "设备权限",
-        "body": "相机用于扫描配对码。你可以选择照片识别配对码或添加聊天附件，选择文件发送，或粘贴配对链接。局域网权限用于连接同一网络内的 Runtime。你可以在系统设置中调整权限。"
+        "body": "相机用于扫描配对码。你可以选择照片识别配对码或添加聊天附件，选择文件发送，或粘贴配对链接。你也可以将选中的聊天图片保存到相册。iOS 听写使用麦克风，优先在本机识别。当前语言无法在本机识别时，默认允许将音频发送给 Apple 在线识别。在「设置 → 通用」关闭「允许 Apple 在线识别」后，听写音频只在本机处理。仅在你手动发送时才将文字交给 Runtime。局域网权限用于连接同一网络内的 Runtime。你可以在系统设置中调整权限。"
       },
       "retention": {
         "title": "存储与删除",

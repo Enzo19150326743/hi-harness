@@ -36,18 +36,22 @@ The mobile app follows the device language by default. It displays Simplified Ch
 
 In the mobile app, open **Privacy Policy** on the sign-in screen to read it offline. After connecting, **Settings → General → About** shows the same policy and the installed app version and build number.
 
-On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
+On the desktop that manages the Runtime, sign in to a registered or external account and open **Settings → Multi-device**. Click the name at the top to save a service name such as `Home Mac`, or leave it blank to use the computer name. Direct and Hub can run together. Both use this Runtime and the signed-in account.
 
-- **Self-hosted Direct**. Turn on Direct and select a local or public HTTPS address your device can reach. Pair using the QR code for that address. A public endpoint also works over mobile data. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, expand the Direct settings and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
-- **Hub relay**. Enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Save, enable Hub, and wait for **Connected** before scanning. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
+- **Local network (Direct)**. Turn on Direct, click **Add new device** and select a local or public HTTPS address your device can reach. Pair using the QR code for that address. A public endpoint also works over mobile data. The default listener uses port 7443 and a certificate issued by this Runtime’s local root. Mobile verifies the public-key fingerprint in the invitation. For public access, click **Configure** beside Direct and add an HTTPS origin such as `https://runtime.example.com`. Select **Custom certificate** to import a PEM chain and matching unencrypted PEM key. Existing deployment certificates remain available. Browsers require a trusted chain. For a reverse proxy, use TLS passthrough or serve the same trusted certificate and forward HTTPS and WSS to the Direct listener. Never forward the management port.
+- **Remote relay (Hub)**. Click **Configure** and enter the separate relay origin, such as `https://hub.example.com`, and its Host Token. Click **Save and enable** on first setup. Wait for **Connected**, then choose **Remote (Hub)** in **Add new device**. A new URL requires its own token. If a Hub URL was previously saved under Direct, remove that line manually and save Direct settings. The desktop excludes the conflicting address from encrypted Direct pairing.
 
-Finish pairing before generating another pairing code. Each new pairing code replaces the outstanding invitation for this account. Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Revoke individual grants under **Authorized devices**.
+On macOS, the desktop app asks you to authenticate when adding a device, switching a connection on or off, or opening its settings. Authentication lasts five minutes and ends when the screen locks or sleeps, or when the app quits. You can view, rename and revoke devices without this check.
+
+**Add new device** becomes available when at least one connection is enabled and ready to issue a code. Finish pairing before generating another code. The refresh icon replaces the current code. The trash icon in the pairing dialog revokes and hides it. The × only closes the dialog.
+
+Pairing twice with separate device identities creates separate grants. A single authorized device can also switch between available encrypted routes. Under **Connected devices**, use the pencil to rename a supported device or the trash icon to revoke a grant after confirmation.
 
 On iOS, the app reports the hardware model (for example, `iPhone 16 Pro`) when available. Existing encrypted logins with the generic `iPhone` label update on reconnect. A desktop alias stays visible alongside the model.
 
 The desktop uses the Client SDK device client's `directAccessStatus()`, `updateDirectAccess()`, `updateHubAccess()` and `createPairing()`. The Runtime stores host settings privately. Status and invitations omit the Host Token and private key. The original TLS pairing option remains available for older clients.
 
-With **Automatic self-signed** enabled, select a reachable Direct address and expand **Install self-signed root certificate**. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.
+With **Automatic self-signed** enabled, click **Configure** beside Direct, expand **Install self-signed root certificate**, and select a reachable address. Choose **iOS** or **Android** for instructions. Both tabs share one certificate QR code. It downloads the public root without consuming a pairing code or granting access to your account. Use the **pairing code** inside the hi harness app.
 
 Each Runtime has its own root. Adding a domain, changing a LAN address, or renewing the server certificate requires no new installation while the root stays the same. Hub does not use this root. If a custom certificate matches the hostname and the client trusts its chain, go straight to pairing. For another private CA, contact its administrator.
 
@@ -72,6 +76,34 @@ When you no longer use the Runtime, remove its profile under **Settings → Gene
 2. Before installing, compare the root certificate’s full **SHA-256 fingerprint** with the desktop display. Stop if they differ or you cannot verify it.
 3. In Settings, search for **Install a certificate**, choose **CA certificate**, and select the downloaded file. Menu names vary by device. Reopen the Direct address in your browser. Other apps may use different trust settings.
 
+### Set up iPhone notifications
+
+The iPhone reports its APNs address to the paired Mac over encrypted Direct or Hub. The Mac uses `https://push.hi-harness.com`. The operator deploys `hi-harness-push-service` behind a TLS proxy. GoRush runs on a private interface and owns the Apple signing key. The optional read-only `/admin` page requires an administrator password. The apps contain no shared sender credential.
+
+1. Enable Push Notifications for `com.hiharness.mobile` and rebuild the app. TestFlight and Ad Hoc use production APNs. Development builds need an isolated Sandbox origin and matching entitlements.
+2. The packaged Mac forwards the service URL and automatic delivery setting to Runtime. For standalone Runtime, set `HH_PUSH_SERVICE_URL` to the HTTPS sender origin and `HH_PUSH_AUTO_DELIVERY=1` for automatic delivery. Without a sender origin, Runtime can store registrations but cannot send.
+3. Pair over encrypted Direct or Hub and allow notifications in iOS. Runtime signs requests with the paired host key. The sender checks the request format, signature, timestamp and rate limits without enrolling phones. Keep APNs tokens separate from login credentials.
+
+### Configure mobile notifications on Mac
+
+The pairing code is unchanged. The phone reports the current APNs address via `POST /v1/devices/push`. The v2 registration carries `provider`, `appId`, `installationId`, `token` and the allowed `kinds`. Runtime restores encrypted registrations on restart. The phone syncs on sign-in, foregrounding, token rotation and preference changes. It retries transient failures a limited number of times and does not poll after success.
+
+On iPhone, **Settings → Notifications** defaults to on for paired devices and all three categories. iOS controls system permission and presentation.
+
+On Mac, open **Settings → Multi-device**. **Mobile notifications** summarizes the current settings. Click **Configure** to turn off, delay or immediately send each type of reminder (proactive reminders, new progress and new to-dos), then click **Save**. All three default to delayed delivery. The main switch cancels queued reminders when turned off and restores your timing and device choices when turned back on.
+
+Under **Connected devices**, review phone preferences and choose which devices receive reminders. An iPhone is selected as soon as it pairs. Delivery requires a push address, whose status is shown separately. Turning a category off or deselecting a phone persists across token changes and restarts. Runtime records the notification first and checks host settings, authorization and read status before submitting. Normal reminders wait 15 seconds by default, configurable to 5, 15, 30 or 60 seconds. Immediate reminders skip the delay. Regular chat stays silent. Runtime groups due reminders for the same category and recipients. Proactive messages must also share a conversation. A phone that just received a successful submission waits 30 seconds. Runtime retries up to twice after a 429 or a confirmed connection failure, rechecking reads and settings. It never retries an uncertain result. After five minutes, unsent reminders stay in the source list only.
+
+An automatic alert carries an opaque reference. On tap, the signed-in iPhone resolves it over its paired connection with `POST /v1/devices/push/resolve`. Runtime restricts lookup to the current scope and target device. Each scope keeps at most 128 mappings for up to seven days. A grouped alert opens the latest unread conversation, progress item or task in the group. The visible conversation suppresses its own foreground alerts. At the next sync, the phone clears delivered groups whose items are all read.
+
+Upgrade the sender and allow signed `POST /v1/push/read` at the proxy before upgrading Runtime. Deploy the updated iOS app for navigation and cleanup. The optional admin page counts accepted submissions and cross-device reads separately. A read can come from any client. Neither metric confirms that iOS displayed a banner.
+
+For automatic alerts, the sender maps `speak`, `progress`, `todo` and the reserved `custom` kind to `PUSH_SPEAK_BODY`, `PUSH_PROGRESS_BODY`, `PUSH_TODO_BODY` and `PUSH_CUSTOM_BODY`. iOS resolves `aps.alert.loc-key` from the main bundle’s English or Simplified Chinese `Localizable.strings`. Install build 1.0.0 (6) or later before updating the sender. Alerts contain no fallback body, substitution arguments or private content. The test button still uses a fixed test message.
+
+Mac displays the latest phone preferences and includes them with automatic reminders. The sender returns HTTP 202 for muted categories and skips GoRush. Click the **Mobile notifications** title 20 times to reveal the test button on each iOS device row, with a countdown after click 10. Testing leaves the host settings unchanged. Limits are one attempt per address every 30 seconds and 30 attempts per host per minute. Search for a trace ID prefix on the protected admin page.
+
+When notifications are disabled on iPhone, the phone removes the push address for that login through the paired connection. Pairing remains active. Enabling notifications registers the current address again. Sign-out and device revocation also stop future sends. Changes take effect after synchronization with the Mac. In-flight alerts can still appear. An expired session requires authentication before reading content.
+
 ## Verify a change
 
 Run `pnpm check` and the tests that cover your change. `pnpm check:full` builds the workspace and runs its broader checks. Native coverage depends on the host platform.
@@ -88,7 +120,55 @@ The desktop development script checks whether its local runtime is already avail
 
 To check desktop appearance, confirm that Blue is selected on a fresh install. In **Settings → General**, change the accent, switch between light and dark mode, and reopen the app. Check the selected swatch, active sidebar icon, and the chat send and stop buttons. During first-run setup, switch between English and Chinese before submitting a name and again on the Agent screen. Check that the brand stays in place and that the content fades during the switch. On the Goals page, check the space above the heading and below the last starter card in English and Chinese. In a short window, scroll to the last card. Open the assistant panel and check the icon tabs and the text-width underline in both activity and schedule filters. For a pet with gaze frames, move out and back within 250 ms to check that the current pose holds. Check transitions between gaze and idle for stray pixels from adjacent frames. In **Output rules**, change the start and end times and restore the default hours. In **Models**, check the conversation, event handling, and image generation groups, including their pickers and configuration dialogs. Open **Create goal** and verify that focus starts on the heading and that Tab reaches the close button and the form.
 
-In **Tasks**, use an agent named Nova and check that the filter, task cards, and task details show **Nova负责** in Chinese and **Assigned to Nova** in English. Select the filter and verify that it shows only agent tasks. Expand a status group and check that goal headings and task cards indent one level at a time. Collapse adjacent status groups and check the spacing around their dividers. In both languages, focus **Search chats** and check for one outer focus ring with a visible text caret. Open a goal’s **More → View rules, tasks, and schedules** dialog and dismiss it with the mouse: focus should return to More without a ring. Tab navigation must still show the button’s focus indicator.
+In **Tasks**, use an agent named Nova and check that the filter, task cards, and task details show **Nova负责** in Chinese and **Assigned to Nova** in English. Select the filter and verify that it shows only agent tasks. Expand a status group and check that goal headings and task cards indent one level at a time. Collapse adjacent status groups and check the spacing around their dividers. In both languages, focus **Search chats** and check for one outer focus ring with a visible text caret.
+
+Open a goal with unread messages. Check that the goal row and the **Conversation** tab both show a red dot until you read the conversation. Select an entry in **Tasks** or **Schedules**. On wide screens, the details should open beside the list. On narrow screens, the details should stay in the same tab. Close the details and check that the list retains its position. In **Tracking rules**, edit a rule and dismiss the dialog with the mouse. Focus should return to the edit button without a ring. Tab navigation should still show the focus indicator.
+
+### Desktop pet
+
+On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
+
+On macOS and Windows, hover over the pet. Check that the pencil and bell appear, with an unread count on the bell only when there are unread items. Click the bell to see all messages and pending requests. When connected with no messages, pending requests, or work, check that the bell opens Main Chat directly without an empty popup. A seen approval that still needs action should remain in the list. Right-click the pet to check usage and notification settings.
+
+Click the pencil or the pet to open the input bar. While a task is running, check that the status and input bar fit on the same display without covering the pet or each other. Press Enter or click Send. Check that Main Chat receives one message, the field clears and you can send another message immediately. Switch windows and check that the input bar closes. An unconfirmed send keeps the draft. Choose **Open Main Chat** from the pet’s context menu or the **+** menu. Check that an unsent draft is still there when you reopen the input bar.
+
+Let two replies arrive while an unrelated request is pending. Click the folded preview. Only the two replies should expand, newest first. Check that the unread count stays the same until you read a message. Click a reply to open its conversation.
+
+On a small display, enlarge the pet and expand a long group of replies near the bottom edge. When another reply arrives, check that you can scroll the list and close the new bubble without moving the pet. Repeat this with the usage list open.
+
+Keep the main window visible and leave a draft in the pet input bar. Receive three replies. Check that the bubble shows the latest reply and the input bar keeps the draft and keyboard focus.
+
+Open Manage Pets over a chat with an unread reply and approval. Verify that both stay unread until you return to the chat.
+
+On macOS and Windows, leave chat A in the background with an unread reply and a pending approval. Open chat B from the pet. Delay the lookup for B, let it fail, then retry. Only B should be marked as read after it opens. Both items in A should stay unread.
+
+Open a reminder for side chat A, then select an uncached side chat B in the sidebar. Complete the requests in both orders and repeat with A failing. Only B should open and send a read receipt. Reverse the clicks and confirm the newer reminder wins.
+
+Repeat with a side chat link in the main conversation. Open a reminder while a new side chat is being saved, renamed, or archived. Verify the list reflects the change and the reminder stays open. Open search with Ctrl+K or Command+K, then follow a reminder. Search should close before any messages are marked as read.
+
+On Windows, focus the main WebView2 chat first, then type in the pet composer. With the main window still visible, verify new replies show bubbles and stay unread until you return to the conversation.
+
+With the main window in the background, check that a single Main Chat reply shows just the excerpt in the bubble. Side chats and goals show their title above the excerpt. Both layouts use up to two lines. Turn off reply details in the pet menu and check that both the title and excerpt disappear. On macOS, verify that the system notification preview setting is unchanged. Dismiss a bubble without reading the message, then open the conversation from a new bubble.
+
+On macOS, the reply details switch stays disabled until the account preferences load. On Windows, hide and reopen the pet during a send. Check that the new panel reflects the receipt and keeps an unconfirmed draft. Also test a standalone Windows client with only a service URL and token. Changing notification sources should preserve the draft. On both macOS and Windows, interrupt the connection and reconnect. A reply received during the outage should appear in the list without a bubble. The next new reply should trigger one bubble.
+
+Delay a reply claim while an approval arrives. The approval should appear immediately and disappear when resolved. If one receipt fails, the list and other replies should remain available. Check that a failed Main Chat lookup and a rejected message keep the draft. Only a missing send confirmation should prompt you to check Main Chat.
+
+Switch agents while the app is in the background. The first snapshot should update the list without replaying old alerts. Read a queued reply on another device and verify that its bubble stays hidden. If only notification sync fails, send a Main Chat message from the pet input bar. If the original send was unconfirmed and looking up Main Chat fails on retry, the prompt to check Main Chat should remain visible.
+
+Restart during a notification cooldown. A saved reply should stay unread in Main Chat or its Goal without showing a bubble. Read it before cooldown ends and verify that it stays silent. Leave another reply unread and verify that it alerts once when eligible.
+
+Start quiet hours while a desktop claim is in flight. When quiet hours end, verify that an unread reply alerts once even if the client missed the silent snapshot. On Windows, hide the pet, read the reply in Main Chat, then leave the app in the background. It should stay silent. Turn system notifications off, receive another reply and turn them back on. Only new replies should trigger a notification.
+
+On Windows, return 403 or 409 for notification sync while the session stays valid. Check that both the draft and its retry ID survive. On macOS, return a malformed preview with a valid delivery ID. Verify a `failed` receipt and no bubble. Omit the preview on a separate claim and check that the snapshot summary appears.
+
+Send A and B while a run is active. Return a message ID with an `unknown` steering receipt for each. Retry B successfully, then retry A. Each retry should reuse its own client message ID. Sending A again after confirmation should use a new ID.
+
+Hold a notification response across mute and unmute, then repeat across a foreground visit. Check that the list updates silently and that the next new item alerts once. On macOS, disable and re-enable result alerts while a claim is pending. Verify that the held result reports `failed`, queued results stay silent and a new approval can still appear.
+
+On macOS, drop the sync connection while a notification request is in flight. Return the old response after the disconnect. The list should refresh without waiting for another event, and only replies after the new baseline should trigger bubbles. On Windows, switch to the foreground and back or mute and unmute while a claim is pending. Neither the pending reply nor earlier queued replies should pop up. After an unconfirmed send, edit the draft, have the server reject the edit, then retry the original text. Check that the original message ID is reused. On both platforms, include an emoji at the end of a long excerpt and verify that later replies still arrive.
+
+For two routine background text updates classified as `digest` before 18:00 on the Runtime host, check that both appear together in Main Chat at 18:00 without a popup. Quiet hours postpone delivery. Direct replies still arrive immediately.
 
 ## Verify profile edits
 

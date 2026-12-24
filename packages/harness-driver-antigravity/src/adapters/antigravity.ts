@@ -10,7 +10,7 @@ import {
   type AcpSessionResult,
   type AcpStartOptions,
 } from '@hi-harness/harness-adapter/driver-acp';
-import type { Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
+import type { RunFailureReason, Snapshot, TokenUsage } from '@hi-harness/harness-adapter/driver';
 import type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
 import { AntigravityKeySettings } from './antigravity-settings.js';
 export type { AntigravityOptions } from '@hi-harness/harness-driver-antigravity/contract';
@@ -50,6 +50,16 @@ export class AntigravityDriver extends AcpSessionDriver {
       args.push('--process-per-session');
     }
     return args;
+  }
+
+  protected override mapFailureReason(error: unknown): RunFailureReason {
+    const reason = super.mapFailureReason(error);
+    if (reason !== 'runtime_failed') return reason;
+    const message = error instanceof Error ? error.message : String(error);
+    if (/advertises an invalid parameter schema|jsonschema validation failed/i.test(message)) {
+      return 'model_tool_schema_invalid';
+    }
+    return reason;
   }
 
   protected override async launchClient(options: AcpStartOptions) {

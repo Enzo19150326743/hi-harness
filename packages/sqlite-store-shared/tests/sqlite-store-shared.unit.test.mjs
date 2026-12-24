@@ -405,6 +405,11 @@ describe('@hi-harness/sqlite-store-shared', () => {
           'out-1',
         ]);
         assert.deepEqual(await tx.outputIds('user-1', { kind: 'attention' }), ['out-1']);
+        const runs = { kind: 'textByRun', runIds: ['run-1', 'run-2', 'missing'] };
+        assert.deepEqual(await tx.outputIds('user-1', runs), ['out-1']);
+        assert.deepEqual(await tx.outputIds('user-2', runs), []);
+        assert.deepEqual(await tx.outputIds('user-1', { ...runs, runIds: [] }), []);
+        assert.deepEqual(await tx.outputIds('user-1', { ...runs, runIds: ['run-2'] }), []);
         assert.deepEqual(await tx.outputIds('user-1', { kind: 'resume', after: '' }), ['out-1']);
         assert.deepEqual(
           await tx.outputIds('user-1', { kind: 'children', parent: 'out-1', after: '' }),
@@ -414,6 +419,25 @@ describe('@hi-harness/sqlite-store-shared', () => {
           await tx.outputReservations('user-1', '2026-01-01T00:00:00.000Z', 'out-2'),
           ['2026-01-01T10:00:00.000Z'],
         );
+      });
+
+      await manager.transaction(ctxA, async (tx) => {
+        const row = await tx.get('output-requests', 'out-1');
+        await tx.put('output-requests', {
+          id: 'out-3',
+          expectedRevision: null,
+          value: {
+            ...row.value,
+            status: 'deferred',
+            origin: { ...row.value.origin, runId: 'run-3' },
+            deliveries: [{ channelId: 'conversation', state: 'written', messageId: 'msg-3' }],
+          },
+        });
+      });
+      await manager.transaction(ctxA, async (tx) => {
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'pendingText' }), ['out-3']);
+        assert.deepEqual(await tx.outputIds('user-2', { kind: 'pendingText' }), []);
+        assert.deepEqual(await tx.outputIds('user-1', { kind: 'attention' }), ['out-1']);
       });
 
       // Delete out-2 and confirm trigger removes it from output_index
@@ -609,6 +633,10 @@ describe('@hi-harness/sqlite-store-shared', () => {
       assert.deepEqual(
         await peer.reader.records.outputIds(scopeA, 'user-1', { kind: 'attention' }),
         ['out-1'],
+      );
+      assert.deepEqual(
+        await peer.reader.records.outputIds(scopeA, 'user-1', { kind: 'pendingText' }),
+        ['out-3'],
       );
       assert.equal(await peer.reader.records.eventOutstanding(scopeA, 'ev-1'), 'pending');
     } finally {

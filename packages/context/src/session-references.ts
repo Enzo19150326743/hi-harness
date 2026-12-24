@@ -41,17 +41,24 @@ export function createSessionReferenceService(options: {
       }
     },
     async sources(context) {
-      return (await options.providers(context)).map(
-        ({ id, label, urlOrigins, iconUrl, projects, searchable, profileId }) => ({
-          id,
-          label,
-          ...(urlOrigins ? { urlOrigins } : {}),
-          ...(iconUrl ? { iconUrl } : {}),
-          ...(searchable ? { searchable } : {}),
-          ...(profileId ? { profileId } : {}),
-          ...(projects ? { hasProjects: true } : {}),
-        }),
+      const providers = await options.providers(context);
+      const available = await Promise.all(
+        providers.map((source) => source.isAvailable?.() ?? true),
       );
+      return providers
+        .filter((_, index) => available[index])
+        .map(
+          ({ id, label, urlOrigins, iconUrl, projects, searchable, profileId, crossProfile }) => ({
+            id,
+            label,
+            ...(urlOrigins ? { urlOrigins } : {}),
+            ...(iconUrl ? { iconUrl } : {}),
+            ...(searchable ? { searchable } : {}),
+            ...(profileId ? { profileId } : {}),
+            ...(crossProfile ? { crossProfile } : {}),
+            ...(projects ? { hasProjects: true } : {}),
+          }),
+        );
     },
     async list(context, input, listOptions) {
       return (await provider(context, input.sourceId)).list(

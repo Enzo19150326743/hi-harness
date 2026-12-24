@@ -323,6 +323,8 @@ export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_
 export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
   PROGRESS_FEED_TIME_INDEX_SQL,
   PROGRESS_META_TASK_INDEX_SQL,
+  // Cover both predicates so a fresh database can seek by run before ANALYZE has collected statistics.
+  'CREATE INDEX IF NOT EXISTS output_text_run ON output_index(tenant,account,agent,principal,run,text,merged) WHERE text=1 AND merged IS NULL;',
 ];
 
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [

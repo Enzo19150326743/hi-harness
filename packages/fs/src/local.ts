@@ -3,6 +3,7 @@ import {
   cp,
   mkdir,
   open,
+  opendir,
   readdir,
   realpath,
   rm,
@@ -14,7 +15,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import path from 'node:path';
-import { constants } from 'node:fs';
+import { constants, type Dirent } from 'node:fs';
 import lockfile from 'proper-lockfile';
 import type { LocalConfigReadOptions } from './api.js';
 import { installPrivateDirectory } from './private-install.js';
@@ -471,11 +472,17 @@ export async function prepareAgentWorkspace(directory: string): Promise<void> {
     throw new Error('Agent workspace must be a directory');
 }
 
-/** A missing or empty workspace has no files to protect during an ownership change. */
-export async function localDirectoryHasEntries(directory: string): Promise<boolean> {
+/** Stop at the first matching entry without walking subdirectories or sorting a full listing. */
+export async function localDirectoryHasEntries(
+  directory: string,
+  matches?: (entry: Dirent) => boolean,
+): Promise<boolean> {
   requireAbsolute(directory);
   try {
-    return (await readdir(directory)).length > 0;
+    for await (const entry of await opendir(directory)) {
+      if (!matches || matches(entry)) return true;
+    }
+    return false;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
     throw error;

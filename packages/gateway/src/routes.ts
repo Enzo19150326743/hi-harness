@@ -364,16 +364,35 @@ export function createApplicationHandler(
         const search = url.searchParams.get('search') ?? '';
         const category = url.searchParams.get('category') ?? '';
         const cursor = url.searchParams.get('cursor') ?? '';
-        if (search.length > 256 || category.length > 256 || cursor.length > 8192)
+        const logos = url.searchParams.get('logos');
+        if (
+          search.length > 256 ||
+          category.length > 256 ||
+          cursor.length > 8192 ||
+          (logos !== null && logos !== 'deferred')
+        )
           throw new ChannelError('invalid_input');
         send(
           200,
           await services.channels.applications(context, {
+            ...(logos ? { logos } : {}),
             search,
             category,
             ...(cursor ? { cursor } : {}),
           }),
         );
+        return;
+      }
+      if (
+        template === '/v1/channel-applications/:pluginId/logos/:key' &&
+        request.method === 'GET'
+      ) {
+        const match =
+          /^\/v1\/channel-applications\/([a-z][a-z0-9-]{0,63})\/logos\/([a-f0-9]{64})$/.exec(
+            url.pathname,
+          );
+        if (!match) throw new ChannelError('invalid_input');
+        send(200, { logo: await services.channels.applicationLogo(context, match[1]!, match[2]!) });
         return;
       }
       if (url.pathname === '/v1/connections' && request.method === 'POST') {

@@ -18,6 +18,8 @@ export interface EventSubscription {
 }
 
 export interface ChannelApplication {
+  /** Opaque plugin-scoped key to load a missing or unreadable logo. */
+  logoKey?: string;
   popular?: boolean;
   applicationId: string;
   pluginId: string;
@@ -25,6 +27,8 @@ export interface ChannelApplication {
 }
 
 export interface ChannelCatalogQuery {
+  /** Return the page without waiting on remote images when supported. */
+  logos?: 'deferred';
   applicationId?: string;
   search?: string;
   category?: string;

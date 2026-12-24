@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AccountSessionView } from '@hi-harness/contracts';
+import { runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
 import { onboardingApplications, onboardingKey, readOnboarding } from './onboarding-state.js';
 
 test('setup offers Windows notifications before the first connection only when both host and catalog support it', () => {
@@ -11,6 +12,18 @@ test('setup offers Windows notifications before the first connection only when b
   assert.deepEqual(onboardingApplications(catalog, windows.pluginId), [windows, feishu, dingtalk]);
   assert.deepEqual(onboardingApplications(catalog), [feishu, dingtalk]);
   assert.deepEqual(onboardingApplications([feishu], windows.pluginId), [feishu]);
+});
+
+test('runtime search matches aliases by prefix and searches each name, profile and model separately', () => {
+  const results = (query: string) =>
+    runtimeDisplayOrder.filter((kind) => runtimeSearch(query).matches(kind));
+  assert.deepEqual(results('Pi'), ['pi']);
+  assert.deepEqual(results('anth'), ['claude-code']);
+  assert.deepEqual(results('chat'), ['codex']);
+  assert.deepEqual(results('ude_code'), ['claude-code']);
+  const fields = ['local', 'GPT-5'];
+  assert.equal(runtimeSearch('gpt5').matches('codex', fields), true);
+  assert.equal(runtimeSearch('localgpt').matches('codex', fields), false);
 });
 
 const session = (accountId: string, agentId: string, tenantId = 'local') =>

@@ -3,7 +3,16 @@ export type { OpenClawOptions } from '@hi-harness/harness-driver-openclaw/contra
 import { randomUUID, createPublicKey, sign } from 'node:crypto';
 import { GatewayClient, mergeChatStreamMessage } from '@openclaw/gateway-client';
 import { PROTOCOL_VERSION } from '@openclaw/gateway-protocol/version';
-import { canonical, optional, traceText } from '@hi-harness/harness-adapter/driver';
+import {
+  canonical,
+  optional,
+  traceText,
+  visibleText,
+  visibleReferenceMessages,
+  referenceInput,
+  WorkspaceError,
+  type HistoryReferenceContent,
+} from '@hi-harness/harness-adapter/driver';
 import type {
   DriverExecution,
   ControlReceipt,
@@ -27,6 +36,23 @@ interface ChatEvent {
   deltaText?: string;
   replace?: boolean;
   message?: { content?: string | { type: string; text?: string }[] };
+}
+interface HistoryRow {
+  key: string;
+  sessionId: string;
+  label?: string;
+  derivedTitle?: string;
+  displayName?: string;
+  updatedAt?: number;
+}
+
+function historyTitle(row: HistoryRow) {
+  return (
+    (row.derivedTitle && referenceInput(row.derivedTitle)) ||
+    (!row.label?.startsWith('harness:') && row.label) ||
+    row.displayName ||
+    row.key
+  );
 }
 /** Gateway control; extension injection is performed by the separately installed native plugin. */
 export class OpenClawDriver implements DriverPort {
@@ -329,13 +355,16 @@ export class OpenClawDriver implements DriverPort {
           status: 'unsupported',
           reason: 'Driver does not implement native workspace management',
         },
-        'history.search': {
-          status: 'unsupported',
-          reason: 'OpenClaw Driver does not expose native history queries',
-        },
+        'history.search':
+          info.capabilities.resume && this.methods.has('chat.history') && this.options.agentId
+            ? ready
+            : {
+                status: 'unsupported',
+                reason: 'Agent-scoped session listing and chat history require read access',
+              },
         'history.read': {
           status: 'unsupported',
-          reason: 'OpenClaw Driver does not expose native history queries',
+          reason: 'Gateway history is available for read-only references only',
         },
         'session.create': create,
         'session.resume': info.capabilities.resume
@@ -417,6 +446,91 @@ export class OpenClawDriver implements DriverPort {
             ? 'session-followup'
             : false,
       },
+    };
+  }
+  private async historyRows(search: string | undefined, offset: number, limit: number) {
+    const agentId = this.options.agentId;
+    if (!agentId) throw new WorkspaceError('unsupported');
+    const { sessions } = await this.client.request<{ sessions: HistoryRow[] }>(
+      'sessions.list',
+      {
+        agentId,
+        offset,
+        limit,
+        includeDerivedTitles: true,
+        includeLastMessage: false,
+        excludeSubagents: true,
+        excludeCron: true,
+        ...(search && { search }),
+      },
+      optional('timeoutMs', this.options.timeoutMs),
+    );
+    return sessions;
+  }
+  private ownHistory(row: HistoryRow) {
+    return row.sessionId && row.key.startsWith('agent:' + this.options.agentId + ':');
+  }
+  async listHistorySessions({
+    query,
+    cursor,
+    limit = 10,
+  }: Parameters<NonNullable<DriverPort['listHistorySessions']>>[0] = {}) {
+    const offset = Number(cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0)
+      throw new WorkspaceError('rejected', 'Invalid OpenClaw history cursor');
+    const rows = await this.historyRows(query, offset, limit + 1);
+    const items = rows
+      .slice(0, limit)
+      .filter((row) => this.ownHistory(row))
+      .map((row) => ({
+        nativeSessionId: row.sessionId,
+        nativeSessionVersion: row.sessionId,
+        title: historyTitle(row),
+        ...optional('updatedAt', row.updatedAt),
+      }));
+    return { items, ...(rows.length > limit && { nextCursor: String(offset + limit) }) };
+  }
+  async readHistoryReference(id: string) {
+    const agentId = this.options.agentId;
+    const timeout = optional('timeoutMs', this.options.timeoutMs);
+    const { key } = await this.client.request<{ key: string }>(
+      'sessions.resolve',
+      { agentId, sessionId: id },
+      timeout,
+    );
+    if (!agentId || !key?.startsWith('agent:' + agentId + ':'))
+      throw new WorkspaceError('unavailable');
+    const session = (await this.historyRows(key, 0, 2)).find(
+      (row) => row.sessionId === id && row.key === key,
+    );
+    if (!session) throw new WorkspaceError('unavailable');
+    const pages: HistoryReferenceContent['messages'][] = [];
+    let offset = 0;
+    do {
+      const page = await this.client.request<{
+        sessionId: string;
+        sessionKey: string;
+        nextOffset?: number;
+        hasMore?: boolean;
+        messages: { role: string; content: unknown }[];
+      }>('chat.history', { agentId, sessionKey: key, limit: 100, offset }, timeout);
+      if (page.sessionId !== id || page.sessionKey !== key) throw new WorkspaceError('unavailable');
+      const messages: HistoryReferenceContent['messages'] = [];
+      for (const [i, row] of page.messages.entries()) {
+        if (row.role !== 'user' && row.role !== 'assistant') continue;
+        const text = visibleText(row.content);
+        if (text.trim()) messages.push({ id: String(offset + i), role: row.role, text });
+      }
+      pages.push(messages);
+      if (!page.hasMore && page.nextOffset === undefined) break;
+      if (!Number.isSafeInteger(page.nextOffset) || !page.nextOffset || page.nextOffset <= offset)
+        throw new WorkspaceError('rejected', 'Invalid OpenClaw history page');
+      offset = page.nextOffset;
+    } while (true);
+    return {
+      id,
+      title: historyTitle(session),
+      messages: visibleReferenceMessages(pages.reverse().flat()),
     };
   }
   private supportsSteering(): boolean {

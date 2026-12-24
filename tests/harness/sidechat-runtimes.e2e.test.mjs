@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -113,7 +113,12 @@ async function startMockOpenCodeServer(t) {
   };
 }
 
-async function startService(t, root, profiles) {
+async function startService(
+  t,
+  root,
+  profiles,
+  { manageHarnesses = true, extraAccounts = [], authenticate } = {},
+) {
   const runtimeConfigPath = join(root, 'profiles.json');
   await writeFile(runtimeConfigPath, JSON.stringify({ profiles }));
   const token = 'sidechat-runtimes-e2e-token-for-gateway';
@@ -126,10 +131,13 @@ async function startService(t, root, profiles) {
       runtimeConfigPath,
       storage: { dataRoot: root },
       agent: { config: { workspaceRoot: join(root, 'agents') } },
-      accounts: [{ tenantId: 'test', accountId: 'owner', token, manageHarnesses: true }],
+      accounts: [
+        { tenantId: 'test', accountId: 'owner', token, manageHarnesses },
+        ...extraAccounts,
+      ],
     },
   );
-  const start = () => startRuntimeService(config);
+  const start = () => startRuntimeService(config, { authenticate });
   let service = await start();
   t.after(async () => {
     await service.stop();
@@ -156,6 +164,194 @@ async function startService(t, root, profiles) {
       service = await start();
     },
   };
+}
+
+test('local references list, search and freeze only visible text without starting a CLI', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-local-references-'));
+  const claude = join(root, 'projects', '-work');
+  const gemini = join(root, '.gemini', 'tmp', 'workspace', 'chats');
+  const agy = join(root, 'antigravity-cli', 'brain', 'agy-id', '.system_generated', 'logs');
+  for (const dir of [claude, gemini, agy]) await mkdir(dir, { recursive: true });
+  const env = { CLAUDE_CONFIG_DIR: root, GEMINI_CLI_HOME: root };
+  for (const [key, value] of Object.entries(env)) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (before === undefined) delete process.env[key];
+      else process.env[key] = before;
+    });
+  }
+  const profiles = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
+    kind,
+    profileId: kind,
+    cwd: root,
+    command: join(root, 'no-cli'),
+    ...(kind === 'antigravity' && { commandArgs: ['--gemini-dir', root] }),
+  }));
+  const log = (...rows) => rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
+  const hidden = { type: 'thinking', thinking: 'private' };
+  for (let i = 0; i < 12; i++) {
+    const id = 'session-' + i;
+    await writeFile(
+      join(claude, id + '.jsonl'),
+      log(
+        { type: 'user', sessionId: id, cwd: '/work', message: { content: 'Question ' + i } },
+        { type: 'user', isMeta: true, message: { content: 'private' } },
+        { type: 'user', message: { content: [{ type: 'tool_result', content: 'private' }] } },
+        { type: 'assistant', message: { content: [hidden, { type: 'text', text: 'Answer' }] } },
+      ),
+    );
+  }
+  await writeFile(join(claude, 'broken.jsonl'), 'invalid');
+  await symlink(join(claude, 'session-0.jsonl'), join(claude, 'outside.jsonl'));
+  await writeFile(
+    join(agy, 'transcript_full.jsonl'),
+    log(
+      {
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        status: 'DONE',
+        step_index: 1,
+        content:
+          '<USER_REQUEST>\n<system-reminder>private\n[Turn initiated directly by the user]\n</system-reminder>\n\nQuestion\n</USER_REQUEST>\nprivate',
+      },
+      { type: 'SYSTEM_MESSAGE', status: 'DONE', content: 'private' },
+      { type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'CANCELED', content: 'private' },
+      {
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        status: 'DONE',
+        step_index: 2,
+        thinking: 'private',
+        content: 'Answer',
+      },
+    ),
+  );
+  const rows = [
+    { id: 'u', type: 'user', content: 'private', displayContent: [{ text: 'Question' }] },
+    { id: 'a', type: 'gemini', content: [{ thought: true, text: 'private' }, { text: 'Answer' }] },
+  ];
+  await writeFile(
+    join(gemini, 'session-a.json'),
+    JSON.stringify({ sessionId: 'legacy', messages: rows }),
+  );
+  await writeFile(
+    join(gemini, 'session-b.jsonl'),
+    log(
+      { sessionId: 'current' },
+      ...rows,
+      { type: 'user', id: 'old', content: 'private' },
+      { $rewindTo: 'old' },
+    ),
+  );
+  await writeFile(
+    join(gemini, 'session-c.jsonl'),
+    log(
+      { sessionId: 'patched', projectHash: 'workspace' },
+      { id: 'removed-user', type: 'user', content: 'private question' },
+      { id: 'u', type: 'user', content: 'Question' },
+      { id: 'removed-reply', type: 'gemini', content: 'private answer' + 'x'.repeat(65536) },
+      { id: 'a', type: 'gemini', content: 'Answer' },
+      { $patch: { removeIds: ['removed-user', 'removed-reply'] } },
+    ),
+  );
+  const { client } = await startService(t, root, profiles);
+  const sources = await client.referenceSources();
+  assert.deepEqual(
+    sources.map((s) => s.id),
+    profiles.map(({ kind }) => kind + ':' + kind),
+  );
+  for (const source of sources) {
+    assert.ok(source.searchable && source.crossProfile);
+    const sourceId = source.id;
+    const first = await client.referenceSessions({ sourceId });
+    let items = first.items;
+    if (source.profileId === 'claude-code') {
+      assert.equal(items.length, 10);
+      const next = await client.referenceSessions({ sourceId, cursor: first.nextCursor });
+      assert.equal(new Set([...items, ...next.items].map((item) => item.id)).size, 12);
+      assert.equal(next.nextCursor, undefined);
+      items = (await client.referenceSessions({ sourceId, query: 'qUestion 11' })).items;
+      assert.deepEqual(
+        items.map((item) => item.id),
+        ['session-11'],
+      );
+      assert.equal(items[0].project.name, 'work');
+    } else if (source.profileId === 'gemini') {
+      assert.equal(items.length, 3);
+      assert.equal(items.find((item) => item.id === 'patched')?.title, 'Question');
+      const removed = await client.referenceSessions({ sourceId, query: 'private question' });
+      assert.deepEqual(removed.items, []);
+    } else assert.equal(items.length, 1);
+    for (const item of items) {
+      assert.match(item.title, /^Question/);
+      const ref = await client.prepareReference({ sourceId, id: item.id });
+      assert.equal(ref.sourceLabel, source.label);
+      assert.doesNotMatch(ref.contextText, /private/);
+      if (source.profileId === 'claude-code') await rm(join(claude, 'session-11.jsonl'));
+      assert.equal(
+        (await client.previewReference(ref.id)).content,
+        '用户：\n' + item.title + '\n\n助手：\nAnswer',
+      );
+    }
+    await assert.rejects(client.prepareReference({ sourceId, id: '../outside' }), { status: 404 });
+  }
+});
+
+test('missing DSH and empty Pi history do not appear in the source catalog', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-references-empty-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = root;
+  t.after(() => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+  });
+  await mkdir(join(root, 'sessions', '--project--'), { recursive: true });
+  const { client } = await startService(t, root, [
+    { kind: 'dsh', profileId: 'dsh', cwd: root, command: join(root, 'missing-dsh') },
+    { kind: 'pi', profileId: 'pi', cwd: root },
+    { kind: 'antigravity', profileId: 'empty', cwd: root, commandArgs: ['--gemini-dir', root] },
+  ]);
+  assert.deepEqual(await client.referenceSources(), []);
+});
+
+for (const [mode, options] of [
+  ['no host permission', { manageHarnesses: false }],
+  [
+    'multiple tenants',
+    { extraAccounts: [{ tenantId: 'other', accountId: 'member', token: 'other-account-token' }] },
+  ],
+  [
+    'external authentication',
+    {
+      authenticate: async () => ({
+        scope: { tenantId: 'test', accountId: 'owner' },
+        principalId: 'owner',
+      }),
+    },
+  ],
+]) {
+  test('host files are inaccessible with ' + mode, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-references-private-'));
+    const local = ['claude-code', 'antigravity', 'gemini'].map((kind) => ({
+      kind,
+      profileId: 'local-' + kind,
+      cwd: root,
+    }));
+    const { client } = await startService(
+      t,
+      root,
+      [...local, { kind: 'pi', profileId: 'scoped', cwd: root }],
+      options,
+    );
+    assert.deepEqual(await client.referenceSources(), []);
+    assert.deepEqual(await client.referenceSessions({ sourceId: 'pi:scoped' }), { items: [] });
+    for (const { kind, profileId } of local) {
+      const sourceId = kind + ':' + profileId;
+      await assert.rejects(client.referenceSessions({ sourceId }), { status: 404 });
+      await assert.rejects(client.prepareReference({ sourceId, id: 'guess' }), { status: 404 });
+    }
+  });
 }
 
 test('Runtime Service supports creating and continuing multi-turn sidechats on Antigravity, Claude Code, and OpenCode 1.x while keeping native history gated', async (t) => {
@@ -196,6 +392,7 @@ test('Runtime Service supports creating and continuing multi-turn sidechats on A
 
   const { client } = env;
 
+  assert.ok((await client.referenceSources()).some((source) => source.id === 'opencode:opencode'));
   assert.deepEqual(
     (await client.historySources()).map((item) => item.profileId),
     ['antigravity', 'claude-code', 'opencode'],
@@ -513,6 +710,10 @@ test('Runtime Service offers OpenClaw side chats and reports the capabilities th
   const { client } = env;
 
   // Issue #312: OpenClaw is now a side chat source, while native history browsing stays gated.
+  assert.deepEqual(
+    (await client.referenceSources()).map((source) => source.id),
+    ['openclaw:openclaw'],
+  );
   assert.deepEqual(
     (await client.historySources()).map((item) => item.profileId),
     ['openclaw'],

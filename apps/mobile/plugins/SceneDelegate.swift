@@ -1,3 +1,4 @@
+import HhPush
 import React
 import UIKit
 
@@ -13,6 +14,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
           let app = UIApplication.shared.delegate as? AppDelegate,
           let factory = app.reactNativeFactory else { return }
 
+    if let response = connectionOptions.notificationResponse {
+      HhPushSubscriber.capture(response)
+    }
     let window = UIWindow(windowScene: windowScene)
     self.window = window
     app.window = window

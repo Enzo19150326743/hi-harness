@@ -62,7 +62,9 @@ After installation, ask the assistant to use the clock. Even existing sessions c
 
 The first unpinned install resolves the latest version. The Runtime restores the installed version on restart. If the first activation fails, the Runtime removes the staged files. Installing the same package again reuses the installed version and enables it for the selected assistant. To switch versions, run `hh install @example/clock@1.2.3` with the exact version you want. The Runtime keeps the configuration and activates the requested version before replacing the installed copy. If activation fails while switching a disabled plugin, the old version and its disabled state survive the failure and a Runtime restart. Conflicting plugin IDs and downgrades of the plugin’s private data schema are rejected.
 
-In **Settings → Plugins**, use **Install plugin** or **Update**. When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
+In **Settings → Plugins**, select **Install plugin** (+) in the title bar to install an npm package, or **Try local plugin** (folder) to test a local build. These actions stay visible as you scroll. To update an installed plugin, choose **Update** in its row.
+
+When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
 
 When you edit settings or enable or disable an npm plugin or a local trial, the desktop targets the instance you selected. If another client replaces it, revokes a permission or restarts the Runtime, reopen the current plugin before trying again. A draft from the old instance cannot overwrite the replacement’s configuration.
 
@@ -248,6 +250,8 @@ Channels that only need `create` keep their existing flow. With SDK 0.2.0 and Ru
 
 Use the desktop entry and file hashes described below. The entry's `mount(element, context)` returns an object with `unmount()`. Use `context.client.request('GET', '/profile')` and `context.client.request('POST', '/profile', changes)` from the tab. The same tab remains available after connecting. The host owns Connect and Disconnect. Implement `authorization.revoke` to clear the local grant. For polling diagnostics, declare `syncGroups` and report progress using the adapter context's `reportSyncStatus(status, 'poll')`.
 
+For a channel with `setupBeforeConnect`, put the form in the first plugin tab and return an async `beforeSubmit()` alongside `unmount()`. The desktop keeps this tab mounted while the user reads **Details**. When the user selects **Connect**, the desktop waits for the hook before starting authorization. Validate and save the form in the hook. If validation or saving fails, show the error with `context.showFeedback` and reject the promise. The form stays open for correction. Plugins without this hook can still save settings separately.
+
 ### Add a desktop settings page
 
 The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. To add a settings page, use `kind: "page"`, `target: "app.navigation"` and `mode: "append"`. Only install trusted UI code, as it runs in the desktop WebView.
@@ -285,6 +289,8 @@ A channel plugin has a different boundary. It converts an upstream item into an 
 The Composio channel installs its CLI on first connection. It supports Windows x64, macOS arm64 and x64, and Linux arm64 and x64.
 
 The public distribution connects Gmail through Composio. For example, a search for Gmail in `GET /v1/channel-applications?search=gmail` returns the Gmail toolkit with `pluginId` set to `composio` and `applicationId` set to `gmail`.
+
+To show applications before remote images arrive, request `GET /v1/channel-applications?logos=deferred&search=gmail`. A plugin can return a cached `presentation.logo` and a `logoKey` of 64 lowercase hexadecimal characters. If the image is missing or unreadable, resolve that key with `GET /v1/channel-applications/{pluginId}/logos/{key}`. The plugin's optional `applicationLogo(context, key)` supplies the response's `logo` field, an image data URL or an empty string if unavailable. Clients that omit `logos` retain the original behavior.
 
 The installed Windows desktop app offers **Windows notifications** during setup when paired with a local Runtime. The native picker merges apps from `shell:AppsFolder`, saved selections and, when access is granted, sources visible in Notification Center. It matches apps by AppUserModelID (AUMID), so users can choose a registered app before its first notification. Saving a nonempty selection requests access if needed. The catalog stays on the device. Only new notification previews from selected apps can reach the channel.
 

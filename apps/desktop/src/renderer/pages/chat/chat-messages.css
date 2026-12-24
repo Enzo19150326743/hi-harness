@@ -86,7 +86,8 @@
 .chat-header-controls > .evidence-return {
   align-self: center;
 }
-.chat-view.reading-evidence .messages {
+/* Sidechat headers occupy their own row and never overlap the message list. */
+.chat-view.reading-evidence:not(.sidechat) .messages {
   clip-path: inset(var(--chat-header-height, 0px) 0 0);
 }
 .chat-messages-track {

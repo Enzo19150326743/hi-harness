@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import type { RuntimePermission } from '@hi-harness/contracts';
+import { PushDiagnostics } from './PushDiagnostics';
 import { useLocale } from '../i18n/locale';
 import { useTheme } from '../theme/theme';
 import {
@@ -124,6 +125,7 @@ export function UiWorkbenchScreen({
           />
         </View>
 
+        {__DEV__ && <PushDiagnostics />}
         <SectionHeader label={t('workbench.callbackLog')} />
         <View
           style={[

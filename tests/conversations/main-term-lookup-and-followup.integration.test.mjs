@@ -239,7 +239,8 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   const toolsSeen = new Set();
   let createdTaskId;
   let createdTaskRevision;
-  let turn = 0;
+  const request = 'Tell me once the GMV_NET metric definition is decided.';
+  const confirmation = 'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.';
   // Keep the scheduled check after both scripted user turns, even across time zones.
   const checkDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
 
@@ -250,8 +251,8 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
       for (const tool of tools ?? []) toolsSeen.add(tool.function.name);
       const latest = messages.at(-1);
       if (latest?.role === 'user') {
-        turn++;
-        if (turn === 1) {
+        const input = messageText(latest);
+        if (!createdTaskId && input.includes(request)) {
           return writeSseTurn(res, model, [
             'create-followup-task',
             'tasks_create',
@@ -266,15 +267,17 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
             },
           ]);
         }
-        return writeSseTurn(res, model, [
-          'complete-followup-task',
-          'tasks_edit',
-          {
-            taskId: createdTaskId,
-            expectedRevision: createdTaskRevision,
-            patch: { state: 'done' },
-          },
-        ]);
+        if (input.includes(confirmation)) {
+          return writeSseTurn(res, model, [
+            'complete-followup-task',
+            'tasks_edit',
+            {
+              taskId: createdTaskId,
+              expectedRevision: createdTaskRevision,
+              patch: { state: 'done' },
+            },
+          ]);
+        }
       }
       if (latest?.tool_call_id === 'create-followup-task') {
         const created = JSON.parse(messageText(latest));
@@ -309,10 +312,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
     },
   });
 
-  await harness.sendAndWait(
-    'Tell me once the GMV_NET metric definition is decided.',
-    'ask-followup-gmv-net',
-  );
+  await harness.sendAndWait(request, 'ask-followup-gmv-net');
 
   assert.ok(toolsSeen.has('tasks_create'), [...toolsSeen].join(','));
   assert.ok(toolsSeen.has('tasks_edit'), [...toolsSeen].join(','));
@@ -337,10 +337,7 @@ test('Main creates, completes and reports a standalone agent Task with doneWhen'
   const goals = await harness.gateway.request('GET', '/v1/goals');
   assert.equal(goals.items.length, 0);
 
-  await harness.sendAndWait(
-    'Finance finalized GMV_NET: gross GMV minus cancellations and refunds.',
-    'resolve-followup-gmv-net',
-  );
+  await harness.sendAndWait(confirmation, 'resolve-followup-gmv-net');
 
   const completed = await harness.chat.task(createdTaskId);
   assert.equal(completed.state, 'done');

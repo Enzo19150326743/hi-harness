@@ -4,6 +4,7 @@ import {
   ApplicationError,
   dataScopeKey,
   type RequestContext,
+  type AttentionItem,
   type OutputInput,
   type OutputGateEvent,
   type OutputGateObserver,
@@ -23,6 +24,7 @@ import {
   type JsonValue,
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction, OutputIndexQuery } from '@hi-harness/storage';
+import { notificationText } from './notification-text.js';
 
 // appendExternalMessage validates JavaScript string length, including the list markers.
 const digestLimit = 32_000;
@@ -86,6 +88,7 @@ interface Record extends OutputResult {
   sourceKey?: string;
   obligationKey?: string;
   notifiedVersion: number;
+  desktopOffer?: number;
   reservedAt?: string;
   /**
    * Conversation activity in the day after a background output was written. Presence and messages
@@ -213,6 +216,7 @@ function reasonCode(reason: string, fallback: string) {
   return hostReasons.has(reason) ? reason : fallback;
 }
 const collection = 'output-requests';
+const desktopPreview = (text: string) => notificationText(text, 160);
 const defaults: OutputSettings = {
   reviewModel: null,
   dailyLimit: 12,
@@ -237,6 +241,7 @@ function result(record: Record): OutputResult {
     fingerprint: _f,
     direct: _d,
     notifiedVersion: _n,
+    desktopOffer: _desktopOffer,
     reservedAt: _r,
 
     lastDeliverableDecision: _last,
@@ -247,6 +252,8 @@ function result(record: Record): OutputResult {
     engagement: _engagement,
     ...view
   } = record;
+  if (view.expression)
+    view.expression = { ...view.expression, preview: desktopPreview(view.expression.preview) };
   return view;
 }
 function storedSettings(value?: Partial<OutputSettings>): OutputSettings {
@@ -444,6 +451,59 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   async function indexed(t: StorageTransaction, ctx: RequestContext, q: OutputIndexQuery) {
     const ids = await t.outputIds(ctx.principalId, q);
     return ids.length ? (await t.getMany<Record>(collection, ids)).map((row) => row.value) : [];
+  }
+  async function attentionSources(
+    t: StorageTransaction,
+    ctx: RequestContext,
+    projected: AttentionItem[],
+  ) {
+    const records = await indexed(t, ctx, { kind: 'attention' });
+    const published = new Set(
+      records.filter((r) => r.deliveries.some((d) => d.messageId)).map((r) => r.origin.runId),
+    );
+    // A confirmed conversation write stays unread during cooldown and re-review, even if
+    // its conversation checkpoint rolls over. Only replace the matching message copy.
+    const silent = new Map<string, ToolOrigin>();
+    for (const r of await indexed(t, ctx, { kind: 'pendingText' })) {
+      const messageId = r.deliveries.find(
+        (d) => d.channelId === 'conversation' && d.state === 'written',
+      )?.messageId;
+      if (!messageId) continue;
+      silent.set(messageId, r.origin);
+      records.push(r);
+    }
+    if (silent.size) records.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    const remaining = projected.filter((item) => {
+      if (item.kind !== 'result' || !item.runId) return true;
+      if (published.has(item.runId)) return false;
+      const origin = item.messageId && silent.get(item.messageId);
+      return (
+        !origin || origin.runId !== item.runId || origin.conversationId !== item.conversationId
+      );
+    });
+    // Conversation writes can precede desktop eligibility or outlive the recent output window.
+    // Check only the remaining result runs, in the same transaction as the desktop offers.
+    const runIds = remaining.flatMap((item) =>
+      item.kind === 'result' && item.runId ? [item.runId] : [],
+    );
+    if (!runIds.length) return { records, remaining };
+    const candidates = await indexed(t, ctx, { kind: 'textByRun', runIds });
+    const managed = (item: AttentionItem) =>
+      candidates.some(
+        (r) =>
+          r.origin.runId === item.runId &&
+          r.origin.conversationId === item.conversationId &&
+          r.deliveries.some(
+            (d) =>
+              d.channelId === 'conversation' &&
+              (d.state === 'unknown_outcome' ||
+                (d.state === 'written' && d.messageId && d.messageId === item.messageId)),
+          ),
+      );
+    return {
+      records,
+      remaining: remaining.filter((item) => item.kind !== 'result' || !managed(item)),
+    };
   }
   async function runReview(
     ctx: RequestContext,
@@ -1227,7 +1287,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       r.expression = {
         version: r.expression!.version,
         conversation,
-        preview: conversation.slice(0, 160),
+        preview: desktopPreview(conversation),
       };
     }
     async function expireMember(r: Record) {
@@ -1720,7 +1780,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       const target = await deps.digest.main(context);
       const text = parts?.text ?? r.input.content.text;
       const waiting = await finish(context, id, (v) => {
-        v.expression = { version: v.version + 1, conversation: text, preview: text.slice(0, 160) };
+        v.expression = {
+          version: v.version + 1,
+          conversation: text,
+          preview: desktopPreview(text),
+        };
         if (parts?.outcomes) v.actionOutcomes = parts.outcomes;
         v.status = 'deferred';
         v.digestTarget = target;
@@ -1742,17 +1806,15 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         v.expression = {
           version: v.version + 1,
           conversation: parts?.text ?? v.input.content.text,
-          preview: (parts?.text ?? v.input.content.text).slice(0, 160),
+          preview: desktopPreview(parts?.text ?? v.input.content.text),
         };
       if (parts?.outcomes) v.actionOutcomes = parts.outcomes;
-      if (
-        wasWritten &&
-        v.expression &&
-        parts?.text &&
-        v.expression.preview !== parts.text.slice(0, 160)
-      ) {
-        v.expression.preview = parts.text.slice(0, 160);
-        v.expression.previewVersion = v.version + 1;
+      if (wasWritten && v.expression && parts?.text) {
+        const preview = desktopPreview(parts.text);
+        if (v.expression.preview !== preview) {
+          v.expression.preview = preview;
+          v.expression.previewVersion = v.version + 1;
+        }
       }
       if (here) {
         delete v.reservedAt;
@@ -2195,7 +2257,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       return value;
     },
     async attention(context, snapshot) {
-      const records = await tx(context, (t) => indexed(t, context, { kind: 'attention' }));
+      const { records, remaining } = await tx(context, (t) =>
+        attentionSources(t, context, snapshot.items),
+      );
       const items = [];
       const descriptions = new Map<string, Awaited<ReturnType<typeof deps.describe>>>();
       for (const r of records.reverse()) {
@@ -2205,20 +2269,21 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const description =
           descriptions.get(r.origin.conversationId) ?? (await deps.describe(context, r.origin));
         descriptions.set(r.origin.conversationId, description);
-        const pending = r.deliveries.some(
-          (d) => d.channelId === 'desktop' && d.state === 'pending',
-        );
-        const bubble = r.deliveries.some(
-          (d) => d.channelId === 'companion_bubble' && d.state === 'accepted',
-        );
+        const title = notificationText(description.title);
+        const pending =
+          r.status === 'written' &&
+          r.deliveries.some((d) => d.channelId === 'desktop' && d.state === 'pending');
+        const bubble =
+          r.status === 'written' &&
+          r.deliveries.some((d) => d.channelId === 'companion_bubble' && d.state === 'accepted');
         items.push({
           key: 'output:' + r.requestId,
           kind: 'result' as const,
           conversationId: r.origin.conversationId,
           runId: r.origin.runId,
           messageId,
-          title: description.title,
-          sourceLabel: description.title,
+          title,
+          sourceLabel: title,
           ...(description.goalId ||
           description.purpose === 'history' ||
           description.purpose === 'main'
@@ -2230,7 +2295,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
                       ? ('side' as const)
                       : ('main' as const),
                   ...(description.goalId || description.purpose === 'history'
-                    ? { conversationTitle: description.title }
+                    ? { conversationTitle: title }
                     : {}),
                   variant: 'result' as const,
                 },
@@ -2238,13 +2303,14 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             : {}),
           ...(description.goalId ? { goalId: description.goalId } : {}),
           ...(description.purpose === 'history' ? { conversationPurpose: 'history' as const } : {}),
-          summary:
-            r.expression?.preview ??
-            (r.input.content.type === 'text' ? r.input.content.text.slice(0, 160) : ''),
+          summary: desktopPreview(
+            r.expression?.preview ?? (r.input.content.type === 'text' ? r.input.content.text : ''),
+          ),
           createdAt: r.createdAt,
           requiresAction: false,
           systemNotification: pending,
           outputRequestId: r.requestId,
+          ...(r.desktopOffer !== undefined && { outputOffer: r.desktopOffer }),
           outputChannels: pending
             ? ['companion_bubble', 'desktop_notification']
             : bubble
@@ -2252,15 +2318,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               : [],
         });
       }
-      // The output ledger owns notifications for newly unified messages; old records keep their projection.
-      const ids = new Set(items.map((x) => x.runId));
-      return {
-        ...snapshot,
-        items: [
-          ...snapshot.items.filter((x) => x.kind !== 'result' || !ids.has(x.runId ?? '')),
-          ...items,
-        ],
-      };
+      return { ...snapshot, items: [...remaining, ...items] };
     },
     async claim(context, id, channelId) {
       if (
@@ -2294,7 +2352,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         let reason: string | undefined;
         let latest: Awaited<ReturnType<typeof snapshot>> | undefined;
         let claimReason: string | undefined;
-        let preview = current.expression?.preview;
+        let preview = current.expression && desktopPreview(current.expression.preview);
         let reviewEvidence = current.reviewEvidence;
         const expired = () => {
           const deadline = current.input.latestUsefulAt;
@@ -2330,7 +2388,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
         const reply = parts?.reply;
         if (reply) reason = 'source_reply_confirmed';
         else if (parts?.empty) reason = 'expired';
-        if (parts?.text) preview = parts.text.slice(0, 160);
+        if (parts?.text) preview = desktopPreview(parts.text);
         const committed = await tx(context, async (t) => {
           const row = (await t.get<Record>(collection, id))!;
           const r = row.value;
@@ -2343,7 +2401,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (!reason && parts?.outcomes && r.input.actions) {
             parts = projectActions(r.input.actions, parts.outcomes, +now());
             if (parts.empty) reason = 'expired';
-            else preview = parts.text.slice(0, 160);
+            else preview = desktopPreview(parts.text);
           }
           if (expired()) reason = 'expired';
           if (!current.direct && !reason) {
@@ -2361,6 +2419,9 @@ export function createOutputService(deps: OutputDependencies): OutputService {
               r.deferReason = 'quiet_hours';
               r.nextReviewAt = until;
               r.plannedWakeAt = until;
+              // No claim was granted. A later offer must be distinguishable even if
+              // the client misses the quiet snapshot or loses this response.
+              r.desktopOffer = (r.desktopOffer ?? 0) + 1;
               r.deliveries = r.deliveries.filter((d) => d !== pending);
               delete r.reservedAt;
               r.version++;

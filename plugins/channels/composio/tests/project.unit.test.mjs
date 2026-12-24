@@ -177,3 +177,58 @@ test('a resolved tool failure is reported to the model as an error', () => {
     );
   }
 });
+
+test('a deferred catalog needs no logo network and only resolves known keys for the requesting account', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-deferred-catalog-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const dir = join(root, 'channels', 'composio', 'public-market');
+  const url = 'https://logos.composio.dev/test.svg';
+  await writePrivateTextFile(
+    join(dir, 'public.json'),
+    JSON.stringify({
+      checked: Date.now(),
+      items: [
+        { slug: 'mail', name: 'Mail', logo: url },
+        { slug: 'none', name: 'None' },
+        { slug: 'unsafe', name: 'Unsafe', logo: 'https://example.com/image.svg' },
+      ],
+    }),
+  );
+  const ctx = { principalId: 'one', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  const deployment = await channelPlugin.configure({}, { dataDirectory: root });
+  let requests = 0;
+  t.mock.method(globalThis, 'fetch', async (path) => {
+    requests++;
+    assert.equal(path, url);
+    if (requests === 1) throw new Error('offline');
+    return new Response('<svg/>', { headers: { 'Content-Type': 'image/svg+xml' } });
+  });
+  const deferred = () => deployment.applications(ctx, { logos: 'deferred' });
+  const {
+    applications: [mail, none, unsafe],
+  } = await deferred();
+  assert.equal(mail.presentation.logo, '');
+  assert.match(mail.logoKey, /^[0-9a-f]{64}$/);
+  assert.equal(none.logoKey, undefined);
+  assert.equal(unsafe.logoKey, undefined);
+  const load = () => deployment.applicationLogo(ctx, mail.logoKey);
+  assert.equal(await deployment.applicationLogo({ ...ctx, principalId: 'two' }, mail.logoKey), '');
+  assert.equal(await deployment.applicationLogo(ctx, url), '');
+  assert.equal(requests, 0);
+  assert.equal(await load(), '');
+  const logo = 'data:image/svg+xml;base64,' + Buffer.from('<svg/>').toString('base64');
+  assert.deepEqual(await Promise.all([load(), load()]), [logo, logo]);
+  const cached = (await deferred()).applications[0];
+  assert.equal(cached.presentation.logo, logo);
+  assert.equal(cached.logoKey, mail.logoKey);
+  assert.equal(
+    (await deployment.applications(ctx, { applicationId: 'mail' })).applications[0].presentation
+      .logo,
+    logo,
+  );
+  assert.equal(requests, 2);
+  // A client can reject a cached image and request fresh bytes via its key.
+  assert.equal(await deployment.applicationLogo(ctx, cached.logoKey), logo);
+  assert.equal(requests, 3);
+  await deployment.close();
+});

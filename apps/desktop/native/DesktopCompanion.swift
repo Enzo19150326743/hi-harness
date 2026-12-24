@@ -12,7 +12,7 @@ private final class CompanionSpeechPanel: NSPanel {
     override var canBecomeMain: Bool { false }
 }
 
-@MainActor final class DesktopCompanion: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+@MainActor final class DesktopCompanion: NSObject, ObservableObject, UNUserNotificationCenterDelegate, NSMenuDelegate {
     // Keep the blue brand color in both light and dark menu bars.
     static let statusIcon: NSImage = {
         guard let url = Bundle.main.url(forResource: "HHStatusIcon", withExtension: "png"),
@@ -55,7 +55,14 @@ private final class CompanionSpeechPanel: NSPanel {
             didMove()
         }
     }
-    @Published var items: [CompanionItem] = [] { didSet { updateStatusItem(); onUnreadChanged?(); loadApprovalContexts() } }
+    @Published var items: [CompanionItem] = [] {
+        didSet {
+            updateStatusItem()
+            onUnreadChanged?()
+            if case .stack = surface, panelItems.isEmpty { dismissPanel() }
+            else { loadApprovalContexts() }
+        }
+    }
     @Published private(set) var confirmationContexts: [String: String] = [:]
     @Published private(set) var confirming: String?
     @Published private(set) var confirmationFailures = Set<String>()
@@ -67,18 +74,20 @@ private final class CompanionSpeechPanel: NSPanel {
     @Published var runningCount = 0
     @Published var queuedCount = 0
     @Published var activeWork: [CompanionWork] = []
-    @Published var connection = "connecting" {
-        didSet { if connection == "signed-out" { usage.dismiss() } }
-    }
+    @Published private(set) var connection = "connecting"
+    let chat: CompanionChat
+    private var delivery: CompanionDelivery?
     @Published var agentName = DesktopLanguage.defaultAgentName
+    private var notificationChoice = UUID()
     @Published var notificationsEnabled = false
     @Published var notificationError = ""
     @Published var noticeExpired = false
     @Published var resultNotificationsEnabled = true
     @Published var showNotificationPreviews = false
+    @Published private(set) var showBubblePreviews = true
+    var canEditBubblePreviews: Bool { !scopeKey.isEmpty && !isClosed && connection != "signed-out" }
     @Published var mutedUntil: Date?
     @Published private(set) var speech: CompanionSpeech?
-    @Published private(set) var speechBelowPet = false
     let pets: DesktopPets
     var onManagePets: (() -> Void)?
     @objc func managePets() { onManagePets?() }
@@ -91,22 +100,33 @@ private final class CompanionSpeechPanel: NSPanel {
     private let accounts: DesktopAccounts?
     lazy var usage = CompanionUsage(accounts: accounts)
     private let config: CollectorConfig?
-    private let transport = LocalTransport()
-    private lazy var sync = DesktopSync(session: transport.session)
+    private var attention: CompanionAttention?
     private var ledger = CompanionLedger()
     private var allItems: [CompanionItem] = []
     private var isClosed = false
     private var generation = UUID()
     private var scopeKey = ""
-    private var refreshTask: Task<Void, Never>?
+    private var sessionTask: Task<Void, Never>?
     private var budgetTask: Task<Void, Never>?
-    private var resultTask: Task<Void, Never>?
-    private var pendingResults: Set<String> = []
-    private var reconnectTask: Task<Void, Never>?
-    private var socketOpen = false
-    private var cursor: String?
-    private var retry = 0
+    private var budgetCheck: Task<Void, Never>?
+    private var readTask: Task<Void, Never>?
     private var panel: NSPanel?
+    enum Surface: Equatable {
+        case composer, messages, stack(CompanionSpeech), usage
+    }
+    @Published private(set) var surface: Surface?
+    @Published private(set) var listHeightLimit = CompanionPanelView.maxListHeight
+    var showingMessages: Bool {
+        switch surface {
+        case .messages, .stack: return true
+        default: return false
+        }
+    }
+    var panelItems: [CompanionItem] {
+        guard case let .stack(group) = surface else { return items }
+        return group.expanded(in: items)
+    }
+    var panelIsKey: Bool { panel?.isVisible == true && panel?.isKeyWindow == true }
     private var panelClickMonitors: [Any] = []
     private var pet: NSPanel?
     private var speechPanel: NSPanel?
@@ -138,6 +158,7 @@ private final class CompanionSpeechPanel: NSPanel {
     var isMuted: Bool { mutedUntil.map { $0 > Date() } ?? false }
     init(accounts: DesktopAccounts? = nil, config: CollectorConfig? = nil, preview: Bool = false, pets: DesktopPets? = nil) {
         self.accounts = accounts; self.config = config; self.preview = preview
+        self.chat = CompanionChat(accounts: preview ? nil : accounts)
         self.pets = pets ?? DesktopPets()
         super.init()
     }
@@ -168,9 +189,10 @@ private final class CompanionSpeechPanel: NSPanel {
         petVisible = true
         let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         let menu = NSMenu()
+        menu.delegate = self
         menu.addItem(withTitle: DesktopLanguage.text("打开 hi harness", "Open hi harness"), action: #selector(openHH), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: DesktopLanguage.openPetMessages, action: #selector(togglePanel), keyEquivalent: "")
+        menu.addItem(withTitle: bellActionTitle, action: #selector(togglePanel), keyEquivalent: "")
         menu.addItem(withTitle: DesktopLanguage.text("管理宠物…", "Manage pets…"), action: #selector(managePets), keyEquivalent: "")
         menu.addItem(withTitle: petVisibilityMenuTitle, action: #selector(togglePetVisibility), keyEquivalent: "")
         menu.addItem(.separator())
@@ -207,11 +229,8 @@ private final class CompanionSpeechPanel: NSPanel {
     @objc func openHH() { open() }
     func close() {
         isClosed = true
-        resetApprovals()
+        endSession()
         dismissSpeech(); speechPanel?.close(); speechPanel = nil
-        budgetTask?.cancel(); budgetTask = nil
-        generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); resultTask?.cancel(); pendingResults = []; sync.close()
-        refreshTask = nil; reconnectTask = nil; resultTask = nil
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
         dismissPanel(); pet?.close(); panel?.close(); pet = nil; panel = nil; petVisible = false
@@ -226,6 +245,7 @@ private final class CompanionSpeechPanel: NSPanel {
         }
     }
     func hideForIdentityChange() {
+        chat.reset()
         dismissSpeech()
         dismissPanel()
         petVisible = false
@@ -242,127 +262,122 @@ private final class CompanionSpeechPanel: NSPanel {
             })
         }
     }
-    func resetIdentity() {
-        resetApprovals()
-        guard !isClosed else { return }
-        dismissSpeech()
+    private func endSession() {
+        generation = UUID()
+        sessionTask?.cancel(); sessionTask = nil
+        attention?.close(); attention = nil
+        delivery?.close(); delivery = nil
         budgetTask?.cancel(); budgetTask = nil
-        generation = UUID(); refreshTask?.cancel(); reconnectTask?.cancel(); resultTask?.cancel(); pendingResults = []; sync.close()
-        refreshTask = nil; reconnectTask = nil; resultTask = nil; socketOpen = false; cursor = nil; retry = 0
+        budgetCheck?.cancel(); budgetCheck = nil
+        readTask?.cancel(); readTask = nil
+        chat.reset()
+        resetApprovals()
+    }
+
+    func resetIdentity() {
+        guard !isClosed else { return }
+        endSession()
+        dismissSpeech()
         allItems = []; items = []; runningCount = 0; queuedCount = 0; activeWork = []; noticeExpired = false
+        connection = "connecting"
         ledger = CompanionLedger(); scopeKey = ""; agentName = DesktopLanguage.defaultAgentName; mutedUntil = nil
-        notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; notificationError = ""; dismissPanel()
+        notificationsEnabled = false; resultNotificationsEnabled = true; showNotificationPreviews = false; showBubblePreviews = true; notificationError = ""; dismissPanel()
         UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
-        refresh()
+        guard let accounts, let config else { return }
         let current = generation
-        budgetTask = Task { [weak self] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(nanoseconds: 30_000_000_000) } catch { return }
-                guard let self, self.generation == current else { return }
-                await self.presentBudgetPause(generation: current)
-            }
-        }
-    }
-    private func refresh() {
-        guard refreshTask == nil, let accounts, let config else { return }
-        let current = generation
-        refreshTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.generation == current { self.refreshTask = nil } }
-            do {
-                guard let credential = try accounts.identity.current() else { self.connection = "signed-out"; return }
-                if self.scopeKey.isEmpty {
-                    guard let session = try await accounts.request("/v1/auth/session") as? [String: Any],
-                          let account = session["account"] as? [String: Any], let accountId = account["accountId"] as? String, let tenantId = account["tenantId"] as? String,
-                          let agent = session["agent"] as? [String: Any], let name = agent["name"] as? String else { self.connection = "signed-out"; return }
+        sessionTask = Task { [weak self] in
+            var delay = 1
+            while let self, self.generation == current {
+                do {
+                    guard let credential = try accounts.identity.current() else { self.signedOut(); return }
+                    let response = try await accounts.request("/v1/auth/session")
                     guard self.generation == current else { return }
+                    guard let session = response as? [String: Any],
+                          let account = session["account"] as? [String: Any], let accountId = account["accountId"] as? String, let tenantId = account["tenantId"] as? String,
+                          let agent = session["agent"] as? [String: Any], let name = agent["name"] as? String else { self.signedOut(); return }
                     self.agentName = agent["usesDefaultName"] as? Bool == true ? DesktopLanguage.defaultAgentName : name
-                    let scope = config.url + "\n" + tenantId + "\n" + accountId + "\n" + credential.agentId
-                    self.scopeKey = "companion." + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
-                    self.ledger = CompanionLedger(seen: self.defaults.stringArray(forKey: self.scopeKey + ".seen") ?? [], attempted: self.defaults.stringArray(forKey: self.scopeKey + ".attempted") ?? [], delivered: self.defaults.stringArray(forKey: self.scopeKey + ".delivered") ?? [], dismissed: self.defaults.stringArray(forKey: self.scopeKey + ".dismissed") ?? [])
-                    self.notificationsEnabled = self.defaults.bool(forKey: self.scopeKey + ".enabled")
-                    self.resultNotificationsEnabled = self.defaults.object(forKey: self.scopeKey + ".results") as? Bool ?? true
-                    self.showNotificationPreviews = self.defaults.bool(forKey: self.scopeKey + ".previews")
-                    self.mutedUntil = self.defaults.object(forKey: self.scopeKey + ".muted") as? Date
-                }
-                let raw = try await accounts.request("/v1/notifications")
-                let snapshot = try JSONDecoder().decode(CompanionSnapshot.self, from: JSONSerialization.data(withJSONObject: raw))
-                guard self.generation == current, !Task.isCancelled else { return }
-                if self.connection != "connected" { self.clearApprovalContexts() }
-                self.connection = "connected"; self.retry = 0
-                self.runningCount = snapshot.runningCount; self.queuedCount = snapshot.queuedCount
-                self.activeWork = snapshot.activeWork ?? []
-                let keys = Set(snapshot.items.map(\.key))
-                self.confirmationFailures.formIntersection(keys)
-                self.submittedApprovals.formIntersection(keys)
-                self.allItems = snapshot.items
-                let fresh = self.ledger.receive(snapshot.items)
-                for item in snapshot.items where self.isViewing?(item) == true {
-                    self.ledger.markSeen(item.key)
-                }
-                self.items = self.ledger.visible(snapshot.items); self.saveLedger()
-                self.cursor = snapshot.cursor
-                self.clearResolvedNotifications()
-                await self.present(fresh.filter(\.requiresAction), generation: current)
-                guard self.generation == current, !Task.isCancelled else { return }
-                self.queueResults(fresh.filter { !$0.requiresAction })
-                if !self.socketOpen { self.connect() }
-                await self.presentBudgetPause(generation: current)
-            } catch {
-                guard self.generation == current, !Task.isCancelled else { return }
-                self.connection = "offline"
-                if let error = error as? BridgeError, ["unauthenticated", "identity_changed"].contains(error.code) {
-                    self.dismissSpeech()
-                    self.items = []; self.allItems = []; self.connection = "signed-out"; self.sync.close()
+                    self.loadPreferences(scope: config.url + "\n" + tenantId + "\n" + accountId + "\n" + credential.agentId)
+                    self.chat.bind()
+                    self.delivery = CompanionDelivery(host: self, accounts: accounts, scope: self.scopeKey)
+                    self.attention = CompanionAttention(accounts: accounts, config: config) { [weak self] event in
+                        self?.receiveAttention(event)
+                    }
+                    self.attention?.refresh()
+                    self.monitorBudget()
                     return
+                } catch {
+                    guard self.generation == current else { return }
+                    if let error = error as? BridgeError, ["unauthenticated", "identity_changed"].contains(error.code) {
+                        self.signedOut()
+                        return
+                    }
+                    self.connection = "offline"
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                    delay = min(30, delay * 2)
                 }
-                self.scheduleReconnect()
             }
         }
     }
-    private func connect() {
-        guard let accounts, let config, let credential = try? accounts.identity.current() else { return }
-        let current = generation
-        socketOpen = true
-        var url = URLComponents(url: CollectorApp.request(config, "/v1/sync").url!, resolvingAgainstBaseURL: false)!
-        url.scheme = url.scheme == "https" ? "wss" : "ws"
-        sync.open(id: current.uuidString, url: url.url!, token: credential.token, agentId: credential.agentId, cursor: cursor) { [weak self] event in
-            guard let self, self.generation == current else { return }
-            if event["type"] as? String == "close" { self.connection = "offline"; self.scheduleReconnect(); return }
-            guard let message = event["event"] as? [String: Any] else { return }
-            if ["invalidate", "snapshot"].contains(message["type"] as? String ?? "") {
-                self.scheduleRefresh()
-            } else if message["type"] as? String == "error" {
-                if message["code"] as? String == "unauthenticated" { self.dismissSpeech(); self.items = []; self.connection = "signed-out"; self.sync.close() }
-                else { self.cursor = nil; self.scheduleReconnect() }
-            }
+
+    private func loadPreferences(scope: String) {
+        scopeKey = "companion." + SHA256.hash(data: Data(scope.utf8)).map { String(format: "%02x", $0) }.joined()
+        ledger = CompanionLedger(seen: defaults.stringArray(forKey: scopeKey + ".seen") ?? [], attempted: defaults.stringArray(forKey: scopeKey + ".attempted") ?? [], delivered: defaults.stringArray(forKey: scopeKey + ".delivered") ?? [], dismissed: defaults.stringArray(forKey: scopeKey + ".dismissed") ?? [])
+        notificationsEnabled = defaults.bool(forKey: scopeKey + ".enabled")
+        resultNotificationsEnabled = defaults.object(forKey: scopeKey + ".results") as? Bool ?? true
+        showNotificationPreviews = defaults.bool(forKey: scopeKey + ".previews")
+        // Honor a prior explicit opt-out once, then keep the two surfaces independent.
+        if let saved = defaults.object(forKey: scopeKey + ".bubblePreviews") as? Bool {
+            showBubblePreviews = saved
+        } else {
+            showBubblePreviews = defaults.object(forKey: scopeKey + ".previews") as? Bool ?? true
+            defaults.set(showBubblePreviews, forKey: scopeKey + ".bubblePreviews")
+        }
+        mutedUntil = defaults.object(forKey: scopeKey + ".muted") as? Date
+    }
+
+    private func signedOut() {
+        endSession()
+        connection = "signed-out"
+        dismissSpeech()
+        allItems = []
+        items = []
+        runningCount = 0; queuedCount = 0; activeWork = []
+        dismissPanel()
+    }
+
+    private func receiveAttention(_ event: CompanionAttention.Event) {
+        switch event {
+        case .signedOut:
+            signedOut()
+        case .disconnected:
+            connection = "offline"
+            refreshBubble()
+            ledger.disconnected()
+            delivery?.interrupt()
+            clearApprovalContexts()
+        case .reading:
+            delivery?.beginSnapshot()
+        case .snapshot(let snapshot):
+            connection = "connected"
+            runningCount = snapshot.runningCount
+            queuedCount = snapshot.queuedCount
+            activeWork = snapshot.activeWork ?? []
+            refreshBubble()
+            let keys = Set(snapshot.items.map(\.key))
+            confirmationFailures.formIntersection(keys)
+            submittedApprovals.formIntersection(keys)
+            allItems = snapshot.items
+            let fresh = ledger.receive(snapshot.items)
+            for item in snapshot.items where isViewing?(item) == true { ledger.markSeen(item.key) }
+            items = ledger.visible(snapshot.items)
+            saveLedger()
+            clearResolvedNotifications()
+            delivery?.receive(fresh)
+            checkBudget()
         }
     }
-    private func scheduleRefresh() {
-        // Coalesce tool-stream invalidations instead of downloading history for every token.
-        guard reconnectTask == nil else { return }
-        let current = generation
-        reconnectTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 700_000_000) } catch { return }
-            guard let self, self.generation == current else { return }
-            self.reconnectTask = nil
-            if let pending = self.refreshTask { await pending.value }
-            guard self.generation == current else { return }
-            self.refresh()
-        }
-    }
-    private func scheduleReconnect() {
-        sync.close(); socketOpen = false
-        guard reconnectTask == nil else { return }
-        let current = generation
-        let delay = min(30, pow(2, Double(retry))); retry += 1
-        reconnectTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) } catch { return }
-            guard let self, self.generation == current else { return }
-            self.reconnectTask = nil; self.refresh()
-        }
-    }
+
     private func saveLedger() {
         guard !scopeKey.isEmpty else { return }
         defaults.set(Array(ledger.attempted).sorted(), forKey: scopeKey + ".attempted")
@@ -374,7 +389,6 @@ private final class CompanionSpeechPanel: NSPanel {
         if let speech {
             self.speech = speech.retaining(allItems, seen: ledger.seen)
             if self.speech == nil { dismissSpeech() }
-            else { positionSpeech() }
         }
         let current = generation, scope = scopeKey
         UNUserNotificationCenter.current().getDeliveredNotifications { [weak self] notifications in
@@ -406,21 +420,47 @@ private final class CompanionSpeechPanel: NSPanel {
         if destinations.count == 1, let item = destinations.first {
             open(item)
         } else {
-            if panel?.isVisible != true { togglePanel() }
+            showPanel(.messages)
             noticeExpired = destinations.isEmpty
         }
     }
+    func bindMainWindow(_ window: NSWindow, visibleConversationId: @escaping () -> String?) {
+        let foreground = { [weak window] in
+            guard let window else { return false }
+            // A nonactivating pet panel can make NSApp active while the main window is in the background.
+            return NSApp.isActive && window.isKeyWindow && window.isVisible && !window.isMiniaturized
+        }
+        isForeground = foreground
+        isViewing = { item in foreground() && visibleConversationId() == item.conversationId }
+    }
     func viewingDidChange() {
         if isForeground?() == true {
-            dismissSpeech()
-            resultTask?.cancel(); resultTask = nil; pendingResults = []
+            if speech != nil { dismissSpeech() }
+            delivery?.interrupt()
         }
         for item in allItems where isViewing?(item) == true { ledger.markSeen(item.key) }
         items = ledger.visible(allItems); saveLedger()
         if !preview { clearResolvedNotifications() }
     }
     func markResultsRead() {
-        for item in items where !item.requiresAction { ledger.markSeen(item.key) }
+        let results = items.filter { !$0.requiresAction }
+        for item in results { ledger.markSeen(item.key) }
+        if !preview, let accounts, !results.isEmpty {
+            let groups = Dictionary(grouping: results, by: \.conversationId)
+            let previous = readTask, current = generation
+            readTask = Task { [weak self] in
+                await previous?.value
+                for (conversationId, group) in groups {
+                    let ids = group.compactMap(\.messageId)
+                    for offset in stride(from: 0, to: ids.count, by: 100) {
+                        guard self?.generation == current, !Task.isCancelled else { return }
+                        let body: [String: Any] = ["conversationId": conversationId, "messageIds": Array(ids.dropFirst(offset).prefix(100))]
+                        // Local state remains usable while disconnected. Visible rows resend receipts.
+                        _ = try? await accounts.request("/v1/notifications/read", post: true, body: body, timeout: 8)
+                    }
+                }
+            }
+        }
         items = ledger.visible(allItems); saveLedger(); if !preview { clearResolvedNotifications() }
     }
     func dismissReminder(_ item: CompanionItem) {
@@ -429,6 +469,8 @@ private final class CompanionSpeechPanel: NSPanel {
         if !preview { clearResolvedNotifications() }
     }
     func setResultNotifications(_ enabled: Bool) {
+        guard enabled != resultNotificationsEnabled else { return }
+        delivery?.resultsChanged()
         resultNotificationsEnabled = enabled
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".results") }
     }
@@ -436,54 +478,31 @@ private final class CompanionSpeechPanel: NSPanel {
         showNotificationPreviews = enabled
         if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".previews") }
     }
-    private func queueResults(_ candidates: [CompanionItem]) {
-        guard !candidates.isEmpty, !isMuted, isForeground?() != true else { return }
-        pendingResults.formUnion(candidates.map(\.key))
-        guard resultTask == nil else { return }
+    func setBubblePreviews(_ enabled: Bool) {
+        guard canEditBubblePreviews else { return }
+        defaults.set(enabled, forKey: scopeKey + ".bubblePreviews")
+        showBubblePreviews = enabled
+    }
+    private func monitorBudget() {
+        budgetTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                guard let self else { return }
+                self.checkBudget()
+            }
+        }
+    }
+
+    private func checkBudget() {
+        guard budgetCheck == nil, notificationsEnabled, !isMuted else { return }
         let current = generation
-        resultTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+        budgetCheck = Task { [weak self] in
             guard let self, self.generation == current else { return }
-            let keys = self.pendingResults
-            self.pendingResults = []; self.resultTask = nil
-            await self.present(self.allItems.filter { keys.contains($0.key) }, generation: current)
+            await self.presentBudgetPause(generation: current)
+            if self.generation == current { self.budgetCheck = nil }
         }
     }
-    private func noticeText(_ candidates: [CompanionItem]) -> (String, String) {
-        let item = candidates[0]
-        if candidates.count > 1 {
-            return (item.requiresAction ? DesktopLanguage.text("有 \(candidates.count) 件事需要你处理", "\(candidates.count) items need your attention") : DesktopLanguage.text("有 \(candidates.count) 项回复已准备好", "\(candidates.count) replies are ready"), DesktopLanguage.text("打开 hi harness 查看全部事项。", "Open hi harness to view all tasks."))
-        }
-        if showNotificationPreviews { return (item.displayTitle, String(item.displaySummary.prefix(160))) }
-        let titles = ["approval": DesktopLanguage.text("有一项请求等待你确认", "A request needs your confirmation"), "unknown": DesktopLanguage.text("有一项执行结果需要核对", "A run result needs review"), "failed": DesktopLanguage.text("有一项请求未能完成", "A request did not complete"), "result": DesktopLanguage.text("你等待的回复已准备好", "The reply you’re waiting for is ready")]
-        return (titles[item.kind]!, DesktopLanguage.text("打开 hi harness 查看详情。", "Open hi harness for details."))
-    }
-    // Claim is durable before presenting. A lost acknowledgement remains unknown, never retried as a new send.
-    private func claimOutputs(_ items: [CompanionItem], channel: String, generation current: UUID) async -> [(CompanionItem, String?)] {
-        var claimed: [(CompanionItem, String?)] = []
-        for item in items {
-            guard generation == current else { break }
-            guard let id = item.outputRequestId else { claimed.append((item, nil)); continue }
-            guard item.outputChannels?.contains(channel) == true, let accounts else { continue }
-            do {
-                let reply = try await accounts.request("/v1/outputs/\(id)/claim", post: true, body: ["channelId": channel]) as? [String: Any]
-                if let deliveryId = reply?["deliveryId"] as? String {
-                    var currentItem = item
-                    if let preview = reply?["preview"] as? String { currentItem.summary = preview }
-                    claimed.append((currentItem, deliveryId))
-                }
-            } catch { /* No claim receipt: do not present or try another channel. */ }
-        }
-        return claimed
-    }
-    private func reportOutputs(_ claimed: [(CompanionItem, String?)], state: String, generation current: UUID) async {
-        for (item, deliveryId) in claimed {
-            guard generation == current, let accounts else { return }
-            guard let id = item.outputRequestId, let deliveryId else { continue }
-            do { _ = try await accounts.request("/v1/outputs/\(id)/receipt", post: true, body: ["deliveryId": deliveryId, "state": state]) }
-            catch { /* Host retains unknown; an HTTP failure must not resend the notification. */ }
-        }
-    }
+
     // The server claims one attempt per account cycle across Agents and app restarts.
     // Permission/quiet mode are checked before claiming; an uncertain send is never retried.
     private func presentBudgetPause(generation current: UUID) async {
@@ -511,98 +530,46 @@ private final class CompanionSpeechPanel: NSPanel {
             }
         }
     }
-    private func present(_ candidates: [CompanionItem], generation current: UUID) async {
-        guard generation == current, !isMuted, isForeground?() != true else { return }
-        let live = Set(allItems.map(\.key))
-        var candidates = candidates.filter {
-            live.contains($0.key) && !ledger.seen.contains($0.key)
-                && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled)
-        }
-        if pet?.isVisible == true, panel?.isVisible != true, CompanionSpeech(candidates) != nil {
-            let claimed = await claimOutputs(candidates.filter { $0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble") }, channel: "companion_bubble", generation: current)
-            guard generation == current else { return }
-            let live = claimed.filter { !ledger.seen.contains($0.0.key) && isViewing?($0.0) != true }
-            let shown = showSpeech(live.map { $0.0 })
-            if shown { ledger.markDelivered(live.map { $0.0 }); saveLedger() }
-            await reportOutputs(live, state: shown ? "accepted" : "failed", generation: current)
-            await reportOutputs(claimed.filter { entry in !live.contains(where: { $0.0.key == entry.0.key }) }, state: "failed", generation: current)
-            return
-        }
-        candidates.removeAll { !$0.systemNotification }
-        guard !candidates.isEmpty else { return }
-        guard notificationsEnabled else { return }
-        let center = UNUserNotificationCenter.current()
-        let settings = await center.notificationSettings()
-        guard generation == current, !isMuted, notificationsEnabled, isForeground?() != true else { return }
-        guard settings.authorizationStatus == .authorized else {
-            notificationError = DesktopLanguage.text("系统通知未允许，请到系统设置 → 通知中检查当前 hi harness 应用。", "System notifications aren’t allowed. Check hi harness in System Settings → Notifications.")
-            return
-        }
-        // Permission queries yield. Recheck reading/focus so a late answer cannot cause
-        // a banner after the user has already opened or resolved the item.
-        let keys = Set(candidates.map(\.key))
-        var remaining = allItems.filter { keys.contains($0.key) && $0.systemNotification && !ledger.seen.contains($0.key) && isViewing?($0) != true && ($0.requiresAction || resultNotificationsEnabled) }
-        guard !remaining.isEmpty else { return }
-        guard isForeground?() != true else { return }
-        let claimed = await claimOutputs(remaining, channel: "desktop_notification", generation: current)
-        guard generation == current else { return }
-        guard !isMuted, notificationsEnabled, isForeground?() != true else {
-            await reportOutputs(claimed, state: "failed", generation: current); return
-        }
-        remaining = claimed.map { $0.0 }.filter { !ledger.seen.contains($0.key) && isViewing?($0) != true }
-        await reportOutputs(claimed.filter { entry in !remaining.contains(where: { $0.key == entry.0.key }) }, state: "failed", generation: current)
-        guard !remaining.isEmpty else { return }
-        let sent = claimed.filter { entry in remaining.contains(where: { $0.key == entry.0.key }) }
-        let (liveTitle, liveBody) = noticeText(remaining)
-        let content = UNMutableNotificationContent()
-        content.title = liveTitle; content.body = liveBody
-        content.threadIdentifier = scopeKey
-        content.userInfo = ["scope": scopeKey, "keys": remaining.map(\.key)]
-        let keyHash = SHA256.hash(data: Data(remaining.map(\.key).sorted().joined(separator: "\n").utf8)).map { String(format: "%02x", $0) }.joined()
-        let identifier = scopeKey + ":" + keyHash
-        do {
-            try await center.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-            guard generation == current else { center.removeDeliveredNotifications(withIdentifiers: [identifier]); return }
-            ledger.markDelivered(remaining); saveLedger()
-            clearResolvedNotifications()
-            await reportOutputs(sent, state: "accepted", generation: current)
-        } catch {
-            await reportOutputs(sent, state: "unknown_outcome", generation: current)
-            if generation == current { notificationError = DesktopLanguage.text("无法确认系统通知已送达，事项仍保留在伙伴面板。", "Delivery is unconfirmed. The task remains in Pet messages.") } }
-    }
     func mute() {
         mutedUntil = isMuted ? nil : Date().addingTimeInterval(3600)
         if isMuted {
             dismissSpeech()
-            resultTask?.cancel(); resultTask = nil; pendingResults = []
+            delivery?.interrupt()
         }
+        if !isMuted { refreshBubble() }
         if !scopeKey.isEmpty { defaults.set(mutedUntil, forKey: scopeKey + ".muted") }
     }
+    private func applyNotifications(_ enabled: Bool) {
+        guard notificationsEnabled != enabled else { return }
+        delivery?.bannersChanged()
+        notificationsEnabled = enabled
+        if !scopeKey.isEmpty { defaults.set(enabled, forKey: scopeKey + ".enabled") }
+    }
+
     func setNotifications(_ enabled: Bool) {
         notificationError = ""
         guard !preview else { notificationsEnabled = enabled; return }
+        let choice = UUID()
+        notificationChoice = choice
+        guard enabled else { applyNotifications(false); return }
         let current = generation
         Task {
             do {
-                if enabled {
-                    let center = UNUserNotificationCenter.current()
-                    let settings = await center.notificationSettings()
-                    guard self.generation == current else { return }
-                    if settings.authorizationStatus == .denied {
-                        self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 hi harness 应用。", "System notifications are off. Allow notifications for hi harness in System Settings.")
-                        return
-                    }
-                    let allowed = try await center.requestAuthorization(options: [.alert])
-                    guard self.generation == current else { return }
-                    guard allowed else { self.notificationError = DesktopLanguage.text("系统通知尚未允许，请在系统设置中开启。", "Allow notifications in System Settings."); return }
+                let center = UNUserNotificationCenter.current()
+                let settings = await center.notificationSettings()
+                guard self.generation == current && self.notificationChoice == choice else { return }
+                if settings.authorizationStatus == .denied {
+                    self.notificationError = DesktopLanguage.text("系统通知已关闭，请到系统设置 → 通知中允许当前 hi harness 应用。", "System notifications are off. Allow notifications for hi harness in System Settings.")
+                    return
                 }
-                guard self.generation == current else { return }
-                self.notificationsEnabled = enabled
-                if !self.scopeKey.isEmpty { self.defaults.set(enabled, forKey: self.scopeKey + ".enabled") }
+                let allowed = try await center.requestAuthorization(options: [.alert])
+                guard self.generation == current && self.notificationChoice == choice else { return }
+                guard allowed else { self.notificationError = DesktopLanguage.text("系统通知尚未允许，请在系统设置中开启。", "Allow notifications in System Settings."); return }
+                self.applyNotifications(true)
             } catch {
                 let error = error as NSError
                 NSLog("hi harness notification authorization failed: %@ (%ld)", error.domain, error.code)
-                if self.generation == current {
+                if self.generation == current && self.notificationChoice == choice {
                     self.notificationError = error.domain == UNErrorDomain && error.code == UNError.Code.notificationsNotAllowed.rawValue
                         ? DesktopLanguage.text("系统未允许通知，请到系统设置 → 通知中允许当前 hi harness 应用。", "Allow hi harness notifications in System Settings → Notifications.")
                         : DesktopLanguage.text("暂时无法开启系统通知，请稍后重试。", "Could not enable system notifications. Try again later.")
@@ -656,9 +623,9 @@ private final class CompanionSpeechPanel: NSPanel {
 
     // Only the open panel needs details. Keep them out of the ledger and notification previews.
     private func loadApprovalContexts() {
-        guard panel?.isVisible == true, !preview, let accounts else { return }
+        guard showingMessages, panel?.isVisible == true, !preview, let accounts else { return }
         guard connection == "connected" else { clearApprovalContexts(); return }
-        let pending = items.filter { $0.approvalPath != nil }
+        let pending = panelItems.filter { $0.approvalPath != nil }
         if let approvalItems, approvalIdentity == accounts.identity.revision,
            pending.elementsEqual(approvalItems, by: { $0.matchesApproval($1) }) { return }
         clearApprovalContexts()
@@ -722,47 +689,106 @@ private final class CompanionSpeechPanel: NSPanel {
                 else { self.confirmationFailures.insert(item.key) }
             }
             // Let the server resolve the item without holding the submit lock through a refresh.
-            if self.refreshTask == nil { self.refresh() } else { self.scheduleRefresh() }
+            self.attention?.refresh()
         }
     }
 
+    func toggleComposer() {
+        if surface == .composer { dismissPanel() } else { showPanel(.composer) }
+    }
+    var bellOpensMainChat: Bool {
+        !preview && connection == "connected" && notificationError.isEmpty && items.isEmpty &&
+            runningCount == 0 && queuedCount == 0 && activeWork.isEmpty
+    }
+    var bellActionTitle: String {
+        bellOpensMainChat ? DesktopLanguage.openMainChat : DesktopLanguage.openPetMessages
+    }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.items.first { $0.action == #selector(togglePanel) }?.title = bellActionTitle
+    }
     @objc func togglePanel() {
-        guard !isClosed else { return }
-        dismissSpeech()
+        if bellOpensMainChat { open() }
+        else if surface == .messages { dismissPanel() }
+        else { showPanel(.messages) }
+    }
+    func showUsage() { showPanel(.usage) }
+
+    private func showPanel(_ next: Surface) {
+        guard !isClosed, pet != nil else { return }
         noticeExpired = false
-        if panel?.isVisible == true { dismissPanel(); return }
+        if surface != next {
+            if surface == .usage { usage.dismiss() }
+            clearApprovalContexts()
+            surface = next
+            if next == .usage { usage.load() }
+            switch next {
+            case .messages, .stack: dismissSpeech()
+            case .composer, .usage: refreshBubble()
+            }
+        }
+        if let panel, panel.isVisible {
+            sizePanel(panel.frame.size)
+            loadApprovalContexts()
+            return
+        }
         if panel == nil {
-            let panel = CompanionPanel(contentRect: NSRect(x: 0, y: 0, width: 352, height: 380), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            let panel = CompanionPanel(contentRect: NSRect(origin: .zero, size: CompanionPanelView.composerSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.title = DesktopLanguage.text("hi harness 桌宠消息", "hi harness pet messages")
             panel.isOpaque = false; panel.backgroundColor = .clear; panel.hasShadow = true
             panel.level = .floating; panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel.hidesOnDeactivate = false; panel.isMovableByWindowBackground = true
             panel.acceptsMouseMovedEvents = true
-            panel.contentView = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
             self.panel = panel
+            observers.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: panel, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.panel?.isVisible == true, !self.panelIsKey else { return }
+                    self.dismissPanel()
+                }
+            })
         }
-        guard let pet, let panel else { return }
-        let target = NSPoint(x: pet.frame.maxX - panel.frame.width - 10, y: pet.frame.maxY + 8)
-        panel.setFrameOrigin(clamped(target, size: panel.frame.size)); panel.makeKeyAndOrderFront(nil)
+        guard pet != nil, let panel else { return }
+        // The native window follows the visible controls so empty space never intercepts clicks.
+        let host = NSHostingView(rootView: CompanionPanelView(model: self).focusEffectDisabled())
+        host.sizingOptions = []
+        panel.contentView = host
+        sizePanel(host.fittingSize)
+        panel.makeKeyAndOrderFront(nil)
         loadApprovalContexts()
+        // Outside-click monitors bypass NSWindow's own mouse-event filtering.
+        guard !panel.ignoresMouseEvents else { return }
         let mouseDown: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         if let monitor = NSEvent.addLocalMonitorForEvents(matching: mouseDown, handler: { [weak self] event in
-            if let self, event.window !== self.panel, event.window !== self.pet { self.dismissUsageOrPanel() }
+            if let self, event.window !== self.panel, event.window !== self.pet, event.window !== self.speechPanel { self.dismissPanel() }
             return event
         }) { panelClickMonitors.append(monitor) }
         if let monitor = NSEvent.addGlobalMonitorForEvents(matching: mouseDown, handler: { [weak self] _ in
-            self?.dismissUsageOrPanel()
+            self?.dismissPanel()
         }) { panelClickMonitors.append(monitor) }
     }
-    func dismissUsageOrPanel() {
-        if usage.mode != .closed { usage.dismiss() } else { dismissPanel() }
+    func sizePanel(_ size: NSSize) {
+        guard let surface, let panel, let pet, let screen = pet.screen ?? NSScreen.main else { return }
+        let occupied = speech != nil || composingWork != nil ? speechPanel?.frame : nil
+        var measured = size
+        if surface != .composer {
+            let limit = CompanionPanelView.listHeightLimit(near: pet.frame, in: screen.visibleFrame, avoiding: occupied)
+            if listHeightLimit != limit { listHeightLimit = limit }
+            measured.height = min(size.height, limit)
+        }
+        let target = CompanionPanelView.frame(near: pet.frame, size: measured, in: screen.visibleFrame,
+            above: surface != .composer, avoiding: occupied)
+        if panel.frame != target { panel.setFrame(target, display: true, animate: false) }
     }
     func dismissPanel() {
+        surface = nil
+        if speech == nil { speechPanel?.orderOut(nil) }
         usage.dismiss()
         clearApprovalContexts()
         for monitor in panelClickMonitors { NSEvent.removeMonitor(monitor) }
         panelClickMonitors.removeAll()
+        // A hidden SwiftUI editor must not regain the key window on a late receipt.
+        panel?.makeFirstResponder(nil)
         panel?.orderOut(nil)
+        panel?.contentView = nil
     }
     @objc func togglePetVisibility() { setPetVisible(!petVisible) }
     func setPetVisible(_ visible: Bool) {
@@ -802,36 +828,61 @@ private final class CompanionSpeechPanel: NSPanel {
     private func didMove() {
         guard let pet else { return }
         defaults.set(NSStringFromPoint(pet.frame.origin), forKey: "companion.position")
-        if speech != nil { positionSpeech() }
+        if speechPanel?.isVisible == true { positionSpeech() }
+        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
         onPetFrameChanged?()
     }
-    @discardableResult private func showSpeech(_ candidates: [CompanionItem]) -> Bool {
-        guard !candidates.isEmpty, !isMuted, isForeground?() != true, pet?.isVisible == true, panel?.isVisible != true,
+    @discardableResult func showSpeech(_ candidates: [CompanionItem]) -> Bool {
+        guard !candidates.isEmpty, deliveryChannel == .bubble,
               let next = CompanionSpeech((speech?.items ?? []) + candidates) else { return false }
         speech = next
-        if speechPanel == nil {
-            let bubble = CompanionSpeechPanel(contentRect: NSRect(x: 0, y: 0, width: 248, height: 148), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-            bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
-            bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = false
-            bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-            bubble.hidesOnDeactivate = false
-            bubble.contentView = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
-            speechPanel = bubble
-        }
-        positionSpeech(); speechPanel?.orderFrontRegardless(); speechHover(false)
+        refreshBubble()
+        speechHover(speechPanel?.frame.contains(NSEvent.mouseLocation) == true)
         return true
     }
+
+    // The status above the editor is a view of current work, not a notification.
+    var composingWork: CompanionWork? {
+        guard surface == .composer, petVisible, !petCompacted, !isClosed, connection == "connected", !isMuted else { return nil }
+        return activeWork.last
+    }
+    // Reminders take precedence over work. Only reposition the other window when
+    // the occupied area changes, including when a reminder arrives after editing began.
+    private func refreshBubble() {
+        let visible = speech != nil || composingWork != nil
+        guard visible != (speechPanel?.isVisible == true) else { return }
+        if visible { revealBubble() }
+        else {
+            speechPanel?.orderOut(nil)
+            if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        }
+    }
+    private func revealBubble() {
+        if speechPanel == nil {
+            let bubble = CompanionSpeechPanel(contentRect: NSRect(origin: .zero, size: CompanionSpeechView.size), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            bubble.title = DesktopLanguage.text("hi harness 桌宠提醒", "hi harness pet reminder")
+            bubble.isOpaque = false; bubble.backgroundColor = .clear; bubble.hasShadow = true
+            bubble.level = .floating; bubble.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            bubble.hidesOnDeactivate = false
+            let content = NSHostingView(rootView: CompanionSpeechView(model: self).focusEffectDisabled())
+            // The SwiftUI view is empty between alerts. Keep its window at the full bubble size.
+            content.sizingOptions = []
+            bubble.contentView = content
+            speechPanel = bubble
+        }
+        positionSpeech()
+        if let panel, panel.isVisible { sizePanel(panel.frame.size) }
+        speechPanel?.orderFrontRegardless()
+    }
     private func positionSpeech() {
-        guard let pet, let bubble = speechPanel, let speech else { return }
-        bubble.setContentSize(NSSize(width: 248, height: speech.items.count > 1 ? 116 : 148))
-        let frame = (pet.screen ?? NSScreen.main ?? NSScreen.screens[0]).visibleFrame
-        speechBelowPet = pet.frame.maxY + bubble.frame.height + 8 > frame.maxY - 12
-        let x = min(max(pet.frame.midX - bubble.frame.width + 48, frame.minX + 12), frame.maxX - bubble.frame.width - 12)
-        let y = speechBelowPet ? pet.frame.minY - bubble.frame.height - 8 : pet.frame.maxY + 8
-        bubble.setFrameOrigin(NSPoint(x: x, y: min(max(y, frame.minY + 12), frame.maxY - bubble.frame.height - 12)))
+        guard let pet, let bubble = speechPanel else { return }
+        let screen = pet.screen ?? NSScreen.main ?? NSScreen.screens[0]
+        let target = CompanionSpeechView.frame(near: pet.frame, in: screen.visibleFrame)
+        if bubble.frame != target { bubble.setFrame(target, display: true, animate: false) }
     }
     func dismissSpeech() {
-        speechTask?.cancel(); speechTask = nil; speech = nil; speechPanel?.orderOut(nil)
+        speechTask?.cancel(); speechTask = nil; speech = nil
+        refreshBubble()
     }
     func speechHover(_ hovered: Bool) {
         speechTask?.cancel(); speechTask = nil
@@ -843,8 +894,12 @@ private final class CompanionSpeechPanel: NSPanel {
     }
     func openSpeech() {
         guard let speech else { return }
-        if preview { togglePanel(); return }
-        openNotices(speech.items.map(\.key))
+        if speech.items.count > 1 {
+            // Expand only these messages. Follow live state for reads and approval changes.
+            guard !speech.expanded(in: items).isEmpty else { dismissSpeech(); return }
+            showPanel(.stack(speech))
+        } else if preview { togglePanel() }
+        else { openNotice(speech.lead.key) }
     }
     func setPreview(_ scene: String) {
         dismissSpeech()
@@ -863,6 +918,32 @@ private final class CompanionSpeechPanel: NSPanel {
         default: items = []
         }
         allItems = items
+        refreshBubble()
         if scene == "attention" { dismissPanel(); showSpeech(items) }
+    }
+}
+
+extension DesktopCompanion: CompanionDeliveryHost {
+    var deliveryChannel: CompanionChannel? {
+        guard !isClosed, !isMuted, isForeground?() != true else { return nil }
+        // Only the full inbox already shows every incoming item.
+        if pet?.isVisible == true && surface != .messages { return .bubble }
+        return notificationsEnabled ? .banner : nil
+    }
+
+    func currentDeliveryItem(_ candidate: CompanionItem) -> CompanionItem? {
+        guard let item = allItems.first(where: {
+                  $0.key == candidate.key && $0.outputRequestId == candidate.outputRequestId &&
+                  $0.outputOffer == candidate.outputOffer
+              }),
+              !ledger.seen.contains(item.key), isViewing?(item) != true,
+              item.requiresAction || resultNotificationsEnabled else { return nil }
+        return item
+    }
+
+    func recordDelivery(_ items: [CompanionItem], via channel: CompanionChannel) {
+        ledger.markDelivered(items)
+        saveLedger()
+        if channel == .banner { clearResolvedNotifications() }
     }
 }

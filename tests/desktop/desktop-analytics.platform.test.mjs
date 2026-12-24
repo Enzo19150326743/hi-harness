@@ -18,6 +18,19 @@ const chrome =
 // Run the production entry and the installed SDK. Replace the native service and capture XHR locally.
 function exerciseDesktop(publicBuild, sidebar) {
   if (sidebar) window.__hhDesktopLanguage = sidebar;
+  // Exercise the hidden, not-yet-painted layer at the narrow width. Let the real
+  // image finish loading, but hold its first paint until the sidebar is selected.
+  let releasePortrait;
+  if (sidebar === 'en') {
+    function hold(event) {
+      if (!event.target.matches?.('.main-chat-card .pet-frame img')) return;
+      document.removeEventListener('load', hold, true);
+      event.stopImmediatePropagation();
+      const image = event.target;
+      releasePortrait = () => image.dispatchEvent(new Event('load'));
+    }
+    document.addEventListener('load', hold, true);
+  }
   const requests = [];
   const errors = [];
   window.addEventListener('error', (e) => errors.push(e.message));
@@ -110,8 +123,34 @@ function exerciseDesktop(publicBuild, sidebar) {
         await until(() => row.getAttribute('aria-current') === 'page');
         if (!open()) throw new Error('Pinned list collapsed');
       }
-      document.querySelector('.main-chat-card').click();
+      // During a skin change the next canvas is mounted hidden before its atlas loads.
+      const portrait = () =>
+        Array.from(document.querySelectorAll('.main-chat-card canvas')).find((canvas) => {
+          if (
+            !canvas.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+            !canvas.offsetWidth ||
+            !canvas.offsetHeight
+          )
+            return false;
+          const pixels = canvas
+            .getContext('2d')
+            .getImageData(0, 0, canvas.width, canvas.height).data;
+          return pixels.some((value, index) => index % 4 === 3 && value !== 0);
+        });
+      if (sidebar === 'en') {
+        await until(() => releasePortrait);
+        if (portrait()) throw new Error('Unloaded portrait was considered ready');
+        releasePortrait();
+      }
+      await until(portrait);
+      const canvas = portrait();
+      const still = canvas.toDataURL();
+      canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+      canvas.click();
       await until(() => document.querySelector('.main-chat-card[aria-current=page]'));
+      await new Promise((resolve) => setTimeout(resolve, 350));
+      if (portrait() !== canvas || canvas.toDataURL() !== still)
+        throw new Error('Sidebar pet moved on hover or click');
       if (!open()) throw new Error('Main chat collapsed the pinned list');
       pin.click();
       await until(() => pin.getAttribute('aria-pressed') === 'false');

@@ -4,7 +4,9 @@ import { Label } from '@heroui/react/label';
 import { TextArea } from '@heroui/react/textarea';
 import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
 import { desktopLanguage, t } from '../../i18n/locale.js';
+import { Icon } from '../../ui/components.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
+import { SettingsPageActions } from '../settings/settings.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { useEffect, useState } from 'react';
@@ -208,8 +210,37 @@ export function PluginsPanel({
   }
   return (
     <section className="page plugin-manager grouped-settings">
-      <div className="plugin-actions" style={{ justifyContent: 'flex-end', marginBottom: 12 }}>
-        {stale && (
+      <SettingsPageActions>
+        <div className="plugin-install-actions">
+          <LocalPluginTrial
+            disabled={disabled || !catalog}
+            onChanged={async () => {
+              setBusy({ kind: 'trial' });
+              await changed();
+              window.dispatchEvent(new Event('hh-speech-settings-changed'));
+              setBusy(undefined);
+            }}
+          />
+          <button
+            type="button"
+            className="pill primary"
+            aria-haspopup="dialog"
+            aria-label={t('plugins.install')}
+            data-ui-tooltip={t('plugins.installTitle')}
+            disabled={disabled || !catalog}
+            onClick={() => {
+              setError(undefined);
+              setNotice('');
+              setInstalling(true);
+            }}
+          >
+            <Icon name="plus" />
+            <span>{t('plugins.install')}</span>
+          </button>
+        </div>
+      </SettingsPageActions>
+      {stale && (
+        <div>
           <button
             type="button"
             className="settings-row-action"
@@ -218,29 +249,8 @@ export function PluginsPanel({
           >
             {t('plugins.retryRefresh')}
           </button>
-        )}
-        <LocalPluginTrial
-          disabled={disabled || !catalog}
-          onChanged={async () => {
-            setBusy({ kind: 'trial' });
-            await changed();
-            window.dispatchEvent(new Event('hh-speech-settings-changed'));
-            setBusy(undefined);
-          }}
-        />
-        <button
-          type="button"
-          className="settings-row-action"
-          disabled={disabled || !catalog}
-          onClick={() => {
-            setError(undefined);
-            setNotice('');
-            setInstalling(true);
-          }}
-        >
-          {t('plugins.install')}
-        </button>
-      </div>
+        </div>
+      )}
       {updates?.unavailable && <p className="plugin-note">{t('plugins.autoCheckFailed')}</p>}
       {stale && (
         <FeedbackToast blocking>

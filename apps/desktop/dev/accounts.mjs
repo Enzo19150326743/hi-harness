@@ -1,5 +1,10 @@
-import { petAssetsMaxBytes, petZipMaxBytes } from '@hi-harness/contracts';
-import { isVisibleDirectoryName } from '@hi-harness/fs';
+import {
+  CHAT_ATTACHMENT_ID_PATTERN,
+  petAssetsMaxBytes,
+  petZipMaxBytes,
+} from '@hi-harness/contracts';
+import { isChatInlineImagePath } from '@hi-harness/contracts/chat-attachment';
+import { isVisibleDirectoryName, sniffSafeImageMimeType } from '@hi-harness/fs';
 import { windowsAttachment } from './windows-attachments.mjs';
 import { createHash } from 'node:crypto';
 import { request as httpRequest } from 'node:http';
@@ -10,6 +15,43 @@ const cookieName = 'hh_desktop_session';
 const loginCookieName = 'hh_desktop_login';
 const revision = (identity) => createHash('sha256').update(JSON.stringify(identity)).digest('hex');
 const error = (code, status = 400) => Object.assign(new Error(code), { status });
+
+// Keep the SDK's unread page and single optional cursor in sync with DesktopLocation.
+function isPagedChatRoute(method, target) {
+  if (
+    method !== 'GET' ||
+    !target.startsWith('/v1/chat/conversations/') ||
+    target.length > 300 + 9 * 4096
+  )
+    return false;
+  const [page, second, third, extra] = target.split('&', 4);
+  if (
+    extra !== undefined ||
+    !/^\/v1\/chat\/conversations\/[A-Za-z0-9_-]{1,200}\?limit=200$/.test(page)
+  )
+    return false;
+  if (third === undefined) return second === 'paged=1';
+  const sequence = /^beforeSeq=([1-9][0-9]{0,15})$/.exec(second);
+  if (sequence) return third === 'paged=1' && Number.isSafeInteger(Number(sequence[1]));
+  const native = second === 'paged=1';
+  if (!native && third !== 'paged=1') return false;
+  const field = native ? third : second;
+  const prefix = native ? 'nativeCursor=' : 'beforeMessageId=';
+  if (!field.startsWith(prefix)) return false;
+  const encoded = field.slice(prefix.length);
+  if (!/^[A-Za-z0-9*_.+%-]+$/.test(encoded)) return false;
+  try {
+    return decodeURIComponent(encoded).length <= (native ? 4096 : 1024);
+  } catch {
+    return false;
+  }
+}
+
+function chatImageRequest(method, path) {
+  if (method !== 'GET') return false;
+  const attachment = /^\/v1\/chat\/attachments\/([^/]+)\/content$/.exec(path);
+  return attachment ? CHAT_ATTACHMENT_ID_PATTERN.test(attachment[1]) : isChatInlineImagePath(path);
+}
 
 // Node fetch caps header wait at 5 minutes; CLI download, extraction, and probing can take longer.
 async function postCliInstall(url, options) {
@@ -65,9 +107,9 @@ function isGoalUpdatesV2Route(method, target) {
   if (pathname === '/v1/goal-updates/v2/feed') {
     if (query === undefined) return true;
     const pairs = query.split('&');
-    if (pairs.length > 5) return false;
+    if (pairs.length > 6) return false;
     return pairs.every((pair) =>
-      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18})$/.test(
+      /^(?:cursor=[a-zA-Z0-9_-]{1,512}|tz=[a-zA-Z0-9%_.+-]{1,128}|days=(?:[1-9]|1[0-4])|limit=(?:[1-9][0-9]?|100)|afterSeq=\d{1,18}|goalId=[a-zA-Z0-9_-]{1,128})$/.test(
         pair,
       ),
     );
@@ -221,6 +263,12 @@ export function desktopAccounts(
                   : 120_000,
         ),
     });
+    if (response.ok && chatImageRequest(method, path)) {
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const mime = sniffSafeImageMimeType(bytes);
+      if (!mime || response.headers.get('content-type') !== mime) throw error('image_unavailable');
+      return 'data:' + mime + ';base64,' + bytes.toString('base64');
+    }
     const value = await response.json();
     if (!response.ok)
       throw error(
@@ -267,9 +315,7 @@ export function desktopAccounts(
         (installedHost || process.platform === 'win32') &&
         ((request.method === 'POST' &&
           ['/hh-attachments/import', '/hh-attachments/add'].includes(path)) ||
-          (request.method === 'GET' &&
-            (path === '/hh-attachments/image' ||
-              (installedHost && path === '/windows-host/file'))));
+          (installedHost && request.method === 'GET' && path === '/windows-host/file'));
       const nativeIngest =
         installedHost && request.url === '/windows-host/notifications' && request.method === 'POST';
       const nativeAttention =
@@ -277,7 +323,7 @@ export function desktopAccounts(
         request.url === '/windows-host/attention' &&
         request.method === 'GET';
       const output =
-        installedHost &&
+        (installedHost || process.platform === 'win32') &&
         request.method === 'POST' &&
         /^\/windows-host\/outputs\/(presence|[a-f0-9]{64}\/(?:claim|receipt))$/.exec(request.url);
       const storageInstances = installedHost && path === '/windows-host/storage-instances';
@@ -485,11 +531,23 @@ export function desktopAccounts(
           let roots = [workspace];
           if (conversation !== null) {
             if (!/^[A-Za-z0-9_-]{1,200}$/.test(conversation)) throw error('invalid_request');
+            const source = new URLSearchParams();
+            for (const key of ['messageId', 'artifactId', 'runId']) {
+              const id = url.searchParams.get(key);
+              if (id) source.set(key, id);
+            }
+            if (source.size !== 1 || url.searchParams.has('attachmentId'))
+              throw error('invalid_request');
             const scoped = await upstream(
               identity,
-              '/v1/chat/conversations/' + conversation + '/file-roots',
+              '/v1/chat/conversations/' + conversation + '/file-roots?' + source,
             );
-            roots = [workspace, ...scoped.roots];
+            roots = scoped.roots;
+          } else if (
+            url.pathname === '/hh-attachments/add' &&
+            !url.searchParams.has('attachmentId')
+          ) {
+            throw error('invalid_request');
           }
           checkIdentity();
           const value = await windowsAttachment(request, url, workspace, checkIdentity, roots);
@@ -643,6 +701,17 @@ export function desktopAccounts(
         }
         if (nativeIngest || nativeAttention || output) {
           thisIdentity();
+          // Only native pet delivery is needed on the development server. Browser requests
+          // and installed-only capabilities such as device presence stay outside this bridge.
+          if (output && !installedHost) {
+            if (
+              request.headers.origin !== undefined ||
+              request.headers['sec-fetch-site'] !== undefined ||
+              output[1] === 'presence' ||
+              (output[1].endsWith('/claim') && body?.channelId !== 'companion_bubble')
+            )
+              throw error('forbidden', 403);
+          }
           const route = output
             ? '/v1/outputs/' + output[1]
             : nativeIngest
@@ -666,8 +735,12 @@ export function desktopAccounts(
               target,
             );
           const receiptRoute =
-            request.method === 'POST' &&
-            /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(target);
+            (request.method === 'POST' &&
+              (target === '/v1/notifications/read' || target === '/v1/notifications/items/read')) ||
+            (request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/messages\?response=receipt$/.test(
+                target,
+              ));
           const activityRoute =
             (request.method === 'GET' &&
               /^\/v1\/(?:delivery|events\?limit=50(?:&cursor=[A-Za-z0-9_-]+)?|events\/[a-f0-9]{64}(?:\/request(?:\?batchId=[A-Za-z0-9_-]{1,200})?)?)$/.test(
@@ -683,10 +756,10 @@ export function desktopAccounts(
                 target,
               ));
           const goalUpdatesV2Route = isGoalUpdatesV2Route(request.method, target);
-          const goalDraftRoute =
+          const goalActionRoute =
             request.method === 'GET'
               ? /^\/v1\/goals\/[a-zA-Z0-9_-]+\/edit-draft$/.test(target)
-              : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/attention$/.test(target);
+              : /^\/v1\/goals\/[a-zA-Z0-9_-]+\/(?:attention|edit)$/.test(target);
           const tasksRoute =
             request.method === 'GET'
               ? /^\/v1\/tasks(?:\/[a-zA-Z0-9_-]+|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)$/.test(
@@ -709,6 +782,7 @@ export function desktopAccounts(
             (request.method === 'GET' &&
               [
                 '/v1/harness-installations',
+                '/v1/harness-installations/progress',
                 '/v1/harness-installations/codex',
                 '/v1/harness-installations/codex?view=selected',
               ].includes(target)) ||
@@ -717,7 +791,7 @@ export function desktopAccounts(
                 target,
               )) ||
             (request.method === 'POST' &&
-              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)\/install|(?:dsh|gemini|antigravity)\/configure|dsh\/configure\/cancel|(?:openclaw|opencode)\/connect)$/.test(
+              /^\/v1\/harness-installations\/(?:(?:pi|codex|openclaw|opencode|antigravity|gemini|claude-code|dsh)\/install(?:\/cancel)?|(?:dsh|gemini|antigravity)\/configure|dsh\/configure\/cancel|(?:openclaw|opencode)\/connect)$/.test(
                 target,
               )) ||
             (request.method === 'GET' &&
@@ -726,12 +800,22 @@ export function desktopAccounts(
               )) ||
             (request.method === 'POST' &&
               target === '/v1/runtime-profiles/codex/default-connection');
+          const cancelTurnRoute =
+            request.method === 'POST' &&
+            /^\/v1\/conversations\/[a-zA-Z0-9_-]+\/turns\/[a-f0-9-]{36}\/cancel$/.test(target);
           const modelUsageRoute =
             (request.method === 'POST' &&
               ['/v1/model-usage/operations', '/v1/model-usage/prompt-settings'].includes(target)) ||
             (request.method === 'GET' &&
               /^\/v1\/model-usage\/(?:prompt-settings|prompts\/[a-f0-9-]{36})$/.test(target));
+          const applicationLogoRoute =
+            request.method === 'GET' &&
+            /^\/v1\/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|\/[a-z][a-z0-9-]{0,63}\/logos\/[a-f0-9]{64})$/.test(
+              target,
+            );
           const deviceManagementRoute =
+            (request.method === 'POST' && target === '/v1/devices/push/settings/test') ||
+            (['GET', 'POST'].includes(request.method) && target === '/v1/devices/push/settings') ||
             (request.method === 'GET' &&
               (target === '/v1/direct-access/status' || target === '/v1/devices')) ||
             (request.method === 'POST' &&
@@ -741,20 +825,29 @@ export function desktopAccounts(
                 /^\/v1\/devices\/[a-zA-Z0-9_-]{1,128}\/(?:revoke|rename)$/.test(target)));
           if (
             target !== '/v1/sidechat-title/settings' &&
+            !chatImageRequest(request.method, target) &&
             !browserRoute &&
+            !(request.method === 'POST' && target === '/v1/chat/references/projects') &&
+            !(
+              request.method === 'POST' &&
+              /^\/v1\/chat\/conversations\/[a-zA-Z0-9_-]+\/preview-file$/.test(target)
+            ) &&
             !receiptRoute &&
             !approvalLookup &&
-            !goalDraftRoute &&
+            !isPagedChatRoute(request.method, target) &&
+            !goalActionRoute &&
             !tasksRoute &&
             !skillsRoute &&
             !chatEvidenceRoute &&
             !goalUpdatesV2Route &&
             !memoryRoute &&
             !activityRoute &&
+            !cancelTurnRoute &&
             !modelUsageRoute &&
             !runtimeProfileRoute &&
+            !applicationLogoRoute &&
             !deviceManagementRoute &&
-            !/^\/v1\/(outputs\/(?:settings|review-models)|notifications\/voice-call\/(?:providers|settings|verify\/(?:start|confirm)|test|records(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:\/[a-zA-Z0-9_-]+\/cancel)?)|debug\/traces|themes(?:\/current|\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
+            !/^\/v1\/(outputs\/(?:settings|review-models)|notifications\/voice-call\/(?:providers|settings|verify\/(?:start|confirm)|test|records(?:\/[a-zA-Z0-9_-]+(?:\/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:\/[a-zA-Z0-9_-]+\/cancel)?)|debug\/traces|themes(?:\/current|\/apply|\/[a-z][a-z0-9-]{0,63}\/delete)?|pets(?:\?petApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/delete)|diagnostics\/(?:export|upload)|plugins(?:\/catalog|\/ui\?platform=desktop&uiApiVersion=1|\/[a-z][a-z0-9-]{0,63}\/(?:config|enable|disable|ideas\/[a-z][a-z0-9-]{0,63}\/(?:start|status)|http(?:\/[a-zA-Z0-9_-]+)+))?|agents(?:\/[a-zA-Z0-9_-]+\/name)?|me(?:\/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:\/catalog|\/[a-zA-Z0-9_-]+\/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization\/[a-zA-Z0-9_-]+|tasks\/counts|goals-tasks\/version|goal-updates(?:\?cursor=[a-zA-Z0-9_-]+)?|decision-settings(?:\/(providers|test|ollama-models))?|background-budget|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:\/(?:discover-gpt|import-gpt|[a-f0-9-]{36}\/delete))?|model-providers(?:\/[a-z][a-z0-9-]{0,63}\/models)?|computer-use\/apps(?:\/[a-f0-9]{64}\/revoke)?|conversations\/[a-zA-Z0-9_-]+\/artifacts(?:\/[a-f0-9-]{36}\/preview)?|chat\/(?:sidechats)|chat\/history-sources|chat\/history-sessions(?:\/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat\/references(?:\/(list|prepare|[a-f0-9]{64}))?|chat\/memory\/(agent|user)|schedules\/[a-zA-Z0-9_-]+\/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules\/[a-zA-Z0-9_-]+\/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|goals(?:\/[a-zA-Z0-9_-]+(?:\/(tasks|progress|conversation|state|rules))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|events\/batches\/[a-zA-Z0-9_-]+|chat\/conversations(?:\/[a-zA-Z0-9_-]+(?:\/(messages|steer|card-response|interrupt|reconcile|runtime|approvals|runs\/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$/.test(
               target,
             )
           )
@@ -768,6 +861,10 @@ export function desktopAccounts(
               target === '/v1/plugins/uninstall');
           let authorizeInstall = false;
           let authorizeHost = false;
+          const progressSignal =
+            target === '/v1/harness-installations/progress'
+              ? AbortSignal.timeout(2_500)
+              : undefined;
           if (
             ownsManagementTarget &&
             installedHost &&
@@ -778,7 +875,7 @@ export function desktopAccounts(
             target !== '/v1/harness-installations/opencode/setup' &&
             !target.endsWith('/connect')
           ) {
-            await upstream(identity, '/v1/auth/session');
+            await upstream(identity, '/v1/auth/session', 'GET', undefined, progressSignal);
             thisIdentity();
             if (!active || generation !== requestedGeneration) throw error('identity_changed', 409);
             if (pluginPackageRequest) authorizeInstall = true;
@@ -798,7 +895,7 @@ export function desktopAccounts(
             target,
             request.method,
             body,
-            undefined,
+            progressSignal,
             authorizeInstall,
             authorizeHost,
           );

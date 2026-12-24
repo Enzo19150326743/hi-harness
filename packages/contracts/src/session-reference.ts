@@ -6,8 +6,10 @@ export interface SessionReferenceSource {
   label: string;
   urlOrigins?: string[];
   iconUrl?: string;
-  /** When set, offer this source in chats using this Runtime profile. */
+  /** Originating Runtime profile. By default only offer it in chats using that profile. */
   profileId?: string;
+  /** This source can also be quoted from other profiles available to the same caller. */
+  crossProfile?: boolean;
   hasProjects?: boolean;
   searchable?: boolean;
 }
@@ -35,6 +37,8 @@ export interface PreparedSessionReference extends SessionReferenceItem {
   contextText: string;
 }
 export interface SessionReferenceProvider extends SessionReferenceSource {
+  /** Optional catalog hint. Access to list and read is authorized independently. */
+  isAvailable?(): Promise<boolean>;
   list(
     query: string,
     cursor?: string,

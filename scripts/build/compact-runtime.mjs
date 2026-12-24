@@ -84,6 +84,7 @@ export async function compactRuntime(resources, stage) {
   await include(join(hh, 'prompts/dist/templates'), join(dist, 'templates'));
   await include(join(hh, 'skills/builtin'), join(app, 'builtin'));
   await include(join(hh, 'storage/dist/sqlite/history-worker.js'), 'history-worker', true);
+  await include(join(hh, 'runtime-service/dist/install/npm-progress.js'), 'npm-progress', true);
   await include(
     join(hh, 'sqlite-store-shared/dist/readers/history-worker.js'),
     'sqlite-store-shared-history-worker',

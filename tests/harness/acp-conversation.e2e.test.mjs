@@ -518,20 +518,8 @@ test('DSH references freeze visible text from a different project without resumi
     },
   ]);
   const chat = await client.main('my-dsh');
-  const [source] = await client.referenceSources();
-  assert.deepEqual(
-    (await client.referenceSources()).map((item) => item.id),
-    ['dsh:my-dsh'],
-  );
-  assert.equal(source.profileId, 'my-dsh');
-  const first = await client.referenceSessions({ sourceId: source.id });
-  assert.deepEqual(first.items[0].project, { id: '/projects/current', name: 'current' });
-  assert.equal(first.nextCursor, 'page-2');
-  const second = await client.referenceSessions({ sourceId: source.id, cursor: first.nextCursor });
-  assert.equal(second.items[0].project.name, 'archive');
-  const filtered = await client.referenceSessions({ sourceId: source.id, query: 'archive' });
-  assert.deepEqual(filtered, second);
-  const id = second.items[0].id;
+  assert.deepEqual(await client.referenceSources(), []);
+  const id = 'history-page-2-session';
   const directory = join(root, 'sessions', '--projects-archive--', id);
   await mkdir(directory, { recursive: true });
   const path = join(directory, 'session.v4.jsonl');
@@ -556,6 +544,20 @@ test('DSH references freeze visible text from a different project without resumi
     },
   ];
   await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const [source] = await client.referenceSources();
+  assert.deepEqual(
+    (await client.referenceSources()).map((item) => item.id),
+    ['dsh:my-dsh'],
+  );
+  assert.equal(source.profileId, 'my-dsh');
+  const first = await client.referenceSessions({ sourceId: source.id });
+  assert.deepEqual(first.items[0].project, { id: '/projects/current', name: 'current' });
+  assert.equal(first.nextCursor, 'page-2');
+  const second = await client.referenceSessions({ sourceId: source.id, cursor: first.nextCursor });
+  assert.equal(second.items[0].project.name, 'archive');
+  const filtered = await client.referenceSessions({ sourceId: source.id, query: 'archive' });
+  assert.deepEqual(filtered, second);
+  assert.equal(second.items[0].id, id);
   const ref = await client.prepareReference({ sourceId: source.id, id });
   const frozen = '用户：\nThe original question.\n\n助手：\n' + reply;
   await rm(path);

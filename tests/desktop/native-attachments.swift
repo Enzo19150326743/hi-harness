@@ -6,6 +6,31 @@ import WebKit
 struct BridgeError: Error { let code: String }
 @main struct AttachmentChecks {
     @MainActor static func main() async throws {
+        let page = "/v1/chat/conversations/c-1?limit=200"
+        for query in ["&paged=1", "&beforeSeq=201&paged=1", "&beforeMessageId=native%3A1%2Fabc&paged=1", "&paged=1&nativeCursor=abc%2B%3D"] {
+            precondition(DesktopLocation.allowsPagedChat(verb: "GET", path: page + query))
+            precondition(!DesktopLocation.allowsPagedChat(verb: "POST", path: page + query))
+        }
+        for path in ["/v1/chat/conversations/c-1?limit=201&paged=1", "/v1/chat/conversations/c-1/messages?limit=200&paged=1"] {
+            precondition(!DesktopLocation.allowsPagedChat(verb: "GET", path: path))
+        }
+        for query in ["&paged=0", "&paged=1&paged=1", "&beforeSeq=0&paged=1", "&beforeSeq=1&paged=1&nativeCursor=a",
+                      "&beforeMessageId=&paged=1", "&paged=1&nativeCursor=%ZZ", "&paged=1&nativeCursor=a#b", "&paged=1&nativeCursor=" + String(repeating: "a", count: 4097)] {
+            precondition(!DesktopLocation.allowsPagedChat(verb: "GET", path: page + query))
+        }
+        let resource = "/v1/chat/conversations/c-1/messages/native%3A1%2Fabc%20%28%E5%9B%BE%29/inline-images/0"
+        precondition(DesktopLocation.allowsChatImage(verb: "GET", path: resource))
+        precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: resource))
+        let attachment = "/v1/chat/attachments/" + UUID().uuidString + "/content"
+        precondition(DesktopLocation.allowsChatImage(verb: "GET", path: attachment))
+        precondition(!DesktopLocation.allowsChatImage(verb: "POST", path: attachment))
+        precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: attachment + "?path=other"))
+        precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: "/v1/chat/attachments/not-an-id/content"))
+        for invalid in ["file:///tmp/test.png", resource + "?path=other", resource + "0", resource + "/..",
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: ".."),
+                        resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: "%00")] {
+            precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: invalid))
+        }
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("hh-attachment-test-" + UUID().uuidString)
         let outside = root.appendingPathExtension("outside")
@@ -30,6 +55,10 @@ struct BridgeError: Error { let code: String }
         func rejects(_ operation: () throws -> Void) {
             do { try operation(); fatalError("expected rejection") } catch {}
         }
+        let source = try DesktopAttachmentFile.imageSource(stored, expectedMime: mime)
+        precondition(source == "data:image/gif;base64," + gif.base64EncodedString())
+        rejects { _ = try DesktopAttachmentFile.imageSource(stored, expectedMime: "image/png") }
+        rejects { _ = try DesktopAttachmentFile.imageSource(Data("not an image".utf8), expectedMime: "image/png") }
         rejects { _ = try DesktopAttachmentFile.save(Data(repeating: 0, count: DesktopAttachmentFile.limit + 1), name: "large.bin", root: root) }
         rejects { _ = try DesktopAttachmentFile.save(Data(), name: "bad\nname", root: root) }
         let secret = outside.appendingPathComponent("outside.gif")
@@ -38,6 +67,34 @@ struct BridgeError: Error { let code: String }
         let link = root.appendingPathComponent("link.gif")
         try manager.createSymbolicLink(at: link, withDestinationURL: secret)
         rejects { _ = try DesktopAttachmentFile.read(link, root: root) }
+        let report = URL(fileURLWithPath: document["path"]!)
+        let id = report.deletingLastPathComponent().lastPathComponent
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: root)?.resolvingSymlinksInPath() == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: UUID().uuidString, workspace: root) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(report, id: id, workspace: outside) == nil)
+        precondition(DesktopAttachmentFile.resolveAttachment(secret, id: id, workspace: root) == nil)
+        let alias = report.deletingLastPathComponent().appendingPathComponent("alias")
+        try manager.createSymbolicLink(at: alias, withDestinationURL: secret)
+        precondition(DesktopAttachmentFile.resolveAttachment(alias, id: id, workspace: root) == nil)
+        precondition(DesktopAttachmentFile.resolve(report, within: [root])?.resolvingSymlinksInPath() == report.resolvingSymlinksInPath())
+        precondition(DesktopAttachmentFile.resolve(report, within: []) == nil)
+        precondition(DesktopAttachmentFile.resolve(secret, within: [root]) == nil)
+        precondition(DesktopAttachmentFile.resolve(link, within: [root]) == nil)
+        let resolved = DesktopAttachmentFile.resolve(report, within: [root])!
+        let original = try DesktopAttachmentFile.readResolved(resolved)
+        precondition(original == Data("hello".utf8))
+        rejects { _ = try DesktopAttachmentFile.readResolved(resolved.deletingLastPathComponent()) }
+        try manager.removeItem(at: report)
+        try manager.createSymbolicLink(at: report, withDestinationURL: secret)
+        rejects { _ = try DesktopAttachmentFile.readResolved(resolved) }
+        let folder = root.appendingPathComponent("folder")
+        try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+        let nested = folder.appendingPathComponent(secret.lastPathComponent)
+        try original.write(to: nested)
+        let canonical = DesktopAttachmentFile.resolve(nested, within: [root])!
+        try manager.removeItem(at: folder)
+        try manager.createSymbolicLink(at: folder, withDestinationURL: outside)
+        rejects { _ = try DesktopAttachmentFile.readResolved(canonical) }
         try manager.removeItem(at: root.appendingPathComponent(".hh-attachments"))
         try manager.createSymbolicLink(at: root.appendingPathComponent(".hh-attachments"), withDestinationURL: outside)
         rejects { _ = try DesktopAttachmentFile.save(gif, name: "escape.gif", root: root) }

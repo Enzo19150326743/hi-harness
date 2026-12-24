@@ -6,6 +6,7 @@ import type {
   ChatProfile,
   RuntimeKind,
   HarnessInstallationStatus,
+  HarnessInstallProgress,
   InstallableHarnessKind,
   ComputerUseAppGrant,
   AgentView,
@@ -53,10 +54,11 @@ import type {
   MemoryGenerationModelSelection,
 } from '@hi-harness/contracts';
 import type { SyncConnection, SyncOptions } from './sync.js';
+import { cancelTurnPath } from './client.js';
 import { watchChat, type ChatWatchOptions, type ChatSubscription } from './chat-sync.js';
 export type GoalEditResult<T> = T & {
   notificationWarnings?: string[];
-  notificationUnconfirmed?: ('main' | 'goal')[];
+  notificationUnconfirmed?: ('main' | 'goal' | 'conversation')[];
 };
 /** 任务的编辑入参：时间字段用宿主可展开的 date/time/timezone，而不是已入库的绝对时刻。 */
 export type TaskPatchInput = Omit<TaskPatch, 'checkAt' | 'dueAt'> & {
@@ -222,7 +224,9 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (before.nativeCursor) query.set('nativeCursor', before.nativeCursor);
       if (before.source) query.set('source', before.source);
     }
-    return request<ChatSnapshot>(path(id) + (query.size ? '?' + query : ''));
+    // Expo's URLSearchParams serializes correctly but has no size getter.
+    const suffix = query.toString();
+    return request<ChatSnapshot>(path(id) + (suffix ? '?' + suffix : ''));
   };
   function send(
     id: string,
@@ -314,6 +318,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/model-usage/prompts/' + encodeURIComponent(id),
       ),
     listDebugTraces: () => request<unknown>('/v1/debug/traces'),
+    previewMessageFile: (conversationId: string, messageId: string, offset: number) =>
+      request<import('@hi-harness/contracts').ArtifactPreview>(
+        path(conversationId) + '/preview-file',
+        'POST',
+        { messageId, offset },
+      ),
     previewArtifact: (conversationId: string, artifactId: string) =>
       request<import('@hi-harness/contracts').ArtifactPreview>(
         `/v1/conversations/${encodeURIComponent(conversationId)}/artifacts/${encodeURIComponent(artifactId)}/preview`,
@@ -529,7 +539,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       if (kind) query.set('kind', kind);
       if (desktopMain) query.set('view', desktopMain === 'selection' ? 'selection' : 'main');
       if (profileId) query.set('profileId', profileId);
-      return request<ChatProfile[]>('/v1/runtime-profiles' + (query.size ? '?' + query : ''));
+      const suffix = query.toString();
+      return request<ChatProfile[]>('/v1/runtime-profiles' + (suffix ? '?' + suffix : ''));
     },
     codexInstallation: (selectedOnly = false) =>
       request<import('@hi-harness/contracts').CodexInstallationStatus>(
@@ -548,6 +559,10 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<HarnessInstallationStatus & { canManage: boolean }>(
         '/v1/harness-installations' + (kind ? '/' + kind + '/status' : ''),
       ),
+    harnessInstallProgress: () =>
+      request<HarnessInstallProgress[]>('/v1/harness-installations/progress'),
+    cancelHarnessInstall: (kind: InstallableHarnessKind, attemptId: string) =>
+      request<void>('/v1/harness-installations/' + kind + '/install/cancel', 'POST', { attemptId }),
     installHarness: (kind: InstallableHarnessKind) =>
       request<{ version: string }>('/v1/harness-installations/' + kind + '/install', 'POST', {}),
     openCodeSetup: () =>
@@ -650,6 +665,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       return request<Page<GoalUpdate>>('/v1/goal-updates' + (search ? '?' + search : ''));
     },
     goalUpdatesFeedV2: (options?: {
+      goalId?: string;
       cursor?: string;
       timezone?: string;
       days?: number;
@@ -658,6 +674,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     }) => {
       const query = new URLSearchParams();
       if (options?.cursor) query.set('cursor', options.cursor);
+      if (options?.goalId !== undefined) query.set('goalId', options.goalId);
       if (options?.timezone) query.set('tz', options.timezone);
       if (options?.days !== undefined) query.set('days', String(options.days));
       if (options?.limit !== undefined) query.set('limit', String(options.limit));
@@ -804,6 +821,17 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     pluginUi: (platform: PluginPlatform) =>
       request<PluginUiSnapshot>('/v1/plugins/ui?platform=' + platform + '&uiApiVersion=1'),
+    previewIdea: (
+      idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
+      requestId: string,
+      selection: JsonValue,
+      locale: IdeaLocale,
+    ) =>
+      request<{ draft: string }>(
+        `/v1/plugins/${encodeURIComponent(idea.pluginId)}/ideas/${encodeURIComponent(idea.id)}/start`,
+        'POST',
+        { activationId: idea.activationId, requestId, selection, locale, previewOnly: true },
+      ),
     startIdea: (
       idea: Pick<import('@hi-harness/contracts').IdeaView, 'pluginId' | 'id' | 'activationId'>,
       requestId: string,
@@ -833,13 +861,20 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         body,
       );
     },
-    channelApplications: (query: ChannelCatalogQuery = {}) =>
-      request<ChannelApplicationPage & { unavailable: string[] }>(
-        '/v1/channel-applications' +
-          (query && Object.values(query).some(Boolean)
-            ? '?' +
-              new URLSearchParams(Object.entries(query).filter(([, value]) => !!value)).toString()
-            : ''),
+    channelApplications: ({ logos, ...filters }: ChannelCatalogQuery = {}) => {
+      const params = new URLSearchParams();
+      if (logos) params.set('logos', logos);
+      for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value);
+      return request<ChannelApplicationPage & { unavailable: string[] }>(
+        '/v1/channel-applications' + (params.size ? '?' + params : ''),
+      );
+    },
+    channelApplicationLogo: (pluginId: string, key: string) =>
+      request<{ logo: string }>(
+        '/v1/channel-applications/' +
+          encodeURIComponent(pluginId) +
+          '/logos/' +
+          encodeURIComponent(key),
       ),
     addChannel: (application: ChannelApplication, identity?: ChannelIdentity) =>
       request<ChannelConnection>('/v1/connections', 'POST', {
@@ -930,6 +965,8 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     ) => request<ChatSnapshot>(path(id) + '/user-input', 'POST', { runId, requestId, answers }),
     steer: (id: string, runId: string, text: string, clientMessageId: string) =>
       request<ChatSnapshot>(path(id) + '/steer', 'POST', { runId, text, clientMessageId }),
+    cancelTurn: (id: string, turnId: string) =>
+      request<import('@hi-harness/contracts').TurnView>(cancelTurnPath(id, turnId), 'POST', {}),
     interrupt: async (id: string) => {
       await request(path(id) + '/interrupt', 'POST', {});
     },
@@ -962,11 +999,26 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/goals?limit=' + limit + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     followGoal: (input: FollowGoalInput) => request<Goal>('/v1/goals', 'POST', input),
+    editGoal: (
+      goalId: string,
+      details: Pick<Goal, 'title' | 'description' | 'rules'>,
+      expectedRevision: number,
+    ) =>
+      request<GoalEditResult<Goal>>(goalPath(goalId) + '/edit', 'POST', {
+        title: details.title,
+        description: details.description,
+        rules: details.rules,
+        expectedRevision,
+      }),
     setGoalState: (
       goalId: string,
       state: 'active' | 'paused' | 'cancelled',
       expectedRevision: number,
-    ) => request<Goal>(goalPath(goalId) + '/state', 'POST', { state, expectedRevision }),
+    ) =>
+      request<GoalEditResult<Goal>>(goalPath(goalId) + '/state', 'POST', {
+        state,
+        expectedRevision,
+      }),
     addGoalRule: (goalId: string, text: string, expectedRevision: number) =>
       request<GoalEditResult<Goal>>(goalPath(goalId) + '/rules', 'POST', {
         append: true,
@@ -1014,11 +1066,40 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         text,
         expectedRevision,
       }),
+    goalScheduleRuns: (scheduleId: string, cursor?: string) =>
+      request<Page<import('@hi-harness/contracts').GoalScheduleRun>>(
+        '/v1/schedules/' +
+          encodeURIComponent(scheduleId) +
+          '/runs' +
+          (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''),
+      ),
     schedules: (cursor?: string, goalId?: string) =>
       request<Page<Schedule>>(
         '/v1/schedules?limit=100' +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : '') +
           (goalId ? '&goalId=' + encodeURIComponent(goalId) : ''),
+      ),
+    previewGoalSchedule: (
+      id: string,
+      expectedVersion: number,
+      preview: Pick<Schedule, 'rule' | 'timezone'>,
+    ) =>
+      request<{ upcoming: string[] }>('/v1/schedules/' + encodeURIComponent(id) + '/edit', 'POST', {
+        expectedVersion,
+        preview,
+      }),
+    editGoalSchedule: (
+      id: string,
+      expectedVersion: number,
+      patch: Pick<
+        import('@hi-harness/contracts').SchedulePatch,
+        'rule' | 'instruction' | 'state' | 'timezone'
+      >,
+    ) =>
+      request<GoalEditResult<Schedule>>(
+        '/v1/schedules/' + encodeURIComponent(id) + '/edit',
+        'POST',
+        { expectedVersion, patch },
       ),
     pendingConfirmations: (cursor?: string) =>
       transport.request(
@@ -1044,13 +1125,19 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       cursor?: string,
       limit = 100,
       filter: 'all' | 'needs_me' | 'human' | 'agent' = 'all',
-      group?: 'open' | 'done' | 'closed',
+      group?: 'open' | 'done' | 'closed' | { state: Task['state'] },
     ) =>
       request<Page<Task & { groupCount?: number }> & { version?: string }>(
         '/v1/tasks?limit=' +
           limit +
           (filter === 'needs_me' ? '&view=needs_me' : filter === 'all' ? '' : '&worker=' + filter) +
-          (group === 'open' ? '&section=unfinished' : group ? '&section=' + group : '') +
+          (typeof group === 'object'
+            ? '&state=' + group.state
+            : group === 'open'
+              ? '&section=unfinished'
+              : group
+                ? '&section=' + group
+                : '') +
           (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''),
       ),
     agentTasks: (cursor?: string, limit = 100) =>

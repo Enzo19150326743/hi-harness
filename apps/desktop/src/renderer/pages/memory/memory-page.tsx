@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
@@ -81,6 +82,7 @@ export function MemoryDialog({
   children: ReactNode;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   useEffect(() => {
     const element = dialog.current;
     element?.showModal();
@@ -123,9 +125,7 @@ export function MemoryDialog({
       ref={dialog}
       className={className}
       aria-label={label}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();

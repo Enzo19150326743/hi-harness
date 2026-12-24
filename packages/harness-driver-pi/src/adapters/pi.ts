@@ -23,7 +23,12 @@ import type {
   TokenUsage,
 } from '@hi-harness/harness-adapter/driver';
 import { customCatalog, customModels } from '@hi-harness/harness-adapter/driver';
-import { optional, traceText } from '@hi-harness/harness-adapter/driver';
+import {
+  optional,
+  traceText,
+  referenceInput,
+  visibleReferenceMessages,
+} from '@hi-harness/harness-adapter/driver';
 import { maxPromptImagesEncodedBytes, PiRpc, PiTransportError, type HostCall } from './pi-rpc.js';
 
 const nativeTools = ['read', 'bash', 'edit', 'write'];
@@ -173,7 +178,12 @@ export class PiDriver implements DriverPort {
         }[]
       >(),
     );
-    const all = rows.filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
+    const all = rows
+      .map((item) => ({
+        ...item,
+        title: referenceInput(item.title) || item.nativeSessionId,
+      }))
+      .filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isInteger(offset) || offset < 0) throw new Error('invalid_history_cursor');
     const pageLimit = input.limit ?? all.length;
@@ -224,6 +234,15 @@ export class PiDriver implements DriverPort {
 
   sessionVersion(nativeId: string): string | undefined {
     return this.options.sessionDir ? nativeId : undefined;
+  }
+
+  async readHistoryReference(id: string) {
+    const { session, messages } = await this.readHistorySession(id);
+    return {
+      id,
+      title: referenceInput(session.title).slice(0, 200) || id,
+      messages: visibleReferenceMessages(messages),
+    };
   }
 
   expectSessionVersion(nativeId: string, version: string): void {

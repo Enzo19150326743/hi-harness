@@ -48,9 +48,6 @@
   "devDependencies": {
     "@hi-harness/desktop": "workspace:*",
     "@hi-harness/observability-mixpanel": "workspace:*",
-    "@hi-harness/pet-blue-cat": "workspace:*",
-    "@hi-harness/pet-classic": "workspace:*",
-    "@hi-harness/pet-fox-homie": "workspace:*",
     "@hi-harness/theme-default": "workspace:*",
     "@hi-harness/pet-hi": "workspace:*",
     "@hi-harness/local-runtime-host": "workspace:*"

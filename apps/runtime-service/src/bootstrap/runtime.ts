@@ -26,6 +26,7 @@ import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-h
 import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
+import { usesHostHistory } from '../session-reference-sources.js';
 import {
   createArtifactToolService,
   createOutputToolService,
@@ -37,7 +38,11 @@ import {
   type ToolService,
 } from '@hi-harness/tools';
 import { advanceGoal, createGoalWorkspace, goalWorkspaceDirectory } from '@hi-harness/goals';
-import { notifyGoal, createGoalUpdateService } from '@hi-harness/notifications';
+import {
+  notifyGoal,
+  createGoalUpdateService,
+  type createMobileReminders,
+} from '@hi-harness/notifications';
 import { createRuntimeConversationService } from '@hi-harness/conversations';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
@@ -54,7 +59,11 @@ import {
 } from '@hi-harness/contracts';
 import { createUnifiedOutput } from './conversations/unified-output.js';
 import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
-import { createSidechatDispatchToolService } from './conversations/sidechat-dispatch-tools.js';
+import {
+  createSidechatDispatchToolService,
+  createSidechatResultDelivery,
+  sidechatHandoffReminder,
+} from './conversations/sidechat-dispatch-tools.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
@@ -212,6 +221,7 @@ export async function assembleRuntime(
     storage: import('@hi-harness/storage').StorageService;
     workspace?(context: RequestContext): Promise<string>;
     goalTasks?: GoalTaskService;
+    reminderEvents?: ReturnType<typeof createMobileReminders>['events'];
     deviceEnvironmentFile?: string;
     modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
     canStartBackground?: import('@hi-harness/contracts').BackgroundAdmissionCheck;
@@ -609,6 +619,9 @@ export async function assembleRuntime(
           enabled: () => integration?.registry?.policy('hh-goals')?.enabled !== false,
           onGoalCreated,
           ...(integration?.onGoalChanged ? { onGoalChanged: integration.onGoalChanged } : {}),
+          ...(integration?.reminderEvents && {
+            onProgressCreated: integration.reminderEvents.onProgressCreated,
+          }),
           ...(integration?.onTaskChanged ? { onTaskChanged: integration.onTaskChanged } : {}),
           ...(integration?.memoryEvidence
             ? { issuedEvidence: integration.memoryEvidence.has }
@@ -751,22 +764,9 @@ export async function assembleRuntime(
     mainConversation: (ctx) => bundle.chat.mainConversation(ctx),
     rename: (ctx, conversationId, name) =>
       bundle.chat.manageSidechats(ctx, { action: 'rename', conversationId, name }),
-    getSnapshot: (ctx, conversationId) => bundle.chat.get(ctx, conversationId),
-    notifyMainOnComplete: async (ctx, done) => {
-      const main = await bundle.conversations.main(ctx);
-      const summary = done.replyText
-        ? `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已执行完成（状态：${done.status}）。请基于以下结果直接向用户清晰汇报（包含「${done.title}」以便展示下钻索引，如有图片或文件路径请一并附给用户）：\n\n${done.replyText}`
-        : `旁聊「${done.title}」（${done.harness}，ID: ${done.sidechatId}）已结束（状态：${done.status}），请简要向用户同步结果并附上「${done.title}」以便下钻查看。`;
-      await bundle.conversations.deliver(ctx, {
-        conversationId: main.conversationId,
-        clientMessageId: `sidechat-done-${done.sidechatId}-${Date.now()}`,
-        text: summary,
-        displayText: '',
-        wake: 'now',
-      });
-    },
-    append: (ctx, input, permission) =>
-      bundle.conversations.deliver(ctx, { ...input, wake: 'now', steer: false }, permission),
+    ...createSidechatResultDelivery({
+      conversations: () => bundle.conversations,
+    }),
     sidechats: (ctx, page) => bundle.chat.sidechats(ctx, page),
   });
   const combined = combineToolServices(() => [
@@ -903,6 +903,7 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    handoffDirectory: join(storage.databasePath, '..', '..', 'sidechat-handoffs'),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }
       : {}),
@@ -1021,10 +1022,6 @@ export async function assembleRuntime(
             ? integration?.localCodexTools?.skillWorkspace
             : undefined;
         const { additionalSkillWorkspace: _untrustedSource, ...baseInput } = input;
-        const pack = await compiler.compile(request, {
-          ...baseInput,
-          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
-        });
         const defaults =
           input.conversation.purpose === 'goal' ? config.sessions?.goal : config.sessions?.main;
         const specific = input.conversation.goalId
@@ -1033,12 +1030,23 @@ export async function assembleRuntime(
         const settings = (defaults || specific ? { ...defaults, ...specific } : undefined) as
           | RuntimeSessionConfiguration
           | undefined;
-        const runtime = { ...settings, ...pack.runtime };
         const nativeSidechat = input.conversation.purpose === 'history';
         const excludedTools = [
           ...(profileId ? (conversationIntegration?.excludedTools(profile?.kind) ?? []) : []),
           ...(!nativeSidechat ? ['present_artifacts'] : []),
         ];
+        // A profile can advertise the reader even when this session cannot use it.
+        // Apply the session policy before the event compiler replaces bodies with previews.
+        const eventPaging =
+          input.eventPaging === true &&
+          (settings?.toolNames === undefined || settings.toolNames.includes('events_search')) &&
+          !excludedTools.includes('events_search');
+        const pack = await compiler.compile(request, {
+          ...baseInput,
+          eventPaging,
+          ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
+        });
+        const runtime = { ...settings, ...pack.runtime };
         if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
@@ -1076,6 +1084,16 @@ export async function assembleRuntime(
             if (nativeSidechat)
               pack.nativeInstruction = (pack.nativeInstruction ?? input.trigger.text) + reminder;
             else pack.continuation = (pack.continuation ?? input.trigger.text) + reminder;
+          }
+          // The opening turn is the dispatched work itself, so it has no result to describe yet.
+          if (nativeSidechat && input.trigger.seq > 1) {
+            const handoff = await bundle.conversations.sidechatHandoff(
+              request,
+              input.conversation.conversationId,
+            );
+            if (handoff)
+              pack.nativeInstruction =
+                (pack.nativeInstruction ?? input.trigger.text) + sidechatHandoffReminder(handoff);
           }
         }
         runtime.systemPrompt = [runtime.systemPrompt, device.fields].filter(Boolean).join('\n\n');
@@ -1150,6 +1168,9 @@ export async function assembleRuntime(
     ...(integration?.authorizeDispatch ? { authorizeDispatch: integration.authorizeDispatch } : {}),
   });
   outputs = createUnifiedOutput({
+    ...(integration?.reminderEvents && {
+      onMessageWritten: integration.reminderEvents.onMessageWritten,
+    }),
     ...(integration?.onOutputGate && { onOutputGate: integration.onOutputGate }),
     ...(integration?.reviewModelPriority
       ? { reviewModelPriority: integration.reviewModelPriority }
@@ -1260,12 +1281,12 @@ export async function assembleRuntime(
       }
       const workspace = await integration?.workspace?.(request);
       const generated = generatedImages(session);
-      // Older ledger rows predate the frozen root. Only use roots the host already
-      // authorizes for this conversation, never a path submitted by an image client.
+      // Only managed workspaces can reconstruct roots for older runs. The saved
+      // historySession.cwd may have come from a client resuming a conversation.
       const root =
         source.root ??
         (conversation.purpose === 'history'
-          ? conversation.historySession?.cwd
+          ? undefined
           : conversation.goalId
             ? goalWorkspaceDirectory(goalsRoot, conversation.goalId)
             : workspace && join(workspace, 'main'));
@@ -1277,6 +1298,7 @@ export async function assembleRuntime(
     },
   );
   const conversations = bundle.chat;
+  const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
   return {
     previewRuntimeFile,
     chatInlineImages,
@@ -1294,7 +1316,12 @@ export async function assembleRuntime(
     outputReviewModels,
     runtimes,
     conversations,
-    referenceProviders: bundle.referenceProviders,
+    referenceProviders(context: RequestContext, allowHostHistory: boolean) {
+      const sources = bundle.referenceProviders(context);
+      return allowHostHistory
+        ? sources
+        : sources.filter((source) => !source.profileId || !hostFiles.has(source.profileId));
+    },
     queue: {
       ...bundle.conversations,
       async resume(context: RequestContext) {

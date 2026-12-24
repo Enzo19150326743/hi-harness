@@ -86,6 +86,17 @@ try {
       const profileRequests = [];
       const status = { accounts: [account], authenticated: true, cliName: 'dws-fixture' };
       window.fetch = async (path, options) => {
+        if (path.startsWith('/hh-api/v1/channel-applications?'))
+          return Response.json({
+            applications: [
+              {
+                pluginId: 'dingtalk',
+                applicationId: 'dingtalk',
+                presentation: connector.presentation,
+              },
+            ],
+            unavailable: [],
+          });
         if (path === '/hh-api/v1/connections/catalog')
           return Response.json([{ ...connector, state: connectionState }]);
         if (path === '/hh-api/v1/plugins/dingtalk-settings/http/accounts') {
@@ -118,13 +129,16 @@ try {
       };
       const cache = {};
       await act(async () => root.render(<Harness key={language + state} cache={cache} />));
-      const row = await waitFor(
-        () =>
-          [...document.querySelectorAll('.settings-list-row')].find((row) =>
-            row.textContent.includes('Demo User'),
-          ),
-        'DingTalk connection row',
+      const mine = await waitFor(
+        () => document.querySelector('.market-account-count')?.closest('[role="tab"]'),
+        'My connections tab',
       );
+      await act(async () => mine.click());
+      const accountCard = () =>
+        [...document.querySelectorAll('.market-account .market-card')].find((card) =>
+          card.textContent.includes('Demo User'),
+        );
+      const row = await waitFor(accountCard, 'DingTalk connection row');
       await act(async () => row.click());
       const expiry = await waitFor(
         () => document.querySelector('dialog[open] .channel-account-expiry'),
@@ -163,7 +177,10 @@ try {
 
       await act(async () => retryButton.click());
       await waitFor(
-        () => row.querySelector('.settings-list-status')?.textContent === connected,
+        () =>
+          accountCard()
+            ?.querySelector('.market-status[data-linked]')
+            ?.getAttribute('aria-label') === connected,
         'connected status after reauthorization',
       );
       if (profileRequests.length !== 2 || profileRequests.some((profile) => profile !== account.id))

@@ -7,7 +7,7 @@ const text = z
   .trim()
   .min(1)
   .max(2048)
-  .regex(/^[^\u0000-\u001f\u007f]+$/u);
+  .regex(/^[^\x00-\x1f\x7f]+$/u);
 const limit = z.number().int().min(1).max(100).default(20);
 const send = z.strictObject({
   targetType: z.enum(['group', 'user', 'friend', 'open-dingtalk-id']),

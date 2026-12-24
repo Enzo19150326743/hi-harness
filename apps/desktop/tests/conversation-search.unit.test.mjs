@@ -7,11 +7,8 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import ts from 'typescript';
 
-function loadSearchModule() {
-  const source = readFileSync(
-    new URL('../src/renderer/pages/chat/conversation-search.ts', import.meta.url),
-    'utf8',
-  );
+function loadRendererModule(path, require) {
+  const source = readFileSync(new URL('../src/renderer/' + path, import.meta.url), 'utf8');
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -19,9 +16,11 @@ function loadSearchModule() {
     },
   });
   const mod = { exports: {} };
-  new Function('exports', 'module', outputText)(mod.exports, mod);
+  new Function('exports', 'module', 'require', outputText)(mod.exports, mod, require);
   return mod.exports;
 }
+
+const loadSearchModule = () => loadRendererModule('pages/chat/conversation-search.ts');
 
 const {
   cleanSearchSnippet,
@@ -185,7 +184,11 @@ for (const mode of ['text', 'image', 'mixed', 'manual']) {
     () => checkOpeningRetry(mode),
   );
 }
-async function checkOpeningRetry(mode) {
+test('NewSidechatPage saves a retry without leaving a newer selection', () =>
+  checkOpeningRetry('text', true));
+
+async function checkOpeningRetry(mode, superseded = false) {
+  const navigationGuard = createNavigationIntentGuard();
   const explicitTitle = mode === 'manual' ? '新旁聊' : 'Explicit title';
   const file = { kind: 'image', name: 'demo.png', path: '/demo/.hh-attachments/example/demo.png' };
   let selection = [file];
@@ -226,11 +229,11 @@ async function checkOpeningRetry(mode) {
   const exp = {};
   new Function('require', 'exports', outputText)((id) => {
     if (id === '@hi-harness/contracts/chat-attachment') return { CHAT_ATTACHMENT_MAX_PER_MESSAGE };
+    if (id.endsWith('attachment-drafts.js')) return { AttachmentDrafts: 'AttachmentDrafts' };
     if (id.endsWith('attachments.js'))
       return {
         chooseChatFiles: async () => selection,
         attachmentMarkdown,
-        AttachmentDrafts: 'AttachmentDrafts',
       };
     if (id === 'react') return hooks;
     if (id === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' };
@@ -272,6 +275,7 @@ async function checkOpeningRetry(mode) {
       };
       walk(
         exp.NewSidechatPage({
+          navigationGuard,
           client: {
             async createHistoryDraft(profileId, clientConversationId) {
               drafts.push({ profileId, clientConversationId });
@@ -334,8 +338,13 @@ async function checkOpeningRetry(mode) {
 
     // Retry the same submission: both IDs must be reused verbatim.
     render().form.onSubmit({ preventDefault() {} });
+    if (superseded) navigationGuard.advance();
     await flush();
-    assert.equal(created.length, 1);
+    assert.equal(created.length, superseded ? 0 : 1);
+    if (superseded) {
+      assert.equal(render().textarea.value, '');
+      assert.equal(render().textarea.disabled, false);
+    }
     assert.equal(drafts.length, 2);
     assert.equal(sends.length, 2);
     const expected = [text, mode === 'text' ? '' : attachmentMarkdown(file)]
@@ -345,12 +354,14 @@ async function checkOpeningRetry(mode) {
       sends.map((s) => s.text),
       [expected, expected],
     );
-    assert.equal(created[0].messages.length, 1);
-    if (mode === 'mixed' || mode === 'manual') {
-      assert.equal(created[0].messages[0].id, 'persisted');
-      assert.equal(created[0].title, explicitTitle);
+    if (!superseded) {
+      assert.equal(created[0].messages.length, 1);
+      if (mode === 'mixed' || mode === 'manual') {
+        assert.equal(created[0].messages[0].id, 'persisted');
+        assert.equal(created[0].title, explicitTitle);
+      }
+      assert.equal(created[0].messages[0].text, expected);
     }
-    assert.equal(created[0].messages[0].text, expected);
     assert.deepEqual(commands, []);
     assert.equal(drafts[1].clientConversationId, drafts[0].clientConversationId);
     assert.equal(sends[1].clientMessageId, sends[0].clientMessageId);
@@ -414,6 +425,11 @@ test('ConversationSearchPalette pressing Enter after changing query A to B ignor
     if (id === 'react-dom') return { createPortal: (node) => node };
     if (id.endsWith('locale.js')) return { t: (k) => k, useDesktopLanguage: () => 'en-US' };
     if (id.endsWith('conversation-search.js')) return searchModule;
+    if (id.endsWith('use-backdrop-dismiss.js'))
+      return loadRendererModule('ui/use-backdrop-dismiss.ts', (name) => {
+        assert.equal(name, 'react');
+        return hooks;
+      });
     if (id.endsWith('chat-timeline.js')) return { sidechatDisplayTitle: (s) => s.title || '' };
     if (id.endsWith('harness-settings.js')) return { runtimeIcons: {} };
     if (id.endsWith('chat-client.js'))
@@ -583,4 +599,15 @@ test('navigation intent guard discards delayed open of A after B is selected', a
   const applied = await openA;
   assert.equal(applied, false);
   assert.equal(active, 'sidechat-B');
+});
+
+test('only the current search or main-chat sidechat link can report a failed lookup', async () => {
+  const guard = createNavigationIntentGuard();
+  const fail = async () => {
+    throw new Error('not_found');
+  };
+  const stale = guard.openLatest(fail, assert.fail);
+  guard.advance();
+  assert.equal(await stale, false);
+  await assert.rejects(guard.openLatest(fail, assert.fail), /not_found/);
 });

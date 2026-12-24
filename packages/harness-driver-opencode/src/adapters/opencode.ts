@@ -6,6 +6,7 @@ import { openCodeToolArguments } from '../plugins/opencode.js';
 import type {
   Extension,
   DriverPort,
+  HistoryReferenceContent,
   DriverCapabilities,
   CapabilityDescriptor,
   RunResult,
@@ -17,10 +18,19 @@ import type {
   HarnessInfo,
   DriverExecution,
 } from '@hi-harness/harness-adapter/driver';
-import { customModels, customCatalog } from '@hi-harness/harness-adapter/driver';
+import {
+  customModels,
+  customCatalog,
+  visibleText,
+  visibleReferenceMessages,
+  WorkspaceError,
+} from '@hi-harness/harness-adapter/driver';
 
 interface NativeSession {
   id: string;
+  title?: string;
+  parentID?: string;
+  time?: { updated?: number; archived?: number };
   directory?: string;
   model?: { id: string; providerID: string };
   metadata?: { hhHarnessConfig?: string; hhSidechatModel?: ModelSelection | null };
@@ -36,7 +46,7 @@ interface NativeMessage {
     error?: { name?: string; data?: { statusCode?: number } };
     time?: { completed?: number };
   };
-  parts: { type: string; text?: string }[];
+  parts: { type: string; text?: string; synthetic?: boolean; ignored?: boolean }[];
 }
 function modelFailure(error: NonNullable<NativeMessage['info']['error']>): RunFailureReason {
   const status = error.data?.statusCode;
@@ -191,13 +201,10 @@ export class OpenCodeDriver implements DriverPort {
           status: 'unsupported',
           reason: 'Driver does not implement native workspace management',
         },
-        'history.search': {
-          status: 'unsupported',
-          reason: 'OpenCode Driver does not expose native history queries',
-        },
+        'history.search': ready,
         'history.read': {
           status: 'unsupported',
-          reason: 'OpenCode Driver does not expose native history queries',
+          reason: 'HTTP history is available for read-only references only',
         },
         'session.create': ready,
         'session.resume': ready,
@@ -256,6 +263,53 @@ export class OpenCodeDriver implements DriverPort {
         nativeApprovals: false,
       },
     };
+  }
+  private inHistory(session: NativeSession) {
+    return (
+      session.directory === this.options.directory && !session.parentID && !session.time?.archived
+    );
+  }
+  async listHistorySessions({
+    query,
+    cursor,
+    limit = 10,
+  }: Parameters<NonNullable<DriverPort['listHistorySessions']>>[0] = {}) {
+    const offset = Number(cursor ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000)
+      throw new WorkspaceError('rejected', 'Invalid OpenCode history cursor');
+    // The 1.x directory-scoped endpoint accepts a limit but can ignore offset.
+    const params = new URLSearchParams({ roots: 'true', limit: String(offset + limit + 1) });
+    if (query) params.set('search', query);
+    const rows = await this.request<NativeSession[]>('GET', '/session?' + params);
+    const items = rows
+      .slice(offset, offset + limit)
+      .filter((row) => this.inHistory(row))
+      .map((row) => ({
+        nativeSessionId: row.id,
+        nativeSessionVersion: row.id,
+        title: row.title || row.id,
+        cwd: this.options.directory,
+        ...(row.time?.updated && { updatedAt: row.time.updated }),
+      }));
+    return { items, ...(rows.length > offset + limit && { nextCursor: String(offset + limit) }) };
+  }
+  async readHistoryReference(id: string) {
+    if (!/^[\w-]+$/.test(id)) throw new WorkspaceError('rejected', 'Invalid OpenCode session ID');
+    const path = '/session/' + id;
+    const session = await this.request<NativeSession>('GET', path);
+    if (session.id !== id || !this.inHistory(session)) throw new WorkspaceError('unavailable');
+    const rows = await this.request<NativeMessage[]>('GET', path + '/message');
+    const messages = rows.flatMap<HistoryReferenceContent['messages'][number]>(
+      ({ info, parts }) => {
+        if (info.sessionID !== id) throw new WorkspaceError('unavailable');
+        const role = info.role;
+        if (role !== 'user' && (role !== 'assistant' || !info.time?.completed || info.error))
+          return [];
+        const text = visibleText(parts.filter((part) => !part.synthetic && !part.ignored));
+        return text.trim() ? [{ id: info.id, role, text }] : [];
+      },
+    );
+    return { id, title: session.title || id, messages: visibleReferenceMessages(messages) };
   }
   private validateModel(model: ModelSelection | undefined): void {
     if (model && !model.provider && !this.options.model?.providerID)

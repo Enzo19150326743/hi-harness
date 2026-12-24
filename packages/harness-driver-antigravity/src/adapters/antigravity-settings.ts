@@ -5,10 +5,10 @@ import type { AcpStartOptions } from '@hi-harness/harness-adapter/driver-acp';
 
 // agy resolves a relative Gemini directory against the child's home. Preserve
 // the app directory for sessions, but keep all host paths out of verification.
-function cliPaths({ args, env }: AcpStartOptions, probe: boolean) {
+export function cliPaths({ args, env }: Pick<AcpStartOptions, 'args' | 'env'>, probe: boolean) {
   const home = (process.platform === 'win32' ? env?.USERPROFILE : env?.HOME) || homedir();
   let gemini = '.gemini';
-  let app = 'antigravity-cli';
+  let app: string | undefined;
   let cli = '';
   const forwarded: string[] = [];
   for (let i = 0; i < args.length; i++) {
@@ -30,7 +30,13 @@ function cliPaths({ args, env }: AcpStartOptions, probe: boolean) {
     forwarded.push(arg);
     if (match[2] === undefined) forwarded.push(value);
   }
-  return { args: forwarded, app: join(resolve(home, gemini), app), cli };
+  const directory = resolve(home, gemini);
+  return {
+    args: forwarded,
+    app: join(directory, app ?? 'antigravity-cli'),
+    ...(app === undefined && { alternateApp: join(directory, 'antigravity') }),
+    cli,
+  };
 }
 
 async function hostSettings(directory: string) {

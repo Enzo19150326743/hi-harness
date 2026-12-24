@@ -7,6 +7,7 @@ import { chatAttachmentContentPath } from '@hi-harness/client-sdk';
 import { useTheme } from '../../theme/theme';
 import { useConnection } from '../../session/connection-manager';
 import { MobileIcon } from '../../ui';
+import { ChatImage } from './ChatImage';
 import { cacheImage, cachedImage } from './image-preview-cache';
 
 function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView }) {
@@ -15,10 +16,11 @@ function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView })
   const transport = session?.transport;
   const [dataUri, setDataUri] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
-  const [downloading, setDownloading] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const cached = transport && cachedImage(transport, attachment.attachmentId);
+    const cached =
+      attempt === 0 && transport ? cachedImage(transport, attachment.attachmentId) : undefined;
     setDataUri(cached);
     if (cached || !transport) {
       setLoading(false);
@@ -44,39 +46,41 @@ function ImageAttachmentTile({ attachment }: { attachment: ChatAttachmentView })
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [attachment.attachmentId, attachment.mimeType, transport]);
+  }, [attachment.attachmentId, attachment.mimeType, transport, attempt]);
 
-  const handleOpenOrShare = async () => {
-    if (!session || downloading) return;
-    setDownloading(true);
-    try {
-      const safe = attachment.name.replace(/[^a-zA-Z0-9._-]+/g, '_') || 'image.png';
-      const target = new File(Paths.cache, `${attachment.attachmentId.slice(0, 8)}-${safe}`);
-      const res = await session.transport.downloadFile(
-        chatAttachmentContentPath(attachment.attachmentId),
-        target.uri,
-      );
-      if (res.status >= 200 && res.status < 300 && (await Sharing.isAvailableAsync())) {
-        await Sharing.shareAsync(target.uri, { dialogTitle: attachment.name });
-      }
-    } catch {
-      // Ignore transient share error
-    } finally {
-      setDownloading(false);
-    }
-  };
+  const style = [
+    styles.imageBox,
+    { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.border },
+  ];
+  if (dataUri) {
+    return (
+      <ChatImage
+        image={{
+          uri: dataUri,
+          label: attachment.name,
+          sourceKey: attachment.attachmentId,
+          attachmentId: attachment.attachmentId,
+        }}
+        style={style}
+      >
+        <Image
+          source={{ uri: dataUri }}
+          style={styles.imageThumb}
+          resizeMode="cover"
+          onError={() => setDataUri(undefined)}
+        />
+      </ChatImage>
+    );
+  }
 
   return (
     <Pressable
-      onPress={() => void handleOpenOrShare()}
-      style={[
-        styles.imageBox,
-        { backgroundColor: theme.colors.surfaceSubtle, borderColor: theme.colors.border },
-      ]}
+      disabled={loading || !transport}
+      accessibilityRole="button"
+      onPress={() => setAttempt((n) => n + 1)}
+      style={style}
     >
-      {dataUri ? (
-        <Image source={{ uri: dataUri }} style={styles.imageThumb} resizeMode="cover" />
-      ) : loading ? (
+      {loading ? (
         <ActivityIndicator size="small" color={theme.colors.calloutBar} />
       ) : (
         <View style={styles.imageFallback}>

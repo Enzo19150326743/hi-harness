@@ -636,6 +636,8 @@ async function run(
         return fail('conflict', 'Operation ID already used with different progress payload.');
       if (published.status === 'quota_exceeded')
         return fail('publish_quota_exceeded', quotaHint(window, now, published.used));
+      if (published.status === 'created')
+        await options.onProgressCreated?.(context, published.progress.progressId);
       const todayCount = await storage.goalProgress.countSince(
         scope,
         subject,

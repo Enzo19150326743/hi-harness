@@ -179,7 +179,9 @@ const transport: ChatTransport = {
         ? 1_900_000
         : path.startsWith('/v1/harness-installations')
           ? method === 'GET'
-            ? 60_000
+            ? path === '/v1/harness-installations/progress'
+              ? 3_000
+              : 60_000
             : path === '/v1/harness-installations/dsh/install'
               ? 50 * 60_000
               : 1_200_000
@@ -210,6 +212,27 @@ const transport: ChatTransport = {
     }
   },
 };
+// Standalone Markdown documents have no message ID. Only the native
+// workspace reader is available for their local images.
+export type ImageSource =
+  | { route: string; filePath?: string }
+  | { route?: never; filePath: string };
+
+export async function readChatImage(image: ImageSource, identity: string | null) {
+  if (!identity || identity !== desktopIdentity()) throw new Error('identity_changed');
+  const source =
+    image.route === undefined
+      ? await desktopBridge()?.postMessage({
+          method: 'readWorkspaceImage',
+          path: image.filePath,
+          identity,
+        })
+      : await transport.request(image.route);
+  if (typeof source !== 'string' || !/^data:image\/(png|jpeg|gif|webp);base64,/.test(source))
+    throw new Error('image_unavailable');
+  return source;
+}
+
 export const client = createChatClient(transport);
 export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);
