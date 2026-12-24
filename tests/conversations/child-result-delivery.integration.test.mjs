@@ -622,6 +622,54 @@ for (const [name, reuseId] of [
   });
 }
 
+for (const profileId of ['codex', 'opencode']) {
+  test(`${profileId}: a parent change during a latest read cannot suppress the follow-up`, async (t) => {
+    const f = await fixture(t);
+    const deliver = t.mock.method(f.queue, 'deliver');
+    const getRun = t.mock.method(f.queue, 'getRun', async (_, id) => ({
+      state: id === 'old' ? 'cancelled' : 'running',
+    }));
+    const started = { ...f.activity, profileId, parentRunId: 'old' };
+    await f.bridge.observe(context, started);
+    const latest = childAnswer('follow-up');
+    f.setResult(latest);
+    t.mock.method(
+      f.options.runtimes,
+      'readSubagentResult',
+      async () => {
+        // OpenCode can repeat the same running notification across parent turns.
+        await f.bridge.observe(context, {
+          ...started,
+          ...(profileId === 'codex' ? { kind: 'interacted', activityId: 'next' } : {}),
+          parentRunId: 'new',
+        });
+        return latest;
+      },
+      { times: 1 },
+    );
+    await f.bridge.resume(context);
+    const [row] = await f.storage.transaction(
+      context,
+      async (tx) => (await tx.list('runtime-subagent-results', { limit: 1 })).items,
+    );
+    assert.equal(row.value.activity.parentRunId, 'new');
+    assert.equal(row.value.pending, true);
+    assert.equal(row.value.capturedTurn, undefined);
+    assert.equal(getRun.mock.callCount(), 0);
+
+    await recoverChild(f);
+    await f.bridge.observe(context, { ...completed(f, 'done'), profileId });
+    assert.deepEqual(
+      getRun.mock.calls.map((call) => call.arguments[1]),
+      ['new'],
+    );
+    assert.equal(deliver.mock.callCount(), 1);
+    assert.equal(deliver.mock.calls[0].arguments[1].sourceRef, 'subagent:child:follow-up');
+    assert.equal((await f.queue.snapshot(context)).turns.length, 1);
+    assert.equal(f.bridge.isIdle(), true);
+  });
+}
+
 test('a newer completion cannot evict an older persisted result awaiting admission', async (t) => {
   const f = await fixture(t);
   const original = f.queue.deliver.bind(f.queue);

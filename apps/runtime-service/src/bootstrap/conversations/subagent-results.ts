@@ -156,6 +156,10 @@ export function createSubagentResults(options: {
       const batch: Entry[] = [];
       const current = await tx.get<RecordValue>(collection, thread);
       if (!current) return batch;
+      // Native reads target the child thread, not a specific parent run. If ownership
+      // changed during the read, leave the checkpoint untouched for the new parent.
+      if (!record.result && current.value.activity.parentRunId !== activity.parentRunId)
+        return batch;
       let value = current.value;
       for (const result of results) {
         const path =
@@ -480,7 +484,12 @@ export function createSubagentResults(options: {
         const existing = await tx.get<RecordValue>(collection, id);
         if (existing && existing.value.context.principalId !== context.principalId)
           throw new ApplicationError('forbidden', 'Subagent owner mismatch');
-        if (existing?.value.activity.activityId === activity.activityId) return;
+        const parentRunId = activity.parentRunId ?? existing?.value.activity.parentRunId;
+        if (
+          existing?.value.activity.activityId === activity.activityId &&
+          existing.value.activity.parentRunId === parentRunId
+        )
+          return;
         // Upgrade a pending receipt from the previous single-slot format before replacing it.
         let prior = existing?.value;
         if (prior?.pending && prior.result && prior.resultPath && !prior.capturedTurn) {
@@ -504,9 +513,7 @@ export function createSubagentResults(options: {
               ...(activity.nativeSession || existing?.value.activity.nativeSession
                 ? { nativeSession: true }
                 : {}),
-              ...(!activity.parentRunId && existing?.value.activity.parentRunId
-                ? { parentRunId: existing.value.activity.parentRunId }
-                : {}),
+              ...(parentRunId ? { parentRunId } : {}),
             },
             pending: true,
             ...(prior?.sequence
