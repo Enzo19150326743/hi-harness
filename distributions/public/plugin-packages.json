@@ -127,21 +127,6 @@
       "manifestExport": "./manifest"
     },
     {
-      "kind": "pet",
-      "module": "@hi-harness/pet-blue-cat",
-      "manifestExport": "./manifest"
-    },
-    {
-      "kind": "pet",
-      "module": "@hi-harness/pet-classic",
-      "manifestExport": "./manifest"
-    },
-    {
-      "kind": "pet",
-      "module": "@hi-harness/pet-fox-homie",
-      "manifestExport": "./manifest"
-    },
-    {
       "module": "@hi-harness/decision-openai",
       "export": "decisionPlugin"
     },

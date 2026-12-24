@@ -1,0 +1,64 @@
+.mobile-reminder-card .settings-form-row-heading {
+  flex-wrap: nowrap;
+}
+.mobile-reminder-card .settings-form-row-heading > .settings-form-copy {
+  flex: 1 1 auto;
+}
+
+.mobile-reminder-card .multi-device-actions {
+  flex-wrap: nowrap;
+}
+.mobile-reminder-options .settings-form-row-heading > .settings-form-copy {
+  flex-basis: min(100%, 7rem);
+}
+.mobile-reminder-controls {
+  gap: var(--hh-space-4);
+}
+.mobile-reminder-note {
+  margin: 0;
+  padding: 12px 14px;
+}
+.mobile-reminder-preferences {
+  display: block;
+}
+.multi-device-actions .mobile-reminder-bell[aria-pressed='true'] {
+  color: var(--accent);
+  background-color: color-mix(in srgb, var(--desktop-preset-blue) 12%, transparent);
+}
+.multi-device-actions .mobile-reminder-bell[aria-pressed='true']:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--desktop-preset-blue) 20%, transparent);
+}
+
+.mobile-reminder-title {
+  position: relative;
+  display: inline-block;
+}
+
+.mobile-reminder-title > button,
+.mobile-reminder-title > button:is(:hover, :active, :focus) {
+  appearance: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  min-height: 0;
+  background: transparent;
+  box-shadow: none;
+  font: inherit;
+  color: inherit;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.mobile-reminder-title > button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+}
+
+.mobile-reminder-count {
+  position: absolute;
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 0;
+  z-index: 1;
+  pointer-events: none;
+}

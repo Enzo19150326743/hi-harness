@@ -133,6 +133,13 @@ dialog.settings-form-dialog {
   justify-content: flex-end;
   padding-block: var(--hh-space-6);
 }
+.settings-form-actions > .button--danger {
+  background-color: var(--danger);
+  color: var(--danger-foreground);
+}
+.settings-form-actions > .button--danger:hover:not(:disabled) {
+  background-color: var(--danger-hover);
+}
 
 .settings-key-heading {
   display: inline-flex;

@@ -1,12 +1,16 @@
+import { createDeviceClient } from '@hi-harness/client-sdk';
+import { useConnection, isAuthError } from '../../session/connection-manager';
+import { syncDelivered } from '../../session/push-inbox';
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  AppState,
   Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -28,6 +32,7 @@ import {
   Button,
   Divider,
   ErrorState,
+  FieldInput,
   IconButton,
   ListRow,
   MobileIcon,
@@ -106,20 +111,26 @@ export function WorkScreen({
   initialTab = 'goals',
   initialGoalId,
   initialTaskId,
+  initialProgressId,
   onOpenDrawer,
+  onBack,
   onOpenGoalChat,
   onOpenSchedule,
 }: {
   initialTab?: WorkTab;
   initialGoalId?: string | null;
   initialTaskId?: string | null;
+  initialProgressId?: string | undefined;
   onOpenDrawer(): void;
+  onBack(): void;
   onOpenGoalChat(goalId: string, title?: string): void;
   onOpenSchedule?(schedule: Schedule, goalTitle?: string): void;
 }) {
   const { theme } = useTheme();
   const { language, t } = useLocale();
   const isZh = language === 'zh-CN';
+  const { session, foregroundCount, isNetworkOnline, isOfflineBrowsing, handleAuthInvalidated } =
+    useConnection();
   const { client, refreshWorkspaceLists } = useChatCoordinator();
 
   const [tab, setTab] = useState<WorkTab>(initialTab);
@@ -152,6 +163,7 @@ export function WorkScreen({
   const [submitting, setSubmitting] = useState(false);
 
   const [selectedProgress, setSelectedProgress] = useState<{
+    id: string;
     title: string;
     content: string;
     at: string;
@@ -164,13 +176,65 @@ export function WorkScreen({
   }, [initialGoalId]);
 
   useEffect(() => {
-    if (initialTaskId && client) {
-      void client
-        .task(initialTaskId)
-        .then((task) => setSelectedTask(task))
-        .catch(() => {});
+    if (!client || !session || (!initialTaskId && !initialProgressId)) return;
+    let current = true;
+    async function load() {
+      if (!client || !session) return;
+      try {
+        if (initialTaskId) {
+          const task = await client.task(initialTaskId);
+          if (current) setSelectedTask(task);
+        } else if (initialProgressId) {
+          const update = await client.goalUpdateDetailV2(initialProgressId);
+          if (current)
+            setSelectedProgress({
+              id: update.updateId,
+              title: update.title,
+              content: update.content,
+              at: update.publishedAt,
+              goalId: update.goalId,
+              goalTitle: update.goalTitle,
+            });
+        }
+      } catch (error) {
+        if (!current) return;
+        if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
+        else setError(t('common.loadError'));
+      }
     }
-  }, [client, initialTaskId]);
+    void load();
+    return () => {
+      current = false;
+    };
+  }, [client, initialTaskId, initialProgressId, session, handleAuthInvalidated, t]);
+
+  const readKind = selectedProgress ? 'progress' : 'todo';
+  const readId = selectedProgress?.id ?? selectedTask?.taskId;
+  useEffect(() => {
+    if (
+      !readId ||
+      !session ||
+      isOfflineBrowsing ||
+      !isNetworkOnline ||
+      AppState.currentState !== 'active'
+    )
+      return;
+    void createDeviceClient(session.transport)
+      .markItemsRead(readKind, [readId])
+      .then(() => syncDelivered(session))
+      .catch((error) => {
+        if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
+        else console.warn('Could not mark the displayed item as read');
+      });
+  }, [
+    readId,
+    readKind,
+    session,
+    isOfflineBrowsing,
+    isNetworkOnline,
+    foregroundCount,
+    handleAuthInvalidated,
+  ]);
 
   const goalTitleMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -318,6 +382,16 @@ export function WorkScreen({
     }
   };
 
+  function closeDetail() {
+    if (selectedProgress) setSelectedProgress(null);
+    else if (selectedTask) setSelectedTask(null);
+    else if (initialGoalId) onBack();
+    else setSelectedGoalId(null);
+  }
+  useDetailBack(
+    selectedProgress || selectedTask || (selectedGoalId && !initialGoalId) ? closeDetail : null,
+  );
+
   if (selectedProgress) {
     const linkedTitle =
       selectedProgress.goalTitle ??
@@ -333,7 +407,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedProgress(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
@@ -384,7 +458,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedTask(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
@@ -500,7 +574,7 @@ export function WorkScreen({
               <Text style={[styles.confirmQuestion, { color: theme.colors.inkStrong }]}>
                 {selectedTask.confirmation.question}
               </Text>
-              <TextInput
+              <FieldInput
                 value={replyFeedback}
                 onChangeText={setReplyFeedback}
                 placeholder={
@@ -562,7 +636,7 @@ export function WorkScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelectedGoalId(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }
@@ -608,6 +682,7 @@ export function WorkScreen({
                     showDivider={idx < Math.min(goalProgress.length, 5) - 1}
                     onPress={() =>
                       setSelectedProgress({
+                        id: item.progressId,
                         title: item.summary,
                         content: item.content,
                         at: (item as unknown as { recordedAt?: string }).recordedAt ?? '',
@@ -900,6 +975,7 @@ export function WorkScreen({
                   <Pressable
                     onPress={() =>
                       setSelectedProgress({
+                        id: upd.updateId,
                         title: upd.title,
                         content: upd.content,
                         at: upd.publishedAt,

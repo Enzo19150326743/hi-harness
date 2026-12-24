@@ -143,14 +143,17 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
+            path == "/v1/devices/push/settings" ||
+            (post && path == "/v1/devices/push/settings/test") ||
             (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
             (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())
+        let progressTimeout: TimeInterval? = !post && path == "/v1/harness-installations/progress" ? 3 : nil
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
            path != "/v1/harness-installations/opencode/setup", !path.hasSuffix("/connect") {
             // Verify that the signed-in account is still active before using the owned worker's device credential.
-            _ = try await self.request("/v1/auth/session", credential: active)
+            _ = try await self.request("/v1/auth/session", credential: active, timeout: progressTimeout)
             guard version == identity.revision, ownsManagementTarget(config) else { throw BridgeError(code: "identity_changed") }
             if pluginPackageRequest {
                 // The device authorizes installation. The signed-in account selects the Agent.
@@ -178,7 +181,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
         let dshInstall = post && path == "/v1/harness-installations/dsh/install"
-        if let timeout {
+        if let timeout = timeout ?? progressTimeout {
             request.timeoutInterval = timeout
         } else if pluginPackageRequest {
             request.timeoutInterval = 1900

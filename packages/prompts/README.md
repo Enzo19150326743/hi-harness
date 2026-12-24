@@ -4,9 +4,9 @@ Main/Goal 的常驻系统指令、运行时提醒与输出审核使用英文。D
 
 `goal.followup@1.8.0` 按草稿中保存的来源材料核对跟进方案。提供方可以补充周期和规则，用户对具体版本的明确确认仍是创建 Goal 的前提。
 
-`runtime.delegation-support@1.2.0` 只说明宿主确认的异步回投与唤醒能力（Codex，及声明子会话更新的 OpenCode），其余 Runtime 仅说明不保证父回合结束后送达结果，不再提示不要期待自动回投。收束父回合的共享规则：只有宿主明确保证结果送达并唤醒会话时，才可带着未完成工作结束回合，否则先收集结果；委派本身取决于本轮可用工具与授权，判据见 hh-goal 委派指南。
+`runtime.delegation-guidance@1.0.0` 替代停用的 `runtime.delegation-support@1.2.0`：只客观告知当前会话运行的 Runtime 名称，不再声明各 Runtime 是否支持子 Agent 或异步回投/唤醒能力。同时给出不绑定具体 Runtime 的通用委派判据：当本轮有委派给独立 Agent 的工具且权限允许时，对长耗时或自包含工作优先委派给独立 Agent（尤其是当前会话正同时处理多个事件或任务时），并强调这是权衡收益与通信协调成本的判断而非绝对规则——空闲时的短任务或委派协调成本高于收益时直接完成；工具受理不等于结果交付，须核实返回结果后再汇报完成。
 
-`conversation.task-due@1.8.0` 对齐同一规则：到期任务提醒按本轮可用的子 Agent 工具与授权决定是否委派独立耗时工作，只有宿主明确保证结果送达并唤醒会话时才可带着未完成工作结束父回合，否则先收集结果；1.7.0 已停用。
+`conversation.system@1.29.0`（§3.4，停用 1.28.0）、`conversation.main-rules@1.24.0`（§8.2，停用 1.23.0）与 `conversation.task-due@1.9.0`（停用 1.8.0 及未使用的旧版 1.6.1）对齐同一委派与结果核实规则，移除“仅在宿主保证异步回投/唤醒时结束父回合”的运行时前提，判据细节见 hh-goal 委派指南。
 
 Only matched Main events add `decision.main-followups@1.1.0` to routing and `conversation.event-followups@1.1.0` to execution. A match with a grounded personal check also includes `decision.main-checks@1.0.0` and `conversation.event-checks@1.0.0`. The model judges whether the current evidence changes a decision. Private updates still go through normal output review.
 

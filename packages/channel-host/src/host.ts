@@ -161,6 +161,16 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
       (!scope || dataScopeKey(scope) === dataScopeKey(context.scope))
     );
   };
+  function catalogDeployment(context: RequestContext, pluginId: string) {
+    const deployment = deploymentFor(context, pluginId);
+    if (
+      !deployment ||
+      deps.registry?.policy(pluginId)?.enabled === false ||
+      (deployment.registration && !permitted(context, deployment.registration.connectionId))
+    )
+      throw new ChannelError('unauthorized');
+    return deployment;
+  }
   const collectionGroups = (id: string) => {
     const registration = registrations.get(id);
     return registration?.syncGroups ?? registration?.pollingGroups;
@@ -907,14 +917,12 @@ export function createChannelHost(deps: ChannelHostDependencies): ChannelHost {
           .map((d) => d.manifest.id),
       };
     },
+    async applicationLogo(context, pluginId, key) {
+      const deployment = catalogDeployment(context, pluginId);
+      return deployment.applicationLogo?.(context, key) ?? '';
+    },
     async add(context, pluginId, applicationId, identity) {
-      const deployment = deploymentFor(context, pluginId);
-      if (
-        !deployment ||
-        deps.registry?.policy(pluginId)?.enabled === false ||
-        (deployment.registration && !permitted(context, deployment.registration.connectionId))
-      )
-        throw new ChannelError('unauthorized');
+      const deployment = catalogDeployment(context, pluginId);
       const page = await deployment.applications(context, { applicationId });
       const app = page.applications.find(
         (item) => item.pluginId === pluginId && item.applicationId === applicationId,

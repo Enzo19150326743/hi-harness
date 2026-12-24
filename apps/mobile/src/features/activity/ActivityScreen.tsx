@@ -1,3 +1,4 @@
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { EventRecord, Page } from '@hi-harness/contracts';
@@ -182,6 +183,8 @@ export function ActivityScreen({
     void loadEvents(false);
   }, [loadEvents]);
 
+  const closeDetail = () => setSelected(null);
+  useDetailBack(selected ? closeDetail : null);
   if (selected) {
     const parsed = eventTitleAndBody(selected);
     const decision = decisionSummary(selected, goalTitles, isZh);
@@ -192,7 +195,7 @@ export function ActivityScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => setSelected(null)}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }

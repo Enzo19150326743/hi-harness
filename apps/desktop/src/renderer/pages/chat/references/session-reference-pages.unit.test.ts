@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  chatReferenceSources,
   createReferenceSessionReader,
   loadReferencePages,
   loadReferenceLibrary,
@@ -11,6 +12,17 @@ const sources = [
   { id: 'codex', label: 'Codex', iconUrl: '/codex.png' },
   { id: 'archive', label: 'archive', iconUrl: '/archive.png' },
 ];
+
+test('native references work across profiles while private plugin sources stay scoped', () => {
+  const shared = { ...sources[1]!, profileId: 'other', crossProfile: true };
+  const current = { id: 'current', label: 'Pi', profileId: 'pi' };
+  const scoped = { id: 'private', label: 'Private', profileId: 'other' };
+  assert.deepEqual(chatReferenceSources([shared, scoped, sources[0]!, current], 'pi'), [
+    current,
+    sources[0],
+    shared,
+  ]);
+});
 
 test('an unavailable source cannot hide successful sources, and failed next pages preserve existing data and cursor', async () => {
   const pages = await loadReferencePages(sources, '', async ({ sourceId }) => {

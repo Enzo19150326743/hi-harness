@@ -13,6 +13,16 @@ import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist
 import { createManagedHarnesses } from '../../apps/runtime-service/dist/launch/managed-harnesses.js';
 
 const token = () => randomBytes(32).toString('base64url');
+const progress = [
+  {
+    kind: 'dsh',
+    attemptId: 'attempt-1',
+    phase: 'downloading',
+    download: { receivedBytes: 8192, totalBytes: 32768, totalKind: 'estimated' },
+  },
+  { kind: 'pi', attemptId: 'attempt-2', phase: 'checking' },
+];
+const plans = { dsh: { estimatedBytes: 32768, privateNode: true } };
 const localAccount = (accountId, manageHarnesses) => ({
   tenantId: 'test-tenant',
   accountId,
@@ -41,6 +51,9 @@ async function start(t, accounts, extra = {}, profiles = []) {
   const calls = [];
   const probes = [];
   const installations = {
+    progress: () => progress,
+    cancelInstall: async (kind, attemptId) => kind === 'dsh' && attemptId === 'attempt-1',
+    installPlans: () => plans,
     discover: async (kind) => {
       probes.push(kind);
       return kind === 'codex' ? { command: '/test/codex', args: [], version: '1.0.0' } : undefined;
@@ -209,6 +222,16 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
+  const beforePoll = probes.length;
+  assert.equal((await request(member.token, '/progress')).status, 403);
+  assert.deepEqual(await request(admin.token, '/progress'), { status: 200, body: progress });
+  const cancel = '/dsh/install/cancel';
+  const current = { attemptId: 'attempt-1' };
+  assert.equal((await request(member.token, cancel, current)).status, 403);
+  assert.equal((await request(admin.token, cancel, {})).status, 400);
+  assert.equal((await request(admin.token, cancel, { attemptId: 'stale' })).status, 400);
+  assert.deepEqual(await request(admin.token, cancel, current), { status: 200, body: {} });
+  assert.equal(probes.length, beforePoll);
   assert.equal((await request(member.token, '/opencode/setup')).status, 403);
   assert.equal((await request(member.token, '/gemini/setup')).status, 403);
   assert.equal((await request(member.token, '/antigravity/setup')).status, 403);
@@ -229,7 +252,9 @@ test('zero-profile Runtime separates installation privileges from account-scoped
   const missing = await request(member.token, '/openclaw/connect', {});
   assert.equal(missing.status, 503);
   assert.deepEqual(calls, []);
-  assert.equal((await request(admin.token)).body.canManage, true);
+  const adminStatus = (await request(admin.token)).body;
+  assert.equal(adminStatus.canManage, true);
+  assert.deepEqual(adminStatus.installPlans, plans);
   assert.equal((await request(admin.token, '/codex')).body.localAccountKey, 'test-account-key');
   assert.equal((await request(member.token, '/dsh/install', {})).status, 403);
   assert.equal((await request(admin.token, '/pi/install', {})).status, 200);
@@ -495,6 +520,9 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
         return response.body;
       },
     });
+    const snapshots = await client.harnessInstallProgress();
+    if (ownsManagementTarget) assert.deepEqual(snapshots, progress);
+    assert.equal((await call('/progress', 'POST')).status, 403);
     for (const kind of ['antigravity', 'gemini']) {
       const setup = await client.harnessSetupStatus(kind);
       const cleared = await client.configureGemini({ clear: true }, kind);

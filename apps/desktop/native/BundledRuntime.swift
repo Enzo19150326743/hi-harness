@@ -534,6 +534,12 @@ enum InstalledError: LocalizedError {
         do {
             let started = ContinuousClock.now
             var launchEnvironment = try nodeEnvironment()
+            if launchEnvironment["HH_PUSH_SERVICE_URL"] == nil {
+                launchEnvironment["HH_PUSH_SERVICE_URL"] = "https://push.hi-harness.com"
+            }
+            if launchEnvironment["HH_PUSH_AUTO_DELIVERY"] == nil {
+                launchEnvironment["HH_PUSH_AUTO_DELIVERY"] = "1"
+            }
             launchEnvironment["HH_DESKTOP_START_STARTED_AT"] = String(Int64(Date().timeIntervalSince1970 * 1000))
             process.environment = launchEnvironment
             try process.run(); child = process

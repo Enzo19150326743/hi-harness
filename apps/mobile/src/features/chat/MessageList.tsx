@@ -18,6 +18,7 @@ import {
 } from 'react-native';
 import type {
   ChatMessage,
+  SidechatWorkspace,
   ConversationArtifact,
   RuntimeApproval,
   RuntimeUserInputAnswers,
@@ -27,6 +28,9 @@ import { useLocale } from '../../i18n/locale';
 import { useTheme } from '../../theme/theme';
 import { EmptyState, ErrorState, HaiAvatar, LoadingState, MobileIcon } from '../../ui';
 import type { FailedSendItem } from '../../state/app-state';
+import { linkedArtifact } from '../../ui/markdown';
+import { RuntimeIcon } from './RuntimeIcon';
+import { sidechatKind, sidechatMatcher, sidechatSource } from './sidechats';
 import { runLinks, visibleReplyIds } from './chat-projection';
 import { createImageViewport } from './image-viewport';
 import {
@@ -37,6 +41,8 @@ import {
   UserMessageBubble,
   type OptimisticUserMessageItem,
 } from './MessageItem';
+
+const noArtifacts: readonly ConversationArtifact[] = [];
 
 export interface MessageListHandle {
   scrollToBottom(animated?: boolean): void;
@@ -53,7 +59,9 @@ export function MessageList({
   listRef,
   conversationId,
   messages,
-  artifacts = [],
+  sidechats,
+  onOpenSidechat,
+  artifacts = noArtifacts,
   optimisticSends = [],
   failedSends = [],
   assistantName,
@@ -84,7 +92,9 @@ export function MessageList({
   listRef?: Ref<MessageListHandle>;
   conversationId?: string | undefined;
   messages: readonly ChatMessage[];
-  artifacts?: readonly ConversationArtifact[];
+  sidechats?: SidechatWorkspace | null | undefined;
+  onOpenSidechat?: (conversationId: string, title: string) => void;
+  artifacts?: readonly ConversationArtifact[] | undefined;
   optimisticSends?: readonly OptimisticUserMessageItem[];
   failedSends?: readonly FailedSendItem[];
   assistantName: string;
@@ -117,12 +127,39 @@ export function MessageList({
   const scrollRef = useRef<ScrollView>(null);
   const nearBottomRef = useRef(true);
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const matchThreads = useMemo(
+    () => (sidechats?.sessions.length ? sidechatMatcher(sidechats.sessions) : undefined),
+    [sidechats],
+  );
+  const related = useMemo(() => {
+    const results = new Map<string, SidechatWorkspace['sessions']>();
+    if (matchThreads)
+      for (const m of messages) {
+        if (m.role !== 'assistant') continue;
+        const links = matchThreads(m.text);
+        if (links.length) results.set(m.id, links);
+      }
+    return results;
+  }, [messages, matchThreads]);
   const links = useMemo(() => runLinks(messages), [messages]);
   const frames = useRef(new Map<string, { y: number; height: number }>());
   const acknowledged = useRef(new Set<string>());
   const viewport = useRef({ top: 0, height: 0 });
   const imageViewport = useMemo(createImageViewport, []);
-  const imageScope = conversationId ? { conversationId, viewport: imageViewport } : undefined;
+  const imageScope = useMemo(
+    () => (conversationId ? { conversationId, viewport: imageViewport } : undefined),
+    [conversationId, imageViewport],
+  );
+  const openFile = useCallback(
+    (path: string) => {
+      if (!onOpenArtifact) return false;
+      const artifact = linkedArtifact(path, artifacts);
+      if (!artifact) return false;
+      onOpenArtifact(artifact);
+      return true;
+    },
+    [artifacts, onOpenArtifact],
+  );
   const readTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const scheduleRead = useCallback(() => {
@@ -177,8 +214,10 @@ export function MessageList({
       <ScrollView
         ref={scrollRef}
         innerViewRef={imageViewport.innerViewRef}
+        directionalLockEnabled
         nestedScrollEnabled
-        maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+        // When a page is prepended, keep the first visible message anchored, not the paging button.
+        maintainVisibleContentPosition={{ minIndexForVisible: hasEarlier && onLoadEarlier ? 1 : 0 }}
         style={styles.flex}
         contentContainerStyle={[
           styles.scrollContent,
@@ -266,6 +305,35 @@ export function MessageList({
               key={msg.id}
               message={msg}
               imageScope={imageScope}
+              related={related.get(msg.id)?.map((s) => (
+                <Pressable
+                  key={s.conversationId}
+                  accessibilityRole="button"
+                  onPress={() => onOpenSidechat?.(s.conversationId, s.title)}
+                  style={[styles.thread, { backgroundColor: theme.colors.surfaceSubtle }]}
+                >
+                  <RuntimeIcon
+                    kind={sidechatKind(s, sidechats ?? null)}
+                    size={18}
+                    status={s.status}
+                  />
+                  <Text
+                    style={[
+                      theme.typography.subtext,
+                      styles.flex,
+                      { color: theme.colors.inkStrong },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {s.title}
+                  </Text>
+                  <Text style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
+                    {sidechatSource(s, sidechats ?? null)}
+                  </Text>
+                  <MobileIcon name="chevron-right" size={14} color={theme.colors.inkSecondary} />
+                </Pressable>
+              ))}
+              onFile={openFile}
               onLayout={({ nativeEvent }) => {
                 frames.current.set(msg.id, nativeEvent.layout);
                 scheduleRead();
@@ -275,7 +343,7 @@ export function MessageList({
               onOpenArtifact={onOpenArtifact}
               onViewSteps={viewSteps}
               onCopy={onCopyMessage ? () => onCopyMessage(msg) : undefined}
-              onLongPress={onLongPressMessage ? () => onLongPressMessage(msg) : undefined}
+              onLongPressMessage={onLongPressMessage}
             />
           );
         })}
@@ -336,11 +404,21 @@ export function MessageList({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  thread: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+    minHeight: 44,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+  },
   scrollContent: {
     flexGrow: 1,
   },
   loadEarlierBtn: {
     alignSelf: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
     paddingVertical: 10,
     paddingHorizontal: 14,
   },

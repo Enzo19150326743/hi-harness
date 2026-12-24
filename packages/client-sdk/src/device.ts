@@ -1,5 +1,8 @@
 import type {
   AccountSessionView,
+  MobileReminderView,
+  MobileNotice,
+  MobileReminderSettings,
   DeviceGrantView,
   DeviceLoginResult,
   DevicePlatform,
@@ -418,6 +421,23 @@ export function createDeviceClient(transport: Pick<ChatTransport, 'request'>) {
           | Pick<DeviceGrantView, 'deviceId' | 'deviceName' | 'alias' | 'deviceModel' | 'online'>;
       }>('/v1/devices/' + encodeURIComponent(deviceId) + '/rename', 'POST', { alias }),
     clearPairing: () => request<{ ok: true }>('/v1/devices/pairing/clear', 'POST', {}),
+    testDevicePush: (deviceId: string) =>
+      request<
+        { accepted: true; traceId: string } | { accepted: false; muted: true; traceId: string }
+      >('/v1/devices/push/settings/test', 'POST', {
+        deviceId,
+      }),
+    resolvePushNotices: (ids: string[]) =>
+      request<{ items: { reference: string; notice: MobileNotice; read: boolean }[] }>(
+        '/v1/devices/push/resolve',
+        'POST',
+        { ids },
+      ),
+    pushSettings: () => request<MobileReminderView>('/v1/devices/push/settings'),
+    setPushSettings: (settings: MobileReminderSettings) =>
+      request<MobileReminderView>('/v1/devices/push/settings', 'POST', settings),
+    markItemsRead: (kind: 'progress' | 'todo', ids: string[]) =>
+      request<{ ok: true }>('/v1/notifications/items/read', 'POST', { kind, ids }),
     listDevices: () => request<{ items: readonly DeviceGrantView[] }>('/v1/devices'),
     revokeDevice: (deviceId: string) =>
       request<{ revoked: boolean }>(

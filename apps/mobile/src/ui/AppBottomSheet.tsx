@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, type ReactNode } from 'react';
-import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { BackHandler, Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import {
   BottomSheetBackdrop,
   BottomSheetModal,
@@ -39,6 +39,8 @@ function PresentedBottomSheet({
   }, [onBack]);
 
   useEffect(() => {
+    // Blur the presenting screen before the sheet mounts its own autofocus fields.
+    if (Platform.OS === 'ios') Keyboard.dismiss();
     const frame = requestAnimationFrame(() => {
       modalRef.current?.present();
     });
@@ -66,6 +68,7 @@ function PresentedBottomSheet({
       ref={modalRef}
       enableDynamicSizing
       enablePanDownToClose
+      keyboardBlurBehavior={Platform.OS === 'ios' ? 'restore' : 'none'}
       maxDynamicContentSize={620}
       onAnimate={(_from, to) => {
         if (to === -1) onClosing?.();

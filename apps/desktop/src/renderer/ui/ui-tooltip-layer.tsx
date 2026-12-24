@@ -79,7 +79,12 @@ export function UiTooltipLayer() {
     }
 
     function keyDown(event: KeyboardEvent) {
-      if (event.key === 'Escape') dismiss();
+      // Keyboard toggles keep focus, but their previous action hint is no longer valid.
+      const toggling =
+        (event.key === 'Enter' || event.key === ' ') &&
+        event.target === currentTarget &&
+        currentTarget?.matches('button[aria-pressed]');
+      if (event.key === 'Escape' || toggling) dismiss();
     }
 
     const controller = new AbortController();

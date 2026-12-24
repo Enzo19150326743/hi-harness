@@ -1,6 +1,11 @@
 import { posix, win32 } from 'node:path';
 import { ApplicationError, type SessionReferenceProvider } from '@hi-harness/contracts';
-import { formatReferenceContent, WorkspaceError, type Harness } from '@hi-harness/harness-adapter';
+import {
+  ActionUnavailableError,
+  formatReferenceContent,
+  WorkspaceError,
+  type Harness,
+} from '@hi-harness/harness-adapter';
 
 const defaultMaxSearchPages = 5;
 
@@ -9,11 +14,12 @@ export function dshReferences(
   resource: () => Promise<Harness>,
   options?: { maxSearchPages?: number },
 ): SessionReferenceProvider {
-  return acpReferences(
+  return nativeReferences(
     {
       id: 'dsh:' + profileId,
       profileId,
       label: 'DeepSeek Harness',
+      crossProfile: true,
       iconUrl: '/source-deepseek.svg',
       searchable: true,
     },
@@ -22,11 +28,12 @@ export function dshReferences(
   );
 }
 
-export function acpReferences(
+export function nativeReferences(
   source: import('@hi-harness/contracts').SessionReferenceSource,
   resource: () => Promise<Harness>,
   options?: {
     maxSearchPages?: number;
+    pageSize?: number;
     readTranscript?: import('./api.js').ReadConversationTranscript | undefined;
   },
 ): SessionReferenceProvider {
@@ -35,20 +42,32 @@ export function acpReferences(
     ...source,
     async list(query, cursor, listOptions) {
       listOptions?.signal?.throwIfAborted();
-      const harness = await resource();
+      const harness = await resource().catch((error) => {
+        if (!(error instanceof ApplicationError && error.code === 'not_found')) throw error;
+      });
+      if (!harness) return { items: [] };
       const visited = new Set<string>();
       let pages = 0;
       do {
         listOptions?.signal?.throwIfAborted();
         if (cursor) visited.add(cursor);
-        const page = await harness.searchHistory({
-          allProjects: true,
-          query,
-          ...(cursor ? { cursor } : {}),
-        });
+        const page = await harness
+          .searchHistory({
+            allProjects: true,
+            ...(options?.pageSize && { limit: options.pageSize }),
+            query,
+            ...(cursor ? { cursor } : {}),
+          })
+          .catch((error) => {
+            if (error instanceof WorkspaceError && error.code === 'rejected')
+              throw new ApplicationError('invalid_request', 'Invalid native history cursor');
+            if (error instanceof ActionUnavailableError)
+              throw new ApplicationError('unavailable', 'Native history is unavailable');
+            throw error;
+          });
         pages += 1;
         cursor = page.nextCursor;
-        if (cursor && visited.has(cursor)) throw new Error('ACP history cursor did not advance');
+        if (cursor && visited.has(cursor)) throw new Error('Native history cursor did not advance');
         const items = page.items.map(({ nativeSessionId, title, cwd, updatedAt }) => ({
           id: nativeSessionId,
           title,

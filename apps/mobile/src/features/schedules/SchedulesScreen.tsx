@@ -1,3 +1,4 @@
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useMemo, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Schedule } from '@hi-harness/contracts';
@@ -94,6 +95,8 @@ export function SchedulesScreen({
     return map;
   }, [goals]);
 
+  const closeDetail = () => setSelected(null);
+  useDetailBack(selected && !initialSchedule ? closeDetail : null);
   if (selected) {
     const lines = selected.instruction.split('\n').filter((line) => line.trim());
     const heading = lines[0] ?? selected.instruction;
@@ -109,13 +112,7 @@ export function SchedulesScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => {
-                if (initialSchedule && selected.scheduleId === initialSchedule.scheduleId) {
-                  onBack();
-                } else {
-                  setSelected(null);
-                }
-              }}
+              onPress={initialSchedule ? onBack : closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }

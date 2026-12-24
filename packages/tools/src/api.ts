@@ -3,6 +3,7 @@ import type {
   JsonValue,
   ProgressAttachmentMeta,
   ProgressCoverMeta,
+  ProgressMetaV1,
   RequestContext,
   TaskOwner,
   ToolOrigin,
@@ -16,6 +17,7 @@ export type ProgressCoverInput =
   | { path: string; alt?: string };
 
 export interface GoalToolServiceOptions extends GoalMutationHooks {
+  onProgressCreated?(context: RequestContext, progressId: string): Promise<void>;
   enabled?(): boolean;
   /**
    * 解析可信调用来源对应的 Task 归属：Goal 会话归该 Goal，其他会话归该会话。
@@ -29,6 +31,8 @@ export interface GoalToolServiceOptions extends GoalMutationHooks {
     runId: string,
     keys: readonly string[],
   ): Promise<boolean>;
+  /** Recheck persisted local artifacts before the agent completes a goal. */
+  verifyProgressMedia?(context: RequestContext, meta: ProgressMetaV1): Promise<void>;
   /** Resolve and authorize progress attachments / cover bound strictly to the trusted run origin. */
   resolveProgressMedia?(
     context: RequestContext,

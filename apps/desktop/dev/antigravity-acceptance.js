@@ -71,17 +71,17 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     );
   if (screen === 'runtime') {
     (await button('.settings-list-row', 'Antigravity')).click();
-    const field = () => document.querySelector('dialog[open] .cr-gemini-form input');
+    const field = () => document.querySelector('.runtime-inspector .cr-gemini-form input');
     await waitFor(() => text().includes('无法读取 API Key 设置'));
     if (text().includes('agy acp --login')) throw Error('Setup failure shown as missing login');
     await changeLanguage('en');
     await waitFor(() => text().includes('Could not load API key settings'));
-    (await button('dialog[open] button', 'Retry')).click();
+    (await button('.runtime-inspector button', 'Retry')).click();
     await waitFor(() => text().includes('The saved key is unreadable'));
     if (field()) throw Error('Damaged credentials must be reset before replacement');
     await changeLanguage('zh-CN');
     await waitFor(() => text().includes('已保存的密钥无法读取'));
-    (await button('dialog[open] button', '重置密钥')).click();
+    (await button('.runtime-inspector button', '重置密钥')).click();
     await waitFor(() => field()?.type === 'password' && text().includes('agy acp --login'));
     const enter = (value) => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field(), value);
@@ -90,7 +90,7 @@ export async function verifyAntigravity(screen, waitFor, changeLanguage) {
     enter('test-secret');
     await changeLanguage('en');
     if (field().value !== 'test-secret') throw Error('Lost key draft on language switch');
-    const action = (label) => button('dialog[open] .cr-gemini-form button', label);
+    const action = (label) => button('.runtime-inspector .cr-gemini-form button', label);
     (await action('Verify and save')).click();
     await waitFor(
       () =>

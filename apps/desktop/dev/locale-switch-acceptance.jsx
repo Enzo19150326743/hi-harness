@@ -5,6 +5,7 @@ import {
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
+import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
@@ -49,12 +50,22 @@ tasks[2].confirmation = {
   nextAction: '交给原任务继续处理。',
 };
 const mode = new URLSearchParams(location.search).get('case');
+if (mode === 'edit') {
+  Object.assign(tasks[0], {
+    goalId: 'goal',
+    description: '**Notes**',
+    dependsOn: ['missing-internal-id'],
+    doneWhen: ['Check', 'Record'],
+  });
+  client.goal = async () => ({ title: 'Goal', state: 'active' });
+  client.tasks = async () => ({ items: [tasks[0]] });
+}
 const taskRows = mode === 'empty' ? [] : tasks;
 const taskGroups = {
-  needs_me: { open: [2, 0, 1] },
-  human: { open: [0, 1], done: [4] },
-  agent: { open: [2, 3], closed: [5] },
-  all: { open: [0, 1, 2, 3], done: [4], closed: [5] },
+  needs_me: { awaiting_confirmation: [2], open: [0], in_progress: [1] },
+  human: { open: [0], in_progress: [1], done: [4] },
+  agent: { awaiting_confirmation: [2], open: [3], closed: [5] },
+  all: { awaiting_confirmation: [2], open: [0, 3], in_progress: [1], done: [4], closed: [5] },
 };
 const taskRequests = [];
 const confirmationRequests = [];
@@ -111,14 +122,14 @@ Object.assign(client, {
       { name: 'imported-skill', source: 'workspace', description: '第三方技能说明', enabled: true },
     ],
   }),
-  allTasks: async (cursor, limit, filter, group) => {
-    taskRequests.push([cursor, limit, filter, group]);
-    if (cursor !== undefined || limit !== 20 || !Object.hasOwn(taskGroups, filter))
+  allTasks: async (cursor, limit, filter, { state }) => {
+    taskRequests.push([cursor, limit, filter, state]);
+    if (cursor !== undefined || limit !== 20 || !Object.hasOwn(taskGroups[filter], state))
       throw Error('Unexpected Tasks request');
-    return {
-      items: mode === 'empty' ? [] : (taskGroups[filter][group] ?? []).map((id) => tasks[id]),
-    };
+    return { items: mode === 'empty' ? [] : taskGroups[filter][state].map((id) => tasks[id]) };
   },
+  task: async (id) => taskRows.find((task) => task.taskId === id),
+  taskProgress: async () => ({ items: [] }),
   setTaskState: async () => {
     failedOperations += 1;
     throw Error('fixture');
@@ -136,9 +147,10 @@ Object.assign(client, {
     if (openCodeSelection && kind === 'opencode') {
       const legacy = { ...profile(kind, 'ready', 'legacy'), capabilities: { version: '1.19.5' } };
       const acp = { ...profile(kind, 'ready', 'local-acp'), capabilities: { version: '2.4.6' } };
-      if (openCodeHttp) return openCodeConnected ? [acp, legacy] : [acp];
+      if (openCodeHttp)
+        return openCodeConnected ? [acp, legacy] : [{ ...acp, availability: 'unavailable' }];
       if (mode === 'opencode-acp-login') return openCodeConnected ? [acp] : [];
-      return openCodeConnected ? [legacy, acp] : [legacy];
+      return openCodeConnected ? [legacy, acp] : [{ ...legacy, availability: 'unavailable' }];
     }
     if (openCodeInstall && kind === 'opencode')
       return openCodeConnected
@@ -150,6 +162,7 @@ Object.assign(client, {
           ]
         : [];
     scanRequests.push('profiles/' + kind);
+    if (kind === 'claude-code' && failRecheck) throw Error('fixture');
     if (kind === 'opencode' && mode === 'error') throw Error('fixture');
     if (kind === 'claude-code' && kind in cliInstalled)
       return [
@@ -174,6 +187,7 @@ Object.assign(client, {
     hasCredentials: openCodeLoginReads++ > 0,
     command: 'opencode auth login --standalone',
   }),
+  harnessInstallProgress: async () => [],
   harnessInstallations: async () => {
     scanRequests.push('installations');
     if (screen === 'runtime' && mode === 'claude-code' && !releaseScan)
@@ -202,7 +216,6 @@ Object.assign(client, {
   },
   harnessInstallation: async (kind) => {
     scanRequests.push('installation/' + kind);
-    if (failRecheck) throw Error('fixture');
     await recheckGate;
     return {
       canManage: mode !== 'acp-member',
@@ -286,18 +299,56 @@ if (screen === 'onboarding') {
 const referenceChat =
   mode === 'antigravity'
     ? configureAntigravity(screen)
-    : screen === 'references'
+    : screen === 'references' || screen === 'preview'
       ? configureDshReferenceChat(mode)
       : screen === 'opencode-chat'
         ? configureOpenCodeChat()
         : null;
+if (screen === 'preview') {
+  referenceChat.messages.push({
+    role: 'assistant',
+    id: 'report',
+    text: '[Report](report.md)',
+    createdAt: '2026-11-01T00:00:00Z',
+  });
+  client.previewMessageFile = async () => ({ kind: 'text', content: 'Report contents' });
+}
+const lastFiredAt = '2026-04-02T12:00:00Z';
+let complete = false;
+const recordedInput = `计划触发时刻：${lastFiredAt}\n\n【Goal 每日复盘】\n<default-scheduler-task>Review the week</default-scheduler-task>`;
+const requestedRuns = [];
+client.goalScheduleRuns = async (_id, cursor) => {
+  requestedRuns.push(cursor);
+  if (cursor)
+    return {
+      items: [
+        { plannedAt: '2026-04-01T12:00:00Z', state: 'failed', failureReason: 'runtime_timeout' },
+      ],
+    };
+  return {
+    items: [
+      {
+        plannedAt: lastFiredAt,
+        startedAt: lastFiredAt,
+        input: recordedInput,
+        state: complete ? 'succeeded' : 'running',
+        ...(complete && { endedAt: '2026-04-02T14:05:57Z' }),
+      },
+    ],
+    nextCursor: 'older',
+  };
+};
+
 function App() {
+  const [hidden, setHidden] = useState(false);
   const language = useDesktopLanguage();
+  const [countSlot, setCountSlot] = useState(null);
   const [currentProfileId, setCurrentProfileId] = useState('pi');
   const [pendingProfile, setPendingProfile] = useState(null);
   return (
     <main data-language={language}>
       <DesktopToastLayer />
+      <span ref={setCountSlot} />
       <button
         type="button"
         data-fixture-language
@@ -305,16 +356,26 @@ function App() {
       >
         {language === 'en' ? '简体中文' : 'English'}
       </button>
-      {referenceChat ? (
-        <DshReferenceChat chat={referenceChat} />
+      {screen === 'runs' ? (
+        <ScheduleRuns
+          schedule={{ scheduleId: 'job', timezone: 'UTC', lastFiredAt }}
+          formatTime={(time) => time}
+        />
+      ) : referenceChat ? (
+        <>
+          {screen === 'preview' && (
+            <button data-toggle-chat aria-pressed={hidden} onClick={() => setHidden(!hidden)}>
+              Toggle chat
+            </button>
+          )}
+          <DshReferenceChat chat={referenceChat} hidden={hidden} />
+        </>
       ) : screen === 'tasks' ? (
         <ItemsPage
           agentName="Nova"
           goals={[]}
           scopeKey="fixture"
           onOpenGoal={() => {}}
-          goalDetailOpen={false}
-          goalDetailError=""
           onCompose={() => {}}
           active
         />
@@ -344,7 +405,7 @@ function App() {
               setPendingProfile(null);
             },
           }}
-          countSlot={null}
+          countSlot={countSlot}
         />
       )}
     </main>
@@ -378,13 +439,13 @@ async function changeLanguage(language) {
 }
 
 const taskTitles = () =>
-  [...root.querySelectorAll('.task-state-open .item-title')].map((title) => title.textContent);
+  [...root.querySelectorAll('.items-results .item-title')].map((title) => title.textContent);
 
 async function checkTaskFilter(label, id, titles) {
   const before = taskRequests.length;
   item('.items-switch button', label).click();
-  await waitFor(
-    () => taskRequests.length > before && taskRequests.at(-1).slice(2).join(':') === id + ':open',
+  await waitFor(() =>
+    taskRequests.slice(before).some(([, , filter, state]) => filter === id && state === 'open'),
   );
   await waitFor(() => taskTitles().join('|') === titles.join('|'));
 }
@@ -400,32 +461,42 @@ const closeToast = () =>
     'button[data-slot="toast-close-button"], button[data-slot="toast-close"], button[aria-label="Close toast"]',
   );
 
-async function failTask() {
-  if (!root.querySelector('dialog[open]'))
-    root.querySelector('[aria-label="用户写的任务"]').click();
-  const button = await waitFor(() =>
-    root.querySelector('dialog[open] .item-actions .primary:not([disabled])'),
+async function openItem(title) {
+  const button = item('.item-open', title);
+  if (button.getAttribute('aria-expanded') !== 'true') button.click();
+  return waitFor(
+    () =>
+      button.getAttribute('aria-expanded') === 'true' &&
+      root.querySelector('.item-detail-pane[aria-hidden="false"], dialog.item-dialog[open]'),
   );
+}
+
+async function closeItem() {
+  const dialog = root.querySelector('dialog.item-dialog[open]');
+  if (dialog) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
+  else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  await waitFor(
+    () => !root.querySelector('.item-open[aria-expanded="true"], dialog.item-dialog[open]'),
+  );
+}
+
+async function failTask() {
+  const pane = await openItem('用户写的任务');
+  const button = await waitFor(() => pane.querySelector('.item-footer .primary:not([disabled])'));
   button.click();
+  const confirm = await waitFor(() =>
+    root.querySelector('dialog[open] .completion-actions button:last-child'),
+  );
+  assert(/Confirm completion|确认完成/.test(confirm.textContent), 'Missing completion prompt');
+  confirm.click();
 }
 
 async function failConfirmation() {
-  if (!root.querySelector('dialog[open]')) item('button', 'Approval task').click();
+  const pane = await openItem('批准发布说明？');
   const button = await waitFor(() =>
-    root.querySelector('dialog[open] .task-confirmation .item-actions button:not([disabled])'),
+    pane.querySelector('.item-footer .item-actions button:last-child:not([disabled])'),
   );
   button.click();
-}
-
-async function failInstall() {
-  const install = await waitFor(
-    () =>
-      root.querySelector('dialog[open] .channel-connect:not([disabled])') ??
-      root.querySelector('button[aria-label="Connect OpenClaw"]:not([disabled])'),
-  );
-  match(install.textContent, /Install|安装/);
-  install.click();
-  await waitFor(() => /Downloading and installing|正在下载安装/.test(text()));
 }
 
 async function verifyToast(fail, en, zh) {
@@ -457,14 +528,401 @@ async function verifyToast(fail, en, zh) {
   assert(zh.test(text()) && failedOperations === 4, 'The old dismissal consumed a new event');
 }
 
+const runtimeRow = (kind) => root.querySelector('.rt-row[data-runtime="' + kind + '"]');
+const detail = () => root.querySelector('.runtime-inspector');
+const action = () => detail()?.querySelector('.channel-connect');
+const mainSelector = () => root.querySelector('.runtime-toolbar .ui-select');
+const refresh = () => root.querySelector('.rt-refresh');
+const status = () => detail()?.querySelector('.rt-identity .settings-list-status');
+
+async function openRuntime(kind) {
+  if (!runtimeRow(kind)) {
+    (await waitFor(() => root.querySelector('.rt-library[aria-expanded=false]'))).click();
+  }
+  (await waitFor(() => runtimeRow(kind)?.querySelector('.settings-list-row'))).click();
+  await waitFor(() => detail()?.dataset.kind === kind);
+}
+
+async function finishSwitch() {
+  const release = await waitFor(() => releaseSwitch);
+  releaseSwitch = undefined;
+  release();
+}
+
+async function selectMain(name) {
+  root.querySelector('.rt-return').click();
+  const trigger = await waitFor(() => mainSelector());
+  assert(trigger.textContent.includes('Pi'), 'Changed main runtime without selection');
+  const enter = (element) =>
+    element.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+    );
+  enter(trigger);
+  const option = await waitFor(() =>
+    Array.from(document.querySelectorAll('[role=option]')).find((node) =>
+      node.textContent.includes(name),
+    ),
+  );
+  enter(option);
+  await finishSwitch();
+  await waitFor(() => mainSelector()?.textContent.includes(name));
+  assert(runtimeRow('pi')?.dataset.ready === 'true', 'Previous runtime is no longer available');
+}
+
+async function verifyOpenCode() {
+  const unsupported = mode === 'opencode-unsupported';
+  assert(!runtimeRow('opencode')?.textContent.includes('2.4.6'), 'Version belongs in details');
+  await openRuntime('opencode');
+  if (openCodeInstall) {
+    await waitFor(() => action()?.textContent === (unsupported ? '安装 2.x' : '安装'));
+    match(
+      detail().textContent,
+      unsupported ? /已检测到 OpenCode 3.0.0.*当前不支持此版本/ : /连接服务主机上的 OpenCode/,
+    );
+    await changeLanguage('en');
+    await waitFor(() => action()?.textContent === (unsupported ? 'Install 2.x' : 'Install'));
+    match(
+      detail().textContent,
+      unsupported ? /Detected OpenCode 3.0.0/ : /Connect to OpenCode on the service host/,
+    );
+    assert(!action().disabled && !installRequests.length, 'Missing explicit install action');
+    const inspector = detail();
+    action().click();
+    await waitFor(() => action()?.textContent === 'Connect' && openCodeLoginReads > 0);
+    assert(
+      detail() === inspector &&
+        !detail().textContent.includes('3.0.0') &&
+        detail().textContent.includes(managedOpenCodeVersion) &&
+        installRequests.join() === 'opencode',
+      'Stale details after installing',
+    );
+    await changeLanguage('zh-CN');
+    await waitFor(() => action()?.textContent === '连接');
+  } else {
+    await waitFor(() => action()?.textContent === '连接');
+    assert(
+      detail().textContent.includes(openCodeHttp ? '1.19.5' : '2.4.6'),
+      'Missing detected version',
+    );
+    if (mode === 'opencode-acp-login') {
+      await waitFor(() => item('.runtime-inspector [role="status"]', '未登录'));
+      assert(text().includes('此配置尚未保存提供方凭据'), 'Missing credential guidance');
+      assert(text().includes('opencode auth login --standalone'), 'Missing host login command');
+    } else if (mode === 'opencode-acp' || openCodeHttp)
+      assert(openCodeLoginReads === 0, 'Unexpected login request');
+    await changeLanguage('en');
+    if (mode === 'opencode-acp-login') {
+      const loginStatus = (label) => item('.runtime-inspector [role="status"]', label);
+      await waitFor(() => loginStatus('Signed out'));
+      (await waitFor(() => item('.runtime-inspector button', 'Refresh sign-in status'))).click();
+      await waitFor(() => loginStatus('Signed in'));
+      assert(text().includes('Provider credentials are saved.'), 'Missing saved credential detail');
+      await changeLanguage('zh-CN');
+      await waitFor(() => loginStatus('已登录'));
+      await changeLanguage('en');
+      await waitFor(() => loginStatus('Signed in'));
+    }
+  }
+  assert(
+    !openCodeAttempts && !releaseSwitch,
+    'Opening settings or installing started a connection',
+  );
+  action().click();
+  if (mode === 'opencode-acp-retry') {
+    await waitFor(() => text().includes('Could not connect to OpenCode.'));
+    assert(!releaseSwitch && !openCodeSelected, 'Failure changed the selected runtime');
+    (await waitFor(() => detail()?.querySelector('.channel-connect:not(:disabled)'))).click();
+  }
+  await waitFor(() => openCodeConnected && status()?.classList.contains('ready'));
+  assert(
+    !action() && !releaseSwitch && !openCodeSelected,
+    'Connection selected a profile or still offers Connect',
+  );
+  const selected = openCodeHttp ? 'legacy' : 'local-acp';
+  if (openCodeInstall || mode === 'opencode-acp-login') {
+    await selectMain('OpenCode');
+  } else {
+    await waitFor(
+      () => item('.runtime-inspector li', '1.19.5') && item('.runtime-inspector li', '2.4.6'),
+    );
+    const row = () => item('.runtime-inspector li', selected);
+    row().querySelector('button').click();
+    await finishSwitch();
+    await waitFor(() => row()?.textContent.includes('Current runtime'));
+  }
+  assert(openCodeSelected === selected, 'Selected a stale profile');
+  assert(
+    openCodeAttempts === (mode === 'opencode-acp-retry' ? 2 : 1) &&
+      installRequests.length === Number(openCodeInstall),
+    'Duplicate connection or install',
+  );
+}
+
+async function verifyRuntime() {
+  assert(!installRequests.length, 'Detection triggered an installation');
+  if (openCodeSelection || openCodeInstall) return verifyOpenCode();
+  if (acpSetupMode) return verifyDshSetup();
+  if (mode === 'acp-profiles' || mode === 'acp-member') return verifyDshProfiles();
+  if (mode === 'error') return verifyInstallError();
+  return verifyInstallRetry();
+}
+
+async function verifyDshSetup() {
+  await openRuntime('dsh');
+  await waitFor(() => detail()?.textContent.includes('/srv/dsh-home'));
+  const assertNoHistory = (heading) => {
+    assert(!detail().textContent.includes(heading), 'DSH settings displayed session history');
+    assert(!scanRequests.includes('historySessions'), 'DSH settings requested session history');
+  };
+  assertNoHistory('已有会话');
+  if (mode === 'acp-setup-remote') {
+    assert(
+      detail().textContent.includes('build-box.internal') &&
+        detail().textContent.includes('deploy') &&
+        !item('.runtime-inspector button', '配置 DeepSeek'),
+      'Remote DSH details did not show remote host/user guidance',
+    );
+    await changeLanguage('en');
+    await waitFor(() => detail().textContent.includes('build-box.internal'));
+    assert(
+      !item('.runtime-inspector button', 'Configure DeepSeek'),
+      'Remote DSH details offered local configure button',
+    );
+    dshConfigured = true;
+    refresh().click();
+    await waitFor(
+      () =>
+        detail().textContent.includes('Models ready') &&
+        detail().textContent.includes('Provider configured'),
+    );
+    assertNoHistory('Existing sessions');
+    root.querySelector('.rt-return').click();
+    await waitFor(() => !detail());
+    return;
+  }
+
+  assert(
+    detail().textContent.includes('尚未配置模型提供方') &&
+      detail().textContent.includes('暂无可用模型'),
+    'Missing clean DSH setup states',
+  );
+  item('.runtime-inspector button', '配置 DeepSeek').click();
+  await waitFor(() => detail().textContent.includes('已针对 /srv/dsh-home 启动 DeepSeek 配置界面'));
+  dshConfigured = true;
+  const before = scanRequests.length;
+  let releaseRecheck;
+  recheckGate = new Promise((resolve) => {
+    releaseRecheck = resolve;
+  });
+  window.dispatchEvent(new Event('focus'));
+  await waitFor(() => scanRequests.length > before);
+  assert(
+    scanRequests.slice(before).join() === 'installation/dsh',
+    'Queried profiles before CLI discovery finished',
+  );
+  releaseRecheck();
+  await waitFor(() => scanRequests.length >= before + 2);
+  assert(
+    scanRequests.slice(before).join() === 'installation/dsh,profiles/dsh',
+    'Rechecked unrelated runtimes',
+  );
+  await waitFor(
+    () =>
+      detail().textContent.includes('模型提供方已配置') &&
+      detail().textContent.includes('模型已就绪'),
+  );
+  await changeLanguage('en');
+  await waitFor(() => detail().textContent.includes('Models ready'));
+  assertNoHistory('Existing sessions');
+  root.querySelector('.rt-return').click();
+  await waitFor(() => !detail());
+}
+
+async function verifyDshProfiles() {
+  if (mode === 'acp-member') {
+    await openRuntime('claude-code');
+    assert(
+      !action() && detail().textContent.includes('管理员安装'),
+      'Unexpected member install action',
+    );
+    root.querySelector('.rt-return').click();
+    await waitFor(mainSelector);
+  }
+  await openRuntime('dsh');
+  const profileRow = (suffix) => item('.runtime-inspector li', 'dsh-' + suffix);
+  await waitFor(() => profileRow('offline'));
+  assert(!profileRow('offline').querySelector('button'), 'Unavailable profile was selectable');
+  if (mode === 'acp-member') {
+    assert(
+      detail().querySelectorAll('.runtime-profile-action').length === 1 &&
+        profileRow('work').querySelector('button'),
+      'Expected only the ready profile to be selectable',
+    );
+    await selectMain('DeepSeek Harness');
+    return;
+  }
+  for (const [choose, current] of [
+    ['设为主聊', '当前 Runtime'],
+    ['Set as main', 'Current runtime'],
+  ]) {
+    if (choose === 'Set as main') await changeLanguage('en');
+    for (const suffix of ['personal', 'work']) {
+      const button = profileRow(suffix)?.querySelector('button:not([disabled])');
+      assert(button?.textContent === choose, 'Missing action for dsh-' + suffix);
+      button.click();
+      await finishSwitch();
+      await waitFor(() => profileRow(suffix)?.textContent.includes(current));
+    }
+  }
+}
+
+async function verifyInstallError() {
+  await changeLanguage('en');
+  match(text(), /Main Chat runtime/);
+  assert(mainSelector()?.textContent.includes('Pi'), 'Missing current runtime');
+  await openRuntime('opencode');
+  await waitFor(() => status()?.textContent === 'Unknown');
+  await waitFor(() => text().includes('Could not load connection status'));
+  assert(!action(), 'A failed initial read offered a connection');
+  root.querySelector('.rt-return').click();
+  await waitFor(mainSelector);
+  await openRuntime('openclaw');
+  match(detail().textContent, /OpenClaw gateway/);
+  if (/\p{Script=Han}/u.test(text().replace('简体中文', ''))) throw Error(text());
+  action().click();
+  const failure = await waitFor(() => detail()?.querySelector('.rt-failed[role=alert]'));
+  match(failure.textContent, /Installation did not finish/);
+  match(action().textContent, /Retry/);
+  await changeLanguage('zh-CN');
+  match(failure.textContent, /安装未完成，请重试/);
+  assert(
+    failure === detail().querySelector('.rt-failed') && action().textContent === '重试',
+    'Lost failure on language change',
+  );
+  action().click();
+  await waitFor(
+    () => failedOperations === 2 && detail()?.querySelector('.rt-failed') && !failure.isConnected,
+  );
+  assert(!releaseSwitch, 'Retry selected a broken installation');
+}
+
+async function verifyInstallRetry() {
+  const claude = mode === 'claude-code';
+  const kind = claude ? 'claude-code' : 'dsh';
+  const name = claude ? 'Claude Code' : 'DeepSeek Harness';
+  if (claude) {
+    await waitFor(() => releaseScan);
+    assert(
+      !runtimeRow(kind)?.querySelector('.rt-go:not(:disabled)'),
+      'Install was enabled during initial discovery',
+    );
+    releaseScan();
+    await waitFor(() => root.querySelector('.rt-library'));
+  }
+  await openRuntime(kind);
+  await waitFor(() => action()?.textContent === '安装');
+  const install = async () => {
+    action().click();
+    const release = await waitFor(() => releaseInstall);
+    releaseInstall = undefined;
+    await waitFor(() => detail()?.querySelector('[role=progressbar]'));
+    release();
+  };
+  await install();
+  await changeLanguage('en');
+  await waitFor(() => detail()?.querySelector('.rt-failed') && action()?.textContent === 'Retry');
+  await install();
+  await waitFor(() => status()?.classList.contains('ready'));
+  assert(
+    !detail().querySelector('.rt-failed') && installRequests.join() === kind + ',' + kind,
+    'Unexpected installation state after retry',
+  );
+  if (claude) {
+    assert(detail().textContent.includes(claudeLogin), 'Missing Claude Code sign-in command');
+    await changeLanguage('zh-CN');
+    await waitFor(() => detail().textContent.includes('如需登录'));
+    failRecheck = true;
+    refresh().click();
+    await waitFor(() => text().includes('读取连接状态失败') && !refresh().disabled);
+    assert(
+      status().textContent === '可用' && !action() && !releaseSwitch,
+      'A failed refresh replaced the previously confirmed configuration',
+    );
+    failRecheck = false;
+    claudeProfileUnavailable = true;
+    refresh().click();
+    await waitFor(() => status()?.textContent === '暂不可用' && !refresh().disabled);
+    assert(!action(), 'A failed profile prompted a reinstall');
+    claudeProfileUnavailable = false;
+    refresh().click();
+    await waitFor(() => status()?.classList.contains('ready'));
+  }
+  await selectMain(name);
+  assert(installRequests.length === 2, 'Unexpected installation requests');
+}
+
 async function verify() {
+  if (screen === 'runs') {
+    await waitFor(() => root.querySelector('[data-state="running"]'));
+    const first = root.querySelector('details');
+    first.querySelector('summary').click();
+    await waitFor(() => text().includes('复盘今天的进展'));
+    assert(
+      !text().includes('default-scheduler-task'),
+      'Raw scheduling metadata is open by default',
+    );
+    const input = first.querySelector('details');
+    input.querySelector('summary').click();
+    assert(input.querySelector('pre').textContent === recordedInput, 'Recorded input changed');
+    await waitFor(() => root.querySelector('[data-state="failed"]'));
+    assert(requestedRuns.length === 2 && requestedRuns[1] === 'older', 'Unexpected page requests');
+    complete = true;
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    await waitFor(() => root.querySelector('[data-state="succeeded"]'));
+    assert(
+      first.open &&
+        input.open &&
+        root.querySelectorAll('.schedule-runs > details').length === 2 &&
+        root.querySelector('[data-state="failed"]') &&
+        text().includes('2小时 5分钟 57秒'),
+      'Older or expanded run lost',
+    );
+    root.querySelector('[data-state="failed"]').closest('summary').click();
+    await waitFor(() => text().includes('等待执行器响应超时'));
+    await changeLanguage('en');
+    assert(
+      text().includes('Timed out waiting for the runtime'),
+      'Run failure did not follow the language change',
+    );
+    assert(
+      input.open && text().includes('2h 5m 57s') && text().includes('Original instructions'),
+      'Run did not follow the language change',
+    );
+    return;
+  }
+  if (screen === 'preview') {
+    const panel = () => root.querySelector('.artifact-preview');
+    const toggle = await waitFor(() => root.querySelector('[data-toggle-chat]'));
+    (await waitFor(() => item('button.markdown-file-link', 'Report'))).click();
+    await waitFor(() => panel()?.textContent.includes('Report contents'));
+    assert(panel().getAttribute('aria-label') === '内容预览', 'Missing Chinese preview label');
+    await changeLanguage('en');
+    await waitFor(() => panel()?.getAttribute('aria-label') === 'Content preview');
+    toggle.click();
+    await waitFor(() => toggle.getAttribute('aria-pressed') === 'true' && !panel());
+    toggle.click();
+    await waitFor(() => toggle.getAttribute('aria-pressed') === 'false');
+    assert(!panel(), 'The previous preview reopened when Main became visible');
+    return;
+  }
   if (screen === 'onboarding') {
-    const row = () => item('.harness-pick-row', 'Claude Code');
-    const action = () => row()?.querySelector('.harness-row-action');
-    const signIn = () => root.querySelector('#onboarding-claude-code');
+    (await waitFor(() => root.querySelector('button.gd-more'))).click();
+    const row = () => root.querySelector('.gd-item[data-id="claude-code"]');
+    const action = () => row()?.querySelector('.gd-action');
+    const signIn = () => row()?.querySelector('.gd-tools');
     const install = await waitFor(action);
     assert(
-      !item('[role="radio"]', 'Claude Code') && install.textContent === '安装',
+      !row()?.querySelector('input[type="radio"]:enabled') && install.textContent === '安装',
       'Missing CLI was selectable',
     );
     await changeLanguage('en');
@@ -476,10 +934,11 @@ async function verify() {
       () =>
         signIn()?.textContent.includes(claudeLogin) &&
         signIn()?.textContent.includes('To sign in') &&
-        action()?.textContent === 'Configure',
+        action()?.textContent === 'Show less',
     );
     assert(
-      !item('[role="radio"]', 'Claude Code') && row()?.textContent.includes('Needs configuration'),
+      !row()?.querySelector('input[type="radio"]:enabled') &&
+        row()?.textContent.includes('Needs configuration'),
       'Unauthenticated Claude Code should show sign-in guidance instead of ready state',
     );
     await changeLanguage('zh-CN');
@@ -487,29 +946,25 @@ async function verify() {
       () =>
         signIn()?.textContent.includes('如需登录') &&
         signIn()?.textContent.includes(claudeLogin) &&
-        action()?.textContent === '配置',
+        action()?.textContent === '收起',
     );
     action().click();
-    await waitFor(() => !signIn());
+    await waitFor(() => !signIn() && action()?.textContent === '配置');
     action().click();
     await waitFor(() => signIn()?.textContent.includes(claudeLogin));
     const beforeRecheck = scanRequests.length;
     claudeProfileUnavailable = false;
-    item('#onboarding-claude-code button', '重新检测').click();
-    const ready = await waitFor(() => item('[role="radio"]', 'Claude Code'));
+    item('.gd-item[data-id="claude-code"] .gd-tools button', '重新检测').click();
+    const ready = await waitFor(() => row()?.querySelector('input[type="radio"]:enabled'));
     assert(
-      !signIn() &&
-        ready.textContent.includes('已就绪') &&
+      row().dataset.state === 'ready' &&
         installRequests.join() === 'claude-code' &&
         scanRequests.slice(beforeRecheck).includes('installation/claude-code'),
       'Recheck after sign-in did not transition Claude Code to ready',
     );
     ready.click();
     await changeLanguage('en');
-    assert(
-      ready.getAttribute('aria-checked') === 'true' && ready.textContent.includes('Ready'),
-      'Lost the selected profile',
-    );
+    assert(ready.checked && row().dataset.state === 'ready', 'Lost the selected profile');
     return;
   }
   if (mode === 'antigravity') return verifyAntigravity(screen, waitFor, changeLanguage);
@@ -520,371 +975,11 @@ async function verify() {
       ? item('button', mode === 'empty' ? '需我处理' : '用户写的任务')
       : screen === 'skills'
         ? text().includes('用户自定义技能说明')
-        : item('button,span', '当前 Runtime'),
+        : root.querySelector('.runtime-toolbar .ui-select')?.textContent.includes('Pi'),
   );
-  if (openCodeSelection) {
-    const row = () => item('.settings-list-row', 'OpenCode')?.closest('.settings-list-entry');
-    const action = () => row()?.querySelector('.channel-connect');
-    const detail = () => root.querySelector('dialog[open]');
-    await waitFor(() => action()?.textContent === '设为 Runtime');
-    assert(!row().textContent.includes('2.4.6'), 'Version belongs in details');
-    row().querySelector('.settings-list-row').click();
-    await waitFor(() => item('dialog[open] footer button', '设为 Runtime'));
-    assert(
-      detail().textContent.includes(openCodeHttp ? '1.19.5' : '2.4.6'),
-      'Missing detected version',
-    );
-    if (mode === 'opencode-acp-login') {
-      await waitFor(() => item('dialog[open] [role="status"]', '未登录'));
-      assert(text().includes('此配置尚未保存提供方凭据'), 'Missing credential guidance');
-      assert(text().includes('opencode auth login --standalone'), 'Missing host login command');
-    } else if (mode === 'opencode-acp' || openCodeHttp)
-      assert(openCodeLoginReads === 0, 'Unexpected login request');
-    await changeLanguage('en');
-    if (mode === 'opencode-acp-login') {
-      const loginStatus = (label) => item('dialog[open] [role="status"]', label);
-      await waitFor(() => loginStatus('Signed out'));
-      (await waitFor(() => item('dialog[open] button', 'Refresh sign-in status'))).click();
-      await waitFor(() => loginStatus('Signed in'));
-      assert(text().includes('Provider credentials are saved.'), 'Missing saved credential detail');
-      await changeLanguage('zh-CN');
-      await waitFor(() => loginStatus('已登录'));
-      await changeLanguage('en');
-      await waitFor(() => loginStatus('Signed in'));
-    }
-    assert(openCodeAttempts === 0, 'Opening settings started a connection');
-    if (openCodeHttp) item('dialog[open] footer button', 'Set as runtime').click();
-    else {
-      detail().dispatchEvent(new Event('cancel', { cancelable: true }));
-      await waitFor(() => !detail() && action()?.textContent === 'Set as runtime');
-      action().click();
-    }
-    if (mode === 'opencode-acp-retry') {
-      await waitFor(() => text().includes('Could not connect to OpenCode.'));
-      assert(!releaseSwitch && !openCodeSelected, 'Failure changed the selected runtime');
-      item('dialog[open] footer button', 'Set as runtime').click();
-    }
-    await waitFor(() => releaseSwitch);
-    assert(
-      !openCodeSelected && !installRequests.length,
-      'Switched early or installed another version',
-    );
-    releaseSwitch();
-    await waitFor(() => row().textContent.includes('Current runtime'));
-    assert(
-      row().closest('section[aria-label="Current runtime"]'),
-      'The selected runtime did not move to the current group',
-    );
-    assert(
-      item('section[aria-label="Ready to use"] .settings-list-row', 'Pi'),
-      'The previous runtime did not return to the ready group',
-    );
-    assert(
-      openCodeSelected === (openCodeHttp ? 'legacy' : 'local-acp'),
-      'Selected a stale profile',
-    );
-    assert(openCodeAttempts === (mode === 'opencode-acp-retry' ? 2 : 1), 'Duplicate connection');
-    if (mode === 'opencode-acp' || openCodeHttp) {
-      row().querySelector('.settings-list-row').click();
-      await waitFor(() => item('dialog[open] li', '1.19.5') && item('dialog[open] li', '2.4.6'));
-      assert(
-        !item('dialog[open] footer button', 'Connect OpenCode'),
-        'Unexpected additional connection action',
-      );
-    }
-    return;
-  }
-  if (openCodeInstall) {
-    const unsupported = mode === 'opencode-unsupported';
-    const row = () => item('.settings-list-row', 'OpenCode')?.closest('.settings-list-entry');
-    const action = () => row()?.querySelector('.channel-connect');
-    const drawer = () => root.querySelector('dialog[open]');
-    const install = () => drawer()?.querySelector('footer .channel-connect');
-    const zhLabel = unsupported ? '安装 2.x' : '安装';
-    await waitFor(() => action()?.textContent === zhLabel);
-    assert(
-      row().closest('section[aria-label="待设置或不可用"]'),
-      'The missing runtime should be grouped by setup status',
-    );
-    if (unsupported)
-      assert(row().textContent.includes('已检测到 OpenCode 3.0.0'), 'Missing version warning');
-    row().querySelector('.settings-list-row').click();
-    await waitFor(() => install()?.textContent === zhLabel);
-    assert(
-      drawer().textContent.includes(unsupported ? '当前不支持此版本' : '未检测到可用的 CLI'),
-      'Missing Chinese installation guidance',
-    );
-    await changeLanguage('en');
-    await waitFor(() => install()?.textContent === (unsupported ? 'Install 2.x' : 'Install'));
-    assert(
-      drawer().textContent.includes(
-        unsupported ? 'Detected OpenCode 3.0.0' : 'Install a compatible CLI',
-      ),
-      'Missing English installation guidance',
-    );
-    assert(!install().disabled && !installRequests.length, 'Missing explicit install action');
-    const openDrawer = drawer();
-    install().click();
-    await waitFor(() => action()?.textContent === 'Set as runtime' && openCodeLoginReads > 0);
-    assert(
-      drawer() === openDrawer && row().closest('section[aria-label="Ready to use"]'),
-      'The installed runtime did not move to the ready group with its drawer still open',
-    );
-    assert(
-      installRequests.join() === 'opencode' &&
-        install()?.textContent === 'Set as runtime' &&
-        !openCodeConnected &&
-        !openCodeSelected &&
-        !row().textContent.includes('3.0.0'),
-      'Unexpected connection or stale version after installing',
-    );
-    drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-    await changeLanguage('zh-CN');
-    await waitFor(() => action()?.textContent === '设为 Runtime');
-    action().click();
-    await waitFor(() => releaseSwitch);
-    releaseSwitch();
-    await waitFor(() => row().textContent.includes('当前 Runtime'));
-    assert(
-      openCodeAttempts === 1 && openCodeSelected === 'local-acp',
-      'Expected one connection after install',
-    );
-    return;
-  }
+  if (screen === 'runtime') return verifyRuntime();
   if (screen === 'tasks') {
     assert(item('button', 'Nova负责'), 'The Chinese assistant filter label is missing');
-  }
-  if (
-    mode === 'acp' ||
-    mode === 'acp-member' ||
-    mode === 'acp-profiles' ||
-    acpSetupMode ||
-    mode === 'claude-code'
-  ) {
-    const row = (name) => item('.settings-list-row', name)?.closest('.settings-list-entry');
-    const action = (name) => row(name)?.querySelector('.channel-connect');
-    const has = (name, copy) => row(name)?.textContent.includes(copy);
-    const drawer = () => root.querySelector('dialog[open]');
-    const clickFooter = async (label) => {
-      const button = await waitFor(() =>
-        Array.from(drawer()?.querySelectorAll('footer button:not([disabled])') ?? []).find((item) =>
-          item.textContent.includes(label),
-        ),
-      );
-      button.click();
-    };
-    assert(installRequests.length === 0, 'Detection triggered an installation');
-    if (acpSetupMode) {
-      row('DeepSeek Harness').querySelector('.settings-list-row').click();
-      await waitFor(() => drawer()?.textContent.includes('/srv/dsh-home'));
-      const assertNoHistory = (heading) => {
-        assert(!drawer().textContent.includes(heading), 'DSH settings displayed session history');
-        assert(!scanRequests.includes('historySessions'), 'DSH settings requested session history');
-      };
-      assertNoHistory('已有会话');
-      if (mode === 'acp-setup-remote') {
-        assert(
-          drawer().textContent.includes('build-box.internal') &&
-            drawer().textContent.includes('deploy') &&
-            !item('dialog[open] button', '配置 DeepSeek'),
-          'Remote DSH drawer did not show remote host/user guidance',
-        );
-        await changeLanguage('en');
-        await waitFor(() => drawer().textContent.includes('build-box.internal'));
-        assert(
-          !item('dialog[open] button', 'Configure DeepSeek'),
-          'Remote DSH drawer offered local configure button',
-        );
-        dshConfigured = true;
-        item('dialog[open] button', 'Check again').click();
-        await waitFor(
-          () =>
-            drawer().textContent.includes('Models ready') &&
-            drawer().textContent.includes('Provider configured'),
-        );
-        assertNoHistory('Existing sessions');
-        drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-        await waitFor(() => !drawer());
-
-        return;
-      }
-
-      assert(
-        drawer().textContent.includes('尚未配置模型提供方') &&
-          drawer().textContent.includes('暂无可用模型'),
-        'Missing clean DSH setup states',
-      );
-      item('dialog[open] button', '配置 DeepSeek').click();
-      await waitFor(() =>
-        drawer().textContent.includes('已针对 /srv/dsh-home 启动 DeepSeek 配置界面'),
-      );
-      dshConfigured = true;
-      window.dispatchEvent(new Event('focus'));
-      await waitFor(
-        () =>
-          drawer().textContent.includes('模型提供方已配置') &&
-          drawer().textContent.includes('模型已就绪'),
-      );
-      await changeLanguage('en');
-      await waitFor(() => drawer().textContent.includes('Models ready'));
-      assertNoHistory('Existing sessions');
-      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-      await waitFor(() => !drawer());
-
-      return;
-    }
-    if (mode === 'acp-profiles') {
-      for (const [kind, name, choose, current] of [
-        ['dsh', 'DeepSeek Harness', '设为 Runtime', '当前 Runtime'],
-        ['dsh', 'DeepSeek Harness', 'Set as runtime', 'Current runtime'],
-      ]) {
-        if (choose === 'Set as runtime') await changeLanguage('en');
-        const profileRow = (suffix) => item('dialog[open] li', kind + '-' + suffix);
-        if (choose === 'Set as runtime') row(name).querySelector('.settings-list-row').click();
-        else {
-          await waitFor(() => action(name)?.textContent === choose);
-          action(name).click();
-        }
-        await waitFor(() => profileRow('personal'));
-        assert(
-          !profileRow('offline')?.querySelector('button') && profileRow('offline'),
-          'Unavailable profile was selectable',
-        );
-        for (const suffix of ['personal', 'work']) {
-          const button = profileRow(suffix)?.querySelector('button:not([disabled])');
-          assert(button?.textContent === choose, 'Missing action for ' + kind + '-' + suffix);
-          button.click();
-          releaseSwitch();
-          await waitFor(() => has(name, current) && !drawer());
-          row(name).querySelector('.settings-list-row').click();
-          await waitFor(() => profileRow(suffix)?.textContent.includes(current));
-        }
-        drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-        await waitFor(() => !drawer());
-      }
-      return;
-    }
-    if (mode === 'acp-member') {
-      await waitFor(() => has('Claude Code', '管理员安装'));
-      assert(
-        !action('Claude Code') && has('Claude Code', '待设置'),
-        'Unexpected member install action',
-      );
-      await waitFor(() => has('DeepSeek Harness', '设为 Runtime'));
-      row('DeepSeek Harness').querySelector('.settings-list-row').click();
-      const readyProfile = await waitFor(() => item('dialog[open] li', 'dsh-work'));
-      const choices = [...drawer().querySelectorAll('button')].filter(
-        (button) => button.textContent === '设为 Runtime',
-      );
-      assert(
-        choices.length === 1 && readyProfile.contains(choices[0]),
-        'Expected one Set Runtime button next to the ready profile',
-      );
-      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-      await waitFor(() => !drawer());
-      action('DeepSeek Harness').click();
-      releaseSwitch();
-      await waitFor(() => has('DeepSeek Harness', '当前 Runtime'));
-      assert(!drawer(), 'Selecting the only ready profile opened a chooser');
-      return;
-    }
-    const name = mode === 'claude-code' ? 'Claude Code' : 'DeepSeek Harness';
-    if (mode === 'claude-code') {
-      await waitFor(() => releaseScan && has(name, '正在检测'));
-      row(name).querySelector('.settings-list-row').click();
-      const recheck = await waitFor(() => item('dialog[open] button', '重新检测'));
-      assert(recheck.disabled && !action(name), 'Recheck was enabled during initial discovery');
-      releaseScan();
-      await waitFor(() => !recheck.disabled);
-      drawer().dispatchEvent(new Event('cancel', { cancelable: true }));
-      await waitFor(() => !drawer());
-    }
-    await waitFor(() => has(name, '可在这里安装'));
-    match(action(name).textContent, /安装/);
-    action(name).click();
-    await waitFor(() => has(name, '正在服务主机上下载并安装'));
-    releaseInstall();
-    await changeLanguage('en');
-    await waitFor(() => has(name, 'Installation did not finish'));
-    if (mode === 'claude-code') {
-      assert(drawer().textContent.includes('Needs setup'), 'Missing setup state');
-    }
-    await clickFooter('Install');
-    await waitFor(() => has(name, 'Downloading and installing ' + name));
-    releaseInstall();
-    if (mode === 'claude-code') {
-      await waitFor(
-        () =>
-          action(name)?.textContent === 'Set as runtime' &&
-          drawer().textContent.includes(claudeLogin),
-      );
-      assert(
-        row(name).closest('section[aria-label="Ready to use"]'),
-        'Claude Code did not move to ready',
-      );
-      await changeLanguage('zh-CN');
-      await waitFor(() => drawer().textContent.includes('如需登录'));
-      failRecheck = true;
-      item('dialog[open] button', '重新检测').click();
-      await waitFor(() => has(name, '状态未知'));
-      const status = drawer().querySelector('.settings-list-status');
-      assert(
-        status.textContent === '状态未知' && !status.classList.contains('ready') && !action(name),
-        'Stale ready state after a failed recheck',
-      );
-      failRecheck = false;
-      claudeProfileUnavailable = true;
-      item('dialog[open] button', '重新检测').click();
-      await waitFor(() => has(name, '当前配置无法连接'));
-      assert(!action(name) && has(name, '暂不可用'), 'A failed profile prompted a reinstall');
-      claudeProfileUnavailable = false;
-      item('dialog[open] button', '重新检测').click();
-      await waitFor(() => action(name)?.textContent === '设为 Runtime');
-      await clickFooter('设为 Runtime');
-      await waitFor(() => releaseSwitch);
-      releaseSwitch();
-      await waitFor(() => has(name, '当前 Runtime'));
-      await waitFor(
-        () => drawer()?.querySelector('.settings-list-status')?.textContent === '当前 Runtime',
-      );
-      await changeLanguage('en');
-      await waitFor(
-        () => drawer()?.querySelector('.settings-list-status')?.textContent === 'Current runtime',
-      );
-      assert(
-        installRequests.join() === 'claude-code,claude-code',
-        'Unexpected installation requests',
-      );
-      return;
-    }
-    await changeLanguage('zh-CN');
-    await waitFor(() => has('DeepSeek Harness', '已检测到 DeepSeek Harness'));
-    await clickFooter('设为 Runtime');
-    await waitFor(() => has('DeepSeek Harness', '正在检查 DeepSeek Harness 并切换'));
-    releaseSwitch();
-    await waitFor(() =>
-      drawer().textContent.includes('当前会话的后续消息将由 DeepSeek Harness 处理'),
-    );
-    const before = scanRequests.length;
-    let releaseRecheck;
-    recheckGate = new Promise((resolve) => {
-      releaseRecheck = resolve;
-    });
-    item('dialog[open] button', '重新检测').click();
-    await waitFor(() => scanRequests.length > before);
-    assert(
-      scanRequests.slice(before).join() === 'installation/dsh',
-      'Queried profiles before CLI discovery finished',
-    );
-    releaseRecheck();
-    await waitFor(() => scanRequests.length === before + 2);
-    await waitFor(() => has('DeepSeek Harness', '当前会话的后续消息'));
-    assert(
-      scanRequests.slice(before).join() === 'installation/dsh,profiles/dsh',
-      'Rechecked unrelated runtimes',
-    );
-    assert(installRequests.join() === 'dsh,dsh', 'Unexpected installation requests');
-    return;
   }
   await changeLanguage('en');
   if (screen === 'tasks') {
@@ -892,18 +987,57 @@ async function verify() {
       text(),
       /Needs my attention[\s\S]*Assigned to me[\s\S]*Assigned to Nova[\s\S]*All[\s\S]*To do/,
     );
+    if (mode === 'edit') {
+      const edits = [];
+      client.updateTask = async (goalId, id, patch, revision) => {
+        edits.push({ goalId, id, patch, revision });
+        return { ...tasks[0], ...patch, doneWhen: patch.doneWhen.set, revision: revision + 1 };
+      };
+      const pane = await openItem('用户写的任务');
+      await waitFor(() => pane.querySelector('.item-description strong'));
+      assert(!pane.innerText.includes('missing-internal-id'), 'Unknown prerequisite leaked an ID');
+      pane.querySelector('.sheet-actions button').click();
+      await waitFor(() => pane.querySelector('.sheet-delete'));
+      const date = pane.querySelector('.sheet-date');
+      date.click();
+      const find = (selector) => document.querySelector('.sheet-time-picker ' + selector);
+      (await waitFor(() => find('.hh-date-input-trigger'))).click();
+      const day = await waitFor(() =>
+        find('.flatpickr-day:not(.flatpickr-disabled):not(.prevMonthDay)'),
+      );
+      day.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      day.click();
+      (await waitFor(() => find('.sheet-save:enabled'))).click();
+      await waitFor(
+        () => !find('.sheet-save') && pane.querySelector('.sheet-actions .sheet-save:enabled'),
+      );
+      pane.querySelector('.task-criteria-line button').click();
+      await waitFor(() => pane.querySelectorAll('.task-criteria-line').length === 1);
+      await changeLanguage('zh-CN');
+      assert(pane.querySelectorAll('.task-criteria-line').length === 1, 'Lost the criteria draft');
+      pane.querySelector('.sheet-actions .sheet-save').click();
+      await waitFor(() => edits.length);
+      assert(
+        edits.length === 1 &&
+          edits[0].revision === 1 &&
+          edits[0].patch.dueAt &&
+          edits[0].patch.doneWhen.set.join() === 'Record',
+        'Expected one revision for time and criteria',
+      );
+      return;
+    }
     if (mode === 'toast') {
       await verifyToast(
         failTask,
         /Couldn’t confirm task updates \(1\)/,
-        /有 1 项任务未确认更新结果/,
+        /有 1 个事项的更新结果尚未确认/,
       );
       return;
     }
     if (mode === 'confirmation') {
-      await verifyToast(failConfirmation, /Couldn’t confirm submission/, /未确认提交结果/);
+      await verifyToast(failConfirmation, /Your reply is still here/, /答复已保留/);
       assert(
-        item('dialog[open] button', '重试同一答复'),
+        item('.item-footer button', '重试同一答复'),
         'Dismissing a toast changed the retry action',
       );
       assert(
@@ -923,46 +1057,59 @@ async function verify() {
     if (mode === 'empty') match(text(), /No tasks yet/);
     else {
       match(text(), /In progress/);
-      match(text(), /Awaiting confirmation/);
+      match(text(), /Needs approval/);
+      match(root.querySelector('#item-status-2').textContent, /Awaiting confirmation/);
       assert(
-        taskTitles().join('|') === 'Approval task|用户写的任务|In-flight task',
+        taskTitles().join('|') === '批准发布说明？|用户写的任务|In-flight task',
         'Unexpected default task order',
       );
       assert(
         taskRequests.some((request) => request.slice(2).join(':') === 'needs_me:open'),
         'Missing needs_me request',
       );
-      root.querySelector('[aria-label="用户写的任务"]').click();
-      const details = await waitFor(() => root.querySelector('dialog'));
-      match(details.innerText, /Status[\s\S]*To do[\s\S]*Assigned to me[\s\S]*用户写的描述/);
-      details.dispatchEvent(new Event('cancel', { cancelable: true }));
-      await checkTaskFilter('Assigned to me', 'human', ['用户写的任务', 'In-flight task']);
-      await checkTaskFilter('Assigned to Nova', 'agent', ['Approval task', 'Agent task']);
-      assert(
-        [...root.querySelectorAll('.task-state-open .item-assignee')].every(
-          (row) => row.textContent.trim() === 'Assigned to Nova',
-        ),
-        'Task rows must show the current agent name',
-      );
-      item('button', 'Agent task').click();
-      const agentDetail = await waitFor(() => root.querySelector('dialog[open]'));
-      match(agentDetail.innerText, /Assigned to Nova/);
-      agentDetail.dispatchEvent(new Event('cancel', { cancelable: true }));
-      await checkTaskFilter('All', 'all', [
-        'Approval task',
+      const details = await openItem('用户写的任务');
+      match(details.querySelector('.item-task-meta').textContent, /To doMe/);
+      match(details.innerText, /用户写的任务[\s\S]*用户写的描述/);
+      await closeItem();
+      await checkTaskFilter('Assigned to me', 'human', [
         '用户写的任务',
         'In-flight task',
+        'Completed task',
+      ]);
+      await checkTaskFilter('Assigned to Nova', 'agent', [
+        '批准发布说明？',
         'Agent task',
+        'Closed task',
+      ]);
+      const labels = root.querySelectorAll('.items-results .item-assignee-label');
+      assert(
+        labels.length === 3 &&
+          [...labels].every((row) => row.textContent.trim() === 'Assigned to Nova'),
+        'Task rows must show the current agent name',
+      );
+      const agentDetail = await openItem('Agent task');
+      match(agentDetail.querySelector('.item-task-meta').textContent, /To doNova/);
+      match(agentDetail.innerText, /Agent task/);
+      await closeItem();
+      await checkTaskFilter('All', 'all', [
+        '批准发布说明？',
+        '用户写的任务',
+        'Agent task',
+        'In-flight task',
+        'Completed task',
+        'Closed task',
       ]);
       for (const [group, label] of [
         ['done', 'Completed'],
         ['closed', 'Closed'],
       ]) {
-        const summary = root.querySelector(`.task-state-${group} summary`);
-        assert(summary.textContent.trim().startsWith(label), 'Unexpected task group label');
-        summary.click();
-        await waitFor(() =>
+        const heading = root.querySelector('#items-heading-' + group);
+        assert(heading.textContent.trim().startsWith(label), 'Unexpected task group label');
+        item('.items-states button', label).click();
+        assert(document.activeElement === heading.closest('section'), 'Task navigation lost focus');
+        assert(
           taskRequests.some((request) => request.slice(2).join(':') === 'all:' + group),
+          'Missing task group request',
         );
       }
       await waitFor(() => text().includes('Completed task') && text().includes('Closed task'));
@@ -1007,21 +1154,6 @@ async function verify() {
     await changeLanguage('zh-CN');
     await findGoalSkill();
     if (mode !== 'search') match(text(), /查询和临时协作不要求创建目标/);
-    return;
-  } else {
-    for (const [kind, expected] of [
-      ['Pi', /Select a model/],
-      ['Claude Code', /Uses your installed Claude Code CLI/],
-      ['OpenClaw', /OpenClaw CLI/],
-      ['OpenCode', /OpenCode CLI/],
-    ]) {
-      const row = item('.settings-list-row', kind);
-      assert(row, 'Missing Runtime ' + kind);
-      match(row.textContent, expected);
-    }
-    match(text(), /Current runtime/);
-    if (/\p{Script=Han}/u.test(text().replace('简体中文', ''))) throw Error(text());
-    await verifyToast(failInstall, /Installation did not finish/, /安装未完成，请重试/);
     return;
   }
   await changeLanguage('zh-CN');

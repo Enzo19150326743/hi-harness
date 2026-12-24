@@ -62,7 +62,9 @@ export default {
 
 首次省略版本时取最新版本。安装成功后，重启会沿用已安装版本。首次激活失败时，Runtime 会清理本次安装目录。再次安装同一个包会复用已安装版本，并为当前助手启用它。要切换版本，可执行 `hh install @example/clock@1.2.3`，指定目标版本。Runtime 保留配置，等目标版本激活成功后再替换旧版。若对已停用插件切换版本时激活失败，原版本和停用状态都会保留，重启后仍然有效。插件 ID 冲突或插件私有数据结构版本降级时会拒绝切换。
 
-在**设置 → 插件**中选择**安装插件**或**更新**。如果包需要新增权限，弹窗会列出准确的包名、版本和权限。选择**授权并安装**或**授权并更新**只授权本次显示的版本。取消会保持原状。更新已停用的插件会保留停用状态。
+打开**设置 → 插件**，点击标题栏的**安装插件**（加号）安装 npm 包，或点击**试装本地插件**（文件夹）测试本地构建。滚动列表时，这两个入口始终可见。要更新已安装的插件，请点击对应行的**更新**。
+
+如果包需要新增权限，弹窗会列出准确的包名、版本和权限。选择**授权并安装**或**授权并更新**只授权本次显示的版本。取消会保持原状。更新已停用的插件会保留停用状态。
 
 在桌面端修改配置、启用或停用 npm 插件和本地试装时，操作只对选中的实例生效。若其他客户端换装了插件、撤销了权限或重启了 Runtime，请重新打开当前插件再操作。旧实例的草稿无法覆盖新实例的配置。
 
@@ -250,6 +252,8 @@ async function create(api) {
 
 按下节说明声明桌面入口和文件摘要。入口的 `mount(element, context)` 返回含 `unmount()` 的对象。标签页用 `context.client.request('GET', '/profile')` 和 `context.client.request('POST', '/profile', changes)` 读取和保存配置。连接后仍可从同一处管理。连接和断开由宿主触发，插件实现 `authorization.revoke` 清除本地授权。需要轮询诊断时，声明 `syncGroups`，用适配器上下文的 `reportSyncStatus(status, 'poll')` 报告进度。
 
+启用 `setupBeforeConnect` 后，把表单放在插件的第一个标签页，在 `mount` 返回的对象中提供异步方法 `beforeSubmit()`。用户切换到**详情**时，桌面端会保留这份表单。用户点击**连接**时，桌面端会等这个方法完成后再开始授权。插件在方法内校验并保存表单。若校验或保存失败，请用 `context.showFeedback` 显示错误并抛出异常，表单会保持打开，供用户修改。未实现该方法的插件仍可单独保存配置。
+
 ### 添加桌面设置页
 
 仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。新增独立设置页时，以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 声明。界面脚本在桌面 WebView 中运行，也必须可信。
@@ -287,6 +291,8 @@ async function create(api) {
 Composio 渠道在首次连接时安装 CLI，支持 Windows x64，以及 macOS 和 Linux 的 arm64/x64。
 
 公版通过 Composio 连接 Gmail。例如，调用 `GET /v1/channel-applications?search=gmail` 搜索 Gmail 时，返回的 Gmail 应用中，`pluginId` 为 `composio`，`applicationId` 为 `gmail`。
+
+要在远程图标加载前展示应用，可请求 `GET /v1/channel-applications?logos=deferred&search=gmail`。插件可返回已缓存的 `presentation.logo` 和由 64 位小写十六进制字符组成的 `logoKey`。图标缺失或无法显示时，客户端用该标识请求 `GET /v1/channel-applications/{pluginId}/logos/{key}`。插件的可选方法 `applicationLogo(context, key)` 提供应答中的 `logo` 字段，值为图片数据 URL，不可用时为空字符串。省略 `logos` 时沿用原有行为。
 
 Windows 安装版与本机 Runtime 配对后，会在首次设置中提供 **Windows 通知**。原生选择器按应用用户模型 ID（AUMID）合并 `shell:AppsFolder` 中的应用、已选应用和已获授权时通知中心可见的来源。用户可以在已注册的应用首次发送通知前选中它。保存非空选择时，若尚未授权，宿主会申请通知访问权限。应用列表保留在本机，只有所选应用的新通知预览会发送到该渠道。
 

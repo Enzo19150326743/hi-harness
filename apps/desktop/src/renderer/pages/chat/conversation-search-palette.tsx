@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { createChatClient } from '@hi-harness/client-sdk';
@@ -80,6 +81,7 @@ export function ConversationSearchPalette({
   const [searching, setSearching] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const searchSeq = useRef(0);
 
   useEffect(() => {
@@ -240,13 +242,7 @@ export function ConversationSearchPalette({
   ];
 
   return createPortal(
-    <div
-      className="conv-search-backdrop"
-      role="presentation"
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-    >
+    <div className="conv-search-backdrop" role="presentation" {...backdrop}>
       <div
         className="conv-search-dialog"
         role="dialog"

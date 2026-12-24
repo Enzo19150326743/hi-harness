@@ -1,6 +1,12 @@
+import type { ImageSource } from '../../../host/chat-client.js';
 import { t } from '../../../i18n/locale.js';
-import { UserMessage as AttachmentMessage } from './message-markdown.js';
-import { Fragment } from 'react';
+import { FileReference } from './message-markdown.js';
+import { attachmentImage, ChatImage } from '../chat-image.js';
+import {
+  attachmentIdFromPath,
+  extractAttachmentLinks,
+  type ParsedAttachmentLink,
+} from '@hi-harness/contracts/chat-attachment';
 import type { ChatMessage, MessageReference, SessionReferenceSource } from '@hi-harness/contracts';
 import { messageReferences, referenceDisplayTitle } from './message-references.js';
 import { referenceSegments } from '../references/reference-draft.js';
@@ -33,6 +39,51 @@ function ReferenceChip({
     </button>
   );
 }
+
+// Reconcile the desktop attachment lines and the structured device view by ID.
+// Keep literal prose, references and file links in their original positions.
+function userParts(
+  text: string,
+  references: MessageReference[],
+  attachments: ChatMessage['attachments'],
+) {
+  const segments = referenceSegments(text, references);
+  if (!attachments?.length && !text.includes('/.hh-attachments/')) return segments;
+
+  type ImagePart = { name: string; image: ImageSource };
+  const pending = new Map<string, ImagePart>();
+  for (const file of attachments ?? []) {
+    if (file.kind !== 'image') continue;
+    const image = attachmentImage(file);
+    if (image) pending.set(image.route, { image, name: file.name });
+  }
+  const parts: (string | MessageReference | ParsedAttachmentLink | ImagePart)[] = [];
+  for (const part of segments) {
+    if (typeof part !== 'string' || !part.includes('/.hh-attachments/')) {
+      parts.push(part);
+      continue;
+    }
+    for (const line of part.split(/(\n)/)) {
+      const file =
+        line.includes('/.hh-attachments/') && extractAttachmentLinks(line).attachments[0];
+      if (
+        !file ||
+        file.path.startsWith('//') ||
+        /[\x00-\x1f\x7f]|(?:^|\/)\.\.?(?:\/|$)/.test(file.path)
+      ) {
+        parts.push(line);
+      } else if (file.kind === 'file') {
+        parts.push(file);
+      } else {
+        const image = attachmentImage(file);
+        if (image) pending.delete(image.route);
+        parts.push(image ? { image, name: file.name } : file.name);
+      }
+    }
+  }
+  return parts.concat([...pending.values()]);
+}
+
 export function UserMessage({
   message,
   sources,
@@ -43,8 +94,8 @@ export function UserMessage({
   onPreview: (reference: MessageReference) => void;
 }) {
   const { text, references } = messageReferences(message, sources);
-  const segments = referenceSegments(text, references);
-  const inline = segments.some((part) => typeof part !== 'string');
+  const segments = userParts(text, references, message.attachments);
+  const inline = segments.some((part) => typeof part !== 'string' && 'sourceId' in part);
   return (
     <div
       onCopy={(event) => {
@@ -58,19 +109,26 @@ export function UserMessage({
         event.preventDefault();
       }}
     >
-      {text && (
+      {text || message.attachments?.length ? (
         <UserMessageText text={text}>
-          {segments.map((part, index) => (
-            <Fragment key={index}>
-              {typeof part === 'string' ? (
-                <AttachmentMessage text={part} />
-              ) : (
-                <ReferenceChip reference={part} inline onPreview={onPreview} />
-              )}
-            </Fragment>
-          ))}
+          {segments.map((part, index) => {
+            if (typeof part === 'string') return part;
+            if ('sourceId' in part)
+              return <ReferenceChip key={index} reference={part} inline onPreview={onPreview} />;
+            if ('image' in part)
+              return <ChatImage key={index} image={part.image} name={part.name} />;
+            const attachmentId = attachmentIdFromPath(part.path);
+            if (!attachmentId) return part.name;
+            return (
+              <div className="message-markdown" key={index}>
+                <FileReference path={part.path} fileScope={{ attachmentId }}>
+                  {part.name}
+                </FileReference>
+              </div>
+            );
+          })}
         </UserMessageText>
-      )}
+      ) : null}
       {!inline && references.length > 0 && (
         <div
           className="message-reference-chips"

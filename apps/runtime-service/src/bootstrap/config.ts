@@ -403,6 +403,24 @@ export function readConfig(
   if (enabled && !relayUrl) invalid('gateway.hubAccess.relayUrl', 'required when enabled');
   if (relayUrl !== undefined) relayOrigin(relayUrl, hub);
   if (relayToken !== undefined) text(relayToken, 'HH_HUB_RELAY_TOKEN');
+  const pushUrl = env['HH_PUSH_SERVICE_URL'];
+  if (env['HH_PUSH_SERVICE_TOKEN'] !== undefined)
+    invalid('HH_PUSH_SERVICE_TOKEN', 'shared push credentials are no longer supported');
+  let iosPush: RuntimeServiceConfig['iosPush'];
+  if (pushUrl !== undefined) {
+    const url = pushUrl && URL.parse(pushUrl);
+    if (!url || url.protocol !== 'https:' || url.origin !== pushUrl)
+      invalid('HH_PUSH_SERVICE_URL', 'expected an HTTPS origin without a path or credentials');
+    if (
+      env['HH_PUSH_AUTO_DELIVERY'] !== undefined &&
+      !['0', '1'].includes(env['HH_PUSH_AUTO_DELIVERY'])
+    )
+      invalid('HH_PUSH_AUTO_DELIVERY', 'expected 0 or 1');
+    iosPush = {
+      origin: url.origin,
+      ...(env['HH_PUSH_AUTO_DELIVERY'] === '1' ? { automatic: true } : {}),
+    };
+  }
   const mode = env['HH_DEBUG_EXECUTION'] ?? file.debugExecution;
   if (mode !== undefined && mode !== 'echo' && mode !== 'off')
     throw new Error('HH_DEBUG_EXECUTION must be echo or off');
@@ -452,6 +470,7 @@ export function readConfig(
   }
   return {
     ...(memory === undefined ? {} : { memory }),
+    ...(iosPush ? { iosPush } : {}),
     storage: { ...file.storage, dataRoot },
     eventMaxAgeSeconds: file.eventMaxAgeSeconds ?? 300,
     ...paths,

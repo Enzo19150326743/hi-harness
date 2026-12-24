@@ -137,9 +137,12 @@ test('An unknown acknowledgement reserves members and immutable final text acros
   for (const request of firstRequests.values()) {
     assert.match(
       request.text,
-      /Only end the parent turn with work outstanding if the host explicitly guarantees that the result will reach and wake the conversation\. Otherwise, collect the result before ending the turn\./,
+      /When a tool to delegate work to an independent agent is available this turn and permissions allow it, prefer delegating independent, long-running work—especially when this conversation is handling multiple events or tasks concurrently; handle short tasks directly when idle or when delegation overhead outweighs the benefit\. Verify the returned deliverable before treating the task as done\./,
     );
-    assert.doesNotMatch(request.text, /supports an asynchronous result/);
+    assert.doesNotMatch(
+      request.text,
+      /supports an asynchronous result|host explicitly guarantees|parent turn|proactively/i,
+    );
   }
   const evidence = await f.storage.transaction(context, async (tx) => ({
     batches: (await tx.list(batchCollection(), { limit: 100 })).items,

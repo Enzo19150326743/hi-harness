@@ -382,12 +382,12 @@ export function createAccountAuthentication(
       return issued;
     });
   }
-  async function lookupSession(digest: string) {
+  async function lookupSession(digest: string, touch = true) {
     const nowMs = Date.now();
     const nowIso = new Date(nowMs).toISOString();
     const lookup = await store.sessionWithDevice(digest, nowIso);
     if (!lookup) throw new ApplicationError('unauthenticated', 'Invalid or expired session');
-    if (lookup.device) {
+    if (touch && lookup.device) {
       const prevTouch = lastTouchedAt.get(lookup.device.deviceId) ?? 0;
       if (nowMs - prevTouch >= DEVICE_TOUCH_INTERVAL_MS) {
         lastTouchedAt.set(lookup.device.deviceId, nowMs);
@@ -605,7 +605,7 @@ export function createAccountAuthentication(
       );
       return { owner: context(issued.account), device: issued.device, sessionId: issued.token };
     },
-    authenticateDeviceKey: (key) => lookupSession(keySessionHash(key)),
+    authenticateDeviceKey: (key, options) => lookupSession(keySessionHash(key), options?.touch),
     logoutDeviceKey: (key) => store.revokeSession(keySessionHash(key)),
     async loginDevice(input) {
       const device = validateDeviceMetadata(input.device);

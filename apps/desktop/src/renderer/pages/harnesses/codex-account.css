@@ -111,6 +111,9 @@
   font: revert-layer;
 }
 .cr-groups .cr-navigation {
+  --hh-hover-overlay: transparent;
+  --hh-pressed-overlay: transparent;
+  background-color: transparent;
   display: flex;
   align-items: center;
   width: 100%;
@@ -127,12 +130,12 @@
   outline: none;
   box-shadow: none;
 }
-.cr-groups .cr-navigation[data-focus-visible] > span {
+.cr-groups .cr-navigation:is(:focus-visible, [data-focus-visible]) > span:first-child {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.cr-groups .cr-navigation:is([data-hovered], [data-focus-visible]) {
-  background-color: var(--list-row-hover);
+.cr-groups .cr-navigation:is([data-hovered], [data-pressed]) {
+  --muted: var(--foreground);
 }
 .cr-groups .cr-catalog,
 .cr-advanced > [data-slot='disclosure-heading'] {
@@ -163,46 +166,72 @@
   overflow-wrap: anywhere;
 }
 dialog.cr-model-dialog {
-  width: min(540px, calc(100vw - 32px));
+  width: min(460px, calc(100vw - 32px));
 }
-.cr-model-dialog .runtime-model-group + .runtime-model-group {
-  margin-top: 0;
+.cr-model-dialog .settings-form-layout {
+  height: min(74dvh, 564px);
 }
-.cr-model-dialog .runtime-model-list {
-  padding-inline: 12px;
-  border-radius: 10px;
-  background: var(--subtle);
+.cr-model-dialog .settings-form-body {
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  gap: 12px;
+}
+.cr-model-dialog .cr-model-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+.cr-model-dialog .runtime-model-group > .runtime-model-source {
+  font-size: 12px;
+  padding-block-end: 4px;
 }
 .cr-model-dialog .runtime-model-item {
-  min-height: 40px;
+  min-height: 46px;
+  padding-block: 8px;
+}
+.cr-model-dialog .runtime-model-item + .runtime-model-item {
+  border-top-style: solid;
+  border-color: var(--line);
+}
+.runtime-model-levels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.runtime-model-levels [aria-current] {
+  padding: 1px 7px;
+  font-weight: 600;
+}
+.cr-gemini-method {
+  color: var(--muted);
+  font-size: 13px;
 }
 .cr-gemini-form {
-  width: 100%;
-  margin-top: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding-bottom: 12px;
 }
-.cr-gemini-form .settings-form-field {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  width: 100%;
+.cr-gemini-form .settings-key-link {
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--muted);
 }
-.cr-gemini-form .settings-key-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
+.cr-gemini-form .settings-key-link:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
-.cr-gemini-key-guide {
+.cr-gemini-form .cr-gemini-key-guide {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted-foreground);
 }
 .cr-gemini-form .cr-actions {
-  flex-wrap: wrap;
+  margin-top: 0;
 }

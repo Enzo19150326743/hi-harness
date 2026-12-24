@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LocalAuthentication
 
 struct CollectorConfig {
     let url: String
@@ -20,6 +21,49 @@ enum CollectorApp {
 }
 
 @main struct NativeDirectAccessCheck {
+    @MainActor static func checkDeviceAccess() async throws {
+        var time = ContinuousClock.now
+        var prompts = 0
+        var locks = 0
+        let access = DesktopDeviceAccess(now: { time }, evaluate: { _, _ in
+            prompts += 1
+            if prompts == 1 { throw LAError(.userCancel) }
+            return true
+        }, onLock: { locks += 1 })
+        let cancelled = try await access.authorize(for: "owner", reason: "Test")
+        precondition(!cancelled && !access.isUnlocked(for: "owner"))
+        let accepted = try await access.authorize(for: "owner", reason: "Test")
+        precondition(accepted && !access.isUnlocked(for: "other"))
+        time += .seconds(299)
+        let reused = try await access.authorize(for: "owner", reason: "Test")
+        precondition(reused && prompts == 2)
+        time += .seconds(1)
+        precondition(!access.isUnlocked(for: "owner"))
+        let renewed = try await access.authorize(for: "owner", reason: "Test")
+        precondition(renewed && prompts == 3)
+        NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+        precondition(!access.isUnlocked(for: "owner") && locks == 1)
+        _ = try await access.authorize(for: "owner", reason: "Test")
+        precondition(prompts == 4)
+        access.lock()
+        precondition(!access.isUnlocked(for: "owner") && locks == 2)
+
+        let inFlight = DesktopDeviceAccess(evaluate: { _, _ in
+            NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: nil)
+            return true
+        }, onLock: {})
+        let stale = try await inFlight.authorize(for: "owner", reason: "Test")
+        precondition(!stale && !inFlight.isUnlocked(for: "owner"))
+        let guarded = DesktopDeviceAccess.requiresUnlock
+        precondition(guarded("/v1/devices/pairing", [:]))
+        precondition(guarded("/v1/direct-access/settings", ["enabled": true]))
+        precondition(guarded("/v1/direct-access/settings", ["hub": ["enabled": false]]))
+        precondition(guarded("/v1/direct-access/settings", ["serviceName": "Home", "port": 443] as [String: Any]))
+        precondition(!guarded("/v1/direct-access/settings", ["serviceName": "Home"]))
+        precondition(!guarded("/v1/devices/phone/revoke", [:]))
+        precondition(!guarded("/v1/devices/phone/rename", ["alias": "Phone"]))
+    }
+
     @MainActor static func main() {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
@@ -37,6 +81,7 @@ enum CollectorApp {
 
             do {
                 if mode == "setup" {
+                    try await checkDeviceAccess()
                     // 1. Verify DesktopAccounts registers formal account with transferGuest.
                     let unowned = DesktopAccounts(
                         config: config,

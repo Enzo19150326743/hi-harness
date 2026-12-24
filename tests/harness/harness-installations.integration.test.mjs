@@ -101,11 +101,21 @@ test('dsh install reuses a verified prerelease and shares its probe across concu
 
   const manager = createHarnessInstallations(dir, dir);
   const expected = { command, args: [script], version: '0.2.1-rc.1' };
+  assert.equal(await manager.hasEntry('dsh'), true);
+  await assert.rejects(stat(trace), { code: 'ENOENT' });
   assert.deepEqual(await manager.discover('dsh', true), expected);
   await writeFile(trace, '');
-  const result = await Promise.all([manager.install('dsh'), manager.install('dsh')]);
+  const first = manager.install('dsh');
+  const attempt = manager.progress()[0];
+  assert.equal(attempt.phase, 'preparing');
+  assert.equal(attempt.kind, 'dsh');
+  const result = await Promise.all([first, manager.install('dsh')]);
+  assert.deepEqual(manager.progress(), [{ ...attempt, phase: 'succeeded' }]);
   assert.deepEqual(result, [expected, expected]);
   assert.equal(await readFile(trace, 'utf8'), 'initialize\n');
+  assert.equal(manager.installPlans().dsh.privateNode, true);
+  await manager.install('dsh');
+  assert.notEqual(manager.progress()[0].attemptId, attempt.attemptId);
 });
 
 test('DeepSeek Harness desktop launchers cover the default and registered install locations', () => {
@@ -519,6 +529,9 @@ test('Claude Code prefers a working PATH entry and falls back to a verified mana
   );
   const early = JSON.parse(stdout);
   assert.equal(early['claude-code'], true);
+  assert.equal(typeof early.antigravity, 'boolean');
+  assert.equal(typeof early.gemini, 'boolean');
+  assert.deepEqual(early.installPlans, manager.installPlans());
   assert.equal(
     early.claudeCodeLoginCommand,
     (process.platform === 'win32' ? '& ' : '') + `'${managed}' auth login`,

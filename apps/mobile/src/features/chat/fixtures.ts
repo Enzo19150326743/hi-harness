@@ -42,8 +42,8 @@ export function getChatFixtures(language: MobileLanguage): WorkbenchFixtures {
       role: 'assistant',
       runId: 'wb-run-1',
       text: isZh
-        ? '### 本周发版与验收摘要\n\n已完成核对，关键结果如下：\n\n- **安全直连**：TLS 公钥指纹校验、设备授权与独立撤销均已通过。\n- **移动端核心**：主聊、旁聊、目标、通知与附件流转正常。\n\n```bash\npnpm check && pnpm mobile:check\n```'
-        : '### Release & Verification Summary\n\nChecklist completed with two highlights:\n\n- **Direct secure access**: Pinned TLS, device grants, and revocation passed.\n- **Mobile core**: Main chat, side chats, work, notifications, and attachments verified.\n\n```bash\npnpm check && pnpm mobile:check\n```',
+        ? '### 本周发版与验收摘要\n\n已完成核对，关键结果如下：\n\n- **安全直连**：TLS 公钥指纹校验、设备授权与独立撤销均已通过。\n- **移动端核心**：主聊、旁聊、目标、通知与附件流转正常。\n\n验收进度\n| 模块 | 状态 | 平台 | 负责人 | 备注 |\n| --- | --- | --- | --- | --- |\n| 直连 | **完成** | iOS | 林 | A\\|B |\n| 抽屉 | 复测 | Android | 陈 | `左|右` |\n\n[核对报告](reports/release-checklist.md)\n\n```bash\npnpm --filter @hi-harness/mobile test:unit && pnpm mobile:check\npnpm check\n```'
+        : '### Release & Verification Summary\n\nChecklist completed with two highlights:\n\n- **Direct secure access**: Pinned TLS, device grants, and revocation passed.\n- **Mobile core**: Main chat, side chats, work, notifications, and attachments verified.\n\nProgress\n| Module | Status | Platform | Owner | Notes |\n| --- | --- | --- | --- | --- |\n| Direct | **Done** | iOS | Lin | A\\|B |\n| Drawer | Retest | Android | Chen | `left|right` |\n\n[Report](reports/release-checklist.md)\n\n```bash\npnpm --filter @hi-harness/mobile test:unit && pnpm mobile:check\npnpm check\n```',
       createdAt: now,
     },
     sampleArtifacts: [

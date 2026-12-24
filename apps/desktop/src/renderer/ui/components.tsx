@@ -1,3 +1,4 @@
+import { useBackdropDismiss } from './use-backdrop-dismiss.js';
 import { OverlayClosingContext } from './overlay-presence.js';
 import { t } from '../i18n/locale.js';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -196,6 +197,7 @@ function WindowDrawer({
   focusTitleOnOpen = placement === 'center',
 }: DetailProps) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const backdrop = useBackdropDismiss(onClose);
   const titleElement = useRef<HTMLSpanElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const hadBack = useRef(Boolean(onBack));
@@ -265,9 +267,7 @@ function WindowDrawer({
           }
         }
       }}
-      onClick={(event) => {
-        if (event.target === dialog.current) onClose();
-      }}
+      {...backdrop}
     >
       <div className="detail-panel">
         <div className="detail-head">

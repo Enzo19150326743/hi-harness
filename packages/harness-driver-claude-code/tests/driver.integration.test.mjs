@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -29,6 +29,36 @@ function makeHarness(cwd, extra = {}) {
     ...extra,
   });
 }
+
+test('JSONL references keep completed turns while the CLI appends the last record', async (t) => {
+  const cwd = await makeWorkspace();
+  const project = join(cwd, 'projects', 'example');
+  await mkdir(project, { recursive: true });
+  const harness = makeHarness(cwd, { historyOnly: true, env: { CLAUDE_CONFIG_DIR: cwd } });
+  t.after(() => harness.dispose());
+  const path = join(project, 'live.jsonl');
+  const log =
+    JSON.stringify({ type: 'user', message: { content: 'Question' } }) +
+    '\n' +
+    JSON.stringify({ type: 'assistant', message: { content: 'Answer' } }) +
+    '\n';
+  const last = JSON.stringify({ type: 'user', message: { content: 'Follow-up' } });
+  await writeFile(path, log + last.slice(0, -3));
+  await writeFile(join(project, 'broken.jsonl'), log + last.slice(0, -3) + '\n');
+
+  const page = await harness.searchReferences();
+  assert.deepEqual(
+    page.items.map((item) => item.id),
+    ['live'],
+  );
+  const before = await harness.readReference('live');
+  assert.equal(before.content, '用户：\nQuestion\n\n助手：\nAnswer');
+  await appendFile(path, last.slice(-3));
+  assert.equal(
+    (await harness.readReference('live')).content,
+    before.content + '\n\n用户：\nFollow-up',
+  );
+});
 
 async function openSession(t, timeoutMs = 10_000) {
   const child = Object.assign(new EventEmitter(), {

@@ -81,6 +81,7 @@ test('desktopAccounts forwards direct-access and device routes with X-HH-Host-Cr
   }
 
   for (const path of [
+    '/v1/chat/references/projects',
     '/v1/plugins/other/http/pair-invite',
     '/v1/plugins/hub-connector/http/pair-invite',
     '/v1/plugins/direct-lan-connector/http/revoke',

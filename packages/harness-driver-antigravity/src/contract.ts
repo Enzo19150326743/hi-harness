@@ -17,6 +17,9 @@ export interface AntigravityOptions {
   shellEnvironment?: ShellEnvironment;
 }
 
-export type HarnessConfiguration = AntigravityOptions;
+export type HarnessConfiguration = AntigravityOptions & {
+  /** Only read local session logs. Never start the CLI. */
+  historyOnly?: boolean;
+};
 export interface PluginOptions {}
 export interface PluginResults {}

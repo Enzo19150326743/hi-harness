@@ -1,5 +1,7 @@
 import {
   pluginCommandSchemas,
+  MobileReminderSettingsSchema,
+  PushRegistrationSchema,
   ReplyStyleChangeSchema,
   OutputSettingsUpdateSchema,
   OutputPresenceSchema,
@@ -13,7 +15,7 @@ import {
   type VoiceCallListQuery,
   type VoiceCallRecordState,
 } from '@hi-harness/contracts';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { dispatchPluginCommand } from './plugin-commands.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
@@ -361,12 +363,143 @@ export class HealthController {
     respond(response, 405, { error: 'method_not_allowed' });
   }
 }
+function sessionHash(bearer: string) {
+  return createHash('sha256').update(bearer).digest('hex');
+}
+
 @Controller('v1')
 @UseGuards(AuthGuard)
 export class ConversationController {
   constructor(@Inject(GATEWAY) private readonly gateway: GatewayContext) {}
   private get deps() {
     return this.gateway.dependencies!;
+  }
+  private async pushTarget(request: GatewayRequest) {
+    const bearer = request.headers.authorization!.slice(7);
+    // Resolve after reading the body so revocation during upload also takes effect.
+    const device = await this.deps.sessionDevice?.(bearer);
+    if (device?.platform !== 'ios')
+      throw new ApplicationError('forbidden', 'An authorized iOS device is required');
+    return { session: sessionHash(bearer), deviceId: device.deviceId };
+  }
+  private get pushService() {
+    const push = this.deps.iosPush;
+    if (!push) throw new ApplicationError('unavailable', 'iOS push is not configured');
+    return push;
+  }
+  private async reminderSettings(request: GatewayRequest) {
+    const deps = await requireRemoteManagement(this.gateway, request);
+    if (!deps.mobileReminders || !deps.accounts)
+      throw new ApplicationError('unavailable', 'Mobile settings unavailable');
+    const grants = await deps.accounts.listDevices(request.context);
+    const devices = new Set(grants.filter((g) => g.platform === 'ios').map((g) => g.deviceId));
+    return { reminders: deps.mobileReminders, devices };
+  }
+  @Get('devices/push/settings')
+  async readReminderSettings(@Req() request: GatewayRequest) {
+    const { reminders, devices } = await this.reminderSettings(request);
+    const view = await reminders.settings(request.context);
+    return {
+      ...view,
+      settings: {
+        ...view.settings,
+        deviceIds: view.settings.deviceIds.filter((id) => devices.has(id)),
+      },
+    };
+  }
+  @Post('devices/push/settings')
+  @HttpCode(200)
+  async saveReminderSettings(@Req() request: GatewayRequest) {
+    const { reminders, devices } = await this.reminderSettings(request);
+    const parsed = MobileReminderSettingsSchema.safeParse(await body(request, 16384));
+    if (!parsed.success)
+      throw new ApplicationError('invalid_request', 'Invalid mobile reminder settings');
+    if (parsed.data.deviceIds.some((id) => !devices.has(id)))
+      throw new ApplicationError('forbidden', 'Select an authorized iPhone');
+    return reminders.configure(request.context, {
+      ...parsed.data,
+      deviceIds: [...new Set(parsed.data.deviceIds)],
+    });
+  }
+  // Temporary host-only diagnostic. Phones retain their own self-test endpoint.
+  @Post('devices/push/settings/test')
+  @HttpCode(200)
+  async desktopPushTest(@Req() request: GatewayRequest) {
+    const input = await body(request, 1024);
+    const deviceId = string(input, 'deviceId');
+    if (Object.keys(input).length !== 1)
+      throw new ApplicationError('invalid_request', 'Only a device ID is accepted');
+    const { devices } = await this.reminderSettings(request);
+    if (!devices.has(deviceId))
+      throw new ApplicationError('forbidden', 'Select an authorized iPhone');
+    if (!this.deps.testDevicePush)
+      throw new ApplicationError('unavailable', 'Push service unavailable');
+    const { traceId, muted } = await this.deps.testDevicePush(request.context, deviceId);
+    return muted ? { accepted: false, muted: true, traceId } : { accepted: true, traceId };
+  }
+  @Post('notifications/items/read')
+  @HttpCode(200)
+  async markFeedRead(@Req() request: GatewayRequest) {
+    const input = await body(request, 32768);
+    const { kind, ids } = input;
+    if (
+      (kind !== 'todo' && kind !== 'progress') ||
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 100 ||
+      ids.some((id) => typeof id !== 'string' || !id.trim() || id.length > 160)
+    )
+      throw new ApplicationError('invalid_request', 'Invalid read receipt');
+    await this.deps.mobileReminders?.mark(request.context, kind, ids as string[]);
+    return { ok: true };
+  }
+  @Post('devices/push/resolve')
+  @HttpCode(200)
+  async resolveNotifications(@Req() request: GatewayRequest) {
+    const input = await body(request, 8192);
+    const ids = input.ids;
+    if (
+      Object.keys(input).length !== 1 ||
+      !Array.isArray(ids) ||
+      !ids.length ||
+      ids.length > 64 ||
+      ids.some((id) => typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id))
+    )
+      throw new ApplicationError('invalid_request', 'Invalid notification references');
+    const { deviceId } = await this.pushTarget(request);
+    if (!this.deps.mobileReminders)
+      throw new ApplicationError('unavailable', 'Reminders unavailable');
+    return {
+      items: await this.deps.mobileReminders.resolveNotices(request.context, deviceId, ids),
+    };
+  }
+  @Post('devices/push')
+  @HttpCode(200)
+  async registerPush(@Req() request: GatewayRequest) {
+    const input = await body(request, 1024);
+    const parsed = PushRegistrationSchema.safeParse(input);
+    if (!parsed.success) throw new ApplicationError('invalid_request', 'Invalid iOS registration');
+    const { session, deviceId } = await this.pushTarget(request);
+    await this.pushService.register(session, deviceId, parsed.data, request.context);
+    return { ok: true };
+  }
+  @Post('devices/push/disable')
+  @HttpCode(200)
+  async disablePush(@Req() request: GatewayRequest) {
+    if (Object.keys(await body(request, 1024)).length)
+      throw new ApplicationError('invalid_request', 'Disabling push takes no parameters');
+    const { session } = await this.pushTarget(request);
+    await this.deps.iosPush?.forgetSession(session);
+    return { ok: true };
+  }
+  @Post('devices/push/test')
+  @HttpCode(200)
+  async testPush(@Req() request: GatewayRequest) {
+    if (Object.keys(await body(request, 1024)).length)
+      throw new ApplicationError('invalid_request', 'Test notifications take no parameters');
+    const { session, deviceId } = await this.pushTarget(request);
+    const { muted } = await this.pushService.test(request.context, deviceId, session);
+    return muted ? { accepted: false, muted: true } : { accepted: true };
   }
   @Post('client/device-profile')
   @HttpCode(200)
@@ -926,6 +1059,7 @@ export class AccountController {
     if (!token?.startsWith('Bearer '))
       throw new ApplicationError('unauthenticated', 'Bearer token required');
     await this.deps.accounts.logout(token.slice(7));
+    await this.deps.iosPush?.forgetSession(sessionHash(token.slice(7)));
     return { ok: true };
   }
   @Post('profile')

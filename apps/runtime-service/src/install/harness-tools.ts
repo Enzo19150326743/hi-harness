@@ -9,7 +9,8 @@ import {
   type HarnessInstallationStatus,
   type InstallableHarnessKind,
 } from '@hi-harness/contracts';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
@@ -45,8 +46,19 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
-import { installEnvironment, shellArgument, windowsShimCommand } from './environment.js';
+import {
+  installEnvironment,
+  npmMetadataTimeoutMs,
+  shellArgument,
+  windowsShimCommand,
+} from './environment.js';
 import { createNpmBootstrap } from './npm-bootstrap.js';
+import {
+  estimatedBytes,
+  InstallProgress,
+  installWithProgress,
+  observeArchive,
+} from './install-progress.js';
 import type { RuntimeLaunchInput } from '../launch/control.js';
 
 const exec = promisify(execFile);
@@ -180,25 +192,42 @@ const curlDownload = [
 ];
 
 async function fetchArchive(
+  progress: InstallProgress,
   url: string,
   archive: string,
   hash: string,
   algorithm: 'sha256' | 'sha512',
   encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
 ) {
-  await exec(systemTool('curl'), [...curlDownload, '--max-time', '600', '--output', archive, url], {
-    env: installEnvironment(dirname(archive)),
-    timeout: 900000,
-    windowsHide: true,
-  });
+  progress.phase('downloading', 'package');
+  const child = spawn(
+    systemTool('curl'),
+    [...curlDownload, '--max-time', '600', '--output', archive, '--dump-header', '-', url],
+    {
+      env: installEnvironment(dirname(archive)),
+      timeout: 900000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    },
+  );
+  progress.watch(child);
+  const stop = observeArchive(progress, child.stdout, archive);
+  try {
+    const [status] = await once(child, 'close');
+    if (status === 28 || child.killed) throw new Error('harness_install_timeout');
+    if (status !== 0) throw new Error('harness_download_failed');
+  } finally {
+    await stop();
+  }
+  progress.phase('installing', 'verifying');
   if ((await hashLocalFile(archive, algorithm, encoding)) !== hash)
     throw new Error('harness_install_integrity');
 }
 
 const bootstrapNpm = createNpmBootstrap(
   'BBZoU926FCypj4b7V7ElinxsWcy4Kss88UG3ejFYmKyq7Uc5XnT34Me2nEhgCOaL5qY4HvGu5aI92C4OYd7NaA==',
-  async (scratch) => {
-    const { stdout } = await exec(
+  async (scratch, report) => {
+    const task = exec(
       systemTool('curl'),
       [...curlDownload, '--max-time', '60', 'https://registry.npmjs.org/npm/-/npm-11.9.0.tgz'],
       {
@@ -209,14 +238,38 @@ const bootstrapNpm = createNpmBootstrap(
         windowsHide: true,
       },
     );
+    let received = 0;
+    let last = performance.now();
+    report(0);
+    task.child.stdout?.on('data', (chunk: Buffer) => {
+      received += chunk.byteLength;
+      if (performance.now() - last >= 250) {
+        last = performance.now();
+        report(received);
+      }
+    });
+    const { stdout } = await task;
+    report(stdout.byteLength);
     return stdout;
   },
 );
 
-async function npmInstaller(scratch: string, local?: string) {
-  const npm = local ?? (await bootstrapNpm(scratch));
-  async function installWith(node: string, prefix: string, packages: string[]) {
-    await exec(node, [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages], {
+async function npmInstaller(scratch: string, local?: string, progress?: InstallProgress) {
+  const npm =
+    local ??
+    (await bootstrapNpm(
+      scratch,
+      progress &&
+        ((received) => {
+          // npm is pinned by SHA-512 and this is the size of that exact archive.
+          const exact = 2_413_625;
+          if (received === exact) progress.phase('preparing', 'npm');
+          else progress.download('npm', received, { exact });
+        }),
+    ));
+  async function installWith(node: string, prefix: string, packages: string[], runtime = false) {
+    const args = [npm, 'install', '--no-audit', '--no-fund', '--prefix', prefix, ...packages];
+    const options = {
       cwd: scratch,
       env: {
         ...installEnvironment(scratch),
@@ -228,13 +281,18 @@ async function npmInstaller(scratch: string, local?: string) {
       timeout: 900000,
       windowsHide: true,
       maxBuffer: 4000000,
-    });
+    };
+    if (progress) {
+      progress.phase('preparing', runtime ? 'node' : 'dependencies');
+      if (await installWithProgress(node, args, options, progress, runtime)) return;
+    }
+    await exec(node, args, options);
   }
   return installWith;
 }
 
 async function readRelease(url: URL) {
-  const signal = AbortSignal.timeout(15_000);
+  const signal = AbortSignal.timeout(npmMetadataTimeoutMs);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetch(url, {
@@ -323,17 +381,28 @@ export async function installPluginPackage(
   });
 }
 
-async function installPackage(kind: ManagedInstallKind, stage: string, scratch: string) {
+function usesPrivateNode(kind: InstallKind) {
+  return kind === 'dsh' || kind === 'gemini' || kind === 'openclaw';
+}
+
+async function installPackage(
+  kind: ManagedInstallKind,
+  stage: string,
+  scratch: string,
+  progress: InstallProgress,
+) {
   if (kind === 'antigravity') {
     const release = await antigravityRelease(platform);
     // Windows ships a single executable; Unix tarballs extract the `antigravity` binary.
     const payload = windows ? managedEntry(kind, stage).command : join(scratch, 'agy.tar.gz');
     if (windows) await prepareFilePath(payload);
-    await fetchArchive(release.url, payload, release.sha512, 'sha512', 'hex');
-    if (!windows)
+    await fetchArchive(progress, release.url, payload, release.sha512, 'sha512', 'hex');
+    if (!windows) {
+      progress.phase('installing', 'extracting');
       await exec(systemTool('tar'), ['-xf', payload, '-C', stage, 'antigravity'], {
         env: installEnvironment(scratch),
       });
+    }
     return;
   }
   if (kind === 'pi') {
@@ -341,6 +410,7 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     if (!hash) throw new Error('harness_install_unsupported');
     const archive = join(scratch, windows ? 'pi.zip' : 'pi.tar.gz');
     await fetchArchive(
+      progress,
       'https://github.com/earendil-works/pi/releases/download/v' +
         versions.pi +
         '/pi-' +
@@ -354,14 +424,16 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
     const executable = managedEntry('pi', stage).command;
     if (windows) await prepareFilePath(executable);
     const destination = windows ? dirname(executable) : stage;
+    progress.phase('installing', 'extracting');
     await exec(systemTool('tar'), ['-xf', archive, '-C', destination], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });
     return;
   }
-  const installWith = await npmInstaller(scratch);
-  if (kind === 'opencode' || kind === 'claude-code') {
+  progress.phase('preparing', 'npm');
+  const installWith = await npmInstaller(scratch, undefined, progress);
+  if (!usesPrivateNode(kind)) {
     const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
     await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
   } else {
@@ -371,9 +443,12 @@ async function installPackage(kind: ManagedInstallKind, stage: string, scratch: 
       platform === 'darwin-arm64'
         ? 'node-bin-darwin-arm64'
         : 'node-' + (windows ? 'win' : process.platform) + '-' + process.arch;
-    await installWith(process.execPath, join(stage, 'runtime'), [
-      'node@npm:' + nodePackage + '@24.22.1',
-    ]);
+    await installWith(
+      process.execPath,
+      join(stage, 'runtime'),
+      ['node@npm:' + nodePackage + '@24.22.1'],
+      true,
+    );
     const packageName =
       kind === 'dsh' ? '@deepseek-ai/dsh' : kind === 'gemini' ? '@google/gemini-cli' : 'openclaw';
     await installWith(managedEntry(kind, stage).command, stage, [
@@ -925,15 +1000,9 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
-  async function find(
-    kind: InstallKind,
-    versionOnly = false,
-    signal?: AbortSignal,
-    transport?: 'http' | 'acp',
-  ): Promise<Found | undefined> {
+  async function* installedEntries(kind: InstallKind, signal?: AbortSignal) {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
-    let unsupported: Found | undefined;
     for await (const entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
       const key = JSON.stringify(entry);
@@ -949,6 +1018,17 @@ export function createHarnessInstallations(
       )
         continue;
       if (signal?.aborted) return;
+      yield entry;
+    }
+  }
+  async function find(
+    kind: InstallKind,
+    versionOnly = false,
+    signal?: AbortSignal,
+    transport?: 'http' | 'acp',
+  ): Promise<Found | undefined> {
+    let unsupported: Found | undefined;
+    for await (const entry of installedEntries(kind, signal)) {
       const result = await cachedProbe(kind, entry, versionOnly, signal);
       if (signal?.aborted) return;
       if (result) {
@@ -973,7 +1053,14 @@ export function createHarnessInstallations(
     InstallKind,
     Promise<NonNullable<Awaited<ReturnType<typeof discover>>>>
   >();
-  async function install(kind: InstallKind) {
+  const attempts = new Map<InstallKind, InstallProgress>();
+  async function track<T>(kind: InstallKind, action: (progress: InstallProgress) => Promise<T>) {
+    if (attempts.get(kind)?.active) throw new Error('harness_install_in_progress');
+    const progress = new InstallProgress(kind, options.now ?? (() => performance.now()));
+    attempts.set(kind, progress);
+    return progress.run(action);
+  }
+  async function install(kind: InstallKind, progress: InstallProgress) {
     darwinShellPathCache = undefined;
     clearProbeCache();
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
@@ -981,19 +1068,25 @@ export function createHarnessInstallations(
     const current = await discover(kind);
     if (current && !current.unsupportedOpenCode) return current;
     if (kind === 'codex') {
-      const command = await distributionCodex(directory, resources);
+      const command = await distributionCodex(directory, resources, progress.codex);
       if (!command) {
         if (!supported) throw new Error('harness_install_unsupported');
-        await selectCodexRelease(directory, null);
+        await selectCodexRelease(directory, null, progress.codex);
       }
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
-        await installPackage(kind, stage, scratch);
+        await installPackage(kind, stage, scratch, progress);
+        progress.phase('checking');
         const version = await probeHarness(kind, managedEntry(kind, stage));
-        if (!version || (kind === 'opencode' && !/^2\.\d+\.\d+$/.test(version)))
+        if (
+          !version ||
+          typeof version !== 'string' ||
+          (kind === 'opencode' && !/^2\.\d+\.\d+$/.test(version))
+        )
           throw new Error('harness_install_probe_failed');
       });
     }
+    progress.phase('checking');
     const result = await discover(kind);
     if (!result || result.unsupportedOpenCode) throw new Error('harness_install_probe_failed');
     return result;
@@ -1085,6 +1178,7 @@ export function createHarnessInstallations(
       };
     },
     async selectCodex(path: string) {
+      if (attempts.get('codex')?.active) throw new Error('harness_install_in_progress');
       if (!(await codexCandidates()).some((entry) => entry.command === path))
         throw new Error('harness_unknown_entry');
       clearProbeCache();
@@ -1092,16 +1186,53 @@ export function createHarnessInstallations(
     },
     async updateCodex(version: string) {
       validateCodexUpdate(version);
-      const path = await selectCodexRelease(directory, version);
-      clearProbeCache();
-      return saveSelection(path);
+      return track('codex', async (progress) => {
+        const path = await selectCodexRelease(directory, version, progress.codex);
+        clearProbeCache();
+        return saveSelection(path);
+      });
+    },
+    installPlans(): NonNullable<HarnessInstallationStatus['installPlans']> {
+      return Object.fromEntries(
+        harnessKinds.map((kind) => [
+          kind,
+          {
+            ...(kind !== 'codex' && { version: versions[kind] }),
+            estimatedBytes: estimatedBytes[kind],
+            privateNode: usesPrivateNode(kind),
+          },
+        ]),
+      );
+    },
+    async cancelInstall(kind: InstallKind, attemptId: string) {
+      const attempt = attempts.get(kind);
+      if (!attempt || !(await attempt.cancel(attemptId))) return false;
+      // The install request retains its own cancellation result.
+      await pending.get(kind)?.catch(() => undefined);
+      return true;
+    },
+    progress() {
+      const entries = [];
+      for (const [kind, attempt] of attempts) {
+        const snapshot = attempt.snapshot();
+        if (snapshot) entries.push(snapshot);
+        else attempts.delete(kind);
+      }
+      return entries;
     },
     discover,
+    // Source pickers only need a candidate. Probing a CLI stays on the execution path.
+    async hasEntry(kind: InstallKind) {
+      for await (const _ of installedEntries(kind)) return true;
+      return false;
+    },
     geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);
       if (!task) {
-        task = install(kind).finally(() => pending.delete(kind));
+        task = track(kind, (progress) => install(kind, progress)).finally(() =>
+          pending.delete(kind),
+        );
         pending.set(kind, task);
       }
       return task;

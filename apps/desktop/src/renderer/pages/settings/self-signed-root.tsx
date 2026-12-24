@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@heroui/react/button';
 import { Tabs } from '@heroui/react/tabs';
 import type { DirectAccessStatusView } from '@hi-harness/contracts';
@@ -48,7 +48,9 @@ export function SelfSignedRoot({
   root,
   endpoint,
   copy,
+  address,
 }: {
+  address: ReactNode;
   root: NonNullable<DirectAccessStatusView['selfSignedRoot']>;
   endpoint: string;
   copy(value: string, message: string): void;
@@ -56,7 +58,9 @@ export function SelfSignedRoot({
   const [open, setOpen] = useState(false);
   const section = useRef<HTMLDetailsElement>(null);
   useLayoutEffect(() => {
-    if (open) section.current?.scrollIntoView({ block: 'nearest' });
+    if (!open) return;
+    const frame = requestAnimationFrame(() => section.current?.scrollIntoView({ block: 'start' }));
+    return () => cancelAnimationFrame(frame);
   }, [open]);
   const url = downloadUrl(endpoint, root.downloadPath);
   if (!url || !root.name?.trim() || !root.fingerprintSha256?.trim()) return null;
@@ -70,6 +74,7 @@ export function SelfSignedRoot({
       {open && (
         <div className="multi-device-root-content">
           <p className="settings-form-description">{t('settings.devices.root.scan')}</p>
+          {address}
           <div className="multi-device-qr-body">
             <RootCertificateCode key={url} url={url} />
             <div className="multi-device-qr-info">
@@ -80,6 +85,7 @@ export function SelfSignedRoot({
               <code className="multi-device-mono">{root.fingerprintSha256}</code>
               <span className="settings-form-description">{url}</span>
               <Button
+                type="button"
                 variant="secondary"
                 size="sm"
                 className="pill"

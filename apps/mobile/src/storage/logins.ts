@@ -16,6 +16,7 @@ import {
   upsertSavedProfile,
   type SavedRuntimeProfile,
 } from './profiles';
+import { forgetPush } from '../session/ios-push';
 import type { MobileAppStateStore } from '../state/app-state';
 
 function credentialKey(profile: SavedRuntimeProfile) {
@@ -131,6 +132,7 @@ export function commitLogin(
         }
       }
     }
+    if (previous && previous.deviceId !== profile.deviceId) forgetPush(previous);
     if (retired) void retryIdentityCleanup();
     return true;
   });
@@ -164,6 +166,7 @@ export function clearLogin(
     const shared =
       'hostId' in target &&
       siblings.some((p) => 'hostId' in p && credentialKey(p) === credentialKey(target));
+    forgetPush(target);
     if (!shared) await forgetCredential(target);
     if (remove) deleteSavedLogin(target);
     if (!retainCache) {

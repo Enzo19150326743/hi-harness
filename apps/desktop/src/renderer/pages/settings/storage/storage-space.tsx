@@ -1,3 +1,5 @@
+import { Icon } from '../../../ui/components.js';
+import { SettingsPageActions } from '../settings.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
 import { t } from '../../../i18n/locale.js';
@@ -157,6 +159,21 @@ export function StorageSpacePanel({ storage }: { storage: ReturnType<typeof useS
   );
   return (
     <>
+      <SettingsPageActions>
+        <button
+          type="button"
+          className="icon-button storage-refresh"
+          aria-label={
+            busy === 'refresh' ? t('settings.App.refreshing2') : t('settings.App.refreshStorage')
+          }
+          aria-busy={busy === 'refresh'}
+          data-ui-tooltip={t('settings.App.refreshStorage')}
+          disabled={Boolean(busy)}
+          onClick={storage.refresh}
+        >
+          <Icon name="refresh" />
+        </button>
+      </SettingsPageActions>
       <div className="storage-space">
         {!snapshot && busy && (
           <p className="storage-loading" role="status">

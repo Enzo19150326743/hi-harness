@@ -8,15 +8,16 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { PushSettings } from './PushSettings';
+import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
 import { useLocale } from '../../i18n/locale';
-import { ConnectionFlowScreen } from '../connection/ConnectionFlowScreen';
+import type { SettingsView } from '../../state/navigation';
 import { SavedLogins, methodLabel } from '../connection/SavedLogins';
 import { useConnection } from '../../session/connection-manager';
 import { useChatCoordinator } from '../../session/chat-coordinator';
@@ -24,7 +25,7 @@ import {
   AppBar,
   AppBottomSheet,
   Button,
-  Divider,
+  FieldInput,
   HaiAvatar,
   IconButton,
   InitialAvatar,
@@ -32,8 +33,6 @@ import {
   SectionHeader,
   StatusLabel,
 } from '../../ui';
-
-type SettingsView = 'root' | 'general' | 'account' | 'about' | 'output-rules';
 
 const REMINDER_INTERVALS = [0, 5, 10, 15, 30, 60, 120] as const;
 
@@ -55,26 +54,55 @@ function parseHm(value: string): { hour: number; minute: number } | null {
   return { hour, minute };
 }
 
+function DictationSetting() {
+  const { t } = useLocale();
+  const { theme } = useTheme();
+  const setting = dictationPreference;
+  const [allowed, setAllowed] = useState(() => setting?.get() ?? false);
+  if (!setting) return null;
+  return (
+    <>
+      <SectionHeader label={t('settings.dictation')} />
+      <View style={[styles.switchRow, { borderBottomColor: theme.colors.border }]}>
+        <Text style={[styles.switchLabel, styles.flexOne, { color: theme.colors.inkStrong }]}>
+          {t('settings.dictation.online')}
+        </Text>
+        <Switch
+          accessibilityLabel={t('settings.dictation.online')}
+          value={allowed}
+          onValueChange={(value) => {
+            setting.set(value);
+            setAllowed(setting.get());
+          }}
+        />
+      </View>
+      <Text style={[styles.hintText, { color: theme.colors.inkSecondary }]}>
+        {t(allowed ? 'settings.dictation.automatic' : 'settings.dictation.local')}
+      </Text>
+    </>
+  );
+}
+
 export function SettingsScreen({
-  initialView = 'root',
-  onOpenDrawer,
+  view,
+  onBack,
+  onOpen,
   onOpenActivity,
-  onReturnToChat,
+  onAddConnection,
 }: {
-  initialView?: SettingsView;
-  onOpenDrawer(): void;
+  view: SettingsView;
+  onBack(): void;
+  onOpen(view: SettingsView): void;
   onOpenActivity(): void;
-  onReturnToChat(): void;
+  onAddConnection(): void;
 }) {
   const { theme, preference, setPreference } = useTheme();
   const { language, languagePreference, setLanguage, t } = useLocale();
   const isZh = language === 'zh-CN';
-  const { session, activeProfile, selectAgent, signOut } = useConnection();
+  const { session, activeProfile, selectAgent, signOut, iosPush } = useConnection();
   const profile = session?.profile ?? activeProfile;
-  const [adding, setAdding] = useState(false);
   const { client, syncState } = useChatCoordinator();
 
-  const [view, setView] = useState<SettingsView>(initialView);
   const [assistantSheetOpen, setAssistantSheetOpen] = useState(false);
   const [appearanceSheetOpen, setAppearanceSheetOpen] = useState(false);
   const [languageSheetOpen, setLanguageSheetOpen] = useState(false);
@@ -89,10 +117,6 @@ export function SettingsScreen({
   const [endDraft, setEndDraft] = useState('08:00');
   const [quietError, setQuietError] = useState<string | null>(null);
   const [intervalSheetOpen, setIntervalSheetOpen] = useState(false);
-
-  useEffect(() => {
-    setView(initialView);
-  }, [initialView]);
 
   const loadOutputSettings = useCallback(async () => {
     if (!client) return;
@@ -152,15 +176,9 @@ export function SettingsScreen({
     en: t('settings.langEn'),
   };
 
-  if (adding) {
-    return (
-      <ConnectionFlowScreen
-        onCancelAdding={() => setAdding(false)}
-        syncState={syncState}
-        onReturnToChat={onReturnToChat}
-      />
-    );
-  }
+  const backButton = (
+    <IconButton icon="chevron-left" onPress={onBack} accessibilityLabel={t('common.back')} />
+  );
 
   if (view === 'about') {
     const version = nativeApplicationVersion;
@@ -170,16 +188,7 @@ export function SettingsScreen({
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
         edges={['top', 'bottom']}
       >
-        <AppBar
-          title={t('settings.about')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              onPress={() => setView('general')}
-              accessibilityLabel={t('common.back')}
-            />
-          }
-        />
+        <AppBar title={t('settings.about')} left={backButton} />
         <View style={styles.aboutContainer}>
           <HaiAvatar size={64} />
           <Text style={[styles.aboutBrand, { color: theme.colors.inkStrong }]}>{t('brand')}</Text>
@@ -200,16 +209,7 @@ export function SettingsScreen({
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
         edges={['top', 'bottom']}
       >
-        <AppBar
-          title={t('settings.account')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              onPress={() => setView('general')}
-              accessibilityLabel={t('common.back')}
-            />
-          }
-        />
+        <AppBar title={t('settings.account')} left={backButton} />
         <ScrollView contentContainerStyle={styles.scrollPadded}>
           <View style={styles.accountHeader}>
             <InitialAvatar label={displayName} size={46} />
@@ -256,22 +256,14 @@ export function SettingsScreen({
             </View>
           </View>
 
-          <ListRow
-            title={t('settings.currentAssistant')}
-            trailingText={assistantName}
-            showChevron
-            showDivider
-            onPress={() => setAssistantSheetOpen(true)}
-          />
-
-          <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
+          <SavedLogins syncState={syncState} />
 
           <ListRow
             title={t('connect.addRuntime')}
             icon="plus"
             showChevron
             showDivider
-            onPress={() => setAdding(true)}
+            onPress={onAddConnection}
           />
 
           <Pressable
@@ -284,25 +276,6 @@ export function SettingsScreen({
             </Text>
           </Pressable>
         </ScrollView>
-
-        <AppBottomSheet
-          visible={assistantSheetOpen}
-          title={t('settings.currentAssistant')}
-          onClose={() => setAssistantSheetOpen(false)}
-        >
-          {(session?.agents ?? []).map((agent, idx, arr) => (
-            <ListRow
-              key={agent.agentId}
-              title={agent.name}
-              selected={agent.agentId === session?.agentId}
-              showDivider={idx < arr.length - 1}
-              onPress={() => {
-                setAssistantSheetOpen(false);
-                void selectAgent(agent.agentId);
-              }}
-            />
-          ))}
-        </AppBottomSheet>
 
         <AppBottomSheet
           visible={signOutSheetOpen}
@@ -395,16 +368,7 @@ export function SettingsScreen({
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
         edges={['top', 'bottom']}
       >
-        <AppBar
-          title={t('settings.outputRules')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              onPress={() => setView('root')}
-              accessibilityLabel={t('common.back')}
-            />
-          }
-        />
+        <AppBar title={t('settings.outputRules')} left={backButton} />
         {loadingOutput && !outputSettings ? (
           <View style={styles.centered}>
             <ActivityIndicator color={theme.colors.calloutBar} />
@@ -473,7 +437,7 @@ export function SettingsScreen({
                 <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
                   {t('settings.start')}
                 </Text>
-                <TextInput
+                <FieldInput
                   editable={!savingOutput}
                   value={startDraft}
                   onChangeText={setStartDraft}
@@ -494,7 +458,7 @@ export function SettingsScreen({
                 <Text style={[styles.quietFieldLabel, { color: theme.colors.inkSecondary }]}>
                   {t('settings.end')}
                 </Text>
-                <TextInput
+                <FieldInput
                   editable={!savingOutput}
                   value={endDraft}
                   onChangeText={setEndDraft}
@@ -561,41 +525,30 @@ export function SettingsScreen({
     );
   }
 
+  if (view === 'push' && iosPush) {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar title={t('push.title')} left={backButton} />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <PushSettings />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (view === 'general') {
     return (
       <SafeAreaView
         style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
         edges={['top', 'bottom']}
       >
-        <AppBar
-          title={t('settings.general')}
-          left={
-            <IconButton
-              icon="chevron-left"
-              onPress={() => setView('root')}
-              accessibilityLabel={t('common.back')}
-            />
-          }
-        />
+        <AppBar title={t('settings.general')} left={backButton} />
         <ScrollView contentContainerStyle={styles.scrollPadded}>
-          <SectionHeader label={t('settings.accountSection')} />
           <Pressable
-            onPress={() => setView('account')}
-            style={({ pressed }) => [styles.profileRow, pressed && { opacity: 0.7 }]}
-          >
-            <InitialAvatar label={displayName} size={36} />
-            <View style={styles.profileRowMeta}>
-              <Text style={[styles.profileRowTitle, { color: theme.colors.inkStrong }]}>
-                {displayName}
-              </Text>
-              <Text style={[styles.profileRowSub, { color: theme.colors.inkMuted }]}>
-                {t('settings.account')}
-              </Text>
-            </View>
-            <Text style={[styles.chevronText, { color: theme.colors.inkFaint }]}>›</Text>
-          </Pressable>
-          <Divider insetLeft={4} />
-          <Pressable
+            disabled={!session?.agents.length}
             onPress={() => setAssistantSheetOpen(true)}
             style={({ pressed }) => [styles.profileRow, pressed && { opacity: 0.7 }]}
           >
@@ -633,8 +586,9 @@ export function SettingsScreen({
             icon="info"
             trailingText="1.0.0"
             showChevron
-            onPress={() => setView('about')}
+            onPress={() => onOpen('about')}
           />
+          {dictationPreference && <DictationSetting />}
         </ScrollView>
 
         <AppBottomSheet
@@ -705,26 +659,38 @@ export function SettingsScreen({
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: theme.colors.canvas }]} edges={['top']}>
-      <AppBar
-        title={t('settings.title')}
-        left={
-          <IconButton icon="menu" onPress={onOpenDrawer} accessibilityLabel={t('common.menu')} />
-        }
-      />
+      <AppBar title={t('settings.title')} left={backButton} />
       <ScrollView contentContainerStyle={styles.scrollPadded}>
+        <ListRow
+          title={t('settings.account')}
+          leading={<InitialAvatar label={displayName} size={26} />}
+          subtitle={[displayName, profile?.hostName].filter(Boolean).join(' · ')}
+          showDivider
+          showChevron
+          onPress={() => onOpen('account')}
+        />
         <ListRow
           title={t('settings.general')}
           icon="settings"
           showChevron
           showDivider
-          onPress={() => setView('general')}
+          onPress={() => onOpen('general')}
         />
+        {iosPush && (
+          <ListRow
+            title={t('push.title')}
+            icon="bell"
+            showChevron
+            showDivider
+            onPress={() => onOpen('push')}
+          />
+        )}
         <ListRow
           title={t('settings.outputRules')}
           icon="bell"
           showChevron
           showDivider
-          onPress={() => setView('output-rules')}
+          onPress={() => onOpen('output-rules')}
         />
         <ListRow
           title={t('settings.activity')}
@@ -756,7 +722,6 @@ const styles = StyleSheet.create({
   },
   profileRowMeta: { flex: 1, gap: 2 },
   profileRowTitle: { fontSize: 15, fontWeight: '500' },
-  profileRowSub: { fontSize: 13 },
   rightValue: { fontSize: 14, marginRight: 4 },
   chevronText: { fontSize: 18 },
   accountHeader: {

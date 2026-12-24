@@ -176,6 +176,11 @@ enum DesktopAttachmentFile {
         }
         return mime
     }
+    static func imageSource(_ data: Data, expectedMime: String? = nil) throws -> String {
+        let mime = try image(data)
+        if let expectedMime, expectedMime != mime { throw BridgeError(code: "invalid_image") }
+        return "data:\(mime);base64,\(data.base64EncodedString())"
+    }
     @MainActor static func copyImage(_ data: Data, to board: NSPasteboard = .general) throws {
         let mime = try image(data)
         guard let picture = NSImage(data: data), let tiff = picture.tiffRepresentation else {
@@ -191,21 +196,40 @@ enum DesktopAttachmentFile {
     static func read(_ url: URL, root: URL) throws -> Data {
         try read(url, roots: [root])
     }
-    static func read(_ url: URL, roots: [URL]) throws -> Data {
-        let path = url.resolvingSymlinksInPath().path
-        guard roots.contains(where: { path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }) else {
-            throw BridgeError(code: "image_outside_workspace")
-        }
-        return try readLocalFile(URL(fileURLWithPath: path))
+    private static func canonicalURL(_ url: URL) -> URL? {
+        // Foundation may shorten /private/var to /var, a symlink rejected by O_NOFOLLOW_ANY.
+        guard let path = realpath(url.path, nil) else { return nil }
+        defer { free(path) }
+        return URL(fileURLWithFileSystemRepresentation: path, isDirectory: false, relativeTo: nil)
     }
-    static func readLocalFile(_ url: URL) throws -> Data {
-        let path = url.resolvingSymlinksInPath().path
-        let attributes = try FileManager.default.attributesOfItem(atPath: path)
-        guard attributes[.type] as? FileAttributeType == .typeRegular,
-              let size = attributes[.size] as? Int, size <= limit else {
-            throw BridgeError(code: "attachment_too_large")
+    static func resolveAttachment(_ url: URL, id: String, workspace: URL) -> URL? {
+        guard UUID(uuidString: id) != nil, let root = canonicalURL(workspace), let target = canonicalURL(url) else { return nil }
+        let expected = root.appendingPathComponent(".hh-attachments").appendingPathComponent(id).appendingPathComponent(url.lastPathComponent)
+        return target.path == expected.path ? target : nil
+    }
+    static func resolve(_ url: URL, within roots: [URL]) -> URL? {
+        guard let target = canonicalURL(url) else { return nil }
+        for root in roots {
+            if let base = canonicalURL(root), target.path.hasPrefix(base.path + "/") { return target }
         }
-        return try Data(contentsOf: URL(fileURLWithPath: path))
+        return nil
+    }
+    static func read(_ url: URL, roots: [URL]) throws -> Data {
+        guard let target = resolve(url, within: roots) else { throw BridgeError(code: "image_outside_workspace") }
+        return try readResolved(target)
+    }
+    static func readResolved(_ target: URL) throws -> Data {
+        // Reject substitutions of any component after workspace resolution.
+        let fd = Darwin.open(target.path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW_ANY | O_NONBLOCK)
+        guard fd >= 0 else { throw BridgeError(code: "file_outside_workspace") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? handle.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_size <= limit else { throw BridgeError(code: "attachment_too_large") }
+        let data = try handle.read(upToCount: limit + 1) ?? Data()
+        guard data.count <= limit, data.count == info.st_size else { throw BridgeError(code: "attachment_too_large") }
+        return data
     }
     static func save(_ data: Data, name: String, root: URL) throws -> [String: String] {
         guard data.count <= limit else { throw BridgeError(code: "attachment_too_large") }

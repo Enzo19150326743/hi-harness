@@ -10,7 +10,10 @@ const collection = 'attention-read-receipts';
 const receipt = (ctx: RequestContext, conversationId: string, messageId: string) =>
   JSON.stringify([ctx.principalId, conversationId, messageId]);
 
-export function createAttentionReadReceipts(storage: StorageService) {
+export function createAttentionReadReceipts(
+  storage: StorageService,
+  onRead?: (ctx: RequestContext, conversationId: string, ids: string[]) => Promise<void>,
+) {
   const listeners = new Map<string, Set<() => void>>();
   const scope = (ctx: RequestContext) => JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
   return {
@@ -35,7 +38,7 @@ export function createAttentionReadReceipts(storage: StorageService) {
           ).map((row) => row.id),
         );
         const missing = ids.filter((id) => !existing.has(receipt(ctx, conversationId, id)));
-        if (!missing.length) return false;
+        if (!missing.length) return [];
         const rows = await tx.conversationRows<MessageView>({
           kind: 'messages',
           conversationId,
@@ -68,9 +71,12 @@ export function createAttentionReadReceipts(storage: StorageService) {
             expectedRevision: null,
             value: true,
           });
-        return visible.size > 0;
+        return [...visible];
       });
-      if (changed) for (const notify of listeners.get(scope(ctx)) ?? []) notify();
+      if (changed.length) {
+        for (const notify of listeners.get(scope(ctx)) ?? []) notify();
+        await onRead?.(ctx, conversationId, changed);
+      }
     },
     async annotate(ctx: RequestContext, snapshot: AttentionSnapshot): Promise<AttentionSnapshot> {
       const candidates = snapshot.items.filter(
@@ -88,4 +94,13 @@ export function createAttentionReadReceipts(storage: StorageService) {
       };
     },
   };
+}
+
+export async function hasAttentionReceipt(
+  tx: import('@hi-harness/storage').StorageTransaction,
+  ctx: RequestContext,
+  conversationId: string,
+  messageId: string,
+) {
+  return !!(await tx.get<boolean>(collection, receipt(ctx, conversationId, messageId)))?.value;
 }

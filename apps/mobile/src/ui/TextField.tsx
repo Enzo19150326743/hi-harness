@@ -1,5 +1,6 @@
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
+import { StyleSheet, Text, View, type TextInputProps } from 'react-native';
 import { useTheme } from '../theme/theme';
+import { FieldInput } from './FieldInput';
 
 export function TextField({
   label,
@@ -23,7 +24,7 @@ export function TextField({
           {label}
         </Text>
       ) : null}
-      <TextInput
+      <FieldInput
         accessibilityLabel={label}
         value={value}
         onChangeText={onChangeText}

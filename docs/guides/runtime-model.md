@@ -48,6 +48,8 @@ If Models reports an unavailable assistant, check the connection or choose anoth
 
 Select the model for the conversation. In the main chat, send “Reply with the word ready.” After a reply, continue to [Track your first goal](first-goal.md). If it stalls, check [My assistant does not reply](../troubleshooting/no-reply.md) before changing connector permissions.
 
+While the assistant is working, type a follow-up and click the send arrow or press Enter. Once the assistant accepts it, the message shows “The assistant accepted your additional instructions.”
+
 In an OpenCode 1.x side chat, select another available model to use it from the next message. The conversation keeps its native session and earlier messages, including after a Runtime Service restart.
 
 To start a side chat with Pi, add a usable model under **Settings → Runtime → Pi**. Pi appears in New chat once a model is available.
@@ -66,7 +68,7 @@ Each harness adapter declares the two actions separately. Codex currently suppor
 
 When you copy a Codex chat, hi harness checks that the entire history matches what you see. If another client has added messages, the copy stops. To keep just the visible conversation, select **Fork from here** on the last matching reply. A reply fork checks the history only through the selected reply.
 
-If hi harness cannot confirm whether a branch was created, check your harness history. Retrying the same request will not create a second branch. Select **Start a new branch** only if you have checked the history and want to send a new request.
+If the new chat does not open, you can repeat the original action to retrieve the same branch. **Create another chat** starts a separate request and may create a second copy.
 
 ## Antigravity permissions
 

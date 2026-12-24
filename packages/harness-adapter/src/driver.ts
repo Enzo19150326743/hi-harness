@@ -1,4 +1,11 @@
 /** Driver integration protocol. Does not export the domain service. */
+export {
+  fileHistoryDriver,
+  visibleText,
+  visibleReferenceMessages,
+  referenceInput,
+} from './file-history.js';
+export type { HistoryReferenceContent } from './workspace.js';
 export type {
   DriverPort,
   DriverCapabilities,

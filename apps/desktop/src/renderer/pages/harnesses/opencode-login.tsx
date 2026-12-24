@@ -26,7 +26,7 @@ export function OpenCodeLogin({ revision }: { revision: number }) {
     };
   }, [revision, refresh]);
   return (
-    <section>
+    <section className="rt-credentials">
       <h3>
         {t('settings.harnessSettings.openCodeLogin')}
         <span

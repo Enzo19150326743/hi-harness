@@ -19,15 +19,44 @@ import {
   SidechatTitleSettingsSchema,
   MessageQuoteInputSchema,
   MessageEventReferenceSchema,
+  type ChatSnapshot,
   type JsonValue,
   type RequestContext,
   type Task,
 } from '@hi-harness/contracts';
-import { projectChatInlineImages } from '@hi-harness/notifications';
+import { projectChatInlineImages, scanChatInlineImages } from '@hi-harness/notifications';
 import { extractAttachmentViews } from '@hi-harness/contracts/chat-attachment';
 import type { GatewayServices } from './ports.js';
 import type { GatewayRequest } from './nest-context.js';
 import { redactDevicePayload } from './device-redaction.js';
+
+// Keep copy, quotes and ordinary desktop file references intact. The same scan is
+// repeated against the stored reply when the client asks for a particular image.
+function projectDesktopImages(snapshot: ChatSnapshot): ChatSnapshot {
+  let messages: ChatSnapshot['messages'] | undefined;
+  snapshot.messages.forEach((message, i) => {
+    if (message.role !== 'assistant' || !message.text.includes('![')) return;
+    const inlineFileImages = scanChatInlineImages(message.text).localImages.flatMap(
+      ({ rawTarget, candidates, index }) => {
+        // Only project local Markdown targets, never a resource path from message text.
+        if (!candidates.length || rawTarget.startsWith('/v1/chat/')) return [];
+        if (/^file:/i.test(rawTarget)) {
+          if (
+            !/^file:\/\/(?:localhost)?\/(?!\/)/i.test(rawTarget) ||
+            !/\.(?:png|jpe?g|gif|webp)$/i.test(candidates[0]!)
+          )
+            return [];
+          return [{ url: new URL(rawTarget).href, index }];
+        }
+        return /^(?:\/(?!\/)|[a-z]:\/)/i.test(rawTarget) ? [{ url: rawTarget, index }] : [];
+      },
+    );
+    if (!inlineFileImages.length) return;
+    messages ??= snapshot.messages.slice();
+    messages[i] = { ...message, inlineFileImages };
+  });
+  return messages ? { ...snapshot, messages } : snapshot;
+}
 
 export function projectDeviceMessage(
   message: Record<string, unknown>,
@@ -99,8 +128,20 @@ export async function routeRuntime(
     ...(workspaceRoot ? { workspaceRoots: [workspaceRoot] } : {}),
     transformMessage: projectDeviceMessage,
   };
-  const sanitize = <T>(value: T): T =>
-    directAccess ? redactDevicePayload(value, redactionOptions) : value;
+  const sanitize = (value: unknown): unknown => {
+    if (directAccess) return redactDevicePayload(value, redactionOptions);
+    if (
+      services.chatInlineImages &&
+      value &&
+      typeof value === 'object' &&
+      'conversationId' in value &&
+      'nativeSessionId' in value &&
+      'messages' in value &&
+      Array.isArray(value.messages)
+    )
+      return projectDesktopImages(value as ChatSnapshot);
+    return value;
+  };
   const send = (value: unknown, status = 200) => {
     response.writeHead(status);
     response.end(JSON.stringify(sanitize(value)));
@@ -151,6 +192,10 @@ export async function routeRuntime(
         'forbidden',
         'Runtime installation management requires an administrator credential',
       );
+    if (parts.length === 3 && kind === 'progress' && request.method === 'GET' && service.progress) {
+      send(service.progress());
+      return true;
+    }
     if (
       parts.length === 4 &&
       kind === 'opencode' &&
@@ -177,6 +222,18 @@ export async function routeRuntime(
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
+      if (statusKind && parts[3] === 'install' && service.cancelInstall) {
+        const { attemptId } = await input();
+        if (
+          typeof attemptId !== 'string' ||
+          !attemptId ||
+          attemptId.length > 64 ||
+          !(await service.cancelInstall(statusKind, attemptId))
+        )
+          throw new ChannelError('invalid_input');
+        send({});
+        return true;
+      }
       if (kind === 'dsh' && parts[3] === 'configure' && service.cancelConfigure) {
         send(await service.cancelConfigure('dsh'));
         return true;
@@ -242,6 +299,12 @@ export async function routeRuntime(
       const timezone = url.searchParams.get('tz') ?? undefined;
       const rawDays = url.searchParams.get('days');
       const rawLimit = url.searchParams.get('limit');
+      const goalId = url.searchParams.get('goalId');
+      if (
+        goalId !== null &&
+        (!/^[a-zA-Z0-9_-]{1,128}$/.test(goalId) || url.searchParams.getAll('goalId').length !== 1)
+      )
+        throw new ChannelError('invalid_input');
       const rawAfterSeq = url.searchParams.get('afterSeq');
       const days = rawDays === null ? undefined : Number(rawDays);
       const limit = rawLimit === null ? undefined : Number(rawLimit);
@@ -255,6 +318,7 @@ export async function routeRuntime(
       }
       send(
         await services.updates.feedV2(context, {
+          ...(goalId ? { goalId } : {}),
           ...(cursor ? { cursor } : {}),
           ...(timezone ? { timezone } : {}),
           ...(days !== undefined ? { days } : {}),
@@ -843,6 +907,30 @@ export async function routeRuntime(
     send(await services.runtimes.definition(context));
     return true;
   }
+  if (
+    services.scheduleRuns &&
+    request.method === 'GET' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'schedules' &&
+    parts[3] === 'runs'
+  ) {
+    send(
+      await services.scheduleRuns(context, parts[2]!, url.searchParams.get('cursor') ?? undefined),
+    );
+    return true;
+  }
+  if (
+    services.editGoalSchedule &&
+    request.method === 'POST' &&
+    parts.length === 4 &&
+    parts[0] === 'v1' &&
+    parts[1] === 'schedules' &&
+    parts[3] === 'edit'
+  ) {
+    send(await services.editGoalSchedule(context, parts[2]!, await input()));
+    return true;
+  }
   if (services.scheduler && url.pathname === '/v1/schedules' && request.method === 'GET') {
     const cursor = url.searchParams.get('cursor');
     const goalId = url.searchParams.get('goalId');
@@ -1056,49 +1144,21 @@ export async function routeRuntime(
       parts.length === 4 &&
       parts[0] === 'v1' &&
       parts[1] === 'goals' &&
-      (parts[3] === 'state' || parts[3] === 'rules')
+      (parts[3] === 'state' || parts[3] === 'rules' || parts[3] === 'edit')
     ) {
       const v = await input();
+      if (parts[3] === 'edit' && !services.desktopGoals) throw new ChannelError('unavailable');
+      const { expectedRevision, ...fields } = v;
       if (
-        Object.keys(v).some(
-          (key) =>
-            ![
-              'expectedRevision',
-              ...(parts[3] === 'rules' ? ['number', 'text', 'remove', 'append'] : ['state']),
-            ].includes(key),
-        ) ||
-        (parts[3] === 'rules'
-          ? (v.append === true
-              ? v.number !== undefined || v.remove !== undefined
-              : v.append !== undefined || !Number.isSafeInteger(v.number)) ||
-            (v.append !== true && (v.number as number) < 1) ||
-            (v.remove === true
-              ? v.text !== undefined
-              : v.remove !== undefined || typeof v.text !== 'string' || !v.text.trim())
-          : v.state !== 'active' && v.state !== 'paused' && v.state !== 'cancelled') ||
-        typeof v.expectedRevision !== 'number' ||
-        !Number.isSafeInteger(v.expectedRevision) ||
-        v.expectedRevision < 1
+        typeof expectedRevision !== 'number' ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1
       )
         throw new ChannelError('invalid_input');
       const result = await goals.updateGoal({
         goalId: parts[2]!,
-        expectedRevision: v.expectedRevision,
-        patch:
-          parts[3] === 'rules'
-            ? {
-                rules:
-                  v.append === true
-                    ? { append: [(v.text as string).trim()] }
-                    : v.remove === true
-                      ? { remove: [v.number as number] }
-                      : {
-                          replace: [
-                            { number: v.number as number, text: (v.text as string).trim() },
-                          ],
-                        },
-              }
-            : { state: v.state as 'active' | 'paused' | 'cancelled' },
+        expectedRevision,
+        patch: desktopGoalPatch(parts[3], fields),
       });
       if (result.isError) {
         const error = result.output as { error?: string };
@@ -1438,6 +1498,23 @@ export async function routeRuntime(
   }
   if (parts[0] !== 'v1' || parts[1] !== 'conversations' || !parts[2]) return false;
   const id = parts[2];
+  if (parts.length === 4 && parts[3] === 'preview-file' && request.method === 'POST') {
+    if (directAccess || !services.previewMessageFile) return false;
+    const v = await input();
+    if (
+      Object.keys(v).length !== 2 ||
+      typeof v.offset !== 'number' ||
+      !Number.isSafeInteger(v.offset) ||
+      v.offset < 0 ||
+      url.search
+    )
+      throw new ChannelError('invalid_input');
+    const messageId = text(v.messageId);
+    if (messageId.length > 4096) throw new ChannelError('invalid_input');
+    response.setHeader('Cache-Control', 'private, no-store');
+    send(await services.previewMessageFile(context, id, messageId, v.offset));
+    return true;
+  }
   if (parts.length === 4 && parts[3] === 'runtime' && request.method === 'POST') {
     const v = await input();
     if (Object.keys(v).some((k) => !['profileId', 'model', 'permission'].includes(k)))
@@ -1517,6 +1594,24 @@ export async function routeRuntime(
     return true;
   }
   if (parts.length === 4 && parts[3] === 'file-roots' && request.method === 'GET') {
+    if (directAccess) return false;
+    response.setHeader('Cache-Control', 'private, no-store');
+    if (url.search) {
+      const query = url.searchParams;
+      const messageId = query.get('messageId');
+      const artifactId = query.get('artifactId');
+      const runId = query.get('runId');
+      const source = messageId ?? artifactId ?? runId;
+      if (query.size !== 1 || !source || source.length > 4096)
+        throw new ChannelError('invalid_input');
+      const root = await conversations.fileRoot?.(
+        context,
+        id,
+        messageId ? { messageId } : artifactId ? { artifactId } : { runId: source },
+      );
+      send({ roots: root ? [root] : [] });
+      return true;
+    }
     const value = await conversations.get(context, id, 1);
     if (!value) {
       response.writeHead(404);
@@ -1708,6 +1803,43 @@ export async function routeRuntime(
     return true;
   }
   return false;
+}
+
+function desktopGoalPatch(
+  action: 'state' | 'rules' | 'edit',
+  fields: Record<string, JsonValue>,
+): Record<string, JsonValue> {
+  const only = (...allowed: string[]) => Object.keys(fields).every((key) => allowed.includes(key));
+  if (action === 'edit') {
+    const { title, description, rules } = fields;
+    if (
+      !only('title', 'description', 'rules') ||
+      typeof title !== 'string' ||
+      !title.trim() ||
+      typeof description !== 'string' ||
+      !description.trim() ||
+      !Array.isArray(rules) ||
+      rules.some((rule) => typeof rule !== 'string' || !rule.trim())
+    )
+      throw new ChannelError('invalid_input');
+    return { title, description, rules: { set: rules } };
+  }
+  if (action === 'state') {
+    const { state } = fields;
+    if (!only('state') || (state !== 'active' && state !== 'paused' && state !== 'cancelled'))
+      throw new ChannelError('invalid_input');
+    return { state };
+  }
+
+  const { append, remove, number, text } = fields;
+  if (only('append', 'text') && append === true && typeof text === 'string' && text.trim())
+    return { rules: { append: [text.trim()] } };
+  if (typeof number !== 'number' || !Number.isSafeInteger(number) || number < 1)
+    throw new ChannelError('invalid_input');
+  if (only('number', 'remove') && remove === true) return { rules: { remove: [number] } };
+  if (only('number', 'text') && typeof text === 'string' && text.trim())
+    return { rules: { replace: [{ number, text: text.trim() }] } };
+  throw new ChannelError('invalid_input');
 }
 
 // Older gateway embedders can still provide the original tool-only ports during migration.

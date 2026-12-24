@@ -1,3 +1,5 @@
+import { syncDelivered } from './push-inbox';
+import { lastSidechatUpdate, sendFirstTurn, type FirstTurn } from '../features/chat/sidechats';
 import {
   createContext,
   useCallback,
@@ -51,6 +53,10 @@ export interface OptimisticUserMessage {
   readonly quoteText?: string | undefined;
 }
 
+type PageState = { cursor?: string | undefined; pending?: boolean; failed?: boolean };
+type SidechatPaging = { active: PageState; archived: PageState };
+const emptyPaging: SidechatPaging = { active: {}, archived: {} };
+
 export interface ChatCoordinatorValue {
   readonly client: ChatClientInstance | null;
   readonly target: ActiveChatTarget;
@@ -62,6 +68,8 @@ export interface ChatCoordinatorValue {
   readonly profiles: readonly ChatProfile[];
   readonly models: readonly RuntimeModel[];
   readonly sidechats: SidechatWorkspace | null;
+  readonly sidechatPaging: SidechatPaging;
+  loadMoreSidechats(archived: boolean): Promise<void>;
   readonly goals: readonly GoalSummary[];
   readonly unreadNotifications: number;
   readonly draft: string;
@@ -98,7 +106,10 @@ export interface ChatCoordinatorValue {
     model?: RuntimeModelSelection | null | undefined;
     permission?: RuntimePermission | null | undefined;
   }): Promise<boolean>;
-  createSidechat(profileId: string): Promise<string | null>;
+  createSidechat(
+    input: FirstTurn,
+    isActive: () => boolean,
+  ): Promise<{ conversationId: string; title: string } | undefined>;
   manageSidechats(command: SidechatCommand): Promise<void>;
   fetchRunDetail(runId: string, conversationId?: string): Promise<ConversationRun | null>;
   loadReferenceSources(): Promise<SessionReferenceSource[]>;
@@ -108,7 +119,7 @@ export interface ChatCoordinatorValue {
 
 const ChatCoordinatorContext = createContext<ChatCoordinatorValue | null>(null);
 
-function makeClientMessageId(): string {
+export function makeClientMessageId(): string {
   const rand = Math.random().toString(36).slice(2, 10);
   return `mob-${Date.now().toString(36)}-${rand}`;
 }
@@ -211,6 +222,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
   const [chatError, setChatError] = useState<string | null>(null);
   const [profiles, setProfiles] = useState<ChatProfile[]>([]);
   const [models, setModels] = useState<RuntimeModel[]>([]);
+  const [sidechatPaging, setSidechatPaging] = useState<SidechatPaging>(emptyPaging);
   const [sidechats, setSidechats] = useState<SidechatWorkspace | null>(null);
   const [goals, setGoals] = useState<GoalSummary[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
@@ -272,6 +284,7 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     setProfiles([]);
     setModels([]);
     setSidechats(null);
+    setSidechatPaging(emptyPaging);
     setGoals([]);
     setUnreadNotifications(0);
     setOptimisticSends([]);
@@ -331,32 +344,29 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     };
   }, [activeProfileId, client, checkError]);
 
-  const refreshWorkspaceLists = useCallback(async () => {
+  const sidechatRequest = useRef(0);
+  const refreshSidechats = useCallback(async () => {
     const c = clientRef.current;
-    const activeSession = session;
-    if (!c || !activeSession) return;
-    const epoch = activeSession.epoch;
+    if (!c || !session) return;
+    const { epoch } = session;
+    const request = ++sidechatRequest.current;
     const scopeKey = currentScopeKeyRef.current;
-
-    const [profilesRes, activeSidechatsRes, archivedSidechatsRes, goalsRes, notifRes] =
-      await Promise.allSettled([
-        c.profiles(undefined, 'selection'),
-        c.sidechats({ limit: 50 }),
-        c.sidechats({ limit: 50, archived: true }),
-        c.goals(undefined, 50),
-        activeSession.transport.request('/v1/notifications') as Promise<{
-          items?: readonly { seen?: boolean }[];
-        }>,
-      ]);
-
-    if (!scopeGuardRef.current.isEpochActive(epoch)) return;
-
-    if (profilesRes.status === 'fulfilled') {
-      setProfiles(profilesRes.value);
-    } else {
-      checkError(profilesRes.reason);
-    }
-
+    const [activeSidechatsRes, archivedSidechatsRes] = await Promise.allSettled([
+      c.sidechats({ limit: 50 }),
+      c.sidechats({ limit: 50, archived: true }),
+    ]);
+    if (request !== sidechatRequest.current || !scopeGuardRef.current.isEpochActive(epoch)) return;
+    setSidechatPaging({
+      active:
+        activeSidechatsRes.status === 'fulfilled'
+          ? { cursor: activeSidechatsRes.value.nextCursor }
+          : { failed: true },
+      archived:
+        archivedSidechatsRes.status === 'fulfilled'
+          ? { cursor: archivedSidechatsRes.value.nextCursor }
+          : { failed: true },
+    });
+    if (archivedSidechatsRes.status === 'rejected') checkError(archivedSidechatsRes.reason);
     if (activeSidechatsRes.status === 'fulfilled') {
       const activeWs = activeSidechatsRes.value;
       const mergedMap = new Map<string, SidechatSummary>();
@@ -379,6 +389,71 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     } else {
       checkError(activeSidechatsRes.reason);
     }
+  }, [checkError, session]);
+
+  const loadMoreSidechats = useCallback(
+    async (archived: boolean) => {
+      const c = clientRef.current;
+      const group = archived ? 'archived' : 'active';
+      const page = sidechatPaging[group];
+      if (!c || !session || page.pending) return;
+      if (!page.cursor) {
+        await refreshSidechats();
+        return;
+      }
+      const revision = sidechatRequest.current;
+      const current = () =>
+        revision === sidechatRequest.current && scopeGuardRef.current.isEpochActive(session.epoch);
+      setSidechatPaging((prev) => ({ ...prev, [group]: { ...page, pending: true } }));
+      try {
+        const result = await c.sidechats({ limit: 50, before: page.cursor, archived });
+        if (!current()) return;
+        setSidechats((prev) => {
+          if (!prev) return prev;
+          const seen = new Set(prev.sessions.map((s) => s.conversationId));
+          return {
+            ...prev,
+            pendingOrigins: prev.pendingOrigins + result.pendingOrigins,
+            sessions: prev.sessions.concat(
+              result.sessions.filter((s) => !seen.has(s.conversationId)),
+            ),
+          };
+        });
+        setSidechatPaging((prev) => ({ ...prev, [group]: { cursor: result.nextCursor } }));
+      } catch (error) {
+        if (!current()) return;
+        checkError(error);
+        setSidechatPaging((prev) => ({ ...prev, [group]: { cursor: page.cursor, failed: true } }));
+      }
+    },
+    [session, refreshSidechats, sidechatPaging, checkError],
+  );
+
+  const workspaceRequest = useRef(0);
+  const refreshWorkspaceLists = useCallback(async () => {
+    const request = ++workspaceRequest.current;
+    const c = clientRef.current;
+    const activeSession = session;
+    if (!c || !activeSession) return;
+    const epoch = activeSession.epoch;
+    const scopeKey = currentScopeKeyRef.current;
+
+    const [profilesRes, goalsRes, notifRes] = await Promise.allSettled([
+      c.profiles(undefined, 'selection'),
+      c.goals(undefined, 50),
+      activeSession.transport.request('/v1/notifications') as Promise<{
+        items?: readonly { seen?: boolean }[];
+      }>,
+      refreshSidechats(),
+    ]);
+
+    if (request !== workspaceRequest.current || !scopeGuardRef.current.isEpochActive(epoch)) return;
+
+    if (profilesRes.status === 'fulfilled') {
+      setProfiles(profilesRes.value);
+    } else {
+      checkError(profilesRes.reason);
+    }
 
     if (goalsRes.status === 'fulfilled') {
       const goalItems = [...goalsRes.value.items];
@@ -391,10 +466,11 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     }
 
     if (notifRes.status === 'fulfilled') {
+      syncDelivered(activeSession);
       const items = notifRes.value?.items ?? [];
       setUnreadNotifications(items.filter((item) => !item.seen).length);
     }
-  }, [checkError, session]);
+  }, [checkError, session, refreshSidechats]);
 
   const applyLiveSnapshot = useCallback(
     (incoming: ChatSnapshot, expectedEpoch: number, expectedTargetSeq: number) => {
@@ -533,11 +609,24 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         applyLiveSnapshot(initialSnap, epoch, reqSeq);
 
         // Open real-time WSS invalidation subscription via @hi-harness/client-sdk watchChat
+        let lastUpdate = lastSidechatUpdate(initialSnap.events);
         const subscription = c.watch(initialSnap.conversationId, {
           ...(initialSnap.cursor ? { cursor: initialSnap.cursor } : {}),
           paged: true,
           limit: () => loadedLimitRef.current,
-          onSnapshot: (updated) => applyLiveSnapshot(updated, epoch, reqSeq),
+          onSnapshot: (updated) => {
+            applyLiveSnapshot(updated, epoch, reqSeq);
+            if (
+              chatTarget.kind !== 'main' ||
+              !scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)
+            )
+              return;
+            const key = lastSidechatUpdate(updated.events);
+            if (key && key !== lastUpdate) {
+              lastUpdate = key;
+              void refreshSidechats();
+            }
+          },
           onState: (state) => {
             if (scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) setSyncState(state);
           },
@@ -566,7 +655,14 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
         if (scopeGuardRef.current.isTargetRequestCurrent(epoch, reqSeq)) setLoading(false);
       }
     },
-    [applyLiveSnapshot, checkError, handleAuthInvalidated, isOfflineBrowsing, session],
+    [
+      applyLiveSnapshot,
+      checkError,
+      handleAuthInvalidated,
+      isOfflineBrowsing,
+      session,
+      refreshSidechats,
+    ],
   );
 
   // Hydrate cached workspace lists immediately for instant startup & offline browsing
@@ -874,43 +970,20 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
     [applyLiveSnapshot, checkError, session],
   );
 
-  const createSidechat = useCallback(
-    async (profileId: string): Promise<string | null> => {
-      const c = clientRef.current;
-      const activeSession = session;
-      if (!c || !activeSession) throw new Error('Not connected to Runtime');
-      const epoch = activeSession.epoch;
+  const createSidechat = useCallback<ChatCoordinatorValue['createSidechat']>(
+    async (input, isActive) => {
+      if (!client || !session) throw new Error('Not connected to Runtime');
+      const current = () => isActive() && appState.isEpochCurrent(session.epoch);
       try {
-        const clientConversationId = makeClientMessageId();
-        let created = await c.createHistoryDraft(profileId, clientConversationId);
-        if (!scopeGuardRef.current.isEpochActive(epoch)) return null;
-        if (created.purpose !== 'history') {
-          throw new Error('Runtime did not return a side chat draft');
-        }
-        if (!created.model) {
-          try {
-            created = await c.selectRuntime(created.conversationId, { profileId });
-          } catch {
-            // Keep draft: Runtime resolves the same default again on the first turn.
-          }
-        }
-        if (!scopeGuardRef.current.isEpochActive(epoch)) return null;
-        await refreshWorkspaceLists();
-        if (!scopeGuardRef.current.isEpochActive(epoch)) return null;
-        setTarget({
-          kind: 'conversation',
-          conversationId: created.conversationId,
-          ...(created.title ? { title: created.title } : {}),
-        });
-        return created.conversationId;
+        const result = await sendFirstTurn(client, input, current);
+        if (result) void refreshSidechats();
+        return result;
       } catch (error) {
-        if (scopeGuardRef.current.isEpochActive(epoch)) {
-          checkError(error);
-        }
+        if (current()) checkError(error);
         throw error;
       }
     },
-    [checkError, refreshWorkspaceLists, session],
+    [appState, client, checkError, refreshSidechats, session],
   );
 
   const manageSidechats = useCallback(
@@ -1006,6 +1079,8 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       profiles,
       models,
       sidechats,
+      sidechatPaging,
+      loadMoreSidechats,
       goals,
       unreadNotifications,
       draft,
@@ -1045,6 +1120,8 @@ export function ChatCoordinatorProvider({ children }: { children: ReactNode }) {
       profiles,
       models,
       sidechats,
+      sidechatPaging,
+      loadMoreSidechats,
       goals,
       unreadNotifications,
       draft,

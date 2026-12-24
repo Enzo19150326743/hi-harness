@@ -8,29 +8,31 @@ Your computer still runs the assistant. Keep it awake and online with hi harness
 
 On your computer, open **Settings → Multi-device**. If you started with just a nickname, click **Sign in or create account**. To keep your chats, select **Move guest data on this device to this email account** if that email has no data on this computer yet.
 
+On macOS, the desktop app asks you to authenticate when adding a device, switching a connection on or off, or opening its settings. Authentication lasts five minutes and ends when the screen locks or sleeps, or when the app quits. You can view, rename and revoke devices without this check.
+
 ## Direct
 
-On your computer, turn on **Encrypted Direct** and wait for **Listening**. Choose an address your phone can reach. The devices don’t have to share a Wi-Fi network.
+Turn on **Local network (Direct)** and wait for **Listening**. Click **Add new device** at the top and select **Local network (Direct)**. The button stays disabled until Direct or Hub is ready to issue a code.
 
-- **Local network** — Leave the public URL blank and choose your computer’s local address under **Pairing address**.
-- **Public HTTPS address** — If your Runtime already has one, Direct also works over mobile data. Expand **Public URL, port and certificate**, enter the public URL, check that the certificate matches, and click **Save Direct settings**. Select that URL under **Pairing address**.
+- **Local network** — Leave the public URL blank. If several addresses are available, choose one your phone can reach under **Pairing address** below the code.
+- **Public HTTPS address** — Click **Configure** beside Direct, enter the public URL, check that the certificate matches, and click **Save Direct settings**. Choose the public address in **Add new device**. This lets you connect over mobile data.
 
-Click **Show QR code**. Open hi harness on your phone, tap **Scan to sign in**, and scan the Direct code. Open **Main chat** to see your conversation. If you change the address, generate and scan a new code.
+Open hi harness on your phone, tap **Scan to sign in**, and scan the code. When the desktop shows **Device connected** and your device name, click **Done**. Changing the address generates a new code.
 
-![Encrypted Direct shows a local pairing address, with public URL and certificate settings below.](../assets/multi-device/direct-en.png)
+![Direct is on. Add new device opens the pairing dialog.](../assets/multi-device/direct-en.png)
 
-_On Android, the pairing code is usually all you need. The QR code under Install self-signed root certificate only downloads a certificate._
+_On Android, the pairing code is usually all you need. The QR code under Install self-signed root certificate in Direct settings only downloads a certificate._
 
 ## Relay Hub
 
 If your home computer only has a local address, the Hub can forward encrypted messages while you’re away. You can leave your router settings as they are.
 
 1. [Request official Hub access](https://apply.hi-harness.com/) with your email address. An administrator will send you a **Host Token** if approved. Skip this step if you already have one.
-2. Under **Hub relay** on your computer, expand **Hub URL and Host Token**. Enter `https://hub.hi-harness.com` for the official Hub and paste the full token. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the URL and token from its operator.
-3. Click **Save Hub settings** and turn on **Encrypted Hub relay**. Wait for **Connected**, then click **Show QR code** on that row.
+2. Click **Configure** beside **Remote relay (Hub)**. Enter `https://hub.hi-harness.com` for the official Hub and paste the full token. For a [self-hosted Hub](https://github.com/hi-harness/hi-harness/blob/main/apps/hub/README.md), use the URL and token from its operator.
+3. For the first setup, click **Save and enable**. Wait for **Connected**, click **Add new device** and choose **Remote (Hub)**. If you opened settings from the pairing dialog, it reopens automatically.
 4. On your phone, tap **Scan to sign in** and scan the Hub code. To check that it works away from home, switch to mobile data and open Main chat.
 
-![The expanded Hub relay settings show the Hub URL field above the Host Token field.](../assets/multi-device/hub-en.png)
+![Hub settings show the URL, Host Token and Save and enable button.](../assets/multi-device/hub-en.png)
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
 
@@ -45,11 +47,12 @@ Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `h
 
 ## Connection help
 
-- **Can’t scan?** Click **Copy pairing link** on your computer and tap **Paste link** on your phone. Each code works once. Generating a new one invalidates the previous code.
+- **Can’t scan?** Click **Copy pairing link** on your computer and tap **Paste link** on your phone. Each code works once. Clicking the refresh icon replaces the current code.
+- **Want to hide the code?** The **×** closes the dialog. To invalidate the code immediately, click the trash icon next to the copy button.
 - **Disconnected after switching networks?** Your saved address may be unreachable. Pair again with a reachable public address or use Hub. If you’ve already paired with Hub, tap **Switch to Hub** when Direct fails.
 - **Hub keeps reconnecting?** Check the URL and token. Leave off `/admin` and re-enter the token after changing the URL.
 - **Direct works on your phone but fails in a browser?** Ask the administrator to check that the browser trusts the certificate and add `https://web.hi-harness.com` to `gateway.allowedOrigins`.
-- **Lost a phone or stopped using a browser?** On your computer, open **Settings → Multi-device → Authorized devices**. Click **Revoke** and confirm for each entry belonging to that device.
+- **Lost a phone or stopped using a browser?** On your computer, open **Settings → Multi-device → Connected devices**. Click the trash icon on the device row, check its name and click **Revoke access** for each matching entry.
 
 ## Advanced settings
 

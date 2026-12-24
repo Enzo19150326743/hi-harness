@@ -8,7 +8,7 @@ import { useDesktopLanguage } from '../../i18n/locale.js';
 import { SetupPrimaryLabel, SetupProgress, WelcomeStory } from './setup-frame.js';
 import { hasSetup } from '../../app/desktop-presentation.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
-import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
+import { desktopAgentName, t } from '../../i18n/locale.js';
 import { FirstLogin, FirstRunFrame } from '../../app/desktop-presentation.js';
 import { LanguageSettings } from '../settings/language-settings.js';
 import { LoadingLabel } from '../../ui/loading.js';
@@ -31,11 +31,9 @@ import {
 import type { DesktopAccountStatus } from '../../host/account-client.js';
 import { Icon } from '../../ui/components.js';
 import { onboardingKey, readOnboarding } from './onboarding-state.js';
-import {
-  harnessLabels,
-  runtimeIcons,
-  type CodexCliProgress,
-} from '../harnesses/harness-settings.js';
+import type { CodexCliProgress } from '../harnesses/harness-settings.js';
+import { runtimeDisplayOrder } from '../harnesses/runtime-labels.js';
+import { SetupRuntimeChoice } from './setup-runtime-choice.js';
 import { codexLoginLabel, type CodexLoginStatus } from '../harnesses/codex-status.js';
 
 interface Decision {
@@ -152,7 +150,10 @@ export function InstalledSetupView() {
       })
       .catch(() => {
         if (active)
-          setScanResults((previous) => ({ ...previous, codex: 'settings.onboarding.unverified' }));
+          setScanResults((previous) => ({
+            ...previous,
+            codex: 'settings.harnessSettings.unavailable',
+          }));
       });
     void call<Record<string, boolean> | null>('scanResult', { kind: 'others' })
       .then((value) => {
@@ -176,7 +177,7 @@ export function InstalledSetupView() {
             ...Object.fromEntries(
               runtimeKinds
                 .filter((kind) => kind !== 'codex')
-                .map((kind) => [kind, 'settings.onboarding.unverified']),
+                .map((kind) => [kind, 'settings.harnessSettings.unavailable']),
             ),
           }));
       });
@@ -440,65 +441,31 @@ export function InstalledSetupView() {
             </div>
           )
         ) : !settingsOnly ? (
-          <div
-            className="setup-form harness-pick setup-step-body"
-            aria-busy={detecting || Boolean(busy)}
-          >
-            <div className="auth-title setup-enter-0">
-              <h2>
-                {agentName}
-                {desktopLanguage().startsWith('zh') ? '' : ' '}
-                {t('settings.onboarding.chooseYourMainChatAgent')}
-              </h2>
+          <div className="setup-step-body gd-panel" aria-busy={detecting || Boolean(busy)}>
+            <div className="auth-title gd-title setup-enter-0">
+              <h2>{t('settings.onboarding.chooseMainRuntime')}</h2>
+              <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
             </div>
             <div
-              className="harness-pick-list setup-enter-1"
-              role="radiogroup"
-              aria-label={t('settings.onboarding.mainChatAgent')}
+              className="gd-list harness-pick-list"
+              aria-label={t('settings.onboarding.chooseMainRuntime')}
             >
-              {runtimeKinds.map((kind) => (
-                <div key={kind} className="harness-pick-row off" aria-busy={!scanResults[kind]}>
-                  <img src={runtimeIcons[kind]} alt="" />
-                  <strong>{harnessLabels[kind]}</strong>
-                  <small role="status">
-                    {scanResults[kind] ? (
-                      t(scanResults[kind] as Parameters<typeof t>[0])
-                    ) : (
-                      <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
+              {runtimeDisplayOrder
+                .filter((kind) => scanResults[kind] !== 'settings.onboarding.notInstalled')
+                .map((kind) => (
+                  <SetupRuntimeChoice
+                    key={kind}
+                    kind={kind}
+                    pending={!scanResults[kind]}
+                    status={t(
+                      (scanResults[kind] ?? 'settings.onboarding.checking') as Parameters<
+                        typeof t
+                      >[0],
                     )}
-                  </small>
-                </div>
-              ))}
+                  />
+                ))}
             </div>
-            {codexProgress && (
-              <div className="codex-update-progress" role="status">
-                <p>
-                  {t(
-                    codexProgress.phase === 'downloading'
-                      ? 'settings.harnessSettings.downloadingCodexCli'
-                      : codexProgress.phase === 'verifying'
-                        ? 'settings.harnessSettings.verifyingDownload'
-                        : codexProgress.phase === 'installing'
-                          ? 'settings.harnessSettings.installingAndCheckingCodexCli'
-                          : 'settings.installedSetup.checkingTheCodexEnvironment',
-                  )}
-                </p>
-                {codexProgress.phase === 'downloading' && (
-                  <div>
-                    <progress
-                      aria-label={t('settings.harnessSettings.codexCliDownloadProgress')}
-                      value={codexProgress.receivedBytes}
-                      max={codexProgress.totalBytes}
-                    />
-                    <span>
-                      {Math.floor((codexProgress.receivedBytes / codexProgress.totalBytes) * 100)}%{' '}
-                      {(codexProgress.receivedBytes / 1_000_000).toFixed(1)} /{' '}
-                      {(codexProgress.totalBytes / 1_000_000).toFixed(1)} MB
-                    </span>
-                  </div>
-                )}
-              </div>
-            )}
+            {codexProgress && <EnvironmentProgress progress={codexProgress} />}
             {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
             <Button
               className="pill primary auth-submit setup-enter-3"

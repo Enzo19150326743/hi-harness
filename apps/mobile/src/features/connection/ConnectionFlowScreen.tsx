@@ -1,4 +1,4 @@
-import type { SyncState } from '@hi-harness/client-sdk';
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -46,13 +46,9 @@ type ConnectStep = 'welcome' | 'scan' | 'manual';
 export function ConnectionFlowScreen({
   onOpenWorkbench,
   onCancelAdding,
-  onReturnToChat,
-  syncState,
 }: {
   onOpenWorkbench?: (() => void) | undefined;
   onCancelAdding?: (() => void) | undefined;
-  syncState?: SyncState;
-  onReturnToChat?: (() => void) | undefined;
 }) {
   const { theme } = useTheme();
   const { t } = useLocale();
@@ -108,6 +104,7 @@ export function ConnectionFlowScreen({
     if (!connecting && !problem && step === 'welcome') onCancelAdding?.();
     else navigate();
   };
+  useDetailBack(onCancelAdding && step !== 'welcome' ? back : null);
   const openScan = () => navigate('scan');
   const openPaste = () => {
     navigate();
@@ -586,7 +583,7 @@ export function ConnectionFlowScreen({
           <PrivacyPolicy />
         </View>
 
-        <SavedLogins syncState={syncState} onReturnToChat={onReturnToChat} />
+        {!onCancelAdding && <SavedLogins />}
       </ScrollView>
       <View style={styles.bottomFooter}>
         <Button
