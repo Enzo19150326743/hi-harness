@@ -196,7 +196,7 @@ test('Follow this reopens only the selected Main dispatch event after a restart'
   storage = await openSqliteStorage({ dataRoot });
   const restored = createEventService({ storage });
   const compiler = withEventContext(() => restored, { compile: compileConversationContext });
-  const prepare = (id, ctx = context, options = {}) => {
+  const prepare = (id, ctx = context, options = {}, active = compiler) => {
     const trigger = {
       messageId: 'm',
       conversationId: 'main',
@@ -206,7 +206,7 @@ test('Follow this reopens only the selected Main dispatch event after a restart'
       createdAt: time,
       eventReference: { eventId: id, title: 'Example', decisionBatchId },
     };
-    return compiler.compile(ctx, {
+    return active.compile(ctx, {
       conversation,
       trigger,
       messages: [trigger],
@@ -227,6 +227,21 @@ test('Follow this reopens only the selected Main dispatch event after a restart'
   assert.match(large, /Long start/);
   assert.match(large, /long end/);
   assert.doesNotMatch(large, /q{3000}|room-0|room-1/);
+  const restricted = withEventContext(() => restored, {
+    async compile(ctx, input) {
+      const pack = await compileConversationContext(ctx, input);
+      return { ...pack, runtime: { toolNames: [] } };
+    },
+  });
+  const unpaged = await prepare(receipts[2].eventId, context, { eventPaging: false });
+  const retried = await prepare(receipts[2].eventId, context, {}, restricted);
+  assert.deepEqual(retried.runtime.toolNames, []);
+  for (const full of [unpaged, retried]) {
+    for (const text of [full.instruction, full.continuation]) {
+      assert.ok(text.includes(entries[2].event.body));
+      assert.doesNotMatch(text, /events_search|room-0|room-1/);
+    }
+  }
   assert.deepEqual(await restored.getRequest(context, eventId, decisionBatchId), original);
   const foreign = { ...context, scope: { ...context.scope, agentId: 'other' } };
   await assert.rejects(prepare(eventId, foreign), /Decision request not found/);

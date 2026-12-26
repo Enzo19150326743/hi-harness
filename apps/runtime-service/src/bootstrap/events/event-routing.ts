@@ -367,9 +367,7 @@ export function withEventContext(
               }
             : {}),
           // A citation is external evidence, never a new delivery, recall trigger or schedule.
-          ...(cited
-            ? { eventBatchText: (rendered ?? renderEventBatches([cited], false)).texts[0]! }
-            : {}),
+          ...(cited ? { eventBatchText: rendered?.texts[0] ?? JSON.stringify(cited) } : {}),
           ...(eventBatch && source?.kind === 'event'
             ? {
                 trigger: { ...input.trigger, text: source.summary },
