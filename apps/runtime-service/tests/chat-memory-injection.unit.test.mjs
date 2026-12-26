@@ -587,6 +587,14 @@ test('sliding dedup window expires by TTL even within turn budget and allows edi
   );
 });
 
+const passage = (memoryId, revision, content, start = 0, headingPath = []) => ({
+  memoryId,
+  revision,
+  content,
+  headingPath,
+  sourceSpan: { start, end: start + content.length },
+});
+
 test('a local correction can restore earlier wording without refreshing unchanged or rejected hits', async () => {
   const calls = [];
   const assessor = {
@@ -600,10 +608,10 @@ test('a local correction can restore earlier wording without refreshing unchange
     const result = await compileMemoryInjection(context, {
       query: 'Atlas',
       previous: previous && JSON.parse(JSON.stringify(previous)),
-      recalls: [recall([{ memoryId, revision, content }])],
+      recalls: [recall([passage(memoryId, revision, content)])],
       assessor,
     });
-    assert.doesNotMatch(result.text, /"revision"|"idHash"/);
+    assert.doesNotMatch(result.text, /"revision"|"passageHash"/);
     assert.equal(new Set(result.hashes).size, result.hashes.length);
     return result;
   }
@@ -623,9 +631,12 @@ test('a local correction can restore earlier wording without refreshing unchange
 
 test('the current local revision wins over a duplicate of the restored passage', async () => {
   const item = (memoryId, revision, content, confidence = 0.9) => ({
-    memoryId,
-    revision,
-    content,
+    ...passage(
+      memoryId,
+      revision,
+      content,
+      content === 'Weekly' ? 80 : content === 'Friday' ? 120 : 0,
+    ),
     confidence,
   });
   const run = (previous, ...items) =>
@@ -644,7 +655,10 @@ test('the current local revision wins over a duplicate of the restored passage',
 });
 
 test('a correction does not repeat unchanged sibling passages or coalesced local excerpts', async () => {
-  const item = (memoryId, revision, content) => ({ memoryId, revision, content, confidence: 0.95 });
+  const item = (memoryId, revision, content) => ({
+    ...passage(memoryId, revision, content, content === 'On Mondays' ? 80 : 0),
+    confidence: 0.95,
+  });
   const run = (previous, ...items) =>
     compileMemoryInjection(context, { query: 'Atlas', previous, recalls: [recall(items)] });
   const doc = (version, rule) => [
@@ -674,9 +688,7 @@ test('a sibling alone cannot acknowledge a correction that was rejected or absen
       recalls: [
         recall(
           items.map(([content, confidence = 1]) => ({
-            memoryId: 'atlas',
-            revision,
-            content,
+            ...passage('atlas', revision, content, content === 'Monday' ? 80 : 0),
             confidence,
           })),
         ),
@@ -696,6 +708,29 @@ test('a sibling alone cannot acknowledge a correction that was rejected or absen
       ['Paid'],
     );
     assert.equal((await run(retry.window, 3, ['Paid'])).text, '');
+  }
+});
+
+test('an edited sibling cannot refresh a passage missing from the intermediate recall', async () => {
+  const run = (previous, hit) =>
+    compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous,
+      recalls: [recall([{ ...hit, confidence: 1 }])],
+    });
+  const calendar = (revision) => passage('atlas', revision, 'Monday', 40, ['Calendar']);
+  const first = await run(undefined, calendar(1));
+  for (const sibling of [
+    passage('atlas', 2, 'All accounts', 0, ['Reporting']),
+    passage('atlas', 2, 'All accounts', 40, ['Reporting']),
+    passage('atlas', 2, 'Tuesday', 80, ['Calendar']),
+    { memoryId: 'atlas', revision: 2, content: 'Incomplete location' },
+  ]) {
+    const second = await run(first.window, sibling);
+    assert.ok(second.text);
+    const third = await run(second.window, calendar(3));
+    assert.equal(third.text, '');
+    assert.equal(third.window.entries[0].turn, 1);
   }
 });
 

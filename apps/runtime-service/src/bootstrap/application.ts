@@ -2693,6 +2693,8 @@ async function startWithProvider(
                 ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
                 memoryId: item.memoryId,
                 revision: item.revision,
+                headingPath: item.headingPath,
+                sourceSpan: item.sourceSpan,
                 ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
               };
             }),

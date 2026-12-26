@@ -3,6 +3,7 @@ import {
   DecisionProviderError,
   type MemoryContextWindow,
   type MemoryContextWindowEntry,
+  type MemoryRecallItem,
   type PromptMemoryRecall,
   type RecalledMemorySummary,
   type RequestContext,
@@ -108,7 +109,8 @@ const fingerprint = (text: string) =>
 
 // Only the host's local store supplies revisions. Plugin recall keeps its existing schema.
 interface InjectionRecall extends PromptMemoryRecall {
-  items: readonly (PromptMemoryRecall['items'][number] & { revision?: number })[];
+  items: readonly (PromptMemoryRecall['items'][number] &
+    Partial<Pick<MemoryRecallItem, 'revision' | 'sourceSpan' | 'headingPath'>>)[];
 }
 
 type Candidate = PromptMemoryRecall['items'][number] & {
@@ -147,7 +149,7 @@ const memoryExcerpt = (text: string) => {
 };
 
 function passageKey({ hash, local }: Pick<MemoryContextWindowEntry, 'hash' | 'local'>) {
-  return local ? local.idHash + ':' + hash : hash;
+  return local ? local.passageHash + ':' + hash : hash;
 }
 
 function normalizePreviousWindow(
@@ -204,21 +206,20 @@ function pruneMemoryWindowEntries(
   return active;
 }
 
-// A -> B -> A is a correction. Comparing all excerpts from the latest emitted
-// revision also keeps unchanged passages of a multi-chunk document suppressed.
+// A -> B -> A requires two distinct deliveries of this same passage.
+// An edit to a sibling is not evidence that the original wording changed.
 function restoresWording(item: Candidate, entries: readonly MemoryContextWindowEntry[]) {
   if (!item.local) return false;
-  const { idHash, revision } = item.local;
+  const { passageHash, revision } = item.local;
   let prior = 0;
   let matching = 0;
   for (const entry of entries) {
-    if (entry.local?.idHash !== idHash) continue;
-    // Seeing another passage of this revision does not prove this one was sent.
-    if (entry.local.revision > revision) return false;
-    if (entry.local.revision < revision) prior = Math.max(prior, entry.local.revision);
+    if (entry.local?.passageHash !== passageHash) continue;
+    if (entry.local.revision >= revision) return false;
+    prior = Math.max(prior, entry.local.revision);
     if (entry.hash === item.hash) matching = Math.max(matching, entry.local.revision);
   }
-  return prior > matching;
+  return matching > 0 && prior > matching;
 }
 
 function advanceMemoryWindow(
@@ -230,7 +231,6 @@ function advanceMemoryWindow(
   injectedAt: string,
 ): MemoryContextWindowEntry[] {
   const entries = new Map(previous.map((entry) => [passageKey(entry), entry]));
-  const revisions = new Map<string, number>();
   for (const candidate of candidates) {
     const { hash, local } = candidate;
     if (!emitted.includes(hash)) continue;
@@ -242,21 +242,6 @@ function advanceMemoryWindow(
         continue;
     }
     entries.set(passageKey(candidate), { hash, turn, injectedAt, ...(local ? { local } : {}) });
-    if (local) revisions.set(local.idHash, local.revision);
-  }
-  // Unchanged passages still belong to the newly delivered revision. Carry
-  // their original clock and turn forward without extending suppression.
-  for (const candidate of candidates) {
-    const { local } = candidate;
-    if (!local || revisions.get(local.idHash) !== local.revision) continue;
-    const key = passageKey(candidate);
-    const entry = entries.get(key);
-    if (
-      entry?.local &&
-      entry.local.revision < local.revision &&
-      !restoresWording(candidate, previous)
-    )
-      entries.set(key, { ...entry, local });
   }
   return [...entries.values()];
 }
@@ -326,12 +311,19 @@ export async function compileMemoryInjection(
               : undefined,
         ...(recall.source === 'pa' &&
         item.memoryId &&
+        item.headingPath &&
+        item.sourceSpan &&
+        Number.isSafeInteger(item.sourceSpan.start) &&
         typeof item.revision === 'number' &&
         Number.isSafeInteger(item.revision) &&
         item.revision > 0
           ? {
               local: {
-                idHash: createHash('sha256').update(item.memoryId).digest('hex'),
+                // Chunk IDs are regenerated on edits. A heading can repeat and a
+                // different heading can occupy the same offset. Require both.
+                passageHash: createHash('sha256')
+                  .update(JSON.stringify([item.memoryId, item.headingPath, item.sourceSpan.start]))
+                  .digest('hex'),
                 revision: item.revision,
               },
             }
