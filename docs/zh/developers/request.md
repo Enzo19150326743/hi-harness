@@ -105,6 +105,8 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 
 返回值为 `Goal`。使用 `goalId` 查询目标，编辑时保留 `revision` 以检测版本冲突。`goalSessionId` 标识目标的执行上下文，`homeConversationId` 标识主会话，二者均由服务分配。
 
+桌面活动记录的 **加以关注** 会把选中事件的 `eventId` 和当时的 `decisionBatchId` 一同放入 `eventReference`。主聊完成判断后，即使该事件被标为 `noAction`、临时材料文件已清理，主聊仍可读取这条事件。较长材料的预览保留事件 ID，供 `events_search` 按需回查。
+
 ## 保存手动修改的目标
 
 目标名称最多 120 个字符。编辑进行中或已暂停的目标时，先通过 `GET /v1/goals/{goalId}` 读取详情。将完整表单和读取时的版本号一起提交到 `POST /v1/goals/{goalId}/edit`。规则传空数组即可清空。暂停、恢复和结束仍需单独操作。

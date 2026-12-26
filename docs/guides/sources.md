@@ -22,6 +22,8 @@ Open **Settings → Models** and check **Processing model** under **Event handli
 
 Keep **Friday release** active and make a relevant edit. After the next review, open the goal’s **Conversation** and **Progress**. A recorded event may not call for a follow-up. See [A goal did not react](../troubleshooting/no-event.md).
 
+If Main Chat reviewed the event and missed an important update, open the event in Activity and choose **Follow this**. Select the active goal, add a note if needed, then choose **Confirm follow**. Main Chat receives the selected event with its original routing request. Long messages can appear as previews.
+
 To use Gemini, select **Use a dedicated model** under **Event handling** in Settings or during setup. Choose **Gemini Decisions** and enter a [Gemini API key](https://aistudio.google.com/apikey). This key is separate from the one used for chat. Keep the default model and endpoint unless you use a trusted proxy. **Test connection** sends a sample and uses a small amount of API quota. After you save, the service can send event context to that endpoint for routing and memory decisions.
 
 ## Stop following

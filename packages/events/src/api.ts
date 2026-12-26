@@ -65,7 +65,9 @@ export interface EventService {
     context: RequestContext,
     eventId: string,
     batchId?: string,
-  ): Promise<DecisionRequest | null>;
+    /** Include just this Main session's entry from a pinned dispatch for a human citation. */
+    mainConversationId?: string,
+  ): Promise<(DecisionRequest & { dispatchEvent?: DecidedEventsBatch['events'][number] }) | null>;
   /** Frozen target handoff, retained after acknowledgement for Runtime compilation. */
   getDelivery(context: RequestContext, deliveryId: string): Promise<EventDelivery | null>;
   list(context: RequestContext, query: PageQuery): Promise<Page<EventRecord>>;

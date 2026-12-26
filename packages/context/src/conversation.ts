@@ -309,19 +309,18 @@ export async function compileConversationContext(
     ...(agent ? { agentDefinition: structuredClone(agent) } : {}),
   }));
   async function compileTurn() {
+    const events =
+      input.eventBatchText ??
+      (eventBatch && (main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch)));
     const [messageContext, history, eventPrompt] = await Promise.all([
       compileMessage(),
       input.continuationOnly ? '' : restoreHistory(),
-      eventBatch
+      events
         ? observeAction('compile.event_material', () =>
             createPromptService().render({
               id: 'conversation.events',
               version: '1.3.0',
-              variables: {
-                events:
-                  input.eventBatchText ??
-                  (main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch)),
-              },
+              variables: { events },
             }),
           )
         : undefined,
