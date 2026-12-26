@@ -1215,7 +1215,8 @@ export function createMemoryService(
           !state.retiredPreferenceSources?.includes(source.sourceId) &&
           !state.retiredPreferenceEvidence?.includes(fingerprint([source.sourceId, source.text]));
         const messages = (state.attentionSources ?? [])
-          .filter(direct)
+          // The reply to an update must not bypass a check's group as a plain question.
+          .filter((source) => direct(source) && source.followupGroup === undefined)
           .map(({ sourceId, text, sourceTime }) => ({ sourceId, text, createdAt: sourceTime }));
 
         // A missing index must never turn an event into a full document scan.
@@ -1242,8 +1243,10 @@ export function createMemoryService(
             // Use a check once, with its current wording. Earlier quotes remain in the Wiki.
             if (!memory.checkScope) continue;
             for (const ref of memory.evidence) covered.add(ref.sourceId);
-            if (source)
+            const group = memory.checkGroup;
+            if (source && group !== null)
               checks.push({
+                ...(group ? { followupGroup: group } : {}),
                 checkScope: memory.checkScope,
                 sourceId: source.sourceId,
                 text: memory.content,
@@ -2328,6 +2331,9 @@ export function createMemoryService(
             }
             if (!addition && !changes.length && !removals.length) skipped++;
             for (const doc of [...changes, ...(addition ? [addition] : [])]) {
+              // An edited or displaced group check must not return as an unscoped question.
+              if (doc.checkGroup !== undefined)
+                for (const ref of doc.evidence) excluded.add(ref.sourceId);
               all.set(doc.memoryId, doc);
               const wasGlobal = next.promotedIds.includes(doc.memoryId);
               if (doc === addition) additions.push(doc);

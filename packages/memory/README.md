@@ -6,7 +6,9 @@
 
 Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生成和索引的失败分别记录。见[接入指南](../../docs/api/memory-store-integration.md)。
 
-生成器使用 `memory.organize@1.24.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
+生成器使用 `memory.organize@1.25.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
+
+主聊中，引用提醒时只有本次本人回复可以作为新证据。主动核对方法通过 `check_source` 引用本人的来源限制。宿主按引用的原始消息、同一授权主体的执行和已投递材料定位群，以插件、连接、应用和群 ID 的联合摘要记录在 `checkGroup`。缺省不限定，`null` 表示来源未确定，`all_groups` 只匹配有完整定位的群。更正时保留原限制，明确改群时核验新来源。逐条事件匹配和自动注入分别核对，普通记忆搜索和聊天记录不受此筛选。
 
 自动提炼按本机 o200k_base 估算每次输入，最多 100,000 Token，同时按模型上下文为输出和消息封装预留空间。隔离 Codex CLI 另计协议预留。相同信源会话尽量保持完整，超长正文按原始 Unicode 文本拆分。真实用量取模型回执。每条新操作必须引用本批 sourceId 与连续原文 quote，日期按原消息时区解析。核对引文时全角与半角标点、英文大小写视为相同，保存的仍是原文片段；找不到引文的候选单独丢弃并记日志，本批没有任何候选能核对到原文时整批失败重试。
 

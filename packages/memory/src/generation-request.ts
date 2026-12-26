@@ -21,9 +21,12 @@ export function memoryInputBudget(contextWindow: number) {
 // Keep attribution next to the literal text. Omit only redundant transport metadata.
 // Never rewrite the canonical sources used for validation, storage or deduplication.
 function promptSource(source: MemorySource & { part?: number; parts?: number; kind?: string }) {
-  const { sourceId, role, text, receivedAt, part, parts, kind, ...rest } = source;
+  const { sourceId, role, text, receivedAt, part, parts, kind, followupGroup, ...rest } = source;
   return {
     ...rest,
+    ...(followupGroup !== undefined
+      ? { quoted_update: followupGroup ? 'group' : 'unresolved' }
+      : {}),
     ...(receivedAt !== source.sourceTime ? { receivedAt } : {}),
     ...(part === 1 && parts === 1 ? {} : { part, parts }),
     ...(kind !== source.origin ? { kind } : {}),

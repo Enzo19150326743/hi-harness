@@ -6,7 +6,12 @@ import {
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction } from '@hi-harness/storage';
 import type { MemoryService } from './api.js';
-import { isMemoryRecallEligible, type MemoryDocument, type MemoryType } from './generation-api.js';
+import {
+  matchesCheckGroup,
+  isMemoryRecallEligible,
+  type MemoryDocument,
+  type MemoryType,
+} from './generation-api.js';
 
 const collection = 'memory-recall-pending';
 export const generatedMemorySourceKind = 'generated-memory';
@@ -263,7 +268,7 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         import('@hi-harness/contracts').ConversationView,
         'conversationId' | 'goalId'
       >,
-      options?: { excludeResidentUserProfile?: boolean },
+      options?: { excludeResidentUserProfile?: boolean; eventGroup?: string | null },
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
@@ -288,6 +293,11 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
           )
             continue;
           const entry = stored.value;
+          if (
+            options?.eventGroup !== undefined &&
+            !matchesCheckGroup(entry.checkGroup, options.eventGroup)
+          )
+            continue;
           if (
             entry.applicability === 'session' &&
             !entry.sources.some((source) => source.conversationId === conversation.conversationId)

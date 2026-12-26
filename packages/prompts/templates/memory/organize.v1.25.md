@@ -38,6 +38,8 @@ From the user's own words and actions in `sessions`, record background responsib
 
 When the user explicitly gives verification criteria for a named item, set `check_scope` (no need to say "every time"). Use the shortest distinguishable proper noun or ID from the quote (e.g., `"Beichen"` for `"Beichen project monthly review"`). Keep the item, criteria, and exceptions in `content`; on corrections, write only the current criteria. Set `null` when there is no named item, or for one-off requests, third-party quotes, assistant suggestions, withdrawals, or other content.
 
+Set `check_source` only for an explicit group condition on a project check. Copy the exact condition from the user's own statement into `quote` and include it in the same evidence. Use `kind: "quoted_group"` only when the user limits the check to the group behind the update they replied to (`quoted_update: "group"`). A quote alone imposes no restriction. Use `"unresolved"` for a different group, a group name alone, or a missing or ambiguous origin. Never infer identity from a title. Use `"all_groups"` only for an explicit request to apply the check across groups. Otherwise use `null`, which preserves any existing restriction on edits.
+
 - Source: `"I love eating dumplings."`
 - Memory: `"User prefers eating dumplings."`
 
@@ -127,6 +129,7 @@ Synthetic examples (use real IDs, paths, and timestamps from `<input>`):
     "content": "Consider dumplings when recommending meals; the user explicitly stated they love dumplings.",
     "confidence": 0.9,
     "check_scope": null,
+    "check_source": null,
     "edit_target": null,
     "global": false,
     "target": [],
@@ -143,6 +146,7 @@ Synthetic examples (use real IDs, paths, and timestamps from `<input>`):
     "content": "User uses a@example.com for work and b@example.com for GitHub.",
     "confidence": 0.9,
     "check_scope": null,
+    "check_source": null,
     "edit_target": null,
     "global": true,
     "target": [],
@@ -164,6 +168,7 @@ Synthetic examples (use real IDs, paths, and timestamps from `<input>`):
     "content": "User reiterated to lead with the conclusion before explaining supporting details.",
     "confidence": 0.9,
     "check_scope": null,
+    "check_source": null,
     "edit_target": "M1",
     "global": true,
     "target": [{ "memory_path": "M1", "type": "merge", "global": true }],

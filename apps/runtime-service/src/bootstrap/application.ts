@@ -138,6 +138,7 @@ import {
   liveDecisionSnapshot,
   withEventContext,
 } from './events/event-routing.js';
+import { recallGroup } from './events/followup-group.js';
 import { mainEventFollowup, type ReadFollowupSources } from './events/main-followups.js';
 import { startConfiguredIngestionService } from './events/local-ingestion.js';
 import {
@@ -2671,7 +2672,12 @@ async function startWithProvider(
           now: memorySourceTimeInZone(input.trigger.createdAt, hostTimezone()),
         });
         const items = projection
-          ? await projection.filterForConversation(context, result.items, input.conversation)
+          ? await projection.filterForConversation(
+              context,
+              result.items,
+              input.conversation,
+              await recallGroup(hookedStorage, context, input, processing?.events),
+            )
           : result.items;
         const reason =
           mode === 'hybrid'

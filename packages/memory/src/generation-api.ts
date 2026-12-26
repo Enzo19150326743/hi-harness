@@ -13,6 +13,8 @@ export const sourceSchema = z.strictObject({
   conversationId: z.string().optional(),
   goalId: z.string().optional(),
   sourceConversation: SourceConversationSchema.optional(),
+  /** Host-only hash of the quoted update's group. Null means no single group was verified. */
+  followupGroup: z.string().nullish(),
   harness: z.string().optional(),
   workspace: z.string().optional(),
   sandbox: z.string().optional(),
@@ -97,8 +99,19 @@ export interface MemoryDocument extends MemoryCandidate {
   automaticPreference?: AutomaticPreference;
   /** Literal subject of a reusable check in the user's own words. */
   checkScope?: string;
+  /** A verified group hash, "all_groups" for group updates only, or null if unresolved. */
+  checkGroup?: string | null;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
+/** Manual lookup has no event constraint. Automatic reuse needs a verified
+ * group for both a particular room and an explicit all-groups condition. */
+export function matchesCheckGroup(restriction: string | null | undefined, group: string | null) {
+  return (
+    restriction === undefined ||
+    (!!group && (restriction === 'all_groups' || restriction === group))
+  );
+}
+
 export function isMemoryRecallEligible(record: MemoryDocument): boolean {
   return record.origin === 'user' || record.evidence.length > 0;
 }
@@ -260,6 +273,7 @@ export interface MemoryService {
       createdAt: string;
       memoryId?: string;
       checkScope?: string;
+      followupGroup?: string;
     }[]
   >;
   scopedPreferences(

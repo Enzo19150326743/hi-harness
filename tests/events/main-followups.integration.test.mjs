@@ -4,11 +4,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { liveDecisionSnapshot } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import {
+  batchGroup,
+  eventGroup,
+} from '../../apps/runtime-service/dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup } from '../../apps/runtime-service/dist/bootstrap/events/main-followups.js';
 import { compileDecisionContext, compileEventDispatch } from '../../packages/context/dist/index.js';
 import { createConversationService } from '../../packages/conversations/dist/index.js';
 import {
   createMemoryService,
+  createMemoryGenerationProjection,
+  memoryGenerationPrompt,
   memorySourceFromEvent,
 } from '../../packages/memory/dist/generation.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
@@ -69,6 +75,143 @@ function updatePreview({ storage, conversations, conversation }, memory, receive
   const prepare = () => mainEventFollowup(memory.recentFollowupSources, context, turn);
   return { snapshot, prepare };
 }
+
+test('a check explicitly limited to a quoted update stays with its group across both routing passes', async (t) => {
+  const { storage, conversations, conversation } = await setup(t);
+  const { conversationId } = conversation;
+  const time = new Date(Date.now() - 60000).toISOString();
+  const incoming = (key, room = 'a', connection = 'work', kind = 'group') => {
+    const event = {
+      request_id: key,
+      timestamp: new Date().toISOString(),
+      client: {
+        app: 'chat',
+        os: 'service',
+        detail: {
+          connection_id: connection,
+          plugin_id: 'im',
+          source_conversation_id: room,
+          source_conversation: { app: 'chat', kind, id: room, title: 'Same name' },
+        },
+      },
+      body: 'RX42 renewal conversion rose in ' + key,
+    };
+    return {
+      event,
+      receive_timestamp: event.timestamp,
+      decision_result: { tag: 'do', target: { type: 'main_session', id: conversationId } },
+    };
+  };
+  const group = eventGroup(incoming('original').event);
+  const text = 'Only in this group, compare RX42 renewal conversion for paying accounts.';
+  const message = {
+    sourceId: 'message:rule',
+    role: 'user',
+    origin: 'session',
+    preferenceEligible: true,
+    text,
+    sourceTime: time,
+    receivedAt: time,
+    timezone: 'UTC',
+    followupGroup: group,
+  };
+  const model = {
+    model: 'fixture',
+    contextWindow: 128000,
+    async generate(_ctx, input) {
+      const prompt = memoryGenerationPrompt(input);
+      assert.ok(!prompt.includes(group));
+      assert.match(prompt, /"quoted_update":"group"/);
+      return {
+        output: [
+          {
+            type: 'add',
+            memory_type: 'user',
+            title: 'Renewals',
+            description: text,
+            content: text,
+            confidence: 0.9,
+            check_scope: 'RX42',
+            check_source: { kind: 'quoted_group', quote: 'Only in this group' },
+            global: false,
+            edit_target: null,
+            target: [],
+            occur_date: null,
+            valid_to: null,
+            update_time: time.slice(0, 19).replace('T', ' '),
+            evidence: [{ sourceId: message.sourceId, quote: text }],
+          },
+        ],
+      };
+    },
+  };
+  const memory = createMemoryService(storage, model);
+  await memory.generate(context, {
+    environment: { now: time, timezone: 'UTC', user: 'Test', goals: [] },
+    events: [],
+    sessions: [{ conversationId, messages: [message] }],
+  });
+  const [{ memoryId }] = await memory.bySource(context, message.sourceId);
+  const doc = await memory.get(context, memoryId);
+  const right = incoming('right');
+  right.event.client.detail.source_conversation.title = 'Renamed';
+  const wrong = [
+    incoming('same-title', 'b'),
+    incoming('personal', 'a', 'personal'),
+    incoming('private', 'a', 'work', 'direct'),
+    incoming('other-plugin'),
+    incoming('inconsistent'),
+    incoming('unknown'),
+  ];
+  wrong[3].event.client.detail.plugin_id = 'other';
+  wrong[4].event.client.detail.source_conversation.connectionId = 'another';
+  wrong[5].event.client.detail = {};
+  const read = memory.recentFollowupSources;
+  for (const events of [wrong, [...wrong, right], [right, ...wrong]]) {
+    const snap = await liveDecisionSnapshot(
+      storage,
+      conversations,
+      context,
+      undefined,
+      {},
+      { read, events },
+    );
+    const hits = JSON.parse(snap.routing_rules.at(-1).progress).relatedInputs ?? [];
+    const followup = await mainEventFollowup(read, context, {
+      conversation,
+      eventBatch: { batch_id: 'batch', events },
+    });
+    assert.deepEqual(
+      hits.map((h) => h.request_id),
+      events.includes(right) ? ['right'] : [],
+    );
+    assert.equal(followup?.query, events.includes(right) ? right.event.body : undefined);
+    assert.ok(!JSON.stringify(hits).includes(group));
+  }
+  // A keyword hit for a different lead must not reintroduce the scoped rule.
+  const projection = createMemoryGenerationProjection(storage, {});
+  const items = [
+    {
+      memoryId: 'generated:' + doc.memoryId,
+      source: { version: String(doc.revision) },
+      content: text,
+    },
+  ];
+  const visible = (events) =>
+    projection.filterForConversation(context, items, conversation, {
+      eventGroup: batchGroup({ batch_id: 'batch', events }, conversationId),
+    });
+  assert.equal((await visible([right])).length, 1);
+  assert.deepEqual(await visible(wrong), []);
+  assert.deepEqual(await visible([right, ...wrong]), []);
+  assert.equal((await projection.filterForConversation(context, items, conversation)).length, 1);
+  await memory.remove(context, doc.memoryId, doc.revision);
+  assert.deepEqual(await visible([right]), []);
+  assert.equal(
+    await updatePreview({ storage, conversations, conversation }, memory, right).prepare(),
+    undefined,
+  );
+});
 
 test('a past Main question without a saved memory reaches both routing modes and a do turn', async (t) => {
   const { storage, conversations, conversation } = await setup(t);

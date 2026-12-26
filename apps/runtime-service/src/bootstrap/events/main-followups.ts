@@ -1,8 +1,9 @@
 import type { Event, ReceivedEvent, RequestContext } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import { tokenizeMemoryText } from '@hi-harness/memory';
-import type { MemoryService } from '@hi-harness/memory/generation';
+import { matchesCheckGroup, type MemoryService } from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
+import { eventGroup } from './followup-group.js';
 
 export type ReadFollowupSources = MemoryService['recentFollowupSources'];
 type RelatedInput = {
@@ -68,7 +69,8 @@ export async function relatedMainInputs(
     .filter(
       ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
     )
-    .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
+    .map(({ sourceId, memoryId, checkScope, createdAt, text, followupGroup }) => ({
+      followupGroup,
       checkScope,
       scope: checkScope?.normalize('NFKC').toLowerCase(),
       sourceId,
@@ -87,7 +89,12 @@ export async function relatedMainInputs(
     const before = Date.parse(event.timestamp);
     const matches = [];
     const scopedTexts = new Set<string>();
+    let group: string | null | undefined;
     for (const input of inputs) {
+      if (input.followupGroup) {
+        if (group === undefined) group = eventGroup(event);
+        if (!matchesCheckGroup(input.followupGroup, group)) continue;
+      }
       const { scope, identifiers, words, pairs } = input;
       if (Date.parse(input.createdAt) >= before) continue;
       if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
@@ -107,7 +114,7 @@ export async function relatedMainInputs(
       const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
       if (!scope && scopedTexts.has(text)) continue;
       // An identical criterion can apply to two different subjects in the same update.
-      const key = JSON.stringify([scope, text]);
+      const key = JSON.stringify([scope, text, input.followupGroup]);
       if (score <= (best.get(key)?.score ?? 0)) continue;
       best.set(key, {
         score,

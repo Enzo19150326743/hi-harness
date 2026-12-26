@@ -1,6 +1,6 @@
 export type * from './generation-api.js';
 export type { MemoryRecallC4cTrace } from './ports.js';
-export { inputSchema, manualSchema } from './generation-api.js';
+export { inputSchema, manualSchema, matchesCheckGroup } from './generation-api.js';
 export {
   createMemoryService,
   extractPreRecallClauses,

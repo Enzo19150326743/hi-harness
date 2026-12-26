@@ -22,6 +22,7 @@ import {
 import type { MemoryService as RecallStore } from '@hi-harness/memory';
 import type { ConversationService } from '@hi-harness/conversations';
 import type { StorageService, StorageTransaction, StoredRecord } from '@hi-harness/storage';
+import { quotedReplies } from '../events/followup-group.js';
 import { startLoop, type LoopHandle } from '../events/event-processing.js';
 
 /** 巡检间隔：默认 60s 扫一次会话变更流；不做产品配置项，仅留环境变量便于本地联调。 */
@@ -489,6 +490,8 @@ export function createMemoryProcessing(deps: {
     try {
       if (messages.length) {
         const sourceIds = messages.map((message) => `message:${message.messageId}`);
+        const conversation = await deps.conversations.get(context, conversationId);
+        const replies = await quotedReplies(deps.storage, context, conversation, messages);
         const toMemorySource = (m: MessageView, goalId?: string) => ({
           sourceId: `message:${m.messageId}`,
           conversationId,
@@ -499,7 +502,8 @@ export function createMemoryProcessing(deps: {
           sourceTime: m.createdAt,
           receivedAt: m.createdAt,
           timezone: hostTimezone(),
-          text: m.text,
+          // A quoted Main update is context, not the user's own criterion.
+          ...(replies.get(m.messageId) ?? { text: m.text }),
           // 对话消息标记为 session 信源，事件消息保留 event，供 wiki 溯源 frontmatter 使用。
           origin: (m.origin ?? 'session') as 'event' | 'session' | 'platform',
           preferenceEligible:
@@ -569,7 +573,6 @@ export function createMemoryProcessing(deps: {
           ...(deps.localEmbedding ? { localEmbedding: true } : {}),
           ...(projection ? { recallProjection: projection } : {}),
         });
-        const conversation = await deps.conversations.get(context, conversationId);
         const contextMessages = priorMessages.map((m) => toMemorySource(m, conversation.goalId));
         const sessions = [
           {

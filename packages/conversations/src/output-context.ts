@@ -5,7 +5,8 @@ import type {
   RequestContext,
 } from '@hi-harness/contracts';
 import { dataScopeKey } from '@hi-harness/contracts';
-import type { ConversationRows } from './conversation-rows.js';
+import type { StorageTransaction } from '@hi-harness/storage';
+import type { ConversationRows, Work } from './conversation-rows.js';
 
 function visible(m: MessageView, query: OutputMessageQuery) {
   return (
@@ -48,6 +49,66 @@ function allowed(owner: RequestContext, ctx: RequestContext) {
     dataScopeKey(owner.scope) === dataScopeKey(ctx.scope)
   );
 }
+/** Link quotes of host-delivered updates back to their event turns. Read only
+ * the referenced messages and turns, never match by title or message text. */
+export async function quotedEventDeliveries(
+  tx: StorageTransaction,
+  context: RequestContext,
+  conversationId: string,
+  replies: readonly MessageView[],
+) {
+  const result = new Map<string, string | null>();
+  const ids = replies.flatMap((m) => (m.quote?.role === 'assistant' ? [m.quote.messageId] : []));
+  if (!ids.length) return result;
+  const rows = await tx.conversationRows<MessageView>({
+    kind: 'messages',
+    conversationId,
+    messageIds: ids,
+  });
+  // Older histories can contain duplicate IDs. Never guess which one was quoted.
+  const originals = new Map<string, MessageView | null>();
+  for (const { value: m } of rows)
+    originals.set(m.messageId, originals.has(m.messageId) ? null : m);
+  const runs = new Map<string, string>();
+  for (const m of replies) {
+    const q = m.quote;
+    if (q?.role !== 'assistant') continue;
+    const original = originals.get(q.messageId);
+    // An SDK turn may also cite a different Activity event. No unique source then.
+    if (
+      m.eventReference ||
+      !original ||
+      original.createdAt !== q.createdAt ||
+      original.seq >= m.seq
+    ) {
+      result.set(m.messageId, null);
+      continue;
+    }
+    if (
+      original.role !== 'system' ||
+      !original.sourceRef?.startsWith('speak:' + conversationId + ':')
+    )
+      continue;
+    result.set(m.messageId, null);
+    const id = runId(original);
+    if (id) runs.set(m.messageId, id);
+  }
+  if (!runs.size) return result;
+  const work = await tx.conversationRows<Work>({
+    kind: 'work',
+    conversationId,
+    runIds: [...runs.values()],
+  });
+  const byRun = new Map(work.map(({ value }) => [value.view.runId, value]));
+  for (const [messageId, id] of runs) {
+    const turn = byRun.get(id);
+    if (!turn || !allowed(turn.origin, context)) continue;
+    if (turn.trigger?.kind === 'event') result.set(messageId, turn.trigger.sourceId);
+    else result.delete(messageId);
+  }
+  return result;
+}
+
 export async function rowOutputMessages(
   state: ConversationRows,
   context: RequestContext,
