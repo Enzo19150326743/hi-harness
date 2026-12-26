@@ -73,14 +73,18 @@ export interface TaskPatch {
 
 const confirmationText = z.string().trim().min(1).max(12000);
 export const TaskConfirmationInputSchema = z.strictObject({
-  question: confirmationText.describe('需要用户决定的具体问题。'),
-  context: confirmationText.describe('已完成的调查、证据、方案与可打开的材料链接。'),
-  recommendation: confirmationText.describe('推荐选项与理由。'),
-  nextAction: confirmationText.describe('确认后继续做什么、范围与明确不包含的操作。'),
+  question: confirmationText.describe('Specific decision question for the user.'),
+  context: confirmationText.describe(
+    'Completed investigation, evidence, proposal, and actionable links.',
+  ),
+  recommendation: confirmationText.describe('Recommended option and rationale.'),
+  nextAction: confirmationText.describe(
+    'Action to take after confirmation, its scope, and explicit exclusions.',
+  ),
   inputPrompt: confirmationText
     .optional()
     .describe(
-      '继续前必须由用户补充的全部必要信息，合并说明。设置后确认必须填写答复；可自主查明或已有推荐默认值时不设置。',
+      'Required extra input from the user before proceeding. When set, the UI and server require a non-empty reply; omit if defaults or self-lookup suffice.',
     ),
 });
 export type TaskConfirmationInput = z.infer<typeof TaskConfirmationInputSchema>;

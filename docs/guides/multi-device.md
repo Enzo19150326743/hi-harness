@@ -36,6 +36,14 @@ If your home computer only has a local address, the Hub can forward encrypted me
 
 _Enter the Host Token only on your computer. Keep the token, pairing codes, and pairing links private._
 
+## iPhone notifications
+
+After [installing the beta](install.md#ios), pair your iPhone over an encrypted Direct or Relay Hub connection. Allow notifications in iOS. On your iPhone, open **Settings → Notifications** to choose which alerts to receive. On a Mac, check **Settings → Multi-device → Mobile notifications** and the bell next to your iPhone.
+
+You can get alerts for unread messages initiated by hi bot, goal updates, and new to-dos assigned to you. Tap an alert to open the conversation, update, or task. Regular chat replies do not trigger push notifications.
+
+The Mac app comes with push notifications configured. If you run the Runtime Service separately, [set up iPhone notifications](../developers/source-dev.md#set-up-iphone-notifications) first.
+
 ## Web
 
 Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `https://web.hi-harness.com/` before pairing.

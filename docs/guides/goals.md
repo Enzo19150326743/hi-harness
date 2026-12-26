@@ -12,7 +12,7 @@ For a starting point, select a prompt in **Ideas**. You can close the preview wi
 
 ## Inspect or add a task
 
-Open **Goals**, select the goal, then use its details menu and choose **View rules, tasks, and schedules**. Under **Tasks**, expand an existing task to inspect its description and completion conditions. Use **Add task** to record another action.
+In **Goals**, open a goal and select **Tasks**. Expand a task to check its description and completion criteria, or click **Add task**. Use **Conversation**, **Tracking rules**, and **Schedules** in the same view. **Progress** appears on the right or in a tab when the window is narrow.
 
 Choose **Edit goal** from the goal row’s **…** menu to update the title, description and tracking rules together. Titles can contain up to 120 characters. If delivery is uncertain after saving, check the goal conversation before trying again.
 
@@ -60,6 +60,6 @@ Before the assistant marks a goal achieved, it checks for open, in-progress and 
 
 ## Pause or finish tracking
 
-Open the goal row’s **…** menu. Choose **Pause tracking** when you plan to return. Pausing holds future goal follow-up; an action already running may still finish. Use **End goal** when you want to stop tracking that goal. For a saved update, open **Tasks** and look under **Updates**. See the [illustrated first goal](first-goal.md).
+Open the goal’s **…** menu and choose **Pause tracking** to suspend future follow-ups. A running task may still finish. Choose **End goal** to stop tracking the goal. To review saved updates, open **Progress**. See [your first goal](first-goal.md).
 
 When the assistant marks a goal achieved, the host reopens local files attached to its latest report, including the cover, and compares their contents with the published versions. If a file is missing, has changed or was published without a fingerprint, restore the original or publish a new update. This check does not fetch external links or evaluate the quality of the work.

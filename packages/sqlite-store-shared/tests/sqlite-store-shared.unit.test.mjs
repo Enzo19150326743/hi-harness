@@ -26,6 +26,7 @@ import {
   UNIFIED_SCHEMA_SQL,
   applyMutationBatchToSqlite,
   applyMutationBatchesToSqlite,
+  applySqliteV1Migrations,
   clearStatementCache,
   configureSqliteConnection,
   createSqliteAccountsReader,
@@ -37,6 +38,7 @@ import {
   readDataVersion,
   readSqliteMaxSeq,
   runQuickCheck,
+  SQLITE_V1_LATEST_SCHEMA_VERSION,
 } from '../dist/index.js';
 
 const scopeA = { tenantId: 'tenant-1', accountId: 'acct-1', agentId: 'agent-a' };
@@ -2987,6 +2989,165 @@ describe('@hi-harness/sqlite-store-shared', () => {
       assert.equal(primary.paDbs.size, 1);
     } finally {
       await manager.close();
+    }
+  });
+
+  it('migration 0040 upgrades records_chat_message_decision for task-created:* with index scan and no temp B-tree sort', async () => {
+    const explainEventDecision = (db) =>
+      db
+        .prepare(
+          `EXPLAIN QUERY PLAN
+           SELECT id,revision,value FROM records INDEXED BY records_chat_message_decision
+           WHERE tenant=? AND account=? AND agent=? AND collection='conversation-messages'
+             AND json_extract(value,'$.conversationId')=?
+             AND json_extract(value,'$.transcriptOnly') IS NOT 1
+             AND (json_extract(value,'$.role')<>'system'
+               OR json_extract(value,'$.sourceRef') GLOB 'goal:*'
+               OR json_extract(value,'$.sourceRef') GLOB 'speak:*'
+               OR json_extract(value,'$.sourceRef') GLOB 'task-created:*')
+           ORDER BY json_extract(value,'$.seq') DESC LIMIT ?`,
+        )
+        .all(scopeA.tenantId, scopeA.accountId, scopeA.agentId, 'main-conv', 13)
+        .map((row) => String(row.detail));
+
+    // 1. Fresh v2 pa-main schema uses records_chat_message_decision with zero temp B-tree sort.
+    const v2Db = new DatabaseSync(':memory:');
+    try {
+      configureSqliteConnection(v2Db);
+      v2Db.exec(PA_MAIN_SCHEMA_SQL);
+      const v2Plan = explainEventDecision(v2Db);
+      assert.ok(
+        v2Plan.some((line) => line.includes('USING INDEX records_chat_message_decision')),
+        `Expected v2 plan to use records_chat_message_decision, got: ${v2Plan.join(' | ')}`,
+      );
+      assert.equal(
+        v2Plan.some((line) => line.includes('USE TEMP B-TREE FOR ORDER BY')),
+        false,
+        `Unexpected temp B-tree sort in v2 plan: ${v2Plan.join(' | ')}`,
+      );
+    } finally {
+      v2Db.close();
+    }
+
+    // 2. Simulate a pre-0040 (v39) SQLite v1 database, seed existing task-created:* and hidden receipt rows,
+    //    verify read fallback before upgrade, then apply migration 0040 and verify EXPLAIN QUERY PLAN & query results.
+    const v1Db = new DatabaseSync(':memory:');
+    try {
+      configureSqliteConnection(v1Db);
+      const initial = applySqliteV1Migrations(v1Db);
+      assert.equal(initial.schemaVersion, 40);
+      assert.equal(SQLITE_V1_LATEST_SCHEMA_VERSION, 40);
+
+      // Downgrade DB state to v39 with the pre-0040 records_chat_message_decision index definition.
+      v1Db.exec(`
+        DROP INDEX IF EXISTS records_chat_message_decision;
+        CREATE INDEX records_chat_message_decision ON records (
+          tenant,account,agent,json_extract(value,'$.conversationId'),json_extract(value,'$.seq')
+        ) WHERE collection='conversation-messages' AND (
+          json_extract(value,'$.role')<>'system'
+          OR json_extract(value,'$.sourceRef') GLOB 'goal:*'
+          OR json_extract(value,'$.sourceRef') GLOB 'speak:*'
+        );
+        DELETE FROM schema_migrations WHERE version = 40;
+        PRAGMA user_version = 39;
+      `);
+
+      const insertMsg = v1Db.prepare(
+        `INSERT INTO records (tenant, account, agent, collection, id, revision, value)
+         VALUES (?, ?, ?, 'conversation-messages', ?, 1, ?)`,
+      );
+      insertMsg.run(
+        scopeA.tenantId,
+        scopeA.accountId,
+        scopeA.agentId,
+        JSON.stringify(['main-conv', 1]),
+        JSON.stringify({
+          messageId: 'm-user-1',
+          conversationId: 'main-conv',
+          seq: 1,
+          role: 'user',
+          text: 'Check status',
+          createdAt: '2026-12-23T00:00:00.000Z',
+        }),
+      );
+      insertMsg.run(
+        scopeA.tenantId,
+        scopeA.accountId,
+        scopeA.agentId,
+        JSON.stringify(['main-conv', 2]),
+        JSON.stringify({
+          messageId: 'm-task-1',
+          conversationId: 'main-conv',
+          seq: 2,
+          role: 'system',
+          sourceRef: 'task-created:task-40',
+          text: '已记待办「发版检查」',
+          createdAt: '2026-12-23T00:01:00.000Z',
+        }),
+      );
+      for (let i = 0; i < 15; i++) {
+        insertMsg.run(
+          scopeA.tenantId,
+          scopeA.accountId,
+          scopeA.agentId,
+          JSON.stringify(['main-conv', 3 + i]),
+          JSON.stringify({
+            messageId: `m-hidden-${i}`,
+            conversationId: 'main-conv',
+            seq: 3 + i,
+            role: 'system',
+            sourceRef: `output-receipt:r-${i}`,
+            displayText: '',
+            text: `Hidden receipt ${i}`,
+            createdAt: `2026-12-23T00:02:${String(i).padStart(2, '0')}.000Z`,
+          }),
+        );
+      }
+
+      const reader = createSqliteRecordsReader(v1Db);
+      // Before migration 0040, reader gracefully falls back without throwing "cannot use index".
+      const preUpgradeRows = await reader.conversationRows(scopeA, {
+        kind: 'messages',
+        conversationId: 'main-conv',
+        latest: true,
+        eventDecision: true,
+        limit: 13,
+      });
+      assert.deepEqual(
+        preUpgradeRows.map((row) => row.value.messageId),
+        ['m-user-1', 'm-task-1'],
+      );
+
+      // Run migration 0040 (v39 -> v40).
+      const upgraded = applySqliteV1Migrations(v1Db);
+      assert.equal(upgraded.startup, 'migrated');
+      assert.equal(upgraded.schemaVersion, 40);
+
+      // Verify upgraded index plan and query output.
+      const v1Plan = explainEventDecision(v1Db);
+      assert.ok(
+        v1Plan.some((line) => line.includes('USING INDEX records_chat_message_decision')),
+        `Expected upgraded v1 plan to use records_chat_message_decision, got: ${v1Plan.join(' | ')}`,
+      );
+      assert.equal(
+        v1Plan.some((line) => line.includes('USE TEMP B-TREE FOR ORDER BY')),
+        false,
+        `Unexpected temp B-tree sort in upgraded v1 plan: ${v1Plan.join(' | ')}`,
+      );
+
+      const postUpgradeRows = await reader.conversationRows(scopeA, {
+        kind: 'messages',
+        conversationId: 'main-conv',
+        latest: true,
+        eventDecision: true,
+        limit: 13,
+      });
+      assert.deepEqual(
+        postUpgradeRows.map((row) => row.value.messageId),
+        ['m-user-1', 'm-task-1'],
+      );
+    } finally {
+      v1Db.close();
     }
   });
 });

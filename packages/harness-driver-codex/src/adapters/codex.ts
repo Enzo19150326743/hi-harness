@@ -1901,6 +1901,13 @@ export class CodexDriver implements DriverPort {
           },
           (error: unknown) => {
             if (accepted) return finished;
+            if (error instanceof NativeRpcError && error.rejectedBeforeExecution)
+              return {
+                nativeId: '',
+                status: 'failed',
+                text: '',
+                failureReason: 'runtime_rejected',
+              } satisfies RunResult;
             throw error;
           },
         );

@@ -44,6 +44,7 @@ export function createUnifiedOutput(options: {
   ) => Promise<import('@hi-harness/contracts').OutputChannel[]>;
   reviewModelPriority?: readonly string[];
   models?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
+  now?: () => Date;
 }) {
   const { storage, conversations, runtimes } = options;
   const priority = [...(options.reviewModelPriority ?? []), 'deepseek-flash', 'gpt-6-luna'];
@@ -176,6 +177,7 @@ export function createUnifiedOutput(options: {
         }),
     },
     ...(options.onOutputGate && { onOutputGate: options.onOutputGate }),
+    ...(options.now && { now: options.now }),
     async reviewModels(context) {
       return catalog(context, (await conversations.main(context)).runtimeProfileId);
     },
@@ -226,6 +228,7 @@ export function createUnifiedOutput(options: {
         ]);
       }
       let obligationKey: string | undefined;
+      let taskWorker: 'human' | 'agent' | undefined;
       let evidence: JsonValue = { trigger: (origin.trigger as unknown as JsonValue) ?? null };
       if (input.itemRef) {
         const item = input.itemRef;
@@ -241,6 +244,7 @@ export function createUnifiedOutput(options: {
             return { direct, valid: false, reason: 'item_not_found', evidence: null };
           if (!direct && task.state === 'closed')
             return { direct, valid: false, reason: 'task_resolved', evidence: null };
+          taskWorker = task.worker;
           goalId = task.goalId ?? goalId;
           if (
             input.reason === 'task_followup' ||
@@ -293,6 +297,7 @@ export function createUnifiedOutput(options: {
         ...(goalId ? { goalId } : {}),
         ...(deadline ? { deadline } : {}),
         ...(obligationKey ? { obligationKey } : {}),
+        ...(taskWorker ? { taskWorker } : {}),
       };
     },
     messages: (context, query) => conversations.outputMessages(context, query),

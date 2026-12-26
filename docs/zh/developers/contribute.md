@@ -4,16 +4,14 @@
 
 ## 开始开发
 
-根据[贡献指南](https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#branching-and-release-workflow)和[版本计划](https://github.com/hi-harness/hi-harness/milestones)确定目标分支。
-
-将 `<your-branch>` 替换为新建的工作分支名，`<target-branch>` 替换为目标分支名。这里的 `upstream` 指向 hi harness 官方仓库。
+从最新的 `main` 创建工作分支。将 `<your-branch>` 替换为工作分支名。这里的 `upstream` 指向 hi harness 官方仓库。
 
 ```sh
 git fetch upstream
-git switch -c "<your-branch>" "upstream/<target-branch>"
+git switch -c "<your-branch>" upstream/main
 ```
 
-提交 PR 时，将 **base** 选为同一目标分支。
+提交 PR 时，将 **base** 选为 `main`。评审要求见[贡献指南](https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#open-a-pull-request)。
 
 ## 找到负责的模块
 

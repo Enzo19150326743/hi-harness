@@ -2,11 +2,11 @@
 
 When you return to a release, the right place to look depends on what you want to recover.
 
-| What you remember               | Where to look                            | Example                        |
-| ------------------------------- | ---------------------------------------- | ------------------------------ |
-| Something you said              | The conversation where you said it       | “Use the Friday build record.” |
-| A result the assistant recorded | The goal’s Activity or the Updates panel | “One release check remains.”   |
-| A reusable fact or preference   | The memory library                       | “List remaining checks first.” |
+| What you remember               | Where to look                      | Example                        |
+| ------------------------------- | ---------------------------------- | ------------------------------ |
+| Something you said              | The conversation where you said it | “Use the Friday build record.” |
+| A result the assistant recorded | **Progress** in the goal           | “One release check remains.”   |
+| A reusable fact or preference   | The memory library                 | “List remaining checks first.” |
 
 ## Find a saved preference
 

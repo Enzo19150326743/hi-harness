@@ -38,6 +38,7 @@ test(
     const now = '2026-11-27T10:00:00+08:00';
     const rows = [
       ['reply', '以后所有回复先说结论，再补依据。'],
+      ['reply-confirmation', '每次回复都请先给我结论，然后说明依据。'],
       ['execution', '以后发布评审优先核对回滚证据再给合并结论。'],
       ['retro-a', '支付联调复盘我选先列回滚风险，值班同事需要优先看到。'],
       ['retro-b', '登录改版复盘我选先列回滚风险，便于同事判断影响。'],
@@ -92,6 +93,7 @@ test(
     );
     const reply = styles.find((item) => item.type === 'user' && sourcedBy(item, 'reply'));
     assert.ok(reply, 'explicit reply style persisted');
+    assert.ok(sourcedBy(reply, 'reply-confirmation'));
     assert.equal(reply.preferenceScope, 'general');
     assert.notEqual(reply.certainty, 'inferred');
     assert.match(reply.content, /结论.*依据/s);

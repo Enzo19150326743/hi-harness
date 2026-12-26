@@ -94,7 +94,15 @@ function configureRuntimeProfile(
 
   const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
-    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
+    kind:
+      | 'pi'
+      | 'codex'
+      | 'dsh'
+      | 'antigravity'
+      | 'claude-code'
+      | 'opencode'
+      | 'gemini'
+      | 'qwen-code',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -104,7 +112,14 @@ function configureRuntimeProfile(
     entryIdentity?: string | null;
     useGeminiApiKey?: boolean;
   }> {
-    const commandAlias = kind === 'antigravity' ? 'agy' : kind === 'claude-code' ? 'claude' : kind;
+    const commandAlias =
+      kind === 'antigravity'
+        ? 'agy'
+        : kind === 'claude-code'
+          ? 'claude'
+          : kind === 'qwen-code'
+            ? 'qwen'
+            : kind;
     const installations =
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
@@ -132,8 +147,8 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       ...launch,
-      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode'
-        ? { entryIdentity: await acpEntryIdentity(selected) }
+      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode' || kind === 'qwen-code'
+        ? { entryIdentity: await acpEntryIdentity(selected, { kind, env: baseEnv }) }
         : {}),
       command: selected.command,
       commandArgs,
@@ -164,13 +179,18 @@ function configureRuntimeProfile(
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
+            configured.kind === 'qwen-code' ||
             configured.kind === 'claude-code' ||
             configured.kind === 'dsh') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
-            (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...((configured.kind === 'dsh' || configured.kind === 'gemini' || openCodeAcp) && {
+            (configured.kind === 'claude-code' && configured.options.command === 'claude') ||
+            (configured.kind === 'qwen-code' && configured.options.command === 'qwen'))),
+    ...((configured.kind === 'dsh' ||
+      configured.kind === 'gemini' ||
+      configured.kind === 'qwen-code' ||
+      openCodeAcp) && {
       deferSessionCreation: true,
     }),
     ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
@@ -182,6 +202,7 @@ function configureRuntimeProfile(
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'qwen-code' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
@@ -193,7 +214,9 @@ function configureRuntimeProfile(
     ...(source && { referenceSource: source }),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
-    ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'gemini' || configured.kind === 'qwen-code'
+      ? { defaultPermission: 'ask' as const }
+      : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -290,7 +313,8 @@ function configureRuntimeProfile(
     }),
     ...(configured.kind === 'codex' ||
     configured.kind === 'dsh' ||
-    configured.kind === 'claude-code'
+    configured.kind === 'claude-code' ||
+    configured.kind === 'qwen-code'
       ? { artifactRoot: configured.options.cwd }
       : configured.kind === 'opencode'
         ? { artifactRoot: configured.options.directory }
@@ -314,6 +338,7 @@ function configureRuntimeProfile(
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
+          configured.kind === 'qwen-code' ||
           configured.kind === 'claude-code' ||
           configured.kind === 'dsh'
         )
@@ -481,7 +506,17 @@ function configureRuntimeProfile(
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),
           });
-        else if (config.kind === 'claude-code') {
+        else if (config.kind === 'qwen-code') {
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
+          entryIdentity = identity;
+          harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
+        } else if (config.kind === 'claude-code') {
           const { entryIdentity: identity, ...resolved } = await entry(
             'claude-code',
             config.options,

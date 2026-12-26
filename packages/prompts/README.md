@@ -14,6 +14,8 @@ Main 每日沟通复盘 1.1 使用主聊 ID 按需查询对话。人设变更只
 
 更新上下文模板时，保留最新版及仍有运行、调试或升级入口使用的版本。切换到新版后，在同一提交中删除停用的旧模板和对应 manifest 条目；保留旧版时注明实际调用入口。可渲染清单见 `src/manifest.ts`。下文历史变更中提到的旧版本可在对应 Git 提交或 Tag 查看。
 
+`conversation.system@1.29.0`, `conversation.main-rules@1.24.0`, `conversation.goal-rules@1.23.0`, and `schedule.goal-checkin@1.2.0` allow direct `worker=human` task creation with clear boundaries (replacing `human_task_proposal` with `human_task_created` for Main background notices and host-synced `task-created:` notices for Goal background creations), allow evidence-based completion of human tasks when original sources prove delivery, and establish the three-step threshold/stale cleanup order (verify completion -> merge compatible low-priority items -> ask once without auto-deleting). `conversation.system@1.28.0`, `main-rules@1.23.0`, and `goal-rules@1.22.0` were retired; `schedule.goal-checkin@1.0.0` and `@1.1.0` are retained for legacy default-schedule upgrade recognition.
+
 `conversation.system@1.28.0` 在 §4.6 统一说明 `<system-reminder>` 中 `<memory source="recall">` 的字段含义（`tag`、`path`、`when`、`content`）、自然引用与时间表达约定，以及按需证据核查规则（默认直接作答、不为二次核实清晰事实或无关主题确认缺失而调用 `memory_get`；仅在相关记忆确实缺少确切答案或存在明确互斥数值/事实时将本轮召回原样提供的短标签传给 `ids` 及聚焦 `query` 调用 `memory_get` 核查逐字证据与关联原文片段，核查后仍有冲突以最新更新为准），避免每轮在 `<system-reminder>` 内重复注入静态说明文案。1.27.0 已停用。
 
 `conversation.system@1.27.0`、`goal.updates@1.5.0` 与 `runtime.artifacts@1.2.4` 对齐进展写作与克制发布：只向用户交付有用增量，内部排查归 `note/`，遵循 `USER.md` 表达偏好，一句说清即可省略正文，取消固定条数模板。新发布的正文最多 800 字符，长文可附 Markdown 或静态 HTML 文件；查询失败不推断无变化，进展附件/封面/精选发现不额外发对话产物卡，用户直接提问在原会话答复。同时移除超过 6 小时未发布进展的 `goal.progress-reminder` 注入。

@@ -212,6 +212,14 @@ const registry: {
       });
     },
   },
+  'qwen-code': {
+    label: 'Qwen Code',
+    iconUrl: '/source-qwen.svg',
+    access: 'profile',
+    // Qwen Code native session transcript references are not implemented yet.
+    enabled: () => false,
+    open: async ({ options }) => createHarness('qwen-code', options),
+  },
   openclaw: {
     label: 'OpenClaw',
     iconUrl: '/source-openclaw.svg',

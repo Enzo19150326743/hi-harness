@@ -162,5 +162,26 @@ jobs:
     steps:
       - name: Require every selected check to pass
         env:
-          PASSED: ${{ needs.changes.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
-        run: test "$PASSED" = true
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          node <<'NODE'
+          const { changes, ...checks } = JSON.parse(process.env.JOBS);
+          if (changes.result !== 'success') throw new Error('Check selection did not succeed');
+          const scope = changes.outputs;
+          const selected = {
+            core: scope.core === 'true',
+            mobile: scope.mobile === 'true',
+            'mobile-android': scope.mobile === 'true',
+            'mobile-ios': scope.mobile === 'true',
+            macos: scope.macos === 'true',
+            windows: scope.windows === 'true',
+            website: scope.docs === 'true' || scope.website === 'true',
+            drivers: JSON.parse(scope.drivers).length > 0,
+          };
+          for (const id of new Set([...Object.keys(selected), ...Object.keys(checks)])) {
+            const result = checks[id]?.result;
+            if (result === 'success' || (selected[id] === false && result === 'skipped')) continue;
+            console.error(`${id}: ${result ?? 'missing'}`);
+            process.exitCode = 1;
+          }
+          NODE

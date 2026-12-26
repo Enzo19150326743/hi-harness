@@ -102,6 +102,15 @@ struct DesktopLocation {
         return validEncodedSkillName(String(segments[0]))
     }
 
+    static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
+        guard path.utf8.count <= 600 else { return false }
+        if verb == "GET" {
+            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/status$"#, options: .regularExpression) != nil
+        }
+        guard verb == "POST" else { return false }
+        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
+    }
+
     // Match the SDK's unread page and its single optional history cursor in wire order.
     static func allowsPagedChat(verb: String, path: String) -> Bool {
         // A UTF-16 code unit can need three percent-encoded UTF-8 bytes.

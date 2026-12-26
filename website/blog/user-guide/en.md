@@ -50,23 +50,23 @@ Let's finish setup and create the first goal that can work on its own.
 
 First, download hi harness from [GitHub Releases](https://github.com/hi-harness/hi-harness/releases).
 
-There are macOS and Windows versions. On macOS you need Apple silicon and macOS 14 or later. The Windows download is currently a self-signed x64 test build.
+For the desktop app, use a Mac with Apple silicon and macOS 14 or later, or a Windows 11 x64 PC. The Windows installer is a self-signed test build. To keep chatting from [Android](/docs/install.html#android), [iPhone](/docs/install.html#ios), or [a browser](/docs/install.html#web), [pair the device with your computer](/docs/multi-device.html). Leave the computer online and awake.
 
-On first launch, the setup wizard asks what the assistant should call you. Enter your nickname or keep the default.
+On first launch, enter the name you want hi bot to call you.
 
-You can use hi harness without registering an account.
+You can try it on this computer with just a nickname. To pair another device, sign in or register with an email address.
 
-![The setup wizard asks what the assistant should call you](/assets/blog/user-guide/welcome-en.webp)
+![The setup wizard asks what hi bot should call you.](/assets/blog/user-guide/welcome-en.webp)
 
 ### Connect your harness
 
 If you have Codex installed and signed in on this computer, hi harness will detect it. **Select Codex to use your existing sign-in.**
 
-You can also use Claude Code, OpenCode, OpenClaw, Pi, Antigravity, or DeepSeek Harness in 1.2.0. [Set up the one you already use](/docs/runtime-model.html).
+You can also choose Claude Code, OpenClaw, OpenCode, Pi CLI, Google Antigravity CLI, DeepSeek Harness, or Gemini CLI. [Set up the one you already use](/docs/runtime-model.html).
 
-![Available harnesses in the setup wizard](/assets/blog/user-guide/harness-setup-en.webp)
+![The eight harnesses available for Main Chat](/assets/harnesses.webp)
 
-You can skip the permissions and connectors for now. Keep an available main chat model in the model settings, then choose **Save and enter**.
+You can skip permissions and connections for now. Choose a **Main Chat model** in **Model setup**, then click **Finish setup**.
 
 Try sending the assistant a message and check that the model replies.
 
@@ -86,8 +86,6 @@ Some ideas are hard to grasp on your own but within reach with the right guidanc
 
 **Could AI introduce you to one such idea each day, on its own initiative?**
 
-![Daily Stretch Learning in the Goals list](/assets/blog/user-guide/daily-reading-en.webp)
-
 ### Create a long-term goal
 
 Send the following prompt in Main Chat.
@@ -106,17 +104,9 @@ The assistant creates a Goal and schedules the recurring task.
 
 _Sending the prompt in Main Chat._
 
-Open the goal details to see how the assistant interpreted the request and which instructions it will follow over time.
+Open the goal and select **Tracking rules** to review the instructions. Switch to **Schedules** to check the time zone and confirm that the next run is at 9 a.m.
 
-![The daily learning goal and its instructions](/assets/blog/user-guide/goal-details-en.webp)
-
-_Goal details for the daily learning exercise._
-
-![The schedule set to run every morning at nine](/assets/blog/user-guide/schedule-en.webp)
-
-_The daily schedule._
-
-**At the scheduled time the assistant starts exploring a topic, finishes the article and sends you the result.**
+Keep your computer online and awake. At the scheduled time, hi bot will pick a topic, write the article, and notify you when it’s ready.
 
 ![The English demo’s first article, “Why a Map Is Never the Territory”](/assets/blog/user-guide/first-article-en.webp)
 
@@ -173,15 +163,11 @@ This is where connectors come in.
 
 ### Connect an external app
 
-Open **Settings → Connectors** and add a connection.
+Open **Settings → Connections → Discover** and select the app you want to connect.
 
 hi harness can connect to apps such as GitHub and Gmail through Composio. Choose an app and follow the authorization steps in your browser.
 
-![The GitHub connection in connector settings](/assets/blog/user-guide/connectors-en.webp)
-
-For GitHub, once you've authorized your Composio project and GitHub account, the connectors page will show the connection.
-
-![GitHub connection confirmation](/assets/blog/user-guide/github-connected-en.webp)
+For GitHub, authorize your Composio project and GitHub account, then check the status under **My connections**.
 
 ### Subscribe to events you care about
 
@@ -219,17 +205,17 @@ _The run triggered by the event._
 
 ### Choose how to handle incoming events
 
-Open **Settings → Model settings → Event processing** to see three options.
+Open **Settings → Models**. Under **Event handling**, open **Processing model** to see the three options.
 
 ![The three event-processing modes](/assets/blog/user-guide/event-model-en.webp)
 
-| Processing mode         | When to use it                                             |
-| ----------------------- | ---------------------------------------------------------- |
-| Use the main chat model | The default and a good place to start.                     |
-| Use a dedicated model   | Configure event decisions independently.                   |
-| Collect events only     | Receive and record events for now, without acting on them. |
+| Processing mode       | When to use it                                             |
+| --------------------- | ---------------------------------------------------------- |
+| Use Main Chat model   | The default and a good place to start.                     |
+| Use a dedicated model | Configure event decisions independently.                   |
+| Collect events only   | Receive and record events for now, without acting on them. |
 
-By default, hi harness uses the main chat model to review incoming events periodically. The interval in the demo was five minutes.
+With the default settings and an available Main Chat model, hi harness reviews new events in batches every five minutes.
 
 If you receive many events, you can assign a fast, inexpensive model to decide what needs attention, then let a harness such as Codex do the actual work.
 
@@ -287,7 +273,7 @@ Because hi harness can work in the background, you won't necessarily see every r
 
 ### Activity log — did the event arrive?
 
-In **Settings → Activity log**, you can see incoming events and their processing status.
+In **Settings → Activity**, you can see incoming events and their processing status.
 
 ![The incoming GitHub event in the activity log](/assets/blog/user-guide/activity-en.webp)
 
@@ -297,11 +283,9 @@ If it is pending, allow time for the next event review. After receiving the even
 
 ### Run history — did the task run?
 
-In the conversation for that goal, click the assistant's avatar at the top, open **Run history** and switch to **All**.
+Open the goal and choose **… → Run history** to see its runs.
 
 Here you can see runs the system triggered on its own and the result of each one.
-
-![The full run history for a goal](/assets/blog/user-guide/execution-history-en.webp)
 
 If a run failed, expand its entry to see the reason.
 
@@ -309,7 +293,7 @@ If a run failed, expand its entry to see the reason.
 
 If chat, scheduled tasks and event processing have all stopped working, open **Settings → Runtime** and check the harness connection.
 
-![Illustration of the seven harnesses in 1.2.0 with Codex selected as the current runtime.](/assets/runtime.webp)
+Choose a harness under **Main Chat runtime**, or open its details and click **Set as main**.
 
 Closing the hi harness window allows the background service to keep working. If you quit the application and stop its built-in Runtime, or your computer goes to sleep, local tasks won't run on time.
 
@@ -333,4 +317,4 @@ hi harness is still at an early stage. We'd love to hear about your use cases an
 
 ---
 
-![hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness.](/docs/assets/readme/hero-en.webp)
+![hi bot and the harnesses you can use for Main Chat.](/docs/assets/readme/hero-en.webp)

@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline';
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 const noHttpMcp = process.env.MOCK_ACP_NO_HTTP_MCP === '1';
 const noSetModel = process.env.MOCK_ACP_NO_SET_MODEL === '1';
+const noModelInfo = process.env.MOCK_ACP_NO_MODEL_INFO === '1';
 const authError = process.env.MOCK_ACP_AUTH_ERROR === '1';
 const modelFlagIndex = process.argv.indexOf('--model');
 let currentModel =
@@ -71,6 +72,7 @@ rl.on('line', async (line) => {
                 { modelId: 'gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
               ],
             },
+            ...(noModelInfo && { models: undefined }),
             ...(process.env.MOCK_ACP_MODEL_CONFIG
               ? {
                   configOptions: [{ id: 'model', category: 'model', currentValue: currentModel }],

@@ -7,6 +7,21 @@ import {
   emptyComposerDraft,
 } from './composer-draft.js';
 
+test('a local send failure recovers the exact draft without replacing later edits', () => {
+  const drafts = new ConversationDrafts();
+  const original = { ...emptyComposerDraft, text: '  first\nline two  ' };
+  const newer = { ...emptyComposerDraft, text: 'new input' };
+  drafts.set('other', newer);
+  drafts.set('main', original);
+  drafts.set('main', emptyComposerDraft);
+  assert.equal(drafts.restoreUnsent('main', original), true);
+  assert.equal(drafts.get('main'), original);
+  assert.equal(drafts.get('other'), newer);
+  drafts.set('main', newer);
+  assert.equal(drafts.restoreUnsent('main', original), false);
+  assert.equal(drafts.get('main'), newer);
+});
+
 test('switching conversations preserves independent drafts and sending one clears only that draft', () => {
   const drafts = new ConversationDrafts();
   const attachment = { kind: 'image' as const, name: 'photo.png', path: '/photo.png' };

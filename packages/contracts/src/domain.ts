@@ -90,6 +90,8 @@ export interface RuntimeSessionConfiguration {
   systemPrompt?: string;
   /** Omitted = all authorized host tools; [] = no host tools. Native built-ins are independent. */
   toolNames?: readonly string[];
+  /** Only the host can mark an automatically provisioned native workspace. */
+  managedWorkspace?: true;
   /** Native directory; not the PA workspace and not a filesystem sandbox. */
   cwd?: string;
 }

@@ -23,7 +23,13 @@ import {
   type ToolOrigin,
   type JsonValue,
 } from '@hi-harness/contracts';
-import type { StorageService, StorageTransaction, OutputIndexQuery } from '@hi-harness/storage';
+import {
+  HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+  type HumanTaskCreationReceipt,
+  type OutputIndexQuery,
+  type StorageService,
+  type StorageTransaction,
+} from '@hi-harness/storage';
 import { notificationText } from './notification-text.js';
 
 // appendExternalMessage validates JavaScript string length, including the list markers.
@@ -87,6 +93,7 @@ interface Record extends OutputResult {
   evidenceVersion: string;
   sourceKey?: string;
   obligationKey?: string;
+  verifiedHumanTaskId?: string;
   notifiedVersion: number;
   desktopOffer?: number;
   reservedAt?: string;
@@ -98,6 +105,15 @@ interface Record extends OutputResult {
 }
 type Engaged = Record & { engagement: NonNullable<Record['engagement']> };
 const engagementWindow = 24 * 60 * 60_000;
+const humanTaskCreationReceiptRetentionMs = 7 * 24 * 60 * 60 * 1000;
+const humanTaskCreationReceiptPruneMaxPages = 50;
+const terminalReceiptOutputStatuses = new Set<OutputResult['status']>([
+  'written',
+  'suppressed',
+  'cancelled',
+  'expired',
+  'failed',
+]);
 export interface OutputFacts {
   /** A single user-visible receipt for this verified item revision in the current run. */
   receiptKey?: string;
@@ -105,6 +121,7 @@ export interface OutputFacts {
   deadline?: string;
   denialCode?: 'goal_background_contact';
   goalId?: string;
+  taskWorker?: 'human' | 'agent';
   direct: boolean;
   valid: boolean;
   reason?: string;
@@ -197,6 +214,8 @@ const hostReasons = new Set([
   'goal_inactive',
   'item_not_found',
   'task_resolved',
+  'human_task_created',
+  'human_task_notice_already_claimed',
   'human_task_proposal',
   'item_muted',
   'interactive_output_requires_user_request',
@@ -248,6 +267,7 @@ function result(record: Record): OutputResult {
     evidenceVersion: _e,
     sourceKey: _sourceKey,
     obligationKey: _obligation,
+    verifiedHumanTaskId: _verifiedHumanTaskId,
     mergedVersion: _mergedVersion,
     engagement: _engagement,
     ...view
@@ -1042,6 +1062,38 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       controllers.delete(controller);
     }
   }
+  function isLegacyHumanTaskProposal(r: Pick<Record, 'input'>): boolean {
+    return r.input.content.type === 'text' && r.input.content.purpose === 'human_task_proposal';
+  }
+  function isTaskNoticeBypass(
+    r: Pick<Record, 'direct' | 'input' | 'verifiedHumanTaskId'>,
+  ): boolean {
+    return (
+      isLegacyHumanTaskProposal(r) ||
+      (!r.direct &&
+        r.input.content.type === 'text' &&
+        r.input.content.purpose === 'human_task_created' &&
+        Boolean(r.verifiedHumanTaskId))
+    );
+  }
+  async function hasClaimedHumanTaskCreationReceipt(
+    t: StorageTransaction,
+    r: Pick<Record, 'requestId' | 'principalId' | 'origin' | 'verifiedHumanTaskId'>,
+  ): Promise<boolean> {
+    if (!r.verifiedHumanTaskId) return false;
+    const row = await t.get<HumanTaskCreationReceipt>(
+      HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+      r.verifiedHumanTaskId,
+    );
+    return (
+      row !== null &&
+      row.value.taskId === r.verifiedHumanTaskId &&
+      row.value.principalId === r.principalId &&
+      row.value.conversationId === r.origin.conversationId &&
+      row.value.runId === r.origin.runId &&
+      row.value.noticeRequestId === r.requestId
+    );
+  }
   async function answeredMention(context: RequestContext, r: Record) {
     if (
       r.direct ||
@@ -1051,7 +1103,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           (r.input.itemRef?.type === 'event' || r.origin.trigger?.kind === 'event'))
       ) ||
       r.input.content.type !== 'text' ||
-      r.input.content.purpose ||
+      isTaskNoticeBypass(r) ||
       !deps.answeredMention
     )
       return null;
@@ -1062,7 +1114,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
 
   async function remainingActions(context: RequestContext, r: Record, alreadyWritten: boolean) {
     const input = r.input;
-    if (!input.actions || r.direct || input.content.type !== 'text' || input.content.purpose)
+    if (!input.actions || r.direct || input.content.type !== 'text' || isTaskNoticeBypass(r))
       return {
         reply: await answeredMention(context, r),
         outcomes: undefined,
@@ -1535,15 +1587,30 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     const recovering = r.deliveries.some(
       (d) => d.channelId === 'conversation' && d.state === 'unknown_outcome',
     );
-    const proposal =
-      r.input.content.type === 'text' && r.input.content.purpose === 'human_task_proposal';
+    // Keep historical `human_task_proposal` recovery separate from the host-verified `human_task_created` path.
+    const legacyProposal = isLegacyHumanTaskProposal(r);
+    const verifiedCreatedNotice =
+      !legacyProposal &&
+      !r.direct &&
+      r.input.content.type === 'text' &&
+      r.input.content.purpose === 'human_task_created' &&
+      Boolean(r.verifiedHumanTaskId) &&
+      r.input.itemRef?.type === 'task' &&
+      r.input.itemRef.id === r.verifiedHumanTaskId &&
+      facts.taskWorker === 'human' &&
+      (await tx(context, (t) => hasClaimedHumanTaskCreationReceipt(t, r)));
+    const bypassReason = legacyProposal
+      ? 'human_task_proposal'
+      : verifiedCreatedNotice
+        ? 'human_task_created'
+        : undefined;
     const latest =
-      !proposal && !r.direct && !recovering ? await snapshot(context, r, facts) : undefined;
+      !bypassReason && !r.direct && !recovering ? await snapshot(context, r, facts) : undefined;
     if (!r.decision || (latest && latest.stamp.messageVersion !== r.context?.messageVersion)) {
-      if (proposal)
+      if (bypassReason)
         r = await update(context, id, (v) => {
           v.decision = 'inapp';
-          v.reason = 'human_task_proposal';
+          v.reason = bypassReason;
         });
       else if (r.direct)
         r = await update(context, id, (v) => {
@@ -1876,7 +1943,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       }
       delete v.nextReviewAt;
       if (receipt.state === 'failed') delete v.reservedAt;
-      if (receipt.messageId && !proposal && (v.direct || v.decision === 'now'))
+      if (receipt.messageId && !bypassReason && (v.direct || v.decision === 'now'))
         v.deliveries.push({
           channelId: 'desktop',
           deliveryId: hash([id, 'desktop']),
@@ -1954,6 +2021,46 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     presenceScans.delete(owner);
     presenceScans.set(owner, { at, work });
     if (presenceScans.size > 256) presenceScans.delete(presenceScans.keys().next().value!);
+  }
+  async function pruneStaleHumanTaskCreationReceipts(context: RequestContext) {
+    const cutoffMs = +now() - humanTaskCreationReceiptRetentionMs;
+    let cursor: string | undefined;
+    for (let pages = 0; pages < humanTaskCreationReceiptPruneMaxPages && !closed; pages++) {
+      const nextCursor = await tx(context, async (t) => {
+        const page = await t.list<HumanTaskCreationReceipt>(
+          HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+          { limit: 100, ...(cursor ? { cursor } : {}) },
+        );
+        const candidates = page.items.filter((row) => {
+          if (row.value.principalId !== context.principalId) return false;
+          const createdAt = Date.parse(row.value.createdAt);
+          return Number.isFinite(createdAt) && createdAt < cutoffMs;
+        });
+        const requestIds = [
+          ...new Set(
+            candidates
+              .map((row) => row.value.noticeRequestId)
+              .filter((requestId): requestId is string => Boolean(requestId)),
+          ),
+        ];
+        const linked = requestIds.length
+          ? new Map(
+              (await t.getMany<Record>(collection, requestIds)).map((row) => [row.id, row.value]),
+            )
+          : new Map<string, Record>();
+        for (const row of candidates) {
+          const requestId = row.value.noticeRequestId;
+          if (requestId) {
+            const linkedRequest = linked.get(requestId);
+            if (linkedRequest && !terminalReceiptOutputStatuses.has(linkedRequest.status)) continue;
+          }
+          await t.delete(HUMAN_TASK_CREATION_RECEIPTS_COLLECTION, row.id);
+        }
+        return page.nextCursor;
+      });
+      if (!nextCursor) break;
+      cursor = nextCursor;
+    }
   }
   const service: OutputService = {
     reviewModels: deps.reviewModels ?? (async () => ({ options: [], incomplete: false })),
@@ -2094,11 +2201,74 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       const { record, inserted } = await tx(context, async (t) => {
         const existing = await t.get<Record>(collection, id);
         if (existing) return { record: existing.value, inserted: false };
-        const [duplicate] = await indexed(t, context, {
+        let [duplicate] = await indexed(t, context, {
           kind: 'duplicate',
           fingerprint,
           ...(facts.direct && !facts.obligationKey ? { runId: call.origin.runId } : {}),
         });
+        let verifiedHumanTaskId: string | undefined;
+        let suppressedAlreadyClaimed = false;
+        if (
+          !duplicate &&
+          !facts.direct &&
+          facts.valid &&
+          input.content.type === 'text' &&
+          input.content.purpose === 'human_task_created' &&
+          input.itemRef?.type === 'task' &&
+          facts.taskWorker === 'human'
+        ) {
+          const receiptRow = await t.get<HumanTaskCreationReceipt>(
+            HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+            input.itemRef.id,
+          );
+          const matchesRun =
+            receiptRow !== null &&
+            receiptRow.value.taskId === input.itemRef.id &&
+            receiptRow.value.principalId === context.principalId &&
+            receiptRow.value.conversationId === call.origin.conversationId &&
+            receiptRow.value.runId === call.origin.runId;
+          if (matchesRun) {
+            const priorId = receiptRow.value.noticeRequestId;
+            if (priorId && priorId !== id) {
+              const prior = (await t.get<Record>(collection, priorId))?.value;
+              const priorActiveOrDelivered =
+                prior !== undefined &&
+                (!['cancelled', 'expired', 'failed'].includes(prior.status) ||
+                  prior.deliveries.some(
+                    (d) => d.state === 'written' || d.state === 'unknown_outcome',
+                  ));
+              if (priorActiveOrDelivered) {
+                duplicate = prior;
+              } else if (!prior) {
+                suppressedAlreadyClaimed = true;
+              } else {
+                await t.put(HUMAN_TASK_CREATION_RECEIPTS_COLLECTION, {
+                  id: receiptRow.id,
+                  expectedRevision: receiptRow.revision,
+                  value: {
+                    ...receiptRow.value,
+                    noticeRequestId: id,
+                    claimedAt: candidate.createdAt,
+                  },
+                });
+                verifiedHumanTaskId = receiptRow.value.taskId;
+              }
+            } else {
+              if (!priorId) {
+                await t.put(HUMAN_TASK_CREATION_RECEIPTS_COLLECTION, {
+                  id: receiptRow.id,
+                  expectedRevision: receiptRow.revision,
+                  value: {
+                    ...receiptRow.value,
+                    noticeRequestId: id,
+                    claimedAt: candidate.createdAt,
+                  },
+                });
+              }
+              verifiedHumanTaskId = receiptRow.value.taskId;
+            }
+          }
+        }
         const value: Record = {
           requestId: id,
           version: 1,
@@ -2109,14 +2279,21 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           direct: facts.direct,
           evidenceVersion: hash(facts.evidence),
           ...(facts.obligationKey ? { obligationKey: facts.obligationKey } : {}),
+          ...(verifiedHumanTaskId ? { verifiedHumanTaskId } : {}),
           fingerprint,
           ...(facts.sourceKey && { sourceKey: facts.sourceKey }),
           createdAt: candidate.createdAt,
           notifiedVersion: 0,
-          status: facts.valid ? (duplicate?.status ?? 'accepted') : 'cancelled',
-          reason: facts.valid
-            ? (duplicate?.reason ?? 'accepted')
-            : (facts.reason ?? 'item_changed'),
+          status: !facts.valid
+            ? 'cancelled'
+            : suppressedAlreadyClaimed
+              ? 'suppressed'
+              : (duplicate?.status ?? 'accepted'),
+          reason: !facts.valid
+            ? (facts.reason ?? 'item_changed')
+            : suppressedAlreadyClaimed
+              ? 'human_task_notice_already_claimed'
+              : (duplicate?.reason ?? 'accepted'),
           deliveries: duplicate?.deliveries ?? [],
           ...(duplicate?.decision ? { decision: duplicate.decision } : {}),
           ...(duplicate
@@ -2148,7 +2325,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           : reasonCode(record.reason, 'host_policy'),
         ...(record.mergedInto && { merged_into: record.mergedInto }),
       });
-      if (record.mergedInto || record.status === 'cancelled') {
+      if (record.mergedInto || record.status === 'cancelled' || record.status === 'suppressed') {
         await publish(context, record);
         return result(await read(context, id));
       }
@@ -2532,6 +2709,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
       );
       for (const { value: r } of windows)
         if (r.engagement && !r.engagement.closed) watchEngagement(context, r);
+      try {
+        await pruneStaleHumanTaskCreationReceipts(context);
+      } catch (error) {
+        deps.onError(error);
+      }
     },
     isIdle: () => jobs.size === 0 && claiming.size === 0 && observing.size === 0,
     async close() {

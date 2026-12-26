@@ -136,6 +136,31 @@ export function currentModelChoice(
   );
 }
 
+export function canUseModelSelection({
+  active,
+  historyKind,
+  kind,
+  current,
+  listed,
+  modelCount,
+}: {
+  active: boolean;
+  historyKind?: string | undefined;
+  kind?: string | undefined;
+  current?: RuntimeModelSelection | undefined;
+  listed?: RuntimeModel | undefined;
+  modelCount: number;
+}) {
+  return Boolean(
+    active ||
+      (historyKind && historyKind !== 'pi' && historyKind !== 'codex' && modelCount === 0) ||
+      (current &&
+        (listed
+          ? listed.available !== false
+          : !historyKind && kind !== 'codex' && modelCount === 0)),
+  );
+}
+
 export function modelSourceLabel(model: RuntimeModel) {
   if (model.source === 'native' && model.sourceName) return model.sourceName;
   if (model.source === 'native') return t('desktop.chat.nativeRuntimeModel');

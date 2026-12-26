@@ -85,6 +85,7 @@ function sessionFingerprint(
         tools: snapshot.tools,
         ...optional('purpose', snapshot.purpose),
         ...optional('cwd', snapshot.cwd),
+        ...optional('managedWorkspace', snapshot.managedWorkspace),
         ...optional('model', snapshot.model),
         ...optional('permission', snapshot.permission),
         ...optional('env', snapshot.env),
@@ -977,6 +978,10 @@ export class Harness {
       throw new Error('Session cwd unsupported or not absolute');
     if (options.systemPrompt && !this.driver.capabilities.systemPrompt)
       throw new Error('System prompt unsupported');
+    const managedWorkspace =
+      options.managedWorkspace === true && options.cwd && options.purpose !== 'sidechat'
+        ? (true as const)
+        : undefined;
     const mounted = [...this.extensions.values()].sort((a, b) => a.id.localeCompare(b.id));
     const names = new Set(mounted.flatMap((e) => e.tools?.map((t) => t.name) ?? []));
     if (options.toolNames?.some((name) => !names.has(name)))
@@ -1001,6 +1006,7 @@ export class Harness {
         tools,
         ...optional('purpose', options.purpose),
         ...optional('cwd', options.cwd),
+        ...optional('managedWorkspace', managedWorkspace),
         ...optional('model', model),
         ...optional('permission', options.permission),
         ...optional('env', env),
@@ -1014,6 +1020,7 @@ export class Harness {
         tools,
         ...optional('purpose', options.purpose),
         ...optional('cwd', options.cwd),
+        ...optional('managedWorkspace', managedWorkspace),
         ...optional('model', model),
         ...optional('permission', options.permission),
         ...optional('env', env),

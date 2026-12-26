@@ -28,7 +28,7 @@ For a persistent deployment, set these in your service's secret store and reuse 
 
 ### Issue individual Host Tokens
 
-Sign in at `/admin/tokens` with the Admin Token. Choose **生成 Host Token**, enter an optional note, set the Runtime limit (1–1000, default 1) and optionally choose an expiry in local time. Copy the secret when it appears. Give the user the Hub origin and this Host Token for the existing **Hub 中继** settings in desktop 1.2.0. Phone pairing still uses the Runtime's one-time invitation.
+Sign in at `/admin/tokens` with the Admin Token. Choose **生成 Host Token**, enter an optional note, set the Runtime limit (1–1000, default 1) and optionally choose an expiry in local time. Copy the secret when it appears. Share the Hub URL and Host Token with the user. On the desktop, open **Settings → Multi-device** and click **Configure** next to **Remote relay (Hub)**. Enter both values and click **Save and enable**. Once connected, choose **Add new device → Remote (Hub)**. Use the one-time pairing code on the phone.
 
 The first WebSocket connection binds the supplied Host ID. Offline hosts keep their slots. The limit counts distinct IDs. Disable or expiry disconnects the affected hosts but retains their bindings for reactivation or renewal. Unbinding frees a slot and prevents that ID from reconnecting with the same token. Revocation is permanent and releases all bindings. The server's original Host Token remains unrestricted and separate. Keep it private.
 

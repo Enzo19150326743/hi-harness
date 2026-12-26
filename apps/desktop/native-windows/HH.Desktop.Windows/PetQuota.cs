@@ -7,7 +7,7 @@ internal sealed record PetQuota(string ProfileId, string Kind, PetQuotaLimit[] L
     public string Runtime => Kind switch {
         "codex" => "Codex", "claude-code" => "Claude Code", "openclaw" => "OpenClaw",
         "opencode" => "OpenCode", "antigravity" => "Antigravity", "gemini" => "Gemini",
-        "dsh" => "DeepSeek Harness", "pi" => "Pi", _ => Kind
+        "dsh" => "DeepSeek Harness", "pi" => "Pi", "qwen-code" => "Qwen Code", _ => Kind
     };
 }
 

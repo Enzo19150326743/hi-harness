@@ -10,6 +10,7 @@ export const runtimeKinds = [
   'antigravity',
   'gemini',
   'dsh',
+  'qwen-code',
 ] as const;
 export const installableHarnessKinds = [
   'codex',
@@ -20,6 +21,7 @@ export const installableHarnessKinds = [
   'antigravity',
   'gemini',
   'dsh',
+  'qwen-code',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
 /** Latest in-memory snapshot for one managed install or update on the Runtime host. */
@@ -72,6 +74,8 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   installPlans?: Partial<Record<InstallableHarnessKind, HarnessInstallPlan>>;
   /** Only administrators receive the login command, which can include a private host path. */
   claudeCodeLoginCommand?: string;
+  /** Shell command that launches Qwen Code on the Runtime host for /auth sign-in. */
+  qwenCodeSignInCommand?: string;
   /** Usable default on the Runtime host, across supported transports. */
   openCodeVersion?: string;
   /** Version of a local OpenCode CLI with a verified ACP connection. */
@@ -422,6 +426,7 @@ export function runtimeSessionConfigurationKey(
   return JSON.stringify([
     ...(includeSystemPrompt ? [value?.systemPrompt ?? ''] : []),
     value?.cwd ?? null,
+    ...(value?.managedWorkspace ? [{ managedWorkspace: true }] : []),
     value?.toolNames === undefined ? null : [...value.toolNames].sort(),
     ...(includeModel && value?.model ? [value.model.provider ?? null, value.model.id] : []),
     ...(includeModel && value?.model?.reasoningEffort

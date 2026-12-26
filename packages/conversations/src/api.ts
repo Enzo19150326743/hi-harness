@@ -30,6 +30,23 @@ export interface ExternalMessageInput {
   /** Evidence cited by a Main Chat output. Results named here are marked as reported. */
   evidenceRefs?: readonly string[];
 }
+export interface ConditionalExternalMessageOptions {
+  /**
+   * Re-validate caller preconditions inside the same storage transaction before appending.
+   * Return `null` to skip appending without mutating conversation messages.
+   */
+  prepare(
+    tx: import('@hi-harness/storage').StorageTransaction,
+  ): Promise<ExternalMessageInput | null>;
+  /**
+   * Optional follow-up state update committed atomically in the same storage transaction
+   * after the external message is appended (or idempotently matched).
+   */
+  onAppended?(
+    tx: import('@hi-harness/storage').StorageTransaction,
+    message: MessageView,
+  ): Promise<void>;
+}
 export interface DeliverMessageInput {
   /** Trusted host operations that neither wake nor steer the model. */
   transcriptOnly?: true;
@@ -344,6 +361,10 @@ export interface ConversationService {
     context: RequestContext,
     input: ExternalMessageInput,
   ): Promise<MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }>;
+  appendExternalMessageIf(
+    context: RequestContext,
+    options: ConditionalExternalMessageOptions,
+  ): Promise<(MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }) | null>;
   resume(context: RequestContext): Promise<void>;
   /** Pause queue dispatch only if the service is still idle after pending dispatches settle. */
   tryPauseDispatch(isIdle: () => boolean): Promise<boolean>;

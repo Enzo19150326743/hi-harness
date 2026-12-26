@@ -135,9 +135,17 @@ export async function writeMemory(
         : (current ?? defaults);
     if (expectedText !== undefined && visible !== expectedText)
       throw new ApplicationError('conflict', 'The profile changed. Reload it before saving.');
-    const managed = /<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/;
-    if (file === 'user' && current?.match(managed)?.[0] !== text.match(managed)?.[0])
-      throw new ApplicationError('conflict', 'Correct a managed preference in the memory list.');
+    if (file === 'user') {
+      // The language setting owns this hidden line, even for full-document edits.
+      const language = readCommunicationLanguage(current ?? '');
+      const managed = /<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/;
+      const delimiters = /<!-- hh-memory:(?:start|end) -->/g;
+      const block = text.match(managed)?.[0];
+      // Only one intact, unchanged block can still be system-owned.
+      if (!block || block !== current?.match(managed)?.[0] || text.match(delimiters)?.length !== 2)
+        text = text.replace(delimiters, '');
+      text = updateLanguageLine(text, language ? languageLabel + language : null);
+    }
     return text;
   });
 }

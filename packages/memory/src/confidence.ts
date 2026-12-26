@@ -30,10 +30,44 @@ export function updateConfidence(
   return relation === 'contradict' ? current * (1 - weight) : current + weight * (1 - current);
 }
 
-export function independentSources(previous: MemoryDocument, sources: readonly MemorySource[]) {
-  const seen = new Set(previous.sources.flatMap((s) => [s.sourceId, s.sourceRef, s.text.trim()]));
-  return sources.filter(
-    (s) =>
-      !seen.has(s.sourceId) && (!s.sourceRef || !seen.has(s.sourceRef)) && !seen.has(s.text.trim()),
+export const globalPromotionMinConfidence = 0.85;
+export const globalPromotionMinEvidenceCount = 2;
+
+export function isTrustedUserSource(source: MemorySource) {
+  return (
+    source.role === 'user' && source.origin === 'session' && source.preferenceEligible === true
   );
+}
+
+function sourceKeys(source: MemorySource) {
+  const keys = [source.sourceId, source.text.trim()];
+  if (source.sourceRef) keys.push(source.sourceRef);
+  return keys;
+}
+
+export function independentTrustedSourceCount(sources: readonly MemorySource[]) {
+  const seen = new Set<string>();
+  let count = 0;
+  for (const source of sources) {
+    if (!isTrustedUserSource(source)) continue;
+    const keys = sourceKeys(source);
+    if (!keys.some((key) => seen.has(key))) count++;
+    for (const key of keys) seen.add(key);
+  }
+  return count;
+}
+
+export function meetsGlobalPromotionThreshold(
+  sources: readonly MemorySource[],
+  confidence: number,
+) {
+  return (
+    confidence >= globalPromotionMinConfidence &&
+    independentTrustedSourceCount(sources) >= globalPromotionMinEvidenceCount
+  );
+}
+
+export function independentSources(previous: MemoryDocument, sources: readonly MemorySource[]) {
+  const seen = new Set(previous.sources.flatMap(sourceKeys));
+  return sources.filter((source) => !sourceKeys(source).some((key) => seen.has(key)));
 }

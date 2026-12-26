@@ -20,7 +20,7 @@
   <a href="mailto:hi.harness.official@gmail.com"><img src="docs/assets/readme/links/email.png" alt="Email hi harness" width="85" height="28"></a>
 </p>
 
-<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness."></p>
+<p align="center"><img src="docs/assets/readme/hero-en.webp" width="900" alt="hi bot and the harnesses you can use for Main Chat."></p>
 
 <p align="center"><a href="https://hi-harness.com/demo/">Try the interactive demo →</a></p>
 
@@ -34,9 +34,7 @@ hi harness gives the Harness you already use that ability.
 
 ## Meet hi bot
 
-hi bot is your desktop companion in hi harness. It keeps you up to date, brings important changes to your attention, and lets you weigh in without keeping a chat window open.
-
-On macOS, the desktop pet folds into an icon at the top of the window when it covers a Main Chat message. Click the icon to bring the pet back. It stays expanded when you switch windows and can fold again once the overlap clears.
+On macOS and Windows, click hi bot to chat without opening the main window. Click the bell to check unread messages, to-dos, and task progress.
 
 https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
@@ -46,11 +44,11 @@ https://github.com/user-attachments/assets/757df03d-48fa-49c3-8b6f-0ae78d23bb04
 
 ### Proactive Action
 
-Channel plugins connect hi harness to Feishu, DingTalk, and desktop notifications. Use Composio to connect Gmail and other apps.
+Suppose you ask hi bot to track a Friday release. You connect Feishu and follow the release checklist. When someone moves the release to Thursday, hi bot checks your goal and recent progress to decide whether to adjust the plan or alert you.
 
-A separate Decision Model weighs each incoming event against your context, goals, and progress. It can start work, wait for more information, or keep a record. You can configure the decision model independently of the Harness that does the work.
+You can also connect DingTalk and desktop notifications, or use Composio for Gmail and other apps. [Connect a source](docs/guides/sources.md)
 
-<p align="center"><img src="docs/assets/readme/core/routing-en.svg" width="840" alt="App events pass through a Decision Model before work begins."></p>
+<p align="center"><img src="docs/assets/readme/core/routing-en.svg" width="840" alt="By default, the Main Chat model checks incoming events against your goals and progress to decide when to follow up."></p>
 
 ### Continuous Follow-up
 
@@ -78,8 +76,8 @@ hi harness then checks your current activity, quiet hours, and notification budg
 
 ## Open and extensible
 
-- **Bring your own Harness.** Version 1.2.0 supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness. Choose [any of the seven](docs/reference/runtimes.md) for Main Chat.
-- **Connect your apps.** Follow Feishu documents you authorize. With event decisions enabled, relevant edits can trigger a follow-up.
+- **Choose a harness.** Codex, Claude Code, OpenClaw, OpenCode, Pi CLI, Google Antigravity CLI, DeepSeek Harness, and Gemini CLI [all work in Main Chat](docs/reference/runtimes.md).
+- **Connect your apps.** Follow a Feishu document and let hi harness check whether an edit affects your goal.
 - **Choose where to run it.** Run the desktop client and Runtime Service together, or host the service separately.
 - **Build on it.** Add connections and tools with a Channel Plugin, or integrate another Harness through the Harness Adapter.
 
@@ -91,12 +89,12 @@ hi harness then checks your current activity, quiet hours, and notification budg
 | ------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **macOS**           | Apple silicon, macOS 14+               | [Signed and notarized DMG](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-macos-arm64.dmg)                                                                                                   |
 | **Windows**         | Windows 11 x64, test devices only      | [Test EXE](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-windows-x64-TEST.exe) with a self-signed certificate. [Review the trust change](docs/guides/install.md#windows) before installing. |
-| **Android**         | Android 7.0+, ARM64 or ARMv7           | [Download APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                                                   |
-| **iOS**             | TestFlight                             | External testing is not yet open.                                                                                                                                                                                          |
+| **Android**         | Android 7.0+, ARM64, ARMv7, or x86_64  | [Download APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)                                                                                                                   |
+| **iOS**             | iPhone beta                            | [Join TestFlight](https://testflight.apple.com/join/NKF5XE3n)                                                                                                                                                              |
 | **Web**             | A browser with WebCrypto and IndexedDB | [Open the Web client](https://web.hi-harness.com/)                                                                                                                                                                         |
 | **Runtime Service** | macOS or Windows                       | Included with the desktop installers or [built from source](docs/developers/source-dev.md#build-and-start-the-runtime-service)                                                                                             |
 
-See [Download and install](docs/guides/install.md) for checksums and setup. To continue a conversation from a phone or browser, [pair with Direct or Relay Hub](docs/guides/multi-device.md). Use Direct if your device can reach the Runtime over the local network or at a public HTTPS address. Otherwise, [request official Hub access](https://apply.hi-harness.com/), or [run your own Hub](apps/hub/README.md). Keep the Runtime host online.
+See [Download and install](docs/guides/install.md) for checksums and setup. To continue a conversation from a phone or browser, [pair with Direct or Relay Hub](docs/guides/multi-device.md). Use Direct if your device can reach the Runtime over the local network or at a public HTTPS address. Otherwise, [request official Hub access](https://apply.hi-harness.com/), or [run your own Hub](apps/hub/README.md). Tasks run on your computer. Keep it online and awake. A paired iPhone can also [notify you of goal updates](docs/guides/multi-device.md#iphone-notifications).
 
 <p align="center"><strong>Join our WeChat group</strong><br>Chat with the team in Chinese, ask questions, and share feedback.</p>
 
@@ -119,7 +117,7 @@ For service-only development on macOS, run `pnpm runtime:dev`.
 
 ### Connect your Harness
 
-Open **Settings → Runtime**, choose the Harness you already use, and click **Set as runtime**. If it needs setup, follow the [Harness and model guide](docs/guides/runtime-model.md).
+Open **Settings → Runtime** and choose a harness from **Main Chat runtime**. If it needs setup, follow the [harness and model guide](docs/guides/runtime-model.md).
 
 ### Create your first goal
 
@@ -202,7 +200,7 @@ node --test --test-concurrency=2 tests/desktop/paged-chat.platform.test.mjs test
 
 ## Acknowledgements
 
-Thanks to the teams behind [Codex](https://github.com/openai/codex), Claude Code, [OpenCode](https://github.com/anomalyco/opencode), [OpenClaw](https://github.com/openclaw/openclaw), [Pi](https://github.com/earendil-works/pi), Antigravity, and [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
+Thanks to the teams behind [Codex](https://github.com/openai/codex), Claude Code, [OpenCode](https://github.com/anomalyco/opencode), [OpenClaw](https://github.com/openclaw/openclaw), [Pi](https://github.com/earendil-works/pi), Antigravity, Gemini CLI, and [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 Thanks to [Composio](https://composio.dev) for event integration.
 

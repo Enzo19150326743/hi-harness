@@ -8,26 +8,15 @@ Choose [Bug report or Feature request](https://github.com/hi-harness/hi-harness/
 
 Ask setup and usage questions in [Q&A](https://github.com/hi-harness/hi-harness/discussions/categories/q-a). Explore early proposals in [Ideas](https://github.com/hi-harness/hi-harness/discussions/categories/ideas). Report suspected vulnerabilities privately using the [security policy](SECURITY.md).
 
-## Branching and Release Workflow
+## Branching Workflow
 
-We develop, integrate and test each release on a dedicated branch before merging it into `main`.
-
-| Change                                               | Target branch               |
-| ---------------------------------------------------- | --------------------------- |
-| New features and improvements                        | `release-<version>`         |
-| Fixes for bugs introduced during release development | The affected release branch |
-| Patches for released versions                        | `hotfix-<version>`          |
-| Changes independent of a release                     | `main`                      |
-
-Check [Milestones](https://github.com/hi-harness/hi-harness/milestones) for upcoming releases, planned work and development branches.
-
-Create your working branch from the target branch and select the same branch as the **base** of your pull request. If you’re unsure which branch to use, ask a maintainer in the relevant issue or in [Discussions](https://github.com/hi-harness/hi-harness/discussions).
-
-Release branch maintainers are responsible for keeping their branches up to date with relevant changes from `main`.
+Create a working branch from the latest `main` and open your pull request against `main`. [Milestones](https://github.com/hi-harness/hi-harness/milestones) track planned work for upcoming releases.
 
 ## Open a pull request
 
-Follow the developer contribution guide ([English](docs/developers/contribute.md) or [Simplified Chinese](docs/zh/developers/contribute.md)) and open a focused pull request against your chosen target branch. Explain what changed, why, what you verified, and who or what the change affects. Use `Closes #123` for a complete fix or `#123` for partial work.
+Follow the developer contribution guide ([English](docs/developers/contribute.md) or [Simplified Chinese](docs/zh/developers/contribute.md)) and keep each pull request focused on one change. Explain what changed, why, what you verified, and who or what the change affects. Use `Closes #123` for a complete fix or `#123` for partial work.
+
+Merging into `main` requires one approval, resolved review threads, and passing required checks. New code changes invalidate existing approvals. Maintainers normally use **Squash and merge**.
 
 The [Code of Conduct](CODE_OF_CONDUCT.md) applies to all community spaces.
 
@@ -44,11 +33,11 @@ Use the Node.js version in `.nvmrc` and the pnpm version in `package.json`. From
 | Windows Desktop (on Windows x64 with .NET 10) | `pnpm check:desktop:windows`                                                                                                                         |
 | Driver Compatibility (Node.js 24, Bash)       | `bash scripts/dev/test-harness.sh pi fixed`. Replace `pi` with `codex`, `openclaw`, `opencode`, or `dsh`. Use `latest` to reproduce the daily check. |
 
-To see which checks your PR selects, replace `<target-branch>` with the PR base. Here, `upstream` points to the official hi harness repository.
+To see which checks your PR selects, compare your branch with `upstream/main`. Here, `upstream` points to the official hi harness repository.
 
 ```sh
 git fetch upstream
-base=$(git merge-base HEAD "upstream/<target-branch>")
+base=$(git merge-base HEAD upstream/main)
 node scripts/dev/ci-scope.mjs "$base" HEAD
 ```
 

@@ -75,6 +75,19 @@ function eventTargetKey(target: { type: string; id: string }): string {
   return JSON.stringify([target.type, target.id]);
 }
 
+const upgradedDecisionIndexDbs = new WeakSet<DatabaseSync>();
+
+function hasTaskCreatedDecisionIndex(db: DatabaseSync): boolean {
+  if (upgradedDecisionIndexDbs.has(db)) return true;
+  const row = prepareCached(
+    db,
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'records_chat_message_decision'",
+  ).get() as { sql?: unknown } | undefined;
+  const ready = typeof row?.sql === 'string' && row.sql.includes("'task-created:*'");
+  if (ready) upgradedDecisionIndexDbs.add(db);
+  return ready;
+}
+
 function queryConversationRows(
   db: DatabaseSync,
   table: string,
@@ -89,7 +102,7 @@ function queryConversationRows(
     `CASE WHEN ${field} GLOB '[0-9]*' THEN julianday(${field}) END`;
   const human = "json_extract(value,'$.role')='user' AND json_extract(value,'$.origin') IS NULL";
   const decision = `(json_extract(value,'$.role')<>'system' OR json_extract(value,'$.sourceRef') GLOB 'goal:*'
-  OR json_extract(value,'$.sourceRef') GLOB 'speak:*')`;
+  OR json_extract(value,'$.sourceRef') GLOB 'speak:*' OR json_extract(value,'$.sourceRef') GLOB 'task-created:*')`;
   const workConversation = "json_extract(value,'$.view.conversationId')";
   const workMessage = "json_extract(value,'$.view.messageId')";
   const workRun = "json_extract(value,'$.view.runId')";
@@ -183,7 +196,11 @@ function queryConversationRows(
         add('(' + decision + " OR json_extract(value,'$.sourceRef') GLOB 'output-digest:*')");
       } else if (query.eventDecision) {
         add(decision);
-        if (query.conversationId && query.latest) index = 'records_chat_message_decision';
+        if (query.conversationId && query.latest) {
+          index = hasTaskCreatedDecisionIndex(db)
+            ? 'records_chat_message_decision'
+            : 'records_chat_message_seq';
+        }
       }
       if (query.cardResponses) {
         add("json_extract(value,'$.cardResponse') IS NOT NULL");

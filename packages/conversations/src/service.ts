@@ -46,7 +46,13 @@ import type {
   MessageReceipt,
   SendMessageInput,
 } from '@hi-harness/contracts';
-import type { ConversationService, DeliverMessageInput, DeliveryReceipt } from './api.js';
+import type {
+  ConditionalExternalMessageOptions,
+  ConversationService,
+  DeliverMessageInput,
+  DeliveryReceipt,
+  ExternalMessageInput,
+} from './api.js';
 import type {
   ConversationDependencies,
   ConversationRunUpdate,
@@ -518,6 +524,83 @@ export function createManagedConversationService(
     );
     await indexTranscriptMessage(state.tx, message);
     await change(state, { type: 'message.created', message: structuredClone(message) });
+    return message;
+  }
+  async function appendExternalMessageInState(
+    state: ConversationRows,
+    { evidenceRefs, ...input }: ExternalMessageInput,
+  ): Promise<MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }> {
+    identifier(input.messageKey);
+    textInput(input.text, 32_000);
+    textInput(input.sourceRef, 1000);
+    await requireConversation(state, input.conversationId);
+    const externalKey = digest([input.conversationId, input.messageKey]);
+    const prefix = `speak:${input.conversationId}:`;
+    if (
+      (await state.get('conversation-deliveries', externalKey)) ||
+      (await state.get('conversation-steering', externalKey)) ||
+      (
+        await state.work({
+          conversationId: input.conversationId,
+          clientMessageId: input.messageKey,
+          limit: 1,
+        })
+      )[0]
+    )
+      throw new ApplicationError('conflict', 'Message key already used for delivery');
+    const previous = await state.get('conversation-external', externalKey);
+    let message: MessageView;
+    if (previous) {
+      if (previous.digest !== digest(input))
+        throw new ApplicationError('conflict', 'External message key reused');
+      message = (await state.message(input.conversationId, previous.messageId))!;
+    } else {
+      message = await append(state, {
+        conversationId: input.conversationId,
+        role: 'system',
+        text: input.text,
+        sourceRef: input.sourceRef,
+        ...(input.transcriptOnly && { transcriptOnly: true }),
+      });
+      await input.beforeCommit?.(state.tx);
+      await state.insert('conversation-external', externalKey, {
+        digest: digest(input),
+        messageId: message.messageId,
+      });
+      if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
+        await reportSidechatResults(state, message, evidenceRefs);
+    }
+    if (input.sourceRef.startsWith(prefix)) {
+      const deadline = performance.now() + 100;
+      const midnight = new Date(message.createdAt);
+      midnight.setHours(0, 0, 0, 0);
+      const dayStart = midnight.toISOString();
+      const recentMessages = await state.messages({ latest: true, limit: 257 });
+      const end = recentMessages.length;
+      const since = new Date(Date.parse(message.createdAt) - 2 * 60 * 60 * 1000).toISOString();
+      let last2h = 0,
+        sinceHuman = 0,
+        sawHuman = false;
+      for (let i = end - 1; i >= 0; i--) {
+        // Optional receipt metadata: omit incomplete counts, including on replay.
+        if (end - i > 256 || performance.now() >= deadline) return message;
+        const row = recentMessages[i]!;
+        if (row.createdAt < dayStart) break;
+        if (row.conversationId !== message.conversationId || row.seq > message.seq) continue;
+        const recent = row.createdAt >= since;
+        if (!recent && sawHuman) break;
+        if (row.role === 'user' && !row.origin) {
+          if (sinceHuman < 5) return message;
+          sawHuman = true;
+        }
+        if (row.sourceRef?.startsWith(prefix)) {
+          if (recent) last2h++;
+          if (!sawHuman) sinceHuman++;
+        }
+      }
+      if (sinceHuman < 5 || performance.now() >= deadline) return message;
+      return { ...message, speakBudget: { last2h, sinceHuman } };
+    }
     return message;
   }
   const sameAuthority = (a: RequestContext, b: RequestContext) =>
@@ -3632,79 +3715,15 @@ export function createManagedConversationService(
         const record = await state.get(sidechatHandoffCollection, conversationId);
         return record && sidechatHandoffView(record);
       }),
-    appendExternalMessage(context, { evidenceRefs, ...input }) {
-      identifier(input.messageKey);
-      textInput(input.text, 32_000);
-      textInput(input.sourceRef, 1000);
+    appendExternalMessage(context, input) {
+      return transaction(context, (state) => appendExternalMessageInState(state, input));
+    },
+    appendExternalMessageIf(context, options: ConditionalExternalMessageOptions) {
       return transaction(context, async (state) => {
-        await requireConversation(state, input.conversationId);
-        const externalKey = digest([input.conversationId, input.messageKey]);
-        const prefix = `speak:${input.conversationId}:`;
-        if (
-          (await state.get('conversation-deliveries', externalKey)) ||
-          (await state.get('conversation-steering', externalKey)) ||
-          (
-            await state.work({
-              conversationId: input.conversationId,
-              clientMessageId: input.messageKey,
-              limit: 1,
-            })
-          )[0]
-        )
-          throw new ApplicationError('conflict', 'Message key already used for delivery');
-        const previous = await state.get('conversation-external', externalKey);
-        let message: MessageView;
-        if (previous) {
-          if (previous.digest !== digest(input))
-            throw new ApplicationError('conflict', 'External message key reused');
-          message = (await state.message(input.conversationId, previous.messageId))!;
-        } else {
-          message = await append(state, {
-            conversationId: input.conversationId,
-            role: 'system',
-            text: input.text,
-            sourceRef: input.sourceRef,
-            ...(input.transcriptOnly && { transcriptOnly: true }),
-          });
-          await input.beforeCommit?.(state.tx);
-          await state.insert('conversation-external', externalKey, {
-            digest: digest(input),
-            messageId: message.messageId,
-          });
-          if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
-            await reportSidechatResults(state, message, evidenceRefs);
-        }
-        if (input.sourceRef.startsWith(prefix)) {
-          const deadline = performance.now() + 100;
-          const midnight = new Date(message.createdAt);
-          midnight.setHours(0, 0, 0, 0);
-          const dayStart = midnight.toISOString();
-          const recentMessages = await state.messages({ latest: true, limit: 257 });
-          const end = recentMessages.length;
-          const since = new Date(Date.parse(message.createdAt) - 2 * 60 * 60 * 1000).toISOString();
-          let last2h = 0,
-            sinceHuman = 0,
-            sawHuman = false;
-          for (let i = end - 1; i >= 0; i--) {
-            // Optional receipt metadata: omit incomplete counts, including on replay.
-            if (end - i > 256 || performance.now() >= deadline) return message;
-            const row = recentMessages[i]!;
-            if (row.createdAt < dayStart) break;
-            if (row.conversationId !== message.conversationId || row.seq > message.seq) continue;
-            const recent = row.createdAt >= since;
-            if (!recent && sawHuman) break;
-            if (row.role === 'user' && !row.origin) {
-              if (sinceHuman < 5) return message;
-              sawHuman = true;
-            }
-            if (row.sourceRef?.startsWith(prefix)) {
-              if (recent) last2h++;
-              if (!sawHuman) sinceHuman++;
-            }
-          }
-          if (sinceHuman < 5 || performance.now() >= deadline) return message;
-          return { ...message, speakBudget: { last2h, sinceHuman } };
-        }
+        const input = await options.prepare(state.tx);
+        if (!input) return null;
+        const message = await appendExternalMessageInState(state, input);
+        await options.onAppended?.(state.tx, message);
         return message;
       });
     },

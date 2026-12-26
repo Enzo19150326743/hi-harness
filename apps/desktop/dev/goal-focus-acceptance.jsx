@@ -1,5 +1,6 @@
 import { preserveNewerGoals, useGoalPages } from '../src/renderer/pages/goals/goal-pages';
 import { GoalRuntimeDetail } from '../src/renderer/app/App';
+import { ChatView } from '../src/renderer/pages/chat/chat';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page';
 import { client } from '../src/renderer/host/chat-client';
 import { useState } from 'react';
@@ -430,6 +431,7 @@ async function verifyWorkspace() {
     throw Error('The citation did not open the original message');
   if (citation.closest('dialog[open]:not([inert])'))
     throw Error('Progress details still block the cited message in the same goal');
+  const citedMessage = openedMessage;
   click('.goal-tabs button');
   click('button.goal-complete');
   const dialog = await waitFor('dialog.completion-check');
@@ -445,6 +447,7 @@ async function verifyWorkspace() {
   if (editor.value !== goal.rules[0] || !find('.goal-rule-text'))
     throw Error('Editing must open the rule in a dialog over the list');
   click('.goal-rule-dialog .detail-head-actions button');
+  await waitFor('body:not(:has(.goal-rule-dialog[open]))');
   click('.goal-tabs button:nth-child(4)');
   await waitFor('.goal-schedules .schedule-item button');
   if (find('.goal-toggle-activity[aria-expanded=true]')) click('.goal-toggle-activity');
@@ -495,6 +498,16 @@ async function verifyWorkspace() {
   await waitFor('.workspace-sheet .sheet-nav');
   verifyDetail('.goal-task-row[data-state=open]', '.workspace-sheet');
   if (!find('.goal-workspace .workspace-sheet')) throw Error('Task replaced the workspace');
+  if (document.activeElement !== find('.workspace-sheet .workspace-return'))
+    throw Error('Opening a task should focus its return button');
+  const side = find('.workspace-sheet').closest('.goal-side');
+  side.style.maxHeight = '120px';
+  side.scrollTop = 80;
+  if (!side.scrollTop) throw Error('Expected a scrollable task sheet');
+  click('.workspace-sheet .sheet-pager button:enabled');
+  await waitFor('.workspace-sheet[data-task-detail-id="proposal"]');
+  if (side.scrollTop !== 0) throw Error('Switching tasks should reset the detail scroll position');
+  side.style.maxHeight = '';
   click('.workspace-sheet .workspace-return');
   click('.goal-detail-tasks .goal-add-task');
   await waitFor('.goal-workspace .workspace-sheet .sheet-title');
@@ -544,6 +557,54 @@ async function verifyWorkspace() {
     action.disabled
   )
     throw Error('The idea preview needs a scrollable message and a visible action');
+
+  // Return from a historical page opened by the citation above.
+  const live = {
+    conversationId: citedMessage.conversationId,
+    goalId: goal.goalId,
+    purpose: 'goal',
+    profileId: 'test',
+    kind: 'codex',
+    model: { id: 'test' },
+    status: 'succeeded',
+    canSend: true,
+    messages: [{ id: 'latest', seq: 501, role: 'user', text: 'Latest', createdAt: now }],
+    events: [],
+    runs: [],
+  };
+  Object.assign(client, {
+    watch: () => ({ close() {}, refresh() {} }),
+    profiles: async () => [{ profileId: 'test', kind: 'codex', availability: 'ready' }],
+    models: async () => [],
+    get: async (_id, _limit, options) =>
+      options?.beforeSeq === citedMessage.seq + 1
+        ? {
+            ...live,
+            messages: [{ ...live.messages[0], id: citedMessage.messageId, seq: citedMessage.seq }],
+          }
+        : live,
+  });
+  flushSync(() =>
+    root.render(
+      <ChatView
+        scopeKey="qa"
+        goal={goal}
+        agentName="Sam"
+        initialChat={live}
+        attention={{ ...citedMessage, kind: 'result', evidenceSeq: citedMessage.seq }}
+        harnessRevision={0}
+        modelSettingsRevision={0}
+        onOpenSettings={() => {}}
+      />,
+    ),
+  );
+  const backToLatest = await waitFor('.evidence-return');
+  backToLatest.focus();
+  if (document.activeElement !== backToLatest) throw Error('Cannot focus the return button');
+  flushSync(() => backToLatest.click());
+  await waitFor('[data-chat-message="latest"]');
+  if (!document.activeElement.matches('.reference-composer[contenteditable=true]'))
+    throw Error('Returning from a citation should restore focus to the live composer');
 }
 function verifyProgressEmptyStates() {
   let ideasOpened = 0;

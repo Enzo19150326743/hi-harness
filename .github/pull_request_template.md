@@ -1,12 +1,4 @@
-<!--
-Before submitting, check that your PR targets the correct branch.
-
-Release plans and development branches
-https://github.com/hi-harness/hi-harness/milestones
-
-Branching and release workflow
-https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#branching-and-release-workflow
--->
+<!-- Set the base branch to main. -->
 
 ## Related issue
 

@@ -24,13 +24,13 @@
 
 ![小嗨首次启动时的昵称和语气设置。邮箱登录入口在「下一步」上方。](../../assets/install/example-zh.png)
 
-1. 选一个显示 **已就绪** 或 **已登录** 的 Agent，点 **下一步**。如果还没有可用的助手，先按提示登录或[配置运行时和模型](runtime-model.md)。
+1. 在 **选择主聊 Runtime** 这一步，选择显示模型名称或 **可用** 的 Harness，点 **下一步**。如果还没有可用的选项，先按提示登录或[配置运行时和模型](runtime-model.md)。
 2. 只想先聊几句，可以跳过 **权限与连接器**。在 **模型配置** 中选好 **主聊模型**，点 **保存并进入**。
 3. 打开 **主聊**，发一句「你能帮我跟进哪些事？」。收到回复后，可以[试着跟进一个目标](first-goal.md)。如果[没有回复](../troubleshooting/no-reply.md)，先检查模型是否可用。
 
 ## Android
 
-支持 Android 7.0 及以上的 ARM64 和 ARMv7 设备。
+支持 Android 7.0 及以上的 ARM64、ARMv7 和 x86_64 设备。
 
 1. [下载 Android 安装包（APK）](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk)，并[核对安装包](#check-the-download)。
 2. 在手机上打开 APK。如果系统提示，只给打开文件的应用临时安装权限，装好后关闭这项权限。
@@ -40,7 +40,10 @@
 
 ## iOS
 
-目前没有公开的 TestFlight 邀请。Relay Hub 邀请仅用于开通中继服务，不能用来安装 iOS 应用。
+1. 在 iPhone 上安装 TestFlight，打开 [hi harness 测试邀请](https://testflight.apple.com/join/NKF5XE3n)，在 TestFlight 中安装小嗨。
+2. 在电脑上打开 **设置 → 多端连接**，通过 Direct 或 Relay Hub [配对 iPhone](multi-device.md)。任务仍在电脑上执行，请保持电脑联网并避免休眠。
+
+Relay Hub 邀请只用于开通中继服务。选择 Direct 直连时，无需申请 Hub。
 
 ## Web
 

@@ -242,6 +242,8 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
+  /** Coordinate the host's locked USER.md write with pending projections. */
+  saveUserProfile(context: RequestContext, write: () => Promise<void>): Promise<void>;
   profileEntries(
     context: RequestContext,
     profile: string,
