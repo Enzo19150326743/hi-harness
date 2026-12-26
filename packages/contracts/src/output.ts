@@ -43,7 +43,7 @@ export interface OutputInput {
   reason?: (typeof outputReasons)[number];
   recheck?: z.infer<typeof OutputRecheckSchema>;
   content:
-    | { type: 'text'; text: string; purpose?: 'human_task_proposal' }
+    | { type: 'text'; text: string; purpose?: 'human_task_created' | 'human_task_proposal' }
     | { type: 'questionnaire' | 'form' | 'artifacts'; data: JsonValue }
     | { type: 'external'; channelId: string; data: JsonValue };
   itemRef?: { type: 'task' | 'goal' | 'event'; id: string };

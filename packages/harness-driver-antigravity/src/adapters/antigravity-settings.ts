@@ -61,7 +61,7 @@ async function hostSettings(directory: string) {
 // host's app directory just because its name resembles a temporary directory.
 const cliFolder = 'hh-cli';
 
-function ownerExited(pid: number) {
+export function ownerExited(pid: number) {
   try {
     process.kill(pid, 0);
     return false;

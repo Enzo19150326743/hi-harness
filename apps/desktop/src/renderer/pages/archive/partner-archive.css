@@ -259,24 +259,18 @@ dialog.archive-editor-dialog {
 .archive-appearance .pet-hint {
   margin-block: 10px 0;
 }
-.archive-preference {
+.archive-save-error {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding-block: 8px;
-  border-bottom: var(--hh-divider-width) solid var(--line);
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--hh-control-radius);
+  background: var(--hh-settings-field-surface);
 }
-.archive-preference > button:first-child {
-  flex: 1;
-  min-width: 0;
-  text-align: start;
-  overflow-wrap: anywhere;
-  line-height: 1.6;
+.archive-save-error p {
+  flex: 1 1 280px;
 }
-.archive-preference span {
-  display: block;
-  color: var(--muted);
-}
-.archive-editor-dialog .settings-form-body textarea.archive-edit-text[rows='4'] {
-  height: 8em;
+.archive-editor-dialog .settings-form-actions {
+  flex-wrap: wrap;
 }

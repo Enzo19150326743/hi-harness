@@ -219,6 +219,7 @@ test('zero-profile Runtime separates installation privileges from account-scoped
     antigravity: false,
     gemini: false,
     dsh: false,
+    'qwen-code': false,
     canManage: false,
   });
   assert.equal((await request(member.token, '/codex')).status, 403);
@@ -555,13 +556,20 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
   const member = localAccount('member');
   let antigravityInstalled = false;
   let claudeInstalled = false;
+  let qwenInstalled = false;
   const claudeEntry = { command: "/test/Ada's tools/claude.exe", args: [], version: '2.1.348' };
+  let qwenEntry = {
+    command: "/test/Ada's tools/node",
+    args: ["/test/Ada's tools/qwen/cli-entry.js"],
+    version: '0.30.9',
+  };
   const installations = {
     discover: async (kind) => {
       if (kind === 'codex') return { command: '/test/codex', args: [], version: '1.0.0' };
       if (kind === 'antigravity' && antigravityInstalled)
         return { command: '/test/agy', args: [], version: '1.5.26' };
       if (kind === 'claude-code' && claudeInstalled) return claudeEntry;
+      if (kind === 'qwen-code' && qwenInstalled) return qwenEntry;
       return undefined;
     },
     install: async (kind) => {
@@ -569,6 +577,10 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
       if (kind === 'claude-code') {
         claudeInstalled = true;
         return claudeEntry;
+      }
+      if (kind === 'qwen-code') {
+        qwenInstalled = true;
+        return qwenEntry;
       }
       return { version: '1.5.26' };
     },
@@ -675,4 +687,28 @@ test('the desktop proxy supports Antigravity setup and Claude Code installation 
     assert.equal(body['claude-code'], true);
     assert.ok(!('claudeCodeLoginCommand' in body));
   }
+
+  assert.equal((await request(member.token, '/qwen-code/install', {})).status, 403);
+  assert.deepEqual(await client.installHarness('qwen-code'), { version: '0.30.9' });
+  const expectedQwenManaged =
+    process.platform === 'win32'
+      ? "& '/test/Ada''s tools/node' '/test/Ada''s tools/qwen/cli-entry.js'"
+      : "'/test/Ada'\\''s tools/node' '/test/Ada'\\''s tools/qwen/cli-entry.js'";
+  for (const status of [
+    await client.harnessInstallation('qwen-code'),
+    await client.harnessInstallations(),
+  ]) {
+    assert.equal(status['qwen-code'], true);
+    assert.equal(status.qwenCodeSignInCommand, expectedQwenManaged);
+  }
+  for (const path of ['', '/qwen-code/status']) {
+    const { body } = await request(member.token, path);
+    assert.equal(body['qwen-code'], true);
+    assert.ok(!('qwenCodeSignInCommand' in body));
+  }
+  qwenEntry = { command: '/test/qwen', args: [], version: '0.30.9' };
+  assert.equal(
+    (await client.harnessInstallation('qwen-code')).qwenCodeSignInCommand,
+    process.platform === 'win32' ? "& '/test/qwen'" : "'/test/qwen'",
+  );
 });

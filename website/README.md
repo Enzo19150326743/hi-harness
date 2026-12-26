@@ -16,9 +16,9 @@ Keep this file when publishing a new static build. To preview with live data, ru
 
 The platform picker links to the latest macOS installer, self-signed Windows **test** installer and Android APK. Keep the Windows warning visible. All three links use GitHub `releases/latest/download/` with the stable filenames in [asset-names.json](../scripts/release/asset-names.json). Publish those assets before deploying the website. The release notes link also gives users access to historical names.
 
-On Android, the main download button also links directly to the APK. The Web entry opens the [Web app](https://web.hi-harness.com/). The iOS entry shows that TestFlight is not open yet. Runtime Service links to the source build guide.
+On Android, the main download button also links directly to the APK. The Web entry opens the [Web app](https://web.hi-harness.com/). The iOS entry and the main download button on iPhone open the [TestFlight invitation](https://testflight.apple.com/join/NKF5XE3n). Runtime Service links to the source build guide.
 
-For local review with the independent [Hub request service](../services/hub-requests/README.md), run `HH_HUB_APPLY_ORIGIN=http://127.0.0.1:4181 pnpm site:build`. The public build defaults to `https://apply.hi-harness.com`.
+For local review with the independent Hub request service, run `HH_HUB_APPLY_ORIGIN=http://127.0.0.1:4181 pnpm site:build`. The public build defaults to `https://apply.hi-harness.com`.
 
 ## Interactive demo
 

@@ -36,6 +36,16 @@ _Android 通常只需扫配对码。直连配置中「安装自签根证书」�
 
 _Host Token 只填在电脑上。请勿分享令牌、配对码或配对链接。_
 
+## iPhone 通知
+
+[安装测试版](install.md#ios)后，通过加密的 Direct 或 Relay Hub 连接配对 iPhone，并在 iOS 中允许通知。在手机上打开 **设置 → 通知管理**，选择要接收的提醒。如果用的是 Mac，还可以在 **设置 → 多端连接** 中查看 **移动端通知提醒** 总开关和这台 iPhone 旁的铃铛开关。
+
+小嗨主动发来的未读消息、目标进展和新分配给你的待办都可以触发提醒。点通知可打开对应的会话、进展或待办。普通聊天回复不会触发系统推送。
+
+Mac 版已配置推送服务。如果你单独部署了 Runtime，请先[配置 iPhone 通知](../developers/source-dev.md#set-up-iphone-notifications)。
+
+![读书会满员后，轻点 iPhone 上的提醒即可查看候补人数和小嗨的建议。](../../assets/guides/iphone-progress-zh.webp)
+
 ## Web
 
 在浏览器中打开[小嗨网页版](https://web.hi-harness.com/)。配对前请确认地址是 `https://web.hi-harness.com/`。

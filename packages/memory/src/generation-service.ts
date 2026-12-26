@@ -50,6 +50,8 @@ import {
 } from './preference-policy.js';
 import {
   conflictDeletionThreshold,
+  globalPromotionMinConfidence,
+  meetsGlobalPromotionThreshold,
   initialConfidence,
   updateConfidence,
   independentSources,
@@ -76,6 +78,8 @@ interface MemoryState {
   promotedIds: string[];
   // Global eligibility is independent of which links fit in the last published index.
   residentIds?: string[];
+  // Previously visible entries taken over by a full-document edit. Keep them searchable.
+  customizedIds?: string[];
   globalIndexDirty?: boolean;
   globalIndexAttemptAt?: number;
   scopedPreferenceIds?: string[];
@@ -86,7 +90,13 @@ interface MemoryState {
   attentionSources?: MemorySource[];
   retiredPreferenceEvidence?: string[];
   retiredPreferenceSources?: string[];
-  pending?: { batchId: string; file: string; before: string; after: string };
+  pending?: {
+    batchId: string;
+    file: string;
+    before: string;
+    after: string;
+    previousIds?: string[];
+  };
 }
 const emptyState = (): MemoryState => ({
   superseded: {},
@@ -125,6 +135,24 @@ const globalIndexIntervalMs = 12 * 60 * 60 * 1000;
 const managedCharacterBudget = 5000;
 function residentIds(state: MemoryState) {
   return state.residentIds ?? state.promotedIds;
+}
+function reconcileProfile(next: MemoryState, previous: MemoryState, text: string) {
+  const block = previous.managedText;
+  const intact =
+    !!block &&
+    text.includes(block) &&
+    text.indexOf(begin) === text.lastIndexOf(begin) &&
+    text.indexOf(end) === text.lastIndexOf(end);
+  // A full-document edit takes ownership of the visible snapshot. Keep
+  // eligible IDs searchable without reinserting deleted lines on rerank.
+  const customized = new Set(next.customizedIds);
+  if (block && !intact) for (const id of residentIds(previous)) customized.add(id);
+  next.customizedIds = next.promotedIds.filter((id) => customized.has(id));
+  next.managedText = intact ? block : '';
+  if (!intact) {
+    next.residentIds = [];
+  }
+  return customized;
 }
 const manualMetadataSchema = candidateSchema
   .pick({ certainty: true, applicability: true, uncertainty: true })
@@ -776,26 +804,21 @@ export function createMemoryService(
 
   /**
    * 依据 promotedIds 重算 USER.md 自动维护区并登记两阶段投影。
-   * entryOf 提供各晋升条目的当前记录；baseManaged 是上一版维护区原文。
+   * Use the previous snapshot to identify exactly which entries the user edited.
    */
   function projectUserFile(
     next: MemoryState,
     baseUser: string,
-    baseManaged: string,
+    previous: MemoryState,
     entryOf: (id: string) => MemoryDocument | undefined,
     pendingBatchId: string,
     candidates = next.promotedIds,
   ) {
-    const oldManaged = baseManaged;
-    if (
-      oldManaged
-        ? !baseUser.includes(oldManaged) ||
-          baseUser.indexOf(begin) !== baseUser.lastIndexOf(begin) ||
-          baseUser.indexOf(end) !== baseUser.lastIndexOf(end)
-        : baseUser.includes(begin) || baseUser.includes(end)
-    )
-      throw new Error('memory_user_section_changed');
+    const customized = reconcileProfile(next, previous, baseUser);
+    const oldManaged = next.managedText;
+    const previousIds = oldManaged ? residentIds(previous) : [];
     const entries = candidates.flatMap((id) => {
+      if (customized.has(id)) return [];
       const entry = entryOf(id);
       const text = corePreferenceText(entry);
       return text && entry ? [{ id, text, entry }] : [];
@@ -843,10 +866,13 @@ export function createMemoryService(
     );
     // Count delimiters, escaped wiki paths and separators. Never truncate a link or
     // reject an otherwise valid memory because the resident context is full.
-    const prefix = baseUser && !baseUser.endsWith('\n') ? '\n' : '';
+    const manual = oldManaged
+      ? baseUser
+      : baseUser.replace(/<!-- hh-memory:(?:start|end) -->/g, '');
+    const prefix = manual && !manual.endsWith('\n') ? '\n' : '';
     const available = oldManaged
       ? 8000 - (baseUser.length - oldManaged.length)
-      : 8000 - baseUser.length - prefix.length - 1;
+      : 8000 - manual.length - prefix.length - 1;
     let managed = '';
     let currentSection = '';
     next.residentIds = [];
@@ -868,14 +894,15 @@ export function createMemoryService(
     const after = oldManaged
       ? baseUser.replace(oldManaged, () => managed)
       : managed
-        ? baseUser + prefix + managed + '\n'
-        : baseUser;
+        ? manual + prefix + managed + '\n'
+        : manual;
     next.managedText = managed;
     if (after === baseUser) return;
     next.pending = {
       batchId: pendingBatchId,
       file: options.userFile!,
       before: baseUser,
+      previousIds,
       after,
     };
   }
@@ -919,13 +946,7 @@ export function createMemoryService(
       // Never restore a preference deleted while the model was working.
       if (!current || current.revision !== job.revision) return;
       const next = { ...current.value, promotedIds: ordered, globalIndexDirty: false };
-      projectUserFile(
-        next,
-        user,
-        current.value.managedText,
-        (id) => job.docs.get(id),
-        randomUUID(),
-      );
+      projectUserFile(next, user, current.value, (id) => job.docs.get(id), randomUUID());
       await tx.put('memory-state', {
         id: 'current',
         value: next,
@@ -940,7 +961,7 @@ export function createMemoryService(
       tx.get<MemoryState>('memory-state', 'current'),
     );
     if (!record?.value.pending) return;
-    const pending = record.value.pending;
+    let pending = record.value.pending;
     if (pending.file !== options.userFile) throw new Error('memory_projection_path_changed');
     let stillPending = true;
     await updatePrivateTextFile(pending.file, async (current) => {
@@ -959,12 +980,46 @@ export function createMemoryService(
       const after = pending.after.match(managed)?.[0];
       const liveBlock = text.match(managed)?.[0];
       if (liveBlock === after && after !== before) return text;
-      if (liveBlock !== before) throw new Error('memory_user_file_conflict');
       const rebased = liveBlock
         ? text.replace(liveBlock, () => after ?? '')
         : `${text}${text && !text.endsWith('\n') ? '\n' : ''}${after ?? ''}\n`;
-      if (rebased.length > 8000) throw new Error('memory_user_file_conflict');
-      return rebased;
+      if (liveBlock === before && rebased.length <= 8000) return rebased;
+
+      // The user saved between reservation and publication, or their notes
+      // no longer leave room. Replan whole entries under the file lock and
+      // persist the new intent first so crash recovery stays idempotent.
+      return storage.transaction(context, async (tx) => {
+        const current = await tx.get<MemoryState>('memory-state', 'current');
+        if (!current || current.revision !== live?.revision) {
+          stillPending = false;
+          return text;
+        }
+        const { pending: _pending, ...next } = current.value;
+        const ids = residentIds(next);
+        const docs = new Map<string, MemoryDocument>();
+        for (const id of ids) {
+          const doc = await tx.get<MemoryDocument>('memory-documents', id);
+          if (doc) docs.set(id, doc.value);
+        }
+        const previous = {
+          ...next,
+          managedText: before ?? '',
+          residentIds: pending.previousIds ?? ids,
+        };
+        const plan: MemoryState = next;
+        projectUserFile(plan, text, previous, (id) => docs.get(id), pending.batchId, ids);
+        await tx.put('memory-state', {
+          id: 'current',
+          value: plan,
+          expectedRevision: current.revision,
+        });
+        if (!plan.pending) {
+          stillPending = false;
+          return text;
+        }
+        pending = plan.pending;
+        return pending.after;
+      });
     });
     if (!stillPending) return;
     await storage.transaction(context, async (tx) => {
@@ -1079,6 +1134,36 @@ export function createMemoryService(
     return { ...saved, user, existingContext };
   }
   return {
+    async saveUserProfile(context, write) {
+      if (!options.userFile) throw new Error('memory_user_file_missing');
+      // A previous publisher may have crashed after writing the file but
+      // before acknowledging it. Settle that snapshot before the host CAS.
+      await publish(context);
+      await write();
+      // A successful file write is authoritative. The next projection also
+      // reconciles the file if this bookkeeping is interrupted.
+      try {
+        const record = await storage.transaction(context, (tx) =>
+          tx.get<MemoryState>('memory-state', 'current'),
+        );
+        if (!record?.value.managedText || record.value.pending) return;
+        const text = (await readOptionalTextFile(options.userFile)) ?? '';
+        const next = { ...record.value };
+        reconcileProfile(next, record.value, text);
+        if (next.managedText) return;
+        await storage.transaction(context, async (tx) => {
+          const current = await tx.get<MemoryState>('memory-state', 'current');
+          if (current?.revision !== record.revision) return;
+          await tx.put('memory-state', {
+            id: 'current',
+            value: next,
+            expectedRevision: record.revision,
+          });
+        });
+      } catch {
+        log.warn('memory_profile.reconciliation_deferred', {});
+      }
+    },
     async profileEntries(context, profile) {
       const block = profile.match(/<!-- hh-memory:start -->[\s\S]*?<!-- hh-memory:end -->/)?.[0];
       if (!block) return [];
@@ -2175,6 +2260,7 @@ export function createMemoryService(
         const active = new Set([...next.promotedIds, ...(next.scopedPreferenceIds ?? [])]);
         const automaticMerges = new Set<string>();
         const retiredLinks = new Map<string, string[]>();
+        const visible = new Set(residentIds(base.state));
         let globalChanged = false;
         const retire = (id: string) => {
           const document = all.get(id)!;
@@ -2232,6 +2318,9 @@ export function createMemoryService(
               targetResults: targetDetails,
               deletedIds: removals.map((r) => r.memoryId),
             });
+            if (addition?.global && removals.some(({ memoryId }) => visible.has(memoryId))) {
+              visible.add(addition.memoryId);
+            }
             for (const { memoryId, confidence } of removals) {
               conflictDeletes.set(memoryId, confidence);
               deletedIds.add(memoryId);
@@ -2364,9 +2453,26 @@ export function createMemoryService(
               origin: target?.origin ?? 'memory-compress',
             };
             const wasGlobal = next.promotedIds.includes(newId);
-            if (rule.policy.scope === 'general' || wasGlobal) {
-              if (rule.policy.scope !== 'general')
-                next.promotedIds = next.promotedIds.filter((id) => id !== newId);
+            // Legacy adjudicated preferences also write promotedIds directly.
+            const general = rule.policy.scope === 'general';
+            let promote = false;
+            if (general) {
+              const incoming = memory.confidence ?? initialConfidence(memory);
+              const prior =
+                target && !replace ? (target.confidence ?? initialConfidence(target)) : 0;
+              const fresh = !target || independentSources(target, rule.sources).length > 0;
+              document.confidence = fresh ? prior + incoming * (1 - prior) : prior;
+              promote = fresh
+                ? meetsGlobalPromotionThreshold(document.sources, document.confidence) ||
+                  (wasGlobal && replace && incoming >= globalPromotionMinConfidence)
+                : wasGlobal;
+              if (!promote) {
+                document.preferenceScope = 'situational';
+                delete document.automaticPreference;
+              }
+            }
+            if (promote || wasGlobal) {
+              if (!promote) next.promotedIds = next.promotedIds.filter((id) => id !== newId);
               else if (!wasGlobal) next.promotedIds.push(newId);
               globalChanged = true;
             }
@@ -2378,7 +2484,7 @@ export function createMemoryService(
                 retiredLinks.set(source.sourceId, ids);
               }
             }
-            if (rule.policy.scope !== 'general') {
+            if (!general) {
               next.scopedPreferenceIds = [...new Set([...(next.scopedPreferenceIds ?? []), newId])];
             }
             active.add(newId);
@@ -2413,11 +2519,11 @@ export function createMemoryService(
           projectUserFile(
             next,
             base.user,
-            base.state.managedText,
+            base.state,
             (id) => all.get(id),
             batch.batchId,
             operations
-              ? residentIds(base.state).filter((id) => next.promotedIds.includes(id))
+              ? [...visible].filter((id) => next.promotedIds.includes(id))
               : next.promotedIds,
           );
         }
@@ -2890,7 +2996,7 @@ export function createMemoryService(
           projectUserFile(
             nextState,
             user,
-            state.managedText,
+            state,
             (id) => byId.get(id),
             memoryId,
             residentIds(state).filter((id) => nextState.promotedIds.includes(id)),
@@ -2958,7 +3064,7 @@ export function createMemoryService(
           projectUserFile(
             next,
             user,
-            state.managedText,
+            state,
             (id) => byId.get(id),
             memoryId,
             residentIds(state).filter((id) => next.promotedIds.includes(id)),

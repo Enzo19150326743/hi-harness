@@ -185,6 +185,9 @@
       "path": "./packages/harness-driver-gemini"
     },
     {
+      "path": "./packages/harness-driver-qwen-code"
+    },
+    {
       "path": "./plugins/channels/windows-notifications"
     },
     {

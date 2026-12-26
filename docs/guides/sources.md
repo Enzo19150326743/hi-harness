@@ -4,9 +4,9 @@ Follow one Feishu document and trace a change from the document to a goal. Use a
 
 ## Connect the account
 
-1. Open the connector settings and choose Feishu. On first connection the desktop prepares the required CLI.
+1. Open **Settings → Connections → Discover** and choose Feishu. On first connection, the desktop app prepares the required CLI.
 2. Follow the instructions to create the Feishu app, return to the connector and complete authorization. Select the account that can read your test document. A workspace administrator may need to approve a permission.
-3. Open the document-following section and choose **Follow a document**. Paste a Docx, Wiki or folder link. For a first test, use one Docx file.
+3. Open Feishu under **My connections**. Choose **Follow a document** and paste a Docx, Wiki, or folder link. For a first test, use one Docx file.
 
 ![The Following list contains Friday release checklist and the Follow a document action.](../assets/sources/example.png)
 
@@ -18,7 +18,9 @@ After the first sync, add a distinct line to the document, for example “Instal
 
 ## Check whether the change advances a goal
 
-Receiving a source event and deciding to act on it are separate steps. Event decisions are disabled by default in hi harness. To try automatic follow-up, configure and enable the decision service, keep **Friday release** active, then make a new relevant edit. Check the goal conversation and published updates. An unrelated change can be received without a goal update. See [A goal did not react](../troubleshooting/no-event.md).
+Open **Settings → Models** and check **Processing model** under **Event handling**. For new accounts, the default is **Use Main Chat model**. When that model is available, hi harness reviews incoming events every five minutes by default. You can change the interval. You can also choose **Use a dedicated model** or **Collect events only**. Upgrading keeps your previous choice.
+
+Keep **Friday release** active and make a relevant edit. After the next review, open the goal’s **Conversation** and **Progress**. A recorded event may not call for a follow-up. See [A goal did not react](../troubleshooting/no-event.md).
 
 To use Gemini, select **Use a dedicated model** under **Event handling** in Settings or during setup. Choose **Gemini Decisions** and enter a [Gemini API key](https://aistudio.google.com/apikey). This key is separate from the one used for chat. Keep the default model and endpoint unless you use a trusted proxy. **Test connection** sends a sample and uses a small amount of API quota. After you save, the service can send event context to that endpoint for routing and memory decisions.
 

@@ -447,6 +447,51 @@ export interface GoalStore {
   getSession(scope: GoalStorageScope, goalId: string): Promise<GoalSession | null>;
 }
 
+export const HUMAN_TASK_NOTICES_COLLECTION = 'human-task-notices';
+export const HUMAN_TASK_NOTICES_PENDING_COLLECTION = 'human-task-notices-pending';
+export const HUMAN_TASK_CREATION_RECEIPTS_COLLECTION = 'human-task-creation-receipts';
+
+export interface PendingHumanTaskNoticeInput {
+  principalId: string;
+  conversationId: string;
+  text: string;
+}
+
+export interface HumanTaskNoticeRecord {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  messageKey: string;
+  sourceRef: string;
+  text: string;
+  status: 'pending' | 'delivered';
+  createdAt: string;
+  deliveredAt?: string;
+  messageId?: string;
+}
+
+export interface PendingHumanTaskNoticeMarker {
+  taskId: string;
+  principalId: string;
+  createdAt: string;
+}
+
+export interface HumanTaskCreationReceiptInput {
+  principalId: string;
+  conversationId: string;
+  runId: string;
+}
+
+export interface HumanTaskCreationReceipt {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  runId: string;
+  createdAt: string;
+  noticeRequestId?: string;
+  claimedAt?: string;
+}
+
 export interface CreateStoredTaskInput {
   /** Trusted tool invocation identity. Omit for independent manual creates. */
   operationId?: string;
@@ -462,6 +507,10 @@ export interface CreateStoredTaskInput {
   checkAt?: string | null;
   /** ISO 8601 带偏移；省略或 null 表示没有硬死线。 */
   dueAt?: string | null;
+  /** Host-prepared Main notice intent persisted atomically with Goal background human task creation. */
+  pendingNotice?: PendingHumanTaskNoticeInput;
+  /** Host-verified creation receipt persisted atomically with Main human task creation. */
+  creationReceipt?: HumanTaskCreationReceiptInput;
 }
 export interface ListStoredTasksQuery extends PageQuery {
   needsMe?: boolean;

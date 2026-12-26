@@ -238,6 +238,7 @@ function matchesConversationRowPredicate(
           obj['role'] !== 'system' ||
           sourceRef.startsWith('goal:') ||
           sourceRef.startsWith('speak:') ||
+          sourceRef.startsWith('task-created:') ||
           (query.outputReview && sourceRef.startsWith('output-digest:'));
         if (!allowed) return false;
       }

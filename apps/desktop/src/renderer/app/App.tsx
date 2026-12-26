@@ -27,6 +27,7 @@ import { updateUnread, type Unread } from './unread.js';
 import { connectCompanionPage, useCompanionNavigation } from './use-companion-navigation.js';
 import { useLaunchContent } from './launch-content.js';
 import type { SeenMessage } from '../pages/chat/chat-timeline.js';
+import { ChatSubmissions } from '../pages/chat/chat-submissions.js';
 import { Sidechats } from '../pages/chat/sidechats.js';
 import { NewSidechatPage } from '../pages/chat/new-sidechat-page.js';
 import { ConversationSearchPalette } from '../pages/chat/conversation-search-palette.js';
@@ -1758,6 +1759,7 @@ function PersonalAgentApp({
     return taskDrafts.get(key)!;
   }
   const seenMessages = useMemo(() => new Map<string, SeenMessage>(), [scopeKey, harnessRevision]);
+  const sidechatSubmissions = useMemo(() => new ChatSubmissions(), [scopeKey]);
   useEffect(() => {
     setSelectedGoalTask((current) => (current?.sourceGoalId === selectedId ? current : undefined));
     setRestoreGoalTask(undefined);
@@ -2566,6 +2568,7 @@ function PersonalAgentApp({
           harnessRevision={harnessRevision}
           modelSettingsRevision={modelSettingsRevision}
           initialChat={chatTarget.snapshot}
+          chatSubmissions={sidechatSubmissions}
           initialUnreadId={chatTarget.unreadId}
           seenMessages={seenMessages}
           navigationGuard={navigationGuard}

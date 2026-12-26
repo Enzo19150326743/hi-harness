@@ -7,6 +7,7 @@ import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
   openCodeTransport,
+  qwenCodeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
@@ -2592,8 +2593,13 @@ async function startWithProvider(
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
-      write: async (context, file, text, expectedText) =>
-        writeMemory(await agents.getDefinition(context), file, text, expectedText),
+      async write(context, file, text, expectedText) {
+        const agent = await agents.getDefinition(context);
+        const write = () => writeMemory(agent, file, text, expectedText);
+        if (file === 'user')
+          return (await memoryWikiService(context)).saveUserProfile(context, write);
+        await write();
+      },
     };
     const memoryWikiPort: GatewayMemoryWiki = {
       get: (context, id) => memoryWikiReader.get(context, id),
@@ -2646,7 +2652,9 @@ async function startWithProvider(
         const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
         const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
         const residentMemory = await projection?.residentMemorySnapshot(context);
-        const residentCount = residentMemory?.ids.length ?? 0;
+        const residentCount = residentMemory
+          ? residentMemory.ids.length + residentMemory.customizedIds.length
+          : 0;
         const recallLimit = Math.min(50, 5 + residentCount);
         const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
@@ -2927,18 +2935,22 @@ async function startWithProvider(
             kinds.map(async (kind) => {
               const entry = await installs.discover(kind, true);
               if (
-                requestedKind &&
-                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+                kind === 'dsh' ||
+                kind === 'claude-code' ||
+                kind === 'opencode' ||
+                kind === 'qwen-code'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
-                  await acpEntryIdentity(entry),
+                  await acpEntryIdentity(entry, { kind }),
                 );
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+              if (kind === 'qwen-code' && entry && canManage)
+                status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2962,6 +2974,7 @@ async function startWithProvider(
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
+            kind === 'qwen-code' ||
             (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);

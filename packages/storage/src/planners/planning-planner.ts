@@ -13,29 +13,35 @@ import {
   type Task,
   type TaskConfirmationReceipt,
 } from '@hi-harness/contracts';
-import type {
-  AppendGoalProgressInput,
-  AppendGoalProgressResult,
-  CreateStoredGoalInput,
-  CreateStoredTaskInput,
-  DeleteStoredTaskInput,
-  FeedProgressV2Query,
-  FeedProgressV2Result,
-  GoalProgressQuota,
-  GoalProgressStore,
-  GoalRecord,
-  GoalStorageScope,
-  GoalStore,
-  GoalUpdateResult,
-  ListStoredGoalsQuery,
-  ListStoredTasksQuery,
-  ProgressRecordWithMeta,
-  TaskCreateResult,
-  TaskDeleteResult,
-  TaskEditResult,
-  TaskStore,
-  UpdateStoredGoalInput,
-  UpdateStoredTaskInput,
+import {
+  HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+  HUMAN_TASK_NOTICES_COLLECTION,
+  HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+  type AppendGoalProgressInput,
+  type AppendGoalProgressResult,
+  type CreateStoredGoalInput,
+  type CreateStoredTaskInput,
+  type DeleteStoredTaskInput,
+  type FeedProgressV2Query,
+  type FeedProgressV2Result,
+  type GoalProgressQuota,
+  type GoalProgressStore,
+  type GoalRecord,
+  type GoalStorageScope,
+  type GoalStore,
+  type GoalUpdateResult,
+  type HumanTaskCreationReceipt,
+  type HumanTaskNoticeRecord,
+  type ListStoredGoalsQuery,
+  type ListStoredTasksQuery,
+  type PendingHumanTaskNoticeMarker,
+  type ProgressRecordWithMeta,
+  type TaskCreateResult,
+  type TaskDeleteResult,
+  type TaskEditResult,
+  type TaskStore,
+  type UpdateStoredGoalInput,
+  type UpdateStoredTaskInput,
 } from '../api.js';
 import type { MonotonicIdAllocator } from '../core/monotonic-id.js';
 import type { LogicalMutation, LogicalMutationBatch } from '../core/mutations.js';
@@ -797,6 +803,65 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           key: task.taskId,
           state: toTaskState(scope, task, ownerPrincipalId),
         });
+        if (input.pendingNotice && task.worker === 'human') {
+          const key = `task-created:${task.taskId}`;
+          const notice: HumanTaskNoticeRecord = {
+            taskId: task.taskId,
+            principalId: input.pendingNotice.principalId,
+            conversationId: input.pendingNotice.conversationId,
+            messageKey: key,
+            sourceRef: key,
+            text: input.pendingNotice.text,
+            status: 'pending',
+            createdAt: now,
+          };
+          const marker: PendingHumanTaskNoticeMarker = {
+            taskId: task.taskId,
+            principalId: input.pendingNotice.principalId,
+            createdAt: now,
+          };
+          mutations.push(
+            {
+              op: 'record.put',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_COLLECTION,
+              id: task.taskId,
+              revision: 1,
+              expectedRevision: null,
+              value: notice as unknown as JsonValue,
+            },
+            {
+              op: 'record.put',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: task.taskId,
+              revision: 1,
+              expectedRevision: null,
+              value: marker as unknown as JsonValue,
+            },
+          );
+        }
+        if (input.creationReceipt && task.worker === 'human') {
+          const receipt: HumanTaskCreationReceipt = {
+            taskId: task.taskId,
+            principalId: input.creationReceipt.principalId,
+            conversationId: input.creationReceipt.conversationId,
+            runId: input.creationReceipt.runId,
+            createdAt: now,
+          };
+          mutations.push({
+            op: 'record.put',
+            scope,
+            streamDomain: 'main',
+            collection: HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+            id: task.taskId,
+            revision: 1,
+            expectedRevision: null,
+            value: receipt as unknown as JsonValue,
+          });
+        }
         try {
           await commitMain(scope, mutations, now);
         } catch (error) {
@@ -936,22 +1001,54 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           current.goalId,
           callingPrincipal,
         );
-        await commitMain(
-          scope,
-          [
-            {
-              op: 'entity.put',
-              entityType: 'task',
-              scope,
-              key: updatedTask.taskId,
-              state: {
-                ...toTaskState(scope, updatedTask, ownerPrincipalId),
-                ...(checkPrerequisites && { checkPrerequisites }),
-              },
+        const mutations: LogicalMutation[] = [
+          {
+            op: 'entity.put',
+            entityType: 'task',
+            scope,
+            key: updatedTask.taskId,
+            state: {
+              ...toTaskState(scope, updatedTask, ownerPrincipalId),
+              ...(checkPrerequisites && { checkPrerequisites }),
             },
-          ],
-          now,
-        );
+          },
+        ];
+        if (
+          current.worker === 'human' &&
+          (updatedTask.worker !== 'human' ||
+            updatedTask.state === 'done' ||
+            updatedTask.state === 'closed')
+        ) {
+          const pendingRev = await readGateway.reader.records.getRevision(
+            scope,
+            HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+            input.taskId,
+          );
+          if (pendingRev !== null) {
+            const noticeRow = await readGateway.reader.records.get<HumanTaskNoticeRecord>(
+              scope,
+              HUMAN_TASK_NOTICES_COLLECTION,
+              input.taskId,
+            );
+            if (noticeRow?.value.status === 'pending') {
+              mutations.push({
+                op: 'record.delete',
+                scope,
+                streamDomain: 'main',
+                collection: HUMAN_TASK_NOTICES_COLLECTION,
+                id: input.taskId,
+              });
+            }
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: input.taskId,
+            });
+          }
+        }
+        await commitMain(scope, mutations, now);
         return { status: 'updated', task: updatedTask };
       });
     },
@@ -1015,6 +1112,52 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           target: { kind: 'key', key: input.taskId },
           ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
         });
+        if (current.worker === 'human') {
+          const [noticeRev, pendingRev, receiptRev] = await Promise.all([
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_NOTICES_COLLECTION,
+              input.taskId,
+            ),
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              input.taskId,
+            ),
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+              input.taskId,
+            ),
+          ]);
+          if (noticeRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_COLLECTION,
+              id: input.taskId,
+            });
+          }
+          if (pendingRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: input.taskId,
+            });
+          }
+          if (receiptRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+              id: input.taskId,
+            });
+          }
+        }
 
         await commitMain(scope, mutations, now, current.goalId);
         return {

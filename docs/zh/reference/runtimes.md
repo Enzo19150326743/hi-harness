@@ -1,12 +1,12 @@
 # 运行时支持
 
-hi harness 1.2.0 支持七种 Harness。完成配置后，任选一种就能开始主聊。
+hi harness v1.3.0 随包提供八种 Harness 驱动。OpenCode 1.x 和 2.x 共用一个驱动。配置好其中任意一种，就能开始主聊。
 
-![Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。](../../assets/readme/hero-zh.webp)
+![小嗨和可用于主聊的 Harness。](../../assets/readme/hero-zh.webp)
 
 ## 桌面端选择
 
-打开 **设置 → Runtime**，选择已就绪的执行器，点 **设为 Runtime**。第一次使用时，请按[运行时和模型设置指南](../guides/runtime-model.md#pick-a-starting-point)检查安装、登录和模型。
+打开 **设置 → Runtime**，从 **主聊 Runtime** 中选择可用的 Harness。也可以打开对应条目的详情，点 **设为主聊**。安装、登录和选择模型的步骤见[运行时和模型设置指南](../guides/runtime-model.md)。
 
 ## 可用操作
 
@@ -14,21 +14,22 @@ hi harness 1.2.0 支持七种 Harness。完成配置后，任选一种就能开�
 
 ## 随包提供的驱动
 
-| 驱动             | 使用方需要提供                                        | 参考模块                              |
-| ---------------- | ----------------------------------------------------- | ------------------------------------- |
-| Codex            | 可复用本机已安装并登录的 Codex。                      | `packages/harness-driver-codex`       |
-| Claude Code      | 已安装的 `claude` CLI 和有效的登录或 API 凭据。       | `packages/harness-driver-claude-code` |
-| OpenCode         | 兼容的 OpenCode 1.x CLI，或已配置的 HTTP 服务地址。   | `packages/harness-driver-opencode`    |
-| OpenClaw         | 可访问的 OpenClaw Gateway，以及所需的助手和配置绑定。 | `packages/harness-driver-openclaw`    |
-| Pi               | 服务主机上的兼容 Pi CLI，以及可访问的模型。           | `packages/harness-driver-pi`          |
-| Antigravity      | 已安装的 Antigravity CLI（`agy`）和有效的 CLI 登录。  | `packages/harness-driver-antigravity` |
-| DeepSeek Harness | 已安装的 `dsh` CLI，以及已配置的模型提供方和凭据。    | `packages/harness-driver-dsh`         |
+| 驱动                   | 使用方需要提供                                                           | 参考模块                              |
+| ---------------------- | ------------------------------------------------------------------------ | ------------------------------------- |
+| Codex                  | Runtime 主机上已登录的 Codex CLI。可以沿用已有安装，也可以在小嗨中安装。 | `packages/harness-driver-codex`       |
+| Claude Code            | 有效的登录或 API 凭据。主机管理员可在小嗨中安装 CLI。                    | `packages/harness-driver-claude-code` |
+| OpenCode               | 通过 ACP 连接本机 OpenCode 2.x，或通过 HTTP 连接 OpenCode 1.x。          | `packages/harness-driver-opencode`    |
+| OpenClaw               | 可访问的 OpenClaw Gateway，以及所需的助手和配置绑定。                    | `packages/harness-driver-openclaw`    |
+| Pi                     | 服务主机上的兼容 Pi CLI，以及可访问的模型。                              | `packages/harness-driver-pi`          |
+| Google Antigravity CLI | `agy` 和已有的 CLI 登录或 Gemini API 密钥。                              | `packages/harness-driver-antigravity` |
+| DeepSeek Harness       | 已安装的 `dsh` CLI，以及已配置的模型提供方和凭据。                       | `packages/harness-driver-dsh`         |
+| Gemini CLI             | `gemini` 和已有的 CLI 登录或 Gemini API 密钥。                           | `packages/harness-driver-gemini`      |
 
-见 [v1.2.0 发行版驱动清单](https://github.com/hi-harness/hi-harness/blob/v1.2.0/distributions/public/harness.build.json)。自行构建时，请核对所用版本的 `distributions/public/harness.build.json`。
+见 [v1.3.0 发行版驱动清单](https://github.com/hi-harness/hi-harness/blob/v1.3.0/distributions/public/harness.build.json)。自行构建时，请核对所用版本的 `distributions/public/harness.build.json`。
 
 ## Antigravity 和 Gemini CLI 凭证
 
-**开发版**（`main` 分支）新增 Gemini CLI 驱动（`packages/harness-driver-gemini`），并支持为 Antigravity 和 Gemini CLI 单独保存密钥。v1.2.0 中的 Antigravity 沿用 CLI 登录。
+Antigravity 和 Gemini CLI 可以分别使用自己的 CLI 登录或 Gemini API 密钥。
 
 管理员可以在**设置 → Runtime** 中分别为两个 CLI 保存 Gemini API Key。运行服务会先用新密钥查询 Gemini 模型目录，验证失败时保留原密钥。要确认模型能否回复，请使用对应的 Runtime 发送一条消息。
 

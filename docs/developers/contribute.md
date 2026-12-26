@@ -4,16 +4,14 @@ Prepare a focused change and show how you verified it.
 
 ## Start Development
 
-Use the [contribution guide](https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#branching-and-release-workflow) and [Milestones](https://github.com/hi-harness/hi-harness/milestones) to identify your target branch.
-
-Replace `<your-branch>` with the name of your new working branch and `<target-branch>` with the branch you chose. Here, `upstream` points to the official hi harness repository.
+Create a working branch from the latest `main`. Replace `<your-branch>` with your branch name. Here, `upstream` points to the official hi harness repository.
 
 ```sh
 git fetch upstream
-git switch -c "<your-branch>" "upstream/<target-branch>"
+git switch -c "<your-branch>" upstream/main
 ```
 
-When opening your pull request, select the same target branch as its **base**.
+Set the **base** of your pull request to `main`. See the [contribution guide](https://github.com/hi-harness/hi-harness/blob/main/CONTRIBUTING.md#open-a-pull-request) for review requirements.
 
 ## Choose the right module
 

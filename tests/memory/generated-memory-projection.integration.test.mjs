@@ -199,7 +199,10 @@ test('untrusted scopes cannot let project preferences into recall, even with mis
   });
   const after = await recall('先列风险');
   assert.equal(after.items.length, 1);
-  assert.equal(after.items[0].content, quote);
+  assert.equal(
+    after.items[0].content,
+    '场景偏好（当前明确要求优先）：仅在本次任务符合这条偏好的条件时采用。\n' + quote,
+  );
 });
 
 test('one inferred preference is searchable without promotion, support updates it once, and direct forgetting clears both stores', async (t) => {
@@ -346,7 +349,7 @@ test('resident USER.md memories are reported and excluded when deduplicating con
             occur_date: null,
             valid_to: null,
             update_time: '2025-11-09 16:30:00',
-            evidence: [{ sourceId: first.sourceId, quote: first.text }],
+            evidence: request.sessions.map(({ sourceId, text }) => ({ sourceId, quote: text })),
           },
           {
             type: 'add',
@@ -379,6 +382,17 @@ test('resident USER.md memories are reported and excluded when deduplicating con
       {
         conversationId: 'main',
         messages: [
+          {
+            sourceId: 'msg-style-previous',
+            conversationId: 'main',
+            sourceTime: timestamp,
+            receivedAt: timestamp,
+            timezone: 'UTC',
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            text: '写汇报请用短句，先说重点。',
+          },
           {
             sourceId: 'msg-style',
             conversationId: 'main',

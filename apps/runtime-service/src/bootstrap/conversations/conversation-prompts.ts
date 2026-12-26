@@ -49,6 +49,7 @@ function withCurrentTime(
 export interface ResidentMemorySnapshot {
   ids: readonly string[];
   managedBlock: string;
+  customizedIds: readonly string[];
 }
 
 function readManagedBlock(profile: string) {
@@ -94,14 +95,15 @@ export async function transformConversationPrompt(
   const injectMemory = async (pluginRecalls: readonly PromptMemoryRecall[] = []) => {
     const [local, resident] = await Promise.all([memory.local, memory.residentMemory]);
     const userProfile = pack.contextSnapshot?.['USER.md'] ?? '';
-    const excludeMemoryIds =
-      resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock
-        ? new Set(resident.ids)
-        : undefined;
+    // A profile edit retires the old guidance even after its managed block disappears.
+    const excludeMemoryIds = new Set(resident?.customizedIds);
+    if (resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock) {
+      for (const id of resident.ids) excludeMemoryIds.add(id);
+    }
     const dedupedLocal = local
       ? {
           ...local,
-          items: (excludeMemoryIds
+          items: (excludeMemoryIds.size
             ? local.items.filter((item) => !item.memoryId || !excludeMemoryIds.has(item.memoryId))
             : local.items
           ).slice(0, memoryInjectionTopK),
@@ -117,7 +119,7 @@ export async function transformConversationPrompt(
         query: effectiveQuery,
         now: input.trigger.createdAt,
         recalls: [...(dedupedLocal ? [dedupedLocal] : []), ...pluginRecalls],
-        ...(excludeMemoryIds ? { excludeMemoryIds } : {}),
+        excludeMemoryIds,
         ...(recent ? { context: recent } : {}),
         ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),

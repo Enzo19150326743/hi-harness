@@ -73,10 +73,13 @@ export interface SessionOptions {
   systemPrompt?: string;
   /** Mounted tool names to expose; omitted selects all, [] selects none. */
   toolNames?: readonly string[];
+  /** The host owns this explicit cwd and permits temporary driver hooks. */
+  managedWorkspace?: true;
   /** Absolute native working directory. Unsupported drivers reject it. */
   cwd?: string;
 }
 export interface Snapshot {
+  managedWorkspace?: true;
   env?: Readonly<Record<string, string>>;
   purpose?: 'sidechat' | 'goal';
   permission?: PermissionMode;

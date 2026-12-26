@@ -16,6 +16,7 @@ function visible(m: MessageView, query: OutputMessageQuery) {
       !!m.cardResponse ||
       !!m.sourceRef?.startsWith('speak:') ||
       !!m.sourceRef?.startsWith('goal:') ||
+      !!m.sourceRef?.startsWith('task-created:') ||
       !!m.sourceRef?.startsWith('output-digest:'))
   );
 }

@@ -23,6 +23,7 @@ import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals
 import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
 import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
 import { createAttentionReader } from '../../packages/notifications/dist/index.js';
@@ -2068,6 +2069,70 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await eventually(async () => (await side.title()) === 'Deployment failure');
 });
 
+test('a new Codex side chat sends the next message after its first turn is rejected', async (t) => {
+  const root = await directory(t);
+  const script = join(root, 'codex.mjs');
+  // Like the Codex CLI, this server cannot read a thread before it accepts a turn.
+  await writeFile(
+    script,
+    `
+    import { randomUUID } from 'node:crypto';
+    import { createInterface } from 'node:readline';
+    const saved = new Set();
+    const send = (frame) => console.log(JSON.stringify(frame));
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      const reply = (result) => send({ id, result });
+      const reject = (message) => send({ id, error: { code: -32600, message } });
+      if (method === 'initialize') reply({ userAgent: 'codex/0.175.0' });
+      else if (method === 'config/read') reply({ config: {} });
+      else if (method === 'thread/start') reply({ thread: { id: randomUUID() } });
+      else if (method === 'thread/read' && !saved.has(params.threadId))
+        reject('thread not loaded: ' + params.threadId);
+      else if (method === 'turn/start') {
+        const { threadId } = params;
+        const text = JSON.stringify(params.input);
+        if (text.includes('Rejected message')) return reject('invalid thread id');
+        saved.add(threadId);
+        const turn = { id: randomUUID(), status: 'completed' };
+        reply({ turn });
+        send({ method: 'turn/started', params: { threadId, turn } });
+        const item = { id: 'answer', type: 'agentMessage', text };
+        send({ method: 'item/completed', params: { threadId, turnId: turn.id, item } });
+        send({ method: 'turn/completed', params: { threadId, turn } });
+      } else if (id !== undefined) reply({});
+    });
+    `,
+  );
+  const runtimes = createRuntimeHost({
+    bindRuntime: createHarnessRuntime,
+    completeInference: async () => assert.fail('unexpected inference'),
+    profiles: [
+      {
+        ...profile,
+        historySidechat: true,
+        driver: {
+          kind: 'codex',
+          historyHome: root,
+          options: { command: process.execPath, commandArgs: [script], cwd: root },
+        },
+      },
+    ],
+    tools: { list: async () => [], invoke: async () => assert.fail('unexpected tool') },
+    systemPrompt: '',
+  });
+  const side = await titleFixture(t, { runtimes });
+  t.after(() => runtimes.close());
+  await side.rename('Review A');
+  await side.waitForTurn(await side.send('Rejected message'), 'failed');
+  await side.finishTurn('Next message');
+  const { messages } = await side.chat.get(owner, side.conversationId);
+  const [rejected, next, answer] = messages.map(({ text }) => text);
+  assert.deepEqual([rejected, next], ['Rejected message', 'Next message']);
+  assert.match(answer, /Next message/);
+  assert.doesNotMatch(answer, /Rejected message/);
+});
+
 test('shutdown drains execution once while final conversation reads are still available', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   t.after(() => storage.close());
@@ -3340,4 +3405,99 @@ test('digest review regression: reviewer lists and expands only eligible digests
   const expanded = await list(refs);
   assert.equal(expanded.filter((id) => id === digest.messageId).length, 1);
   assert.ok(!expanded.includes(other.messageId));
+});
+
+test('appendExternalMessageIf commits caller side effects atomically and skips or rolls back cleanly', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const conversations = createConversationService({
+    storage,
+    runtimeProfileId: 'test',
+    authorizeDispatch: async () => {},
+  });
+  t.after(async () => {
+    await conversations.close();
+    await storage.close();
+  });
+  const main = await conversations.main(owner);
+  const cursorBefore = await conversations.syncCursor(owner);
+
+  // 1. prepare returning null appends nothing and does not advance the conversation cursor.
+  const skipped = await conversations.appendExternalMessageIf(owner, {
+    async prepare() {
+      return null;
+    },
+  });
+  assert.equal(skipped, null);
+  assert.equal(await conversations.syncCursor(owner), cursorBefore);
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+
+  // 2. Seed a caller record; throwing inside onAppended rolls back BOTH the message and sidecar update.
+  await storage.transaction(owner, (tx) =>
+    tx.put('test-external-gates', {
+      id: 'gate-1',
+      expectedRevision: null,
+      value: { status: 'pending' },
+    }),
+  );
+  await assert.rejects(
+    conversations.appendExternalMessageIf(owner, {
+      async prepare(tx) {
+        const row = await tx.get('test-external-gates', 'gate-1');
+        if (!row) return null;
+        return {
+          conversationId: main.conversationId,
+          messageKey: 'cond-rollback-1',
+          sourceRef: 'test:rollback-1',
+          text: 'Must roll back',
+        };
+      },
+      async onAppended(tx, message) {
+        await tx.put('test-external-gates', {
+          id: 'gate-1',
+          expectedRevision: 1,
+          value: { status: 'done', messageId: message.messageId },
+        });
+        throw new Error('simulated_on_appended_failure');
+      },
+    }),
+    /simulated_on_appended_failure/,
+  );
+  assert.equal(
+    await conversations.findExternalMessage(owner, main.conversationId, 'cond-rollback-1'),
+    null,
+  );
+  assert.equal((await conversations.snapshot(owner)).messages.length, 0);
+  assert.equal(
+    (await storage.transaction(owner, (tx) => tx.get('test-external-gates', 'gate-1')))?.value
+      .status,
+    'pending',
+  );
+
+  // 3. Happy path commits external message and caller record update atomically in one transaction.
+  const appended = await conversations.appendExternalMessageIf(owner, {
+    async prepare(tx) {
+      const row = await tx.get('test-external-gates', 'gate-1');
+      if (!row || row.value.status !== 'pending') return null;
+      return {
+        conversationId: main.conversationId,
+        messageKey: 'cond-commit-1',
+        sourceRef: 'test:commit-1',
+        text: 'Committed atomically',
+      };
+    },
+    async onAppended(tx, message) {
+      await tx.put('test-external-gates', {
+        id: 'gate-1',
+        expectedRevision: 1,
+        value: { status: 'done', messageId: message.messageId },
+      });
+    },
+  });
+  assert.ok(appended);
+  assert.equal(appended.text, 'Committed atomically');
+  const gateAfter = await storage.transaction(owner, (tx) =>
+    tx.get('test-external-gates', 'gate-1'),
+  );
+  assert.deepEqual(gateAfter?.value, { status: 'done', messageId: appended.messageId });
+  assert.equal((await conversations.snapshot(owner)).messages.length, 1);
 });

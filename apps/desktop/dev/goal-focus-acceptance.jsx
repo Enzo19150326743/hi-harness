@@ -416,6 +416,7 @@ async function verifyWorkspace() {
   if (editor.value !== goal.rules[0] || !find('.goal-rule-text'))
     throw Error('Editing must open the rule in a dialog over the list');
   click('.goal-rule-dialog .detail-head-actions button');
+  await waitFor('body:not(:has(.goal-rule-dialog[open]))');
   click('.goal-tabs button:nth-child(4)');
   await waitFor('.goal-schedules .schedule-item button');
   if (find('.goal-toggle-activity[aria-expanded=true]')) click('.goal-toggle-activity');
@@ -466,6 +467,16 @@ async function verifyWorkspace() {
   await waitFor('.workspace-sheet .sheet-nav');
   verifyDetail('.goal-task-row[data-state=open]', '.workspace-sheet');
   if (!find('.goal-workspace .workspace-sheet')) throw Error('Task replaced the workspace');
+  if (document.activeElement !== find('.workspace-sheet .workspace-return'))
+    throw Error('Opening a task should focus its return button');
+  const side = find('.workspace-sheet').closest('.goal-side');
+  side.style.maxHeight = '120px';
+  side.scrollTop = 80;
+  if (!side.scrollTop) throw Error('Expected a scrollable task sheet');
+  click('.workspace-sheet .sheet-pager button:enabled');
+  await waitFor('.workspace-sheet[data-task-detail-id="proposal"]');
+  if (side.scrollTop !== 0) throw Error('Switching tasks should reset the detail scroll position');
+  side.style.maxHeight = '';
   click('.workspace-sheet .workspace-return');
   click('.goal-detail-tasks .goal-add-task');
   await waitFor('.goal-workspace .workspace-sheet .sheet-title');

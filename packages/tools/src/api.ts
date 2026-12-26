@@ -1,4 +1,4 @@
-import type { GoalMutationHooks } from '@hi-harness/goals';
+import type { GoalMutationHooks, GoalTaskService } from '@hi-harness/goals';
 import type {
   JsonValue,
   ProgressAttachmentMeta,
@@ -10,6 +10,26 @@ import type {
 } from '@hi-harness/contracts';
 import type { GoalToolName } from './goal-definitions.js';
 
+export type HumanTaskMainNoticeStatus =
+  | 'synced'
+  | 'skipped'
+  | 'sync_failed'
+  | 'main_background_pending';
+
+export type HostCreateTaskInput = Omit<
+  Parameters<GoalTaskService['createTask']>[1],
+  'pendingNotice' | 'creationReceipt'
+> & {
+  origin?: ToolOrigin;
+  userTaskAction?: boolean;
+};
+
+export type HostCreateTaskResult =
+  | Exclude<Awaited<ReturnType<GoalTaskService['createTask']>>, { status: 'created' }>
+  | (Extract<Awaited<ReturnType<GoalTaskService['createTask']>>, { status: 'created' }> & {
+      mainNotice?: HumanTaskMainNoticeStatus;
+    });
+
 export type ProgressAttachmentInput = { artifactId: string } | { path: string; title?: string };
 
 export type ProgressCoverInput =
@@ -17,6 +37,11 @@ export type ProgressCoverInput =
   | { path: string; alt?: string };
 
 export interface GoalToolServiceOptions extends GoalMutationHooks {
+  /**
+   * Host-level task creation orchestrator (atomic Main notice intent/delivery for Goal background
+   * human tasks and host creation receipt persistence for Main human tasks).
+   */
+  createTask?(context: RequestContext, input: HostCreateTaskInput): Promise<HostCreateTaskResult>;
   onProgressCreated?(context: RequestContext, progressId: string): Promise<void>;
   enabled?(): boolean;
   /**

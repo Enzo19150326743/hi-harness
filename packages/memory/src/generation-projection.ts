@@ -17,6 +17,7 @@ type GenerationState = {
   removed: Record<string, string>;
   promotedIds?: string[];
   residentIds?: string[];
+  customizedIds?: string[];
   managedText?: string;
   pending?: unknown;
 };
@@ -247,9 +248,12 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
     async residentMemorySnapshot(context: RequestContext) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
-        if (!state?.managedText) return undefined;
+        if (!state?.managedText && !state?.customizedIds?.length) return undefined;
+        const customizedIds = (state.customizedIds ?? []).map((id) => generatedMemoryIdPrefix + id);
         const ids = [...residentUserProfileIds(state)].map((id) => generatedMemoryIdPrefix + id);
-        return ids.length ? { ids, managedBlock: state.managedText } : undefined;
+        return ids.length || customizedIds.length
+          ? { ids, customizedIds, managedBlock: state.managedText ?? '' }
+          : undefined;
       });
     },
     async filterForConversation(

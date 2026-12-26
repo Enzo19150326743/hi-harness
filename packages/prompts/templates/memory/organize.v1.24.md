@@ -94,14 +94,11 @@ Before deciding between `add`, `edit` (`merge`), and `conflict`, apply the **Sim
 
 ### Scope & Global Index
 
-- Set `global: true` for general `user` profiles, `reflection`s, and **explicit user-stated long-term responsibilities (repos, modules, projects, PR/Issue ownership) and multi-context user accounts/email mappings** so they stay in `USER.md`.
-- Separate long-term responsibilities and general workflows (`global: true`) from project/material-specific verification criteria (`user`, `global: false`, <= 160 chars) and one-off tasks (`global: false`).
-- **Strict attribution & security boundaries**:
-  - Only responsibilities and accounts directly stated by the user in `sessions` may be set to `global: true`;
-  - Never attribute third-party emails or responsibilities from `events` (alerts, group chats, quotes) to the user or mark them `global: true`;
-  - Never record passwords, tokens, API keys, cookies, or credentials—only identifiers (emails, usernames, handles) and their contexts.
-- Set `global: false` for temporary situational memories or ordinary single facts; always set `global: false` for `experience`.
-- When global memories change, the host re-organizes `USER.md` index links.
+- Set `global: true` only for information useful across conversations and unrelated tasks: user identity, multi-context account or email mappings, general communication, writing or working style preferences, and cross-task reflections grounded in the user's own session messages.
+- Workflow, monitoring and follow-up scope restrictions MUST be `global: false`, even when recurring or explicitly requested. Examples include "only proactively follow up on build automation goals" and "confirm which recurring review meetings to track".
+- Project or module responsibilities, project-specific or module-specific verification criteria (`user`, <= 160 chars), one-off or situational tasks, ordinary facts and all `experience` entries MUST also be `global: false`. Keep these and the scope restrictions above in the memory library for on-demand recall, never resident in `USER.md`.
+- Only use identity and account details stated directly by the user in `sessions`. Never attribute third-party accounts or responsibilities to the user. Store only identifiers and their contexts, never passwords, tokens, API keys, cookies or credentials.
+- Propose `global: true` on qualifying edits even if the existing entry is still non-global. The host checks corroboration and confidence before promotion.
 
 ### Explicit User Forgetting
 
@@ -113,7 +110,7 @@ Return ONLY a JSON array matching the schema (`[]` when no operations are needed
 
 - `type`: `add`, `edit`, or `delete`. `memory_type`: `user`, `observation`, `experience`, or `reflection`.
 - For `add` / `edit`: `title` <= 20 characters, `description` <= 150 characters (in the source language; include context + account/scope for accounts/responsibilities). `content` states the memory, context, and reason.
-- **When `global: true` (displayed directly in `USER.md`)**:
+- **When `global: true` (eligible for `USER.md`)**:
   - `title`: short 2–8 word noun label without action verbs like "Update X" or "Add X".
   - `description`: direct current state without third-person phrasing ("User wants...", "replaces old...") or repeating `title`; separate parallel items with `·`.
 - For `edit`: set `edit_target` to the matching `memory_path` of the same `memory_type` (for `merge` updates only); set `null` for `add` (including `add` + `conflict` replacements). `target` lists related `existing_memories` entries with their `memory_path`, `type` (`merge` or `conflict`), and `global` flag (`[]` if none).
@@ -142,8 +139,8 @@ Synthetic examples (use real IDs, paths, and timestamps from `<input>`):
   {
     "type": "add",
     "memory_type": "observation",
-    "description": "Owns memory & harness-adapter PRs/Issues · GitHub b@gmail.com",
-    "content": "User owns PRs and Issues for memory and harness-adapter in hi-harness, and uses b@gmail.com for GitHub open-source work.",
+    "description": "Work a@example.com · GitHub b@example.com",
+    "content": "User uses a@example.com for work and b@example.com for GitHub.",
     "confidence": 0.9,
     "check_scope": null,
     "edit_target": null,
@@ -152,11 +149,11 @@ Synthetic examples (use real IDs, paths, and timestamps from `<input>`):
     "occur_date": null,
     "valid_to": null,
     "update_time": "2026-12-07 10:00:00",
-    "title": "hi-harness scope",
+    "title": "Email accounts",
     "evidence": [
       {
         "sourceId": "s1",
-        "quote": "I own memory and harness-adapter in hi-harness, and use b@gmail.com on GitHub."
+        "quote": "I use a@example.com for work and b@example.com on GitHub."
       }
     ]
   },

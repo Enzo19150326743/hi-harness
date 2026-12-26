@@ -327,6 +327,15 @@ export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS output_text_run ON output_index(tenant,account,agent,principal,run,text,merged) WHERE text=1 AND merged IS NULL;',
 ];
 
+export const RECORDS_CHAT_MESSAGE_DECISION_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_chat_message_decision ON records (tenant,account,agent,json_extract(value,'$.conversationId'),json_extract(value,'$.seq'))
+  WHERE collection='conversation-messages' AND (json_extract(value,'$.role')<>'system'
+    OR json_extract(value,'$.sourceRef') GLOB 'goal:*'
+    OR json_extract(value,'$.sourceRef') GLOB 'speak:*'
+    OR json_extract(value,'$.sourceRef') GLOB 'task-created:*');`;
+
+export const RECORDS_CHAT_MESSAGE_DECISION_MIGRATION_SQL = `DROP INDEX IF EXISTS records_chat_message_decision;
+${RECORDS_CHAT_MESSAGE_DECISION_INDEX_SQL}`;
+
 export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   'CREATE INDEX IF NOT EXISTS output_duplicate ON output_index(tenant,account,agent,principal,fingerprint,run) WHERE merged IS NULL;',
   'CREATE INDEX IF NOT EXISTS output_resume ON output_index(tenant,account,agent,principal,id) WHERE outstanding=1;',
@@ -374,9 +383,7 @@ export const PA_MAIN_INDEX_STATEMENTS: readonly string[] = [
   WHERE collection='conversation-views' AND coalesce(json_extract(value,'$.purpose'),'main') NOT IN ('goal','history');`,
   `CREATE INDEX IF NOT EXISTS records_chat_message_card_response ON records (tenant,account,agent,json_extract(value,'$.conversationId'))
   WHERE collection='conversation-messages' AND json_extract(value,'$.cardResponse') IS NOT NULL;`,
-  `CREATE INDEX IF NOT EXISTS records_chat_message_decision ON records (tenant,account,agent,json_extract(value,'$.conversationId'),json_extract(value,'$.seq'))
-  WHERE collection='conversation-messages' AND (json_extract(value,'$.role')<>'system'
-    OR json_extract(value,'$.sourceRef') GLOB 'goal:*' OR json_extract(value,'$.sourceRef') GLOB 'speak:*');`,
+  RECORDS_CHAT_MESSAGE_DECISION_INDEX_SQL,
   `CREATE INDEX IF NOT EXISTS records_chat_message_human_time ON records (tenant,account,agent,json_extract(value,'$.createdAt'))
   WHERE collection='conversation-messages' AND json_extract(value,'$.role')='user' AND json_extract(value,'$.origin') IS NULL;`,
   `CREATE INDEX IF NOT EXISTS records_chat_message_id ON records (tenant,account,agent,json_extract(value,'$.messageId'),json_extract(value,'$.conversationId'),json_extract(value,'$.seq'))

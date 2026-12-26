@@ -1,20 +1,26 @@
 # @hi-harness/memory
 
-本地记忆资源库，向写入方和消费方提供独立接口。模块接收原文，进行结构分块、关键词索引、可配置向量化及LLM 图谱抽取；召回返回原文片段、UTF-16 来源范围与完整图谱证据。它不采集业务数据、不把结果自动注入聊天，也不修改现有 AGENT.md/USER.md。
+本地记忆资源库，向写入方和消费方提供独立接口。模块接收原文，进行结构分块、关键词索引、可配置向量化及LLM 图谱抽取；召回返回原文片段、UTF-16 来源范围与完整图谱证据。它不采集业务数据、不把结果自动注入聊天，基础索引不修改 AGENT.md 或 USER.md。
 
 ## 公开入口
 
 Runtime 通过有待办记录的投影把已提交结果接到下述 Store；生成和索引的失败分别记录。见[接入指南](../../docs/api/memory-store-integration.md)。
 
-生成器使用 `memory.organize@1.23.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
+生成器使用 `memory.organize@1.24.0` 一次返回 JSON 数组，直接执行 add、edit、merge、conflict 操作。Codex CLI 用 `operations` 包装数组。旧候选对象仅供兼容，继续经 `memory.adjudicate@1.13.0` 逐条复核。
 
 自动提炼按本机 o200k_base 估算每次输入，最多 100,000 Token，同时按模型上下文为输出和消息封装预留空间。隔离 Codex CLI 另计协议预留。相同信源会话尽量保持完整，超长正文按原始 Unicode 文本拆分。真实用量取模型回执。每条新操作必须引用本批 sourceId 与连续原文 quote，日期按原消息时区解析。核对引文时全角与半角标点、英文大小写视为相同，保存的仍是原文片段；找不到引文的候选单独丢弃并记日志，本批没有任何候选能核对到原文时整批失败重试。
 
 新证据的置信度 a 由模型给出。可信用户会话直接确认的结论或事实 0.8–0.95，本人会话言行推断 0.6–0.8，非可信来源（外部事件、系统告警、工单、群聊通知等）的直接客观记录 0.6–0.75，他人转述、观点或推断 0.4–0.6。非可信来源由宿主统一将置信度封顶在 0.75、降级 `global` 标记并跳过对 `user` 或全局记忆的直接改写，单条降级不中断整批写入。合并为 c + a × (1 − c)，冲突保留新结论并把旧分降至 c × (1 − a)。编辑同一记忆时只计一次新证据。重复或早于已有证据的材料不重复调整。
 
-可信用户会话中的 `user` 和 `reflection` 可标记为 `global`。全局记忆立即入库，首次整理在本次生成提交后执行。此后每个账号和 Agent 最多每 12 小时调用一次 `memory.global-index@1.0.0`。冷却期间的变化合并为持久化待办，到期后由下一次生成或允许后台调用的巡检处理，无变更不调用。模型失败时使用已有顺序，本次尝试仍计入间隔。已展示条目的更正、撤销和遗忘立即同步，无需等下一次整理。
+整理器仅对跨会话通用的用户身份、多场景账号或邮箱映射、沟通与写作风格、工作习惯及跨任务反思提议 `global: true`。工作流、监控和跟进范围、项目或模块职责与核对标准、临时任务均须标记 `global: false`，仅在记忆库中按需召回。
+
+宿主对 `add` 和 `edit`（`merge`）的全局提议执行双重校验。至少需要 2 条独立的本人会话证据（`role: user`、`origin: session`、`preferenceEligible: true`），且置信度达到 0.85。来源 ID、非空来源引用或去除首尾空白的原文任一重复均不算独立证据。首条证据仍完整入库，可检索。后续编辑按合并后的置信度判断，达标后进入 `promotedIds`，`user` 记忆的适用范围改为 `general`。唯一例外是用户直接确认的新值通过 `conflict` 替换已晋升条目，单次置信度达到 0.85 即可继承全局状态，已展示的条目同步替换。人工创建与编辑不受此门槛影响。
+
+晋升后的条目按展示预算写入 `USER.md`。首次整理在本次生成提交后执行。此后每个账号和 Agent 最多每 12 小时调用一次 `memory.global-index@1.0.0`。冷却期间的变化合并为持久化待办，到期后由下一次生成或允许后台调用的巡检处理，无变更不调用。模型失败时使用已有顺序，本次尝试仍计入间隔。已展示条目的更正、撤销和遗忘立即同步，无需等下一次整理。
 
 `USER.md` 自动维护区上限为 5000 个 Unicode 字符，包括标记、置信度和 Wiki 链接。宿主校验排序结果后按完整条目装入，放不下的条目留在库中供检索，不阻塞写入。保留全文件 8000 字符的写入上限。人工内容不截断，也不计入自动区的 5000 字符预算。已常驻写入 `USER.md` 的条目（`residentIds`）在会话自动召回注入时按 `memoryId` 去重且不占用 Top-5 名额，溢出条目与显式本地检索仍可正常召回。
+
+Saving the full profile turns the visible entries into user-authored Markdown. On save or the next projection, the service records their IDs in `customizedIds` and excludes them from automatic conversation recall and future rewrites while they remain promoted. New entries can still appear in a new managed block. Editing the profile leaves the underlying memories searchable and does not change their Wiki files. Use the memory library to correct or forget a source record.
 
 SQLite 迁移 36 重建列表索引，手工记录和有来源的生成记录不再要求旧评分。召回投影根据当前可见性补建历史索引，无置信度的历史记录保留中性权重。
 

@@ -8,7 +8,7 @@ const templates = {
   welcome: ['schedule.welcome', '1.3.0'],
   communicationReview: ['schedule.communication-review', '1.1.0'],
   dataQuality: ['schedule.data-quality', '1.1.0'],
-  checkin: ['schedule.goal-checkin', '1.1.0'],
+  checkin: ['schedule.goal-checkin', '1.2.0'],
   legacyCheckin: ['schedule.goal-checkin', '1.0.0'],
   dailyReview: ['schedule.goal-review', '1.1.0'],
 } as const;
@@ -79,12 +79,20 @@ export async function isLegacyGoalCheckinInstruction(
 ) {
   const timezone = checkinTimezone(instruction);
   if (!timezone) return false;
-  for (const locale of ['zh-CN', 'en'] as const)
-    if (
-      instruction ===
-      (await defaultScheduleText('legacyCheckin', locale, conversationId, goal, timezone))
-    )
-      return true;
+  for (const version of ['1.0.0', '1.1.0'] as const) {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const rendered = await prompts.render({
+        id: locale === 'zh-CN' ? 'schedule.goal-checkin' : 'schedule.goal-checkin.en',
+        version,
+        variables: {
+          conversationId,
+          ...goal,
+          timezone,
+        },
+      });
+      if (instruction === rendered.text.trim()) return true;
+    }
+  }
   return false;
 }
 
@@ -135,6 +143,11 @@ export async function localizeDefaultSchedule(
       !(
         kind === 'dataQuality' &&
         (await isDefaultDataQualityInstruction(plan.instruction, plan.source.conversationId, goal))
+      ) &&
+      !(
+        kind === 'checkin' &&
+        goal &&
+        (await isLegacyGoalCheckinInstruction(plan.instruction, plan.source.conversationId, goal))
       )
     )
       return;

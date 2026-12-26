@@ -4,7 +4,7 @@ import { createGoalTaskService, type GoalTaskService } from '@hi-harness/goals';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
-import { renderDeviceEnvironment } from './device-environment.js';
+import { readAppDisplayLanguage, renderDeviceEnvironment } from './device-environment.js';
 import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
@@ -67,6 +67,7 @@ import {
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { bindGoalTools } from './goals/goal-tool-binding.js';
 import { withGoalContext } from './goals/goal-context.js';
+import { createHumanTaskNoticeSync } from './goals/human-task-notice.js';
 import { withGoalWorkspace } from './goals/goal-workspace.js';
 import { compileConversationContext, readCommunicationLanguage } from '@hi-harness/context';
 import { resolveConfigPath, resolveCommand } from '../config-paths.js';
@@ -127,6 +128,15 @@ const schema = z.strictObject({
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('gemini'),
+        scope: scope.optional(),
+        cwd: filePath,
+        model: z.string().optional(),
+        command: z.string().optional(),
+        commandArgs: z.array(z.string()).optional(),
+      }),
+      z.strictObject({
+        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+        kind: z.literal('qwen-code'),
         scope: scope.optional(),
         cwd: filePath,
         model: z.string().optional(),
@@ -287,7 +297,8 @@ export async function assembleRuntime(
               kind === 'antigravity' ||
               kind === 'gemini' ||
               kind === 'claude-code' ||
-              kind === 'dsh',
+              kind === 'dsh' ||
+              kind === 'qwen-code',
           )
           .map((kind) => ({ profileId: kind, kind, cwd: dirname(resolve(configurationPath)) }));
       const configuredProfiles = raw.profiles as unknown[];
@@ -321,7 +332,11 @@ export async function assembleRuntime(
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'pi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
-      } else if (profile.kind === 'antigravity' || profile.kind === 'gemini') {
+      } else if (
+        profile.kind === 'antigravity' ||
+        profile.kind === 'gemini' ||
+        profile.kind === 'qwen-code'
+      ) {
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'claude-code') {
@@ -383,6 +398,7 @@ export async function assembleRuntime(
         profile.kind === 'antigravity' ||
         profile.kind === 'gemini' ||
         profile.kind === 'claude-code' ||
+        profile.kind === 'qwen-code' ||
         profile.kind === 'opencode' ||
         profile.kind === 'openclaw',
       nativeHistory: profile.kind === 'codex' || profile.kind === 'pi' || profile.kind === 'dsh',
@@ -458,7 +474,11 @@ export async function assembleRuntime(
           historyDirectory: join(storage.databasePath, '..', '..', 'native', 'pi'),
         },
       });
-    else if (profile.kind === 'antigravity' || profile.kind === 'gemini')
+    else if (
+      profile.kind === 'antigravity' ||
+      profile.kind === 'gemini' ||
+      profile.kind === 'qwen-code'
+    )
       profiles.push({
         ...common,
         driver: {
@@ -611,6 +631,19 @@ export async function assembleRuntime(
     }
     return integration?.onGoalCreated?.(request, goalId);
   };
+  const humanTaskNotices = createHumanTaskNoticeSync({
+    storage,
+    operations: goalTasks,
+    conversations: () => bundle.conversations,
+    locale: () =>
+      integration?.deviceEnvironmentFile
+        ? readAppDisplayLanguage(integration.deviceEnvironmentFile)
+        : 'en',
+    onError: (error) =>
+      log.warn('human_task_notice.reconcile_failed', {
+        errorType: error instanceof Error ? error.name : 'Unknown',
+      }),
+  });
   const boundTools = bindGoalTools(
     withGoalWorkspace(
       createGoalToolService(
@@ -623,6 +656,7 @@ export async function assembleRuntime(
             onProgressCreated: integration.reminderEvents.onProgressCreated,
           }),
           ...(integration?.onTaskChanged ? { onTaskChanged: integration.onTaskChanged } : {}),
+          createTask: humanTaskNotices.createTask,
           ...(integration?.memoryEvidence
             ? { issuedEvidence: integration.memoryEvidence.has }
             : {}),
@@ -831,7 +865,7 @@ export async function assembleRuntime(
     const [system, main, goal, goals, artifacts] = await Promise.all([
       render('conversation.system', '1.29.0'),
       render('conversation.main-rules', '1.24.0'),
-      render('conversation.goal-rules', '1.22.0'),
+      render('conversation.goal-rules', '1.23.0'),
       integration?.registry?.policy('hh-goals')?.enabled === false
         ? ''
         : render('runtime.goals', '1.22.4'),
@@ -1047,6 +1081,8 @@ export async function assembleRuntime(
           ...(additionalSkillWorkspace ? { additionalSkillWorkspace } : {}),
         });
         const runtime = { ...settings, ...pack.runtime };
+        // Only the allocation below authorizes temporary native workspace hooks.
+        delete runtime.managedWorkspace;
         if (profileId && excludedTools.length) {
           const tools =
             runtime.toolNames ??
@@ -1115,6 +1151,7 @@ export async function assembleRuntime(
             : join(workspace, 'main');
           runtime.cwd = cwd;
           const kind = profile?.kind;
+          if (kind === 'antigravity') runtime.managedWorkspace = true;
           const native = kind ? legacyNativeSkillDirectory[kind] : undefined;
           await observePreparation('runtime.prepare_workspace', () => prepareAgentWorkspace(cwd));
           // Goals created before workspaces existed get theirs on the next turn; cheap and idempotent.
@@ -1133,7 +1170,8 @@ export async function assembleRuntime(
           profile?.driver.kind === 'antigravity' ||
           profile?.driver.kind === 'gemini' ||
           profile?.driver.kind === 'claude-code' ||
-          profile?.driver.kind === 'dsh'
+          profile?.driver.kind === 'dsh' ||
+          profile?.driver.kind === 'qwen-code'
             ? profile.driver.options.cwd
             : profile?.driver.kind === 'opencode'
               ? profile.driver.options.directory
@@ -1328,6 +1366,7 @@ export async function assembleRuntime(
         await migrateProfile?.(context, bundle.conversations, runtimes.list(context));
         await upgradeConversationModels(context);
         await bundle.conversations.resume(context);
+        await humanTaskNotices.resume(context);
         await outputs.resume(context);
         await voiceCalls.resume(context);
         const recoveringSubagents = subagentResults.resume(context);
@@ -1343,6 +1382,7 @@ export async function assembleRuntime(
     tryPauseForRestart: () =>
       bundle.tryPauseForRestart(
         () =>
+          humanTaskNotices.isIdle() &&
           outputs.isIdle() &&
           voiceCalls.isIdle() &&
           subagentResults.isIdle() &&
@@ -1352,6 +1392,7 @@ export async function assembleRuntime(
     followups,
     updates,
     async close() {
+      await humanTaskNotices.drain();
       await voiceCalls.close();
       await outputs.close();
       await conversationIntegration?.close();

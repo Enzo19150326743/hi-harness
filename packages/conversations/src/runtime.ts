@@ -108,6 +108,8 @@ interface LiveSession {
   owner: ContextPack['owner'];
   runtimeConfig: ContextPack['runtime'];
   releaseAfterRun: boolean;
+  /** New Codex thread in a side chat until its first turn completes. */
+  provisionalHistory?: true;
   configuration: string;
   configurationWithoutModel: string;
   configurationWithoutSystemPrompt: string;
@@ -144,6 +146,16 @@ function extractMemoryWindow(
   if (pack.memoryContextWindow) return pack.memoryContextWindow;
   return liftMemoryWindow(
     continued ? pack.memoryContext : (pack.initialMemoryContext ?? pack.memoryContext),
+  );
+}
+
+function rejectedBeforeStart({ events }: ConversationRunDetail) {
+  const last = events.at(-1);
+  return (
+    last?.type === 'terminal' &&
+    last.state === 'failed' &&
+    last.failureReason === 'runtime_rejected' &&
+    !events.some((event) => event.nativeRunId)
   );
 }
 
@@ -288,7 +300,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
       profile?.kind === 'gemini' ||
-      profile?.kind === 'antigravity'
+      profile?.kind === 'antigravity' ||
+      profile?.kind === 'qwen-code'
     )
       return ['ask', 'auto', 'full'];
     return [];
@@ -864,6 +877,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         scope: pack.scope,
         owner: pack.owner,
         runtimeConfig: pack.runtime,
+        ...(conversation.purpose === 'history' &&
+          !binding &&
+          !freshRunId &&
+          session.kind === 'codex' && { provisionalHistory: true as const }),
         releaseAfterRun:
           Boolean(freshRunId) ||
           (conversation.purpose === 'history' &&
@@ -981,6 +998,36 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           });
         }
         detail.events.push(event);
+        // A new Codex thread is not persisted until it accepts its first turn.
+        // Retain the failed run, but never try to resume its empty thread.
+        if (
+          owner.kind === 'conversation' &&
+          event.type === 'terminal' &&
+          rejectedBeforeStart(detail)
+        ) {
+          const id = detail.run.conversationId;
+          const current = live.get(runSessionKey(context, id, runId));
+          if (
+            current?.provisionalHistory &&
+            current.pendingContext?.runId === runId &&
+            current.view.sessionId === detail.session.sessionId
+          ) {
+            const sessions = await tx.get<ConversationSession[]>(sessionsCollection, id);
+            if (sessions?.value.at(-1)?.sessionId === detail.session.sessionId) {
+              const earlier = sessions.value.slice(0, -1);
+              const previous = earlier.at(-1);
+              if (previous) {
+                // The chat had switched to Codex. Its previous session is the latest again.
+                delete previous.endedAt;
+                await tx.put(sessionsCollection, {
+                  id,
+                  expectedRevision: sessions.revision,
+                  value: earlier,
+                });
+              } else await tx.delete(sessionsCollection, id);
+            }
+          }
+        }
         if (event.type === 'context_compacted') {
           ledger.compactionCount = (ledger.compactionCount ?? 0) + 1;
           delete ledger.memoryContext;
@@ -1164,8 +1211,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ) {
         try {
           await current.adapter.closeSession(current.session);
-          live.delete(key);
+          if (live.get(key) === current) live.delete(key);
         } catch (error) {
+          // An accepted first turn establishes the binding even if the writer
+          // stays open. Only an empty rejected thread must not be reused.
+          if (current.provisionalHistory) {
+            delete current.provisionalHistory;
+            if (live.get(key) === current && rejectedBeforeStart(detail)) live.delete(key);
+          }
           reportError(context, current.session.kind, 'conversation.release_native_writer', error);
         }
       }
@@ -2426,7 +2479,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         resolvedModel = await options.defaultModel?.(context, profileId);
       } catch (error) {
         if (
-          (selectedProfile.kind !== 'pi' && selectedProfile.kind !== 'gemini') ||
+          (selectedProfile.kind !== 'pi' &&
+            selectedProfile.kind !== 'gemini' &&
+            selectedProfile.kind !== 'qwen-code') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -3446,6 +3501,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'Gemini CLI';
     case 'dsh':
       return 'DeepSeek Harness';
+    case 'qwen-code':
+      return 'Qwen Code';
     default:
       return kind;
   }

@@ -8,6 +8,7 @@ export const runtimeDisplayOrder = [
   'openclaw',
   'opencode',
   'gemini',
+  'qwen-code',
   'dsh',
 ] as const satisfies readonly InstallableHarnessKind[];
 
@@ -20,6 +21,7 @@ export const harnessLabels = {
   opencode: 'OpenCode',
   antigravity: 'Antigravity',
   gemini: 'Gemini CLI',
+  'qwen-code': 'Qwen Code',
 };
 
 export const runtimeIcons = {
@@ -31,6 +33,7 @@ export const runtimeIcons = {
   opencode: './source-opencode.png',
   antigravity: './source-antigravity.svg',
   gemini: './source-gemini.svg',
+  'qwen-code': './source-qwen.svg',
 };
 
 const runtimeSearchAliases: Partial<Record<InstallableHarnessKind, string[]>> = {
