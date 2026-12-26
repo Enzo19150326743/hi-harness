@@ -290,6 +290,53 @@ test('the first project lookup upgrades only its existing PA database and reads 
   assert.deepEqual(deleted.linkedChecks, ['joined']);
 });
 
+test('compound project codes respect word boundaries before the SQLite shortlist limit', async (t) => {
+  const rootDir = await createTempDir('hh-check-codes-');
+  const backend = await createSqliteV2Backend({ id: 'checks', rootDir, exclusive: true });
+  t.after(async () => {
+    await backend.close();
+    await rm(rootDir, { recursive: true, force: true });
+  });
+  const db = await backend.layout.ensureAgentFile(PA1, 'main');
+  const insert = db.prepare("INSERT INTO records VALUES (?,?,?,'memory-documents',?,1,?)");
+  const put = (checkScope, day) =>
+    insert.run(
+      PA1.tenantId,
+      PA1.accountId,
+      PA1.agentId,
+      checkScope,
+      JSON.stringify({
+        type: 'user',
+        checkScope,
+        sources: [{ conversationId: 'main' }],
+        evidence: [{ quote: checkScope }],
+        createdAt: new Date(Date.UTC(2026, 0, day)).toISOString(),
+      }),
+    );
+  put('QQ77-WEB-9', 1);
+  const batch = [];
+  for (let i = 1; i <= 8; i++) {
+    put('RX42-WEB-' + i, i + 1);
+    batch.push('rx42-web-' + i + '0');
+  }
+  const lookup = async (body) =>
+    (
+      await backend.reader.records.wikiPage(PA1, {
+        type: 'user',
+        offset: 0,
+        limit: 8,
+        superseded: [],
+        includeCounts: false,
+        checks: { conversationId: 'main', terms: [], body, linkedIds: [] },
+      })
+    ).ids;
+  const prefix = batch.join('\0');
+  assert.deepEqual(await lookup(prefix + '\0qq77-web-9'), ['QQ77-WEB-9']);
+  assert.deepEqual(await lookup(prefix + '\0xqq77-web-9 qq77-web-9_next'), []);
+  assert.deepEqual(await lookup(prefix + '\0报告:rx42-web-2/12'), ['RX42-WEB-2']);
+  assert.deepEqual(await lookup('rx42-web-' + '\0' + '2'), []);
+});
+
 test('SQLite v2 persistent RO connection reuse, RecordCache isolation, and non-exclusive dataVersion invalidation', async () => {
   const rootDir = await createTempDir('hh-sqlite-v2-ro-pool-');
   try {

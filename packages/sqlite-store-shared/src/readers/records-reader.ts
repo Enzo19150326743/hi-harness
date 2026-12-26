@@ -23,6 +23,7 @@ import {
   type RequestContext,
 } from '@hi-harness/contracts';
 import {
+  matchesWikiCheckSubject,
   resolveRecordStreamDomain,
   type ConversationRowQuery,
   type DiagnosticCollection,
@@ -1116,23 +1117,23 @@ export function createSqliteRecordsReader(
           const args = [...scopeTuple(scope), conversationId, JSON.stringify(query.superseded)];
           const lookup = new Set(terms);
           for (const pair of body.matchAll(/(?=([ -~一-鿿]{2}))/g)) lookup.add('@' + pair[1]);
-          // Match the whole name before limiting a shared bigram. Only subjects
-          // without an indexable term need a bounded Unicode fallback.
+          // Stream index keys in page order. A substring such as RX42-WEB-1 in
+          // RX42-WEB-10 must not spend a slot before the code boundary check.
+          // Only subjects without an indexable term need a bounded fallback.
           const rows = prepareCached(
             db,
             `WITH keyed AS (
               ${keys} AND ${CHECK_TERM} IN (SELECT value FROM json_each(?))
                 AND instr(?,lower(${CHECK_SUBJECT}))>0
-                ORDER BY created DESC,id LIMIT ?
             ), other AS (
               ${keys} AND ${CHECK_TERM}='' ORDER BY created DESC,id LIMIT 128
             )
             SELECT * FROM keyed UNION ALL SELECT * FROM other ORDER BY created DESC,id`,
-          ).all(...args, JSON.stringify([...lookup]), body, query.limit, ...args);
+          ).iterate(...args, JSON.stringify([...lookup]), body, ...args);
           const ids: string[] = [];
           for (const row of rows) {
             const subject = String(row['subject']).normalize('NFKC').toLowerCase();
-            if (!body.includes(subject)) continue;
+            if (!matchesWikiCheckSubject(subject, body, lookup)) continue;
             ids.push(String(row['id']));
             if (ids.length === query.limit) break;
           }

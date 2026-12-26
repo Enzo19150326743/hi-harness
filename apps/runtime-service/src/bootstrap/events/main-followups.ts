@@ -1,5 +1,6 @@
 import type { Event, ReceivedEvent, RequestContext } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
+import { matchesWikiCheckSubject } from '@hi-harness/storage';
 import { tokenizeMemoryText } from '@hi-harness/memory';
 import type { MemoryService } from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
@@ -57,18 +58,6 @@ function addSubjectTerms(keys: Set<string>, normalized: string, terms: Set<strin
     const code = match[1]!;
     if (code.length <= 48 && /[a-z]/.test(code) && /[0-9]/.test(code)) keys.add(code);
   }
-}
-
-function matchesSubject(scope: string, normalized: string, terms: Set<string>) {
-  if (/^[a-z0-9]+$/.test(scope)) return terms.has(scope);
-  if (!/^\w+(?:[.:/-]\w+)+$/.test(scope) || !/[a-z]/.test(scope) || !/[0-9]/.test(scope))
-    return normalized.includes(scope);
-  // A longer code can precede a valid occurrence in the same message.
-  for (let at = normalized.indexOf(scope); at >= 0; at = normalized.indexOf(scope, at + 1)) {
-    if (!/\w/.test(normalized.charAt(at - 1)) && !/\w/.test(normalized.charAt(at + scope.length)))
-      return true;
-  }
-  return false;
 }
 
 type FollowupEvent = {
@@ -161,7 +150,7 @@ function rankFollowups(
     for (const input of inputs) {
       const { scope, identifiers, words, pairs } = input;
       if (Date.parse(input.createdAt) >= before) continue;
-      if (scope && !matchesSubject(scope, normalized, terms)) continue;
+      if (scope && !matchesWikiCheckSubject(scope, normalized, terms)) continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
       if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
       const score =
