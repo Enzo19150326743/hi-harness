@@ -32,6 +32,8 @@ With local Memory and event processing enabled, a new message from a connected s
 
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
 
+Suppose you later ask Main to include installation costs as well. When another Harbor quote arrives, Main can use the revised check even if you have worked on other projects since then. It matches project names or codes before looking up saved checks.
+
 Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
 
 ## See which memories were recalled

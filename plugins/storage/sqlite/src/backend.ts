@@ -78,7 +78,11 @@ export async function createSqliteV2Backend(
       }
       return layout.getReadOnlyDb(scope, domain);
     },
-    { readOnly: true },
+    {
+      readOnly: true,
+      // The first event after an upgrade may precede any Main write.
+      ensureWikiCheckIndex: (scope) => layout.prepareWikiCheckIndex(scope),
+    },
   );
 
   const accounts = createSqliteAccountsReader(() => layout.getSharedReadOnlyDb(), {

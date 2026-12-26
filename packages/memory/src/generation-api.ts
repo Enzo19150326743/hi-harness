@@ -253,6 +253,7 @@ export interface MemoryService {
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
+    filter?: { terms: readonly string[]; body: string },
   ): Promise<
     readonly {
       sourceId: string;

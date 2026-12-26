@@ -1203,7 +1203,7 @@ export function createMemoryService(
         await flushWiki(context);
       }
     },
-    async recentFollowupSources(context, conversationId) {
+    async recentFollowupSources(context, conversationId, filter) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
         const direct = (source: MemorySource) =>
@@ -1227,13 +1227,34 @@ export function createMemoryService(
           superseded: Object.keys(state.superseded),
         };
         const observationsPage = await tx.wikiPage({ ...query, type: 'observation' });
-        const userPage = await tx.wikiPage({ ...query, type: 'user' });
+        // A displaced check must never reappear as an ordinary question. Resolve
+        // only the source IDs in the capped direct-input cache, even on old stores.
+        const links = messages.length
+          ? await tx.getMany<SourceIndexEntry>(
+              'memory-sources',
+              messages.map((m) => m.sourceId),
+            )
+          : [];
+        const userPage = await tx.wikiPage({
+          ...query,
+          type: 'user',
+          checks: {
+            conversationId,
+            ...filter,
+            linkedIds: [...new Set(links.flatMap((link) => link.value.memoryIds))],
+          },
+        });
         const documents = await tx.getMany<MemoryDocument>('memory-documents', [
           ...observationsPage.ids,
           ...userPage.ids,
         ]);
         const now = Date.now();
-        const covered = new Set<string>();
+        const linked = new Set(userPage.linkedChecks);
+        const covered = new Set(
+          links
+            .filter((link) => link.value.memoryIds.some((id) => linked.has(id)))
+            .map((link) => link.id),
+        );
         const checks = [];
         const candidates = [];
         for (const { value: memory } of documents) {

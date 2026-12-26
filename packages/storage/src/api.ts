@@ -259,6 +259,27 @@ export type OutputIndexQuery =
   | { kind: 'textByRun'; runIds: readonly string[] }
   | { kind: 'resume'; after: string };
 
+export interface WikiPageQuery {
+  type?: string;
+  offset: number;
+  limit: number;
+  superseded: string[];
+  includeCounts?: boolean;
+  /** Main check lookup only. Never used to browse or count Wiki documents. */
+  checks?: {
+    conversationId: string;
+    terms?: readonly string[];
+    body?: string;
+    linkedIds: readonly string[];
+  };
+}
+export interface WikiPage {
+  ids: string[];
+  counts: { type: string; count: number }[];
+  /** Check documents behind the current direct-input cache, independent of the page. */
+  linkedChecks?: string[];
+}
+
 export interface StorageTransaction {
   /** Ownership-only keys for channel cleanup. Interceptors still govern each delete. */
   channelGroupIds(
@@ -297,16 +318,7 @@ export interface StorageTransaction {
   /** Batch read in input order, omitting missing IDs. */
   getMany<T>(collection: string, ids: readonly string[]): Promise<StoredRecord<T>[]>;
   /** Omitted when a read interceptor can change the visible memory type or eligibility. */
-  wikiPage?(query: {
-    type?: string;
-    offset: number;
-    limit: number;
-    superseded: string[];
-    includeCounts?: boolean;
-  }): Promise<{
-    ids: string[];
-    counts: { type: string; count: number }[];
-  }>;
+  wikiPage?(query: WikiPageQuery): Promise<WikiPage>;
   searchEvents(query: EventSearchQuery): Promise<Page<StoredRecord<EventRecord>>>;
   listScheduleTiming(query: StoredScheduleQuery): Promise<Page<ScheduleTiming>>;
   listSchedules<T>(query: StoredScheduleQuery): Promise<Page<StoredRecord<T>>>;

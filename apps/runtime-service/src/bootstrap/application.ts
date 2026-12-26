@@ -2498,9 +2498,9 @@ async function startWithProvider(
       ...(projection ? { recallProjection: projection } : {}),
     });
     if (publishedMemoryStore && projection) {
-      readFollowupSources = async (context, conversationId) => {
+      readFollowupSources = async (context, conversationId, filter) => {
         try {
-          return await memoryWikiReader.recentFollowupSources(context, conversationId);
+          return await memoryWikiReader.recentFollowupSources(context, conversationId, filter);
         } catch (error) {
           log.warn('memory.followup_read_failed', {
             errorType: error instanceof Error ? error.name : 'Unknown',

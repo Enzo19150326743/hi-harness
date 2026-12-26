@@ -55,6 +55,8 @@ import type {
   StoredSessionLookup,
   StoredScheduleQuery,
   TaskTiming,
+  WikiPage,
+  WikiPageQuery,
 } from '../api.js';
 import type { MaxSeqReader } from './monotonic-id.js';
 import type { LogicalMutationBatch } from './mutations.js';
@@ -162,16 +164,7 @@ export interface RecordBackendReader {
     scope: RecordScope,
     ids: readonly string[],
   ): Promise<StoredRecord<ConversationRun>[]>;
-  wikiPage?(
-    scope: RecordScope,
-    query: {
-      type?: string;
-      offset: number;
-      limit: number;
-      superseded: string[];
-      includeCounts?: boolean;
-    },
-  ): Promise<{ ids: string[]; counts: { type: string; count: number }[] }>;
+  wikiPage?(scope: RecordScope, query: WikiPageQuery): Promise<WikiPage>;
   searchEvents(
     scope: RecordScope,
     query: EventSearchQuery,

@@ -236,59 +236,31 @@ test('a confirmed meeting fact can surface an update without a Main question unt
 });
 
 test('Main reuses only the current personal check, including after its messages leave the cache', async (t) => {
-  const env = await setup(t);
+  const { env, memory, send, event } = await projectFixture(t);
   const { conversationId } = env.conversation;
-  const now = new Date().toISOString();
-  const past = (days) => new Date(Date.now() - days * 86400000).toISOString();
-  const message = (id, text, sourceTime) => ({
-    sourceId: 'message:' + id,
-    sourceTime,
-    receivedAt: sourceTime,
-    timezone: 'UTC',
-    role: 'user',
-    origin: 'session',
-    preferenceEligible: true,
-    text,
-  });
-  const check = ({ sourceId, text, sourceTime }, content, edit_target = null) => ({
-    type: edit_target ? 'edit' : 'add',
-    memory_type: 'user',
-    check_scope: 'RX42',
-    title: 'RX42 conversion',
-    description: 'How to compare RX42 cohorts',
-    content,
-    confidence: 0.9,
-    global: false,
-    edit_target,
-    target: edit_target ? [{ memory_path: edit_target, type: 'merge', global: false }] : [],
-    occur_date: null,
-    valid_to: null,
-    update_time: sourceTime.slice(0, 19).replace('T', ' '),
-    evidence: [{ sourceId, quote: text }],
-  });
-  let output;
-  const memory = createMemoryService(env.storage, {
-    model: 'fixture',
-    contextWindow: 128000,
-    generate: async () => ({ output }),
-  });
-  const generate = (messages, operations, id = conversationId) => {
-    output = operations;
-    return memory.generate(context, {
-      environment: { now, timezone: 'UTC', user: 'Test', goals: [] },
-      events: [],
-      sessions: [{ conversationId: id, messages }],
-    });
-  };
-
-  const old = message('old', 'Always compare RX42 conversion across all accounts.', past(3));
-  const goal = { ...message('goal', 'Check RX42 renewal costs.', past(3)), goalId: 'renewals' };
-  await generate([old, goal], [check(old, old.text), check(goal, goal.text)]);
-  const [{ memoryId }] = await memory.bySource(context, old.sourceId);
-  const createdAt = past(2);
-  const correction = message('correction', 'For RX42 always exclude trials instead.', createdAt);
+  const scope = 'RX42';
+  await send([
+    {
+      key: 'old',
+      text: 'Always compare RX42 conversion across all accounts.',
+      scope,
+      age: 3 * 86400,
+    },
+    { key: 'goal', text: 'Check RX42 renewal costs.', scope, age: 3 * 86400, goalId: 'renewals' },
+  ]);
+  const [{ memoryId }] = await memory.bySource(context, 'message:old');
   const text = 'Compare RX42 conversion for paid accounts only.';
-  await generate([correction], [check(correction, text, memoryId.replaceAll(':', '-') + '.md')]);
+  const [correction] = await send([
+    {
+      key: 'correction',
+      text: 'For RX42 always exclude trials instead.',
+      content: text,
+      scope,
+      edit: memoryId.replaceAll(':', '-') + '.md',
+      age: 2 * 86400,
+    },
+  ]);
+  const createdAt = correction.sourceTime;
   const read = memory.recentFollowupSources;
   const expected = [
     { sourceId: correction.sourceId, memoryId, createdAt, text, checkScope: 'RX42' },
@@ -296,18 +268,21 @@ test('Main reuses only the current personal check, including after its messages 
   assert.deepEqual(await read(context, conversationId), expected);
   assert.deepEqual(await read(context, 'other'), []);
 
-  const filler = Array.from({ length: 40 }, (_, i) => message('other-' + i, 'Thanks', past(1)));
-  await generate(filler, [], 'other');
+  await send(
+    Array.from({ length: 40 }, (_, i) => ({
+      key: 'other-' + i,
+      text: 'Thanks',
+      age: 86400,
+      skip: true,
+    })),
+    'other',
+  );
   assert.deepEqual(await read(context, conversationId), expected);
-  const { snapshot, prepare } = updatePreview(env, memory, {
-    event: {
-      request_id: 'update',
-      timestamp: now,
-      client: { app: 'messenger', os: 'macos', detail: {} },
-      body: 'RX42 conversion: all 12%, paid 8%, previously 10% and 9% respectively.',
-    },
-    receive_timestamp: now,
-  });
+  const { snapshot, prepare } = updatePreview(
+    env,
+    memory,
+    event('update', 'RX42 conversion: all 12%, paid 8%, previously 10% and 9% respectively.'),
+  );
   assert.deepEqual(await snapshot(), [
     { request_id: 'update', createdAt, text, messageId: 'correction', checkScope: 'RX42' },
   ]);
@@ -318,4 +293,241 @@ test('Main reuses only the current personal check, including after its messages 
   await memory.remove(context, memoryId, null);
   assert.equal(await snapshot(), undefined);
   assert.equal(await prepare(), undefined);
+});
+
+async function projectFixture(t) {
+  const env = await setup(t);
+  const { conversationId } = env.conversation;
+  const now = Date.now();
+  let operations = [];
+  const memory = createMemoryService(env.storage, {
+    model: 'fixture',
+    contextWindow: 128000,
+    generate: async () => ({ output: operations }),
+  });
+  const send = async (rows, id = conversationId) => {
+    const messages = rows.map(({ key, text, age = 3600, goalId }) => {
+      const time = new Date(now - age * 1000).toISOString();
+      return {
+        sourceId: 'message:' + key,
+        role: 'user',
+        origin: 'session',
+        preferenceEligible: true,
+        timezone: 'UTC',
+        sourceTime: time,
+        receivedAt: time,
+        text,
+        ...(goalId ? { goalId } : {}),
+      };
+    });
+    operations = rows.flatMap(({ scope, edit, skip, content }, i) => {
+      if (skip) return [];
+      const { sourceId, text, sourceTime } = messages[i];
+      return [
+        {
+          type: edit ? 'edit' : 'add',
+          memory_type: 'user',
+          title: scope ?? 'Preference',
+          check_scope: scope ?? null,
+          content: content ?? text,
+          description: text,
+          global: false,
+          confidence: 0.9,
+          edit_target: edit ?? null,
+          target: edit ? [{ memory_path: edit, type: 'merge', global: false }] : [],
+          update_time: sourceTime.slice(0, 19).replace('T', ' '),
+          occur_date: null,
+          valid_to: null,
+          evidence: [{ sourceId, quote: text }],
+        },
+      ];
+    });
+    await memory.generate(context, {
+      environment: { now: new Date(now).toISOString(), user: 'Test', timezone: 'UTC', goals: [] },
+      sessions: [{ conversationId: id, messages }],
+      events: [],
+    });
+    return messages;
+  };
+  const event = (key, body, patch = {}) => ({
+    event: {
+      request_id: key,
+      timestamp: new Date(now).toISOString(),
+      body,
+      client: { app: 'chat', os: 'web', detail: {} },
+      ...patch,
+    },
+    receive_timestamp: new Date(now).toISOString(),
+  });
+  const route = async (events, ctx = context) => {
+    const snap = await liveDecisionSnapshot(
+      env.storage,
+      env.conversations,
+      ctx,
+      undefined,
+      {},
+      { events, read: memory.recentFollowupSources },
+    );
+    const leads = JSON.parse(snap.routing_rules.at(-1).progress).relatedInputs ?? [];
+    const input = { ...snap, events, batch_id: 'review' };
+    const prompt = (await compileDecisionContext(input)).questions.at(-1).instructions;
+    const dispatch = await compileEventDispatch(input, 'batch.jsonl', 1);
+    for (const item of leads) {
+      assert.ok(prompt.includes(item.text));
+      assert.ok(dispatch.includes(item.text));
+    }
+    return leads;
+  };
+  return { env, memory, send, event, route };
+}
+
+test('Main selects by subject before the check budget and never replays displaced evidence', async (t) => {
+  const { env, memory, send, event, route } = await projectFixture(t);
+  const scope = 'RX42';
+  const earlier = 'Compare RX42 conversion across all accounts every Monday.';
+  const correction = 'Compare RX42 conversion across all accounts on Friday instead.';
+  const current = 'For RX42 use paid customers only on Friday.';
+  await send([{ key: 'old', scope, text: earlier, age: 8000 }]);
+  const [{ memoryId }] = await memory.bySource(context, 'message:old');
+  const edit = memoryId.replaceAll(':', '-') + '.md';
+  await send([{ key: 'better', scope, edit, text: correction, age: 7500 }]);
+  await send([{ key: 'final', scope, edit, text: current, age: 7000 }]);
+  assert.equal((await memory.get(context, memoryId)).content, current);
+  const update = event(
+    'metrics',
+    'RX42 conversion across all accounts 12%, paid 8%, previously 10% and 9%.',
+  );
+  const expected = await route([update]);
+  assert.deepEqual(
+    expected.map((i) => [i.checkScope, i.messageId, i.text]),
+    [[scope, 'final', current]],
+  );
+  await send(
+    Array.from({ length: 8 }, (_, i) => ({
+      key: 'style' + i,
+      text: 'For B' + i + ' always use short headlines.',
+    })),
+  );
+  assert.deepEqual(await route([update]), expected);
+  await send(
+    Array.from({ length: 12 }, (_, i) => ({
+      key: 'project' + i,
+      scope: 'PP' + i,
+      text: 'When checking PP' + i + ' use only local sales.',
+    })),
+  );
+  assert.deepEqual(await route([update]), expected);
+  assert.deepEqual(await route([event('lookalike', 'RX420 conversion across all accounts')]), []);
+  assert.deepEqual(
+    await route([event('noise', 'Weather', { context: 'RX42 conversion across all accounts' })]),
+    [],
+  );
+  assert.deepEqual(
+    await route([event('preview', update.event.body, { decision_preview: { body: 'Weather' } })]),
+    [],
+  );
+  assert.deepEqual(
+    await route([update], { ...context, scope: { ...context.scope, agentId: 'other' } }),
+    [],
+  );
+  assert.deepEqual(
+    await route([update], { ...context, scope: { ...context.scope, accountId: 'other' } }),
+    [],
+  );
+  const { prepare } = updatePreview(env, memory, update);
+  const { reminder } = await prepare();
+  assert.ok(reminder.includes(current));
+  assert.ok(!reminder.includes(earlier) && !reminder.includes(correction));
+  await send(
+    Array.from({ length: 40 }, (_, i) => ({
+      key: 'thanks' + i,
+      text: 'Thanks',
+      skip: true,
+      age: 60,
+    })),
+  );
+  assert.deepEqual(await route([update]), expected);
+  await memory.remove(context, memoryId, null);
+  assert.deepEqual(await route([update]), []);
+  assert.equal(await prepare(), undefined);
+});
+
+test('mixed-language batches bind a check to the event carrying its literal subject', async (t) => {
+  const { env, memory, send, event, route } = await projectFixture(t);
+  const plan = '星湾项目每次比价都要计入首年服务费。';
+  const variant = 'For NN77 count only returning users.';
+  await send([
+    { key: 'cn', text: plan, scope: '星湾项目' },
+    { key: 'code', text: 'For DX99-2 check paid subscribers.', scope: 'DX99-2' },
+    { key: 'nested-code', text: 'For AX17-WEB-9 check paid subscribers.', scope: 'AX17-WEB-9' },
+    { key: 'en', text: variant, scope: 'NN77' },
+    { key: 'expired', text: 'Compare XY55 approved receipts.', scope: 'XY55', age: 15 * 86400 },
+    { key: 'goal', text: 'Review ZZ99 deposits.', scope: 'ZZ99', goalId: 'private' },
+    { key: 'question', text: 'When is the LZ88 review?', skip: true },
+  ]);
+  await send([{ key: 'other', text: 'Assess AA66 failing checks.', scope: 'AA66' }], 'other');
+  await send(
+    Array.from({ length: 10 }, (_, i) => ({
+      key: 'check' + i,
+      text: '供应商' + i + '分析报价需计入保修费。',
+      scope: '供应商' + i,
+    })),
+  );
+  const c = event('quote', { body: '本周星湾项目比价，报价金额需计入首年服务费。' });
+  const e = event('report', 'ｎｎ７７ returning users down 8%.');
+  const noise = [
+    event('older', 'XY55 approved receipts'),
+    event('other', 'AA66 failing checks'),
+    event('goal', 'ZZ99 deposits'),
+    event('meta', { 星湾项目: '无关' }),
+    event('longer', 'DX99-20 paid subscribers have doubled.'),
+    event('longer-nested', 'AX17-WEB-90 paid subscribers have doubled.'),
+    event('similar', '星港项目比价，报价金额需计入首年服务费。'),
+    event('future', 'NN77 returning users', {
+      timestamp: new Date(Date.now() - 86400000).toISOString(),
+    }),
+  ];
+  assert.deepEqual(await route(noise), []);
+  assert.deepEqual(
+    (await route([...noise, event('value', 'Report:ＤＸ９９－２:12% paid subscribers')])).map(
+      (i) => [i.request_id, i.messageId],
+    ),
+    [['value', 'code']],
+  );
+  assert.deepEqual(
+    (await route([...noise, event('nested', 'report:AX17-WEB-9:12% paid subscribers')])).map(
+      (i) => [i.request_id, i.messageId],
+    ),
+    [['nested', 'nested-code']],
+  );
+  assert.deepEqual(
+    (await route([event('question', 'LZ88 review is tomorrow.')])).map((i) => i.messageId),
+    ['question'],
+  );
+  for (const events of [
+    [...noise, c, e],
+    [e, c, ...noise],
+  ]) {
+    const leads = await route(events);
+    assert.deepEqual(leads.map((i) => [i.request_id, i.checkScope, i.messageId]).sort(), [
+      ['quote', '星湾项目', 'cn'],
+      ['report', 'NN77', 'en'],
+    ]);
+    const followup = await mainEventFollowup(memory.recentFollowupSources, context, {
+      conversation: env.conversation,
+      eventBatch: {
+        batch_id: 'mixed',
+        events: events.map((item) => ({
+          ...item,
+          decision_result: {
+            tag: item === e ? 'wait' : 'do',
+            target: { type: 'main_session', id: env.conversation.conversationId },
+          },
+        })),
+      },
+    });
+    assert.equal(followup.query, c.event.body.body);
+    assert.ok(followup.reminder.includes(plan));
+    assert.ok(!followup.reminder.includes(variant));
+  }
 });

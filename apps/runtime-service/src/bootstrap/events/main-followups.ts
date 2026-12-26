@@ -48,6 +48,65 @@ function features(text: string) {
   };
 }
 
+// Only single-separator IDs use an exact compound index key. The tokenizer
+// returns whole chains such as "report:dx99-2:12", so also consider adjacent
+// parts without materializing every possible subchain.
+function addSubjectTerms(keys: Set<string>, normalized: string, terms: Set<string>) {
+  for (const term of terms) if (term.length <= 48 && /^[a-z0-9]+$/.test(term)) keys.add(term);
+  for (const match of normalized.matchAll(/(?<!\w)(?=(\w+[.:/-]\w+))/g)) {
+    const code = match[1]!;
+    if (code.length <= 48 && /[a-z]/.test(code) && /[0-9]/.test(code)) keys.add(code);
+  }
+}
+
+function matchesSubject(scope: string, normalized: string, terms: Set<string>) {
+  if (/^[a-z0-9]+$/.test(scope)) return terms.has(scope);
+  if (!/^\w+(?:[.:/-]\w+)+$/.test(scope) || !/[a-z]/.test(scope) || !/[0-9]/.test(scope))
+    return normalized.includes(scope);
+  // A longer code can precede a valid occurrence in the same message.
+  for (let at = normalized.indexOf(scope); at >= 0; at = normalized.indexOf(scope, at + 1)) {
+    if (!/\w/.test(normalized.charAt(at - 1)) && !/\w/.test(normalized.charAt(at + scope.length)))
+      return true;
+  }
+  return false;
+}
+
+// Keep normalized text and token sets for one lookup only. Do not split
+// individual events or let a later group reset the batch-wide evidence budget.
+function* followupWindows(received: readonly ReceivedEvent[], conversationId: string) {
+  let group: {
+    event: Event;
+    terms: Set<string>;
+    normalized: string;
+    before: number;
+  }[] = [];
+  let size = 0;
+  for (const { event } of received) {
+    if (
+      event.client.app === 'hh.scheduler' ||
+      event.request_id.length > 160 ||
+      (event.target && (event.target.type !== 'main_session' || event.target.id !== conversationId))
+    )
+      continue;
+    const body = bodyText(event.decision_preview?.body ?? event.body);
+    const normalized = body.normalize('NFKC').toLowerCase();
+    if (group.length && (group.length >= 64 || size + normalized.length > 32768)) {
+      yield group;
+      group = [];
+      size = 0;
+    }
+    const terms = new Set(tokenizeMemoryText(body));
+    group.push({
+      event,
+      terms,
+      normalized,
+      before: Date.parse(event.timestamp),
+    });
+    size += normalized.length;
+  }
+  if (group.length) yield group;
+}
+
 /** A shortlist, never a decision to notify. One exact code, two words or three Han bigrams. */
 export async function relatedMainInputs(
   read: ReadFollowupSources,
@@ -55,72 +114,68 @@ export async function relatedMainInputs(
   conversationId: string,
   received: readonly ReceivedEvent[],
 ): Promise<RelatedInput[]> {
-  const events = received.filter(
-    ({ event }) =>
-      event.client.app !== 'hh.scheduler' &&
-      event.request_id.length <= 160 &&
-      (!event.target ||
-        (event.target.type === 'main_session' && event.target.id === conversationId)),
-  );
-  if (!events.length) return [];
   const since = Date.now() - horizon;
-  const inputs = (await read(context, conversationId))
-    .filter(
-      ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
-    )
-    .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
-      checkScope,
-      scope: checkScope?.normalize('NFKC').toLowerCase(),
-      sourceId,
-      memoryId,
-      createdAt,
-      text,
-      ...features(checkScope ? checkScope + ' ' + text : text),
-    }));
-  if (!inputs.length) return [];
-
   const best = new Map<string, { score: number; input: RelatedInput }>();
-  for (const { event } of events) {
-    const body = bodyText(event.decision_preview?.body ?? event.body);
-    const terms = new Set(tokenizeMemoryText(body));
-    const normalized = body.normalize('NFKC').toLowerCase();
-    const before = Date.parse(event.timestamp);
-    const matches = [];
-    const scopedTexts = new Set<string>();
-    for (const input of inputs) {
-      const { scope, identifiers, words, pairs } = input;
-      if (Date.parse(input.createdAt) >= before) continue;
-      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
-        continue;
-      const matchedCode = [...identifiers].some((id) => terms.has(id));
-      if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
-      const score =
-        (matchedCode ? 6 : 0) +
-        3 * words.filter((term) => terms.has(term)).length +
-        2 * pairs.filter((term) => terms.has(term)).length;
-      if (score < 6) continue;
-      if (scope) scopedTexts.add(input.text);
-      matches.push({ input, score });
-    }
-    // Prefer a project check for this event. The same message may still match another event.
-    for (const { input, score } of matches) {
-      const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
-      if (!scope && scopedTexts.has(text)) continue;
-      // An identical criterion can apply to two different subjects in the same update.
-      const key = JSON.stringify([scope, text]);
-      if (score <= (best.get(key)?.score ?? 0)) continue;
-      best.set(key, {
-        score,
-        input: {
-          request_id: event.request_id,
-          createdAt,
-          text,
-          ...(sourceId.startsWith('message:')
-            ? { messageId: sourceId.slice('message:'.length) }
-            : {}),
-          ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
-        },
-      });
+  for (const material of followupWindows(received, conversationId)) {
+    const lookupTerms = new Set<string>();
+    for (const { normalized, terms } of material) addSubjectTerms(lookupTerms, normalized, terms);
+    const inputs = (
+      await read(context, conversationId, {
+        terms: [...lookupTerms],
+        body: material.map(({ normalized }) => normalized).join('\0'),
+      })
+    )
+      .filter(
+        ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
+      )
+      .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
+        checkScope,
+        scope: checkScope?.normalize('NFKC').toLowerCase(),
+        sourceId,
+        memoryId,
+        createdAt,
+        text,
+        ...features(checkScope ? checkScope + ' ' + text : text),
+      }));
+    if (!inputs.length) continue;
+
+    for (const { event, terms, before, normalized } of material) {
+      const matches = [];
+      const scopedTexts = new Set<string>();
+      for (const input of inputs) {
+        const { scope, identifiers, words, pairs } = input;
+        if (Date.parse(input.createdAt) >= before) continue;
+        if (scope && !matchesSubject(scope, normalized, terms)) continue;
+        const matchedCode = [...identifiers].some((id) => terms.has(id));
+        if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
+        const score =
+          (matchedCode ? 6 : 0) +
+          3 * words.filter((term) => terms.has(term)).length +
+          2 * pairs.filter((term) => terms.has(term)).length;
+        if (score < 6) continue;
+        if (scope) scopedTexts.add(input.text);
+        matches.push({ input, score });
+      }
+      // Prefer a project check for this event. The same message may still match another event.
+      for (const { input, score } of matches) {
+        const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
+        if (!scope && scopedTexts.has(text)) continue;
+        // An identical criterion can apply to two different subjects in the same update.
+        const key = JSON.stringify([scope, text]);
+        if (score <= (best.get(key)?.score ?? 0)) continue;
+        best.set(key, {
+          score,
+          input: {
+            request_id: event.request_id,
+            createdAt,
+            text,
+            ...(sourceId.startsWith('message:')
+              ? { messageId: sourceId.slice('message:'.length) }
+              : {}),
+            ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
+          },
+        });
+      }
     }
   }
   return [...best.values()]

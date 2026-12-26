@@ -315,12 +315,35 @@ export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_
   id
 ) WHERE collection = 'progress-meta' AND json_valid(value) AND (CASE WHEN json_valid(value) THEN json_extract(value, '$.taskId') END) IS NOT NULL;`;
 
+export const WIKI_CHECK = `${WIKI_VISIBLE} AND json_extract(value,'$.type')='user'
+  AND json_type(value,'$.checkScope')='text'`;
+export const CHECK_SUBJECT = "json_extract(value,'$.checkScope')";
+export const CHECK_CONVERSATION = "json_extract(value,'$.sources[0].conversationId')";
+// Preserve the Wiki page order when a check is edited in place.
+export const CHECK_CREATED = "json_extract(value,'$.createdAt')";
+// Use exact keys for words and IDs with one separator. Longer codes and
+// names share a prefix lookup followed by a whole-subject check.
+export const CHECK_TERM = `CASE
+  WHEN ${CHECK_SUBJECT} NOT GLOB '*[^a-zA-Z0-9]*' THEN lower(${CHECK_SUBJECT})
+  WHEN ${CHECK_SUBJECT} NOT GLOB '*[^a-zA-Z0-9_.:/-]*'
+    AND ${CHECK_SUBJECT} GLOB '[a-zA-Z0-9_]*[a-zA-Z0-9_]'
+    AND ${CHECK_SUBJECT} GLOB '*[0-9]*' AND ${CHECK_SUBJECT} GLOB '*[a-zA-Z]*'
+    AND ${CHECK_SUBJECT} GLOB '*[.:/-]*' AND ${CHECK_SUBJECT} NOT GLOB '*[.:/-]*[.:/-]*'
+    THEN lower(${CHECK_SUBJECT})
+  WHEN ${CHECK_SUBJECT} NOT GLOB '*[^ -~一-鿿]*' THEN '@'||lower(substr(${CHECK_SUBJECT},1,2))
+  ELSE '' END`;
+
+export const WIKI_CHECK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_wiki_check ON records
+    (tenant,account,agent,${CHECK_CONVERSATION},${CHECK_TERM},${CHECK_CREATED} DESC,id,${CHECK_SUBJECT})
+    WHERE ${WIKI_CHECK};`;
+
 /**
  * Rebuildable v2-only runtime query optimization indexes for `pa-main.sqlite`.
  * Maintained idempotently on writable v2 open, v1->v2 migration, and v2->v2 logical rebuild;
  * kept separate from `PA_MAIN_INDEX_STATEMENTS` so base schema DDL remains strictly v1 (38) compatible.
  */
 export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
+  WIKI_CHECK_INDEX_SQL,
   PROGRESS_FEED_TIME_INDEX_SQL,
   PROGRESS_META_TASK_INDEX_SQL,
   // Cover both predicates so a fresh database can seek by run before ANALYZE has collected statistics.

@@ -206,6 +206,90 @@ test('SQLite v2 1+3N layout, lazy creation, format registration, and health life
   }
 });
 
+test('the first project lookup upgrades only its existing PA database and reads current keys', async (t) => {
+  const rootDir = await createTempDir('hh-check-index-');
+  const open = () => createSqliteV2Backend({ id: 'checks', rootDir, exclusive: true });
+  let backend = await open();
+  t.after(async () => {
+    await backend.close();
+    await rm(rootDir, { recursive: true, force: true });
+  });
+  const previous = await backend.layout.ensureAgentFile(PA1, 'main');
+  previous.exec('DROP INDEX records_wiki_check');
+  const insert = previous.prepare("INSERT INTO records VALUES (?,?,?,'memory-documents',?,1,?)");
+  const doc = (checkScope, conversationId = 'main') =>
+    JSON.stringify({
+      type: 'user',
+      checkScope,
+      sources: [{ conversationId }],
+      evidence: [{ quote: checkScope }],
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+  const put = (id, subject, chat = 'main') =>
+    insert.run(PA1.tenantId, PA1.accountId, PA1.agentId, id, doc(subject, chat));
+  put('old', '星湾项目');
+  put('different', '星湾项目', 'other');
+  put('joined', 'NN44');
+  put('code', 'DX99-2');
+  put('phrase', 'Blue Sky review');
+  put('accent', 'Équipe');
+  for (let i = 0; i < 150; i++) put('other-code' + i, 'DX99-' + (i + 100));
+  for (let i = 0; i < 200; i++) put('new' + i, '星湾其他合同' + i);
+  await backend.close();
+  backend = await open();
+  const lookup = (scope, subject = '星湾项目', term = '星湾') =>
+    backend.reader.records.wikiPage(scope, {
+      type: 'user',
+      offset: 0,
+      limit: 8,
+      superseded: [],
+      includeCounts: false,
+      checks: {
+        conversationId: 'main',
+        terms: [term],
+        body: subject,
+        linkedIds: ['old', 'joined', 'removed'],
+      },
+    });
+  assert.deepEqual((await lookup(PA_GHOST)).ids, []);
+  assert.equal(
+    await pathExists(path.join(rootDir, 'agents', computeAgentDirName(PA_GHOST))),
+    false,
+  );
+  // The reader must not wait for or disturb another writer on first access.
+  const busy = new DatabaseSync(backend.layout.agentDbPath(PA1, 'main'));
+  try {
+    busy.exec('BEGIN IMMEDIATE');
+    const fallback = await lookup(PA1);
+    assert.ok(!fallback.ids.includes('old'));
+    busy.exec('ROLLBACK');
+  } finally {
+    busy.close();
+  }
+  const initial = await lookup(PA1);
+  assert.deepEqual(initial.ids, ['old']);
+  assert.deepEqual(initial.linkedChecks.sort(), ['joined', 'old']);
+  assert.deepEqual((await lookup(PA1, 'dx99-2', 'dx99-2')).ids, ['code']);
+  assert.deepEqual((await lookup(PA1, 'dx99-20', 'dx99-20')).ids, []);
+  assert.deepEqual((await lookup(PA1, 'blue sky review', 'blue')).ids, ['phrase']);
+  assert.deepEqual((await lookup(PA1, 'équipe', 'équipe')).ids, ['accent']);
+  const writer = await backend.layout.ensureAgentFile(PA1, 'main');
+  const update = writer.prepare("UPDATE records SET value=?,revision=revision+1 WHERE id='old'");
+  writer.exec('BEGIN');
+  update.run(doc('RW88'));
+  writer.exec('ROLLBACK');
+  assert.deepEqual((await lookup(PA1)).ids, ['old']);
+  update.run(doc('RW88'));
+  assert.deepEqual((await lookup(PA1)).ids, []);
+  assert.deepEqual((await lookup(PA1, 'rw88', 'rw88')).ids, ['old']);
+  writer.exec("DELETE FROM records WHERE id='old'");
+  await backend.close();
+  backend = await open();
+  const deleted = await lookup(PA1, 'rw88', 'rw88');
+  assert.deepEqual(deleted.ids, []);
+  assert.deepEqual(deleted.linkedChecks, ['joined']);
+});
+
 test('SQLite v2 persistent RO connection reuse, RecordCache isolation, and non-exclusive dataVersion invalidation', async () => {
   const rootDir = await createTempDir('hh-sqlite-v2-ro-pool-');
   try {

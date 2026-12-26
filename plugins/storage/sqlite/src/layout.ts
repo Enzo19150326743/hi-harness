@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { ApplicationError, assertDataScope, type DataScope } from '@hi-harness/contracts';
 import {
   isLocalRegularFile,
+  inspectLocalSqliteFile,
   listDirectories,
   prepareLocalDatabaseFile,
   readOptionalTextFile,
@@ -17,6 +18,7 @@ import {
   DEVICE_GRANTS_TABLE_SQL,
   PA_EVENTS_SCHEMA_SQL,
   PA_MAIN_RUNTIME_INDEX_STATEMENTS,
+  WIKI_CHECK_INDEX_SQL,
   PA_MAIN_SCHEMA_SQL,
   ORIGINAL_CONVERSATION_INDEX_SQL,
   RECORDS_CHAT_MESSAGE_DECISION_MIGRATION_SQL,
@@ -556,6 +558,34 @@ export class SqliteV2Layout {
       return await initPromise;
     } finally {
       this.inFlightInit.delete(fileKey);
+    }
+  }
+
+  /** Upgrade the lookup on an existing Main file without changing the pooled
+   * writer's busy timeout or running unrelated upgrades on a read path. */
+  async prepareWikiCheckIndex(scope: DataScope): Promise<void> {
+    this.assertOpen();
+    const slot = this.slots.get(computeAgentDirName(scope) + ':main');
+    if (!slot?.ro || slot.rw || !(await inspectLocalSqliteFile(slot.filePath)).hasSqliteHeader)
+      return;
+    this.assertOpen();
+    if (
+      slot.rw ||
+      slot.ro?.prepare("SELECT 1 FROM sqlite_master WHERE name='records_wiki_check'").get()
+    )
+      return;
+    let db: DatabaseSync | undefined;
+    try {
+      db = new DatabaseSync(slot.filePath);
+      db.exec('PRAGMA busy_timeout=0;');
+      db.exec(WIKI_CHECK_INDEX_SQL);
+    } catch (error) {
+      // SQLITE_BUSY, SQLITE_LOCKED and SQLITE_READONLY must leave the old
+      // bounded read available. A later writable open will retry the index.
+      const code = (error as { errcode?: number }).errcode;
+      if (code === undefined || ![5, 6, 8].includes(code & 255)) throw error;
+    } finally {
+      db?.close();
     }
   }
 
