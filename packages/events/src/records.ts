@@ -1,4 +1,10 @@
-import type { Event, EventRecord, EventTarget, RequestContext } from '@hi-harness/contracts';
+import {
+  SourceConversationSchema,
+  type Event,
+  type EventRecord,
+  type EventTarget,
+  type RequestContext,
+} from '@hi-harness/contracts';
 import type { StorageTransaction, StoredRecord } from '@hi-harness/storage';
 import type { EventDelivery } from './api.js';
 
@@ -33,7 +39,34 @@ export function sourceConversationKey(event: Event): string | undefined {
   const { connection_id, source_conversation_id } = event.client.detail;
   if (typeof connection_id !== 'string' || typeof source_conversation_id !== 'string')
     return undefined;
-  return JSON.stringify([connection_id, event.client.app, source_conversation_id]);
+  const room = [connection_id, event.client.app, source_conversation_id];
+  const supplied = event.client.detail.source_conversation;
+  if (supplied === undefined) return JSON.stringify(room);
+  const parsed = SourceConversationSchema.safeParse(supplied);
+  if (!parsed.success) return undefined;
+  const chat = parsed.data;
+  if (
+    chat.app !== event.client.app ||
+    chat.id !== source_conversation_id ||
+    (chat.connectionId !== undefined && chat.connectionId !== connection_id)
+  )
+    return undefined;
+
+  // The previous body is indivisible. Never attach a mixed batch to a single topic.
+  const messages = chat.messages ?? [];
+  const first = messages[0];
+  if (!first) return JSON.stringify(room);
+  const { threadId, rootMessageId } = first;
+  if (
+    !messages.every(
+      (m) =>
+        m.threadId === threadId && (threadId !== undefined || m.rootMessageId === rootMessageId),
+    )
+  )
+    return undefined;
+  if (threadId !== undefined) return JSON.stringify([...room, 'thread', threadId]);
+  if (rootMessageId !== undefined) return JSON.stringify([...room, 'root', rootMessageId]);
+  return JSON.stringify(room);
 }
 
 export interface DeliveryEntry {
@@ -76,6 +109,8 @@ export async function lastAdvancement(
   if (!previous || previous.eventId === record.eventId) return undefined;
   const source = await tx.get<EventRecord>('events', previous.eventId);
   if (!source) throw new Error('event_not_found');
+  // A pre-upgrade room entry can point at a threaded or mixed event.
+  if (sourceConversationKey(source.value.received.event) !== sourceKey) return undefined;
   const { request_id, timestamp, body } = source.value.received.event;
   return {
     eventId: previous.eventId,

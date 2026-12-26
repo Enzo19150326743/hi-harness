@@ -365,3 +365,117 @@ test('one window reads all 300 originals from a temporary file and reopens a fai
   assert.deepEqual(submitted, [300, 1]);
   assert.equal(sent.length, 3);
 });
+
+test('last advancement follows one source topic across restart without falling back to a different thread', async (t) => {
+  const db = await database(t);
+  const open = () =>
+    createEventService({
+      storage: db.storage,
+      snapshot: async () => snapshot,
+      decision: decision(async (ctx) =>
+        Object.fromEntries(ctx.questions.map(({ id }) => [id, 'do'])),
+      ),
+    });
+  let service = open();
+  async function previous(id, messages, connection = 'work', room = 'chat') {
+    const receipt = await service.ingest(context, {
+      ...event,
+      request_id: id,
+      body: id,
+      client: {
+        ...event.client,
+        detail: {
+          connection_id: connection,
+          source_conversation_id: room,
+          ...(messages && { source_conversation: { app: event.client.app, id: room, messages } }),
+        },
+      },
+    });
+    await service.processPending(context);
+    const record = await service.get(context, receipt.eventId);
+    assert.equal(record.evaluation.status, 'decided');
+    const batch = await service.getBatch(context, record.evaluation.batchId);
+    return batch.input.last_advancement?.request_id;
+  }
+  const a = { id: 'a', threadId: 'a' };
+  const b = { id: 'b', threadId: 'b' };
+  const root = { id: 'reply', rootMessageId: 'a' };
+  assert.equal(await previous('general'), undefined);
+  assert.equal(await previous('a1', [a]), undefined);
+  assert.equal(await previous('b1', [b]), undefined);
+  assert.equal(await previous('combined', [a, b]), undefined);
+  assert.equal(await previous('partial', [a, { id: 'other' }]), undefined);
+  assert.equal(await previous('general2', [{ id: 'g' }]), 'general');
+  assert.equal(await previous('root', [root]), undefined);
+  await db.reopen();
+  service = open();
+  assert.equal(await previous('a2', [a, { ...a, id: 'a-reply' }]), 'a1');
+  assert.equal(await previous('b2', [b]), 'b1');
+  assert.equal(await previous('root2', [root]), 'root');
+  assert.equal(await previous('other-connection', [a], 'home'), undefined);
+  assert.equal(await previous('other-room', [a], 'work', 'room-2'), undefined);
+  assert.equal(await previous('general3'), 'general2');
+});
+
+test('Main ignores a legacy room pointer to a thread and uses only matching topic history', async (t) => {
+  const { storage } = await database(t);
+  const policy = { mode: 'main', intervalMinutes: 5, revision: 1 };
+  const observed = [];
+  const service = createEventService({
+    storage,
+    snapshot: async () => snapshot,
+    processing: async () => policy,
+    dispatchEvents: async (_, { instruction, readMaterial, submit }) => {
+      const path = /(?:^|\n)path: (.+)/.exec(instruction)[1];
+      const { content } = await readMaterial({ path });
+      const row = JSON.parse(content);
+      observed.push(row.last_advancement?.body);
+      await submit({
+        routes: [{ target: 'release', eventIds: [row.eventId], summary: 'Update' }],
+        noAction: [],
+      });
+    },
+  });
+  async function route(id, topic) {
+    const receipt = await service.ingest(context, {
+      ...event,
+      request_id: id,
+      body: id,
+      timestamp: new Date().toISOString(),
+      client: {
+        ...event.client,
+        detail: {
+          connection_id: 'work',
+          source_conversation_id: 'chat',
+          source_conversation: {
+            app: event.client.app,
+            id: 'chat',
+            messages: [{ id, ...(topic ? { threadId: topic } : {}) }],
+          },
+        },
+      },
+    });
+    await service.processBatch(context, policy, new AbortController().signal);
+    return receipt;
+  }
+  const { eventId } = await route('release on Friday', 'release');
+  // Before topic support this event would have been stored under the room key.
+  await storage.transaction(
+    context,
+    async (tx) => {
+      const id = JSON.stringify(['work', event.client.app, 'chat']);
+      const previous = await tx.get('event_source_progress', id);
+      await tx.put('event_source_progress', {
+        id,
+        expectedRevision: previous?.revision ?? null,
+        value: { eventId, targets: [event.target], decidedAt: new Date().toISOString() },
+      });
+    },
+    { stream: 'events' },
+  );
+  await route('team lunch');
+  await route('freeze spending', 'budget');
+  await route('move to Thursday', 'release');
+  await route('lunch at noon');
+  assert.deepEqual(observed, [undefined, undefined, undefined, 'release on Friday', 'team lunch']);
+});
