@@ -23,6 +23,7 @@ import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals
 import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
 import { eventSearchTool } from '../../packages/tools/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
+import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
 import { createAttentionReader } from '../../packages/notifications/dist/index.js';
@@ -2066,6 +2067,70 @@ test('a failed opening turn can receive a title without an assistant reply', asy
   await side.waitForTurn(turnId, 'failed');
   response.resolve('Deployment failure');
   await eventually(async () => (await side.title()) === 'Deployment failure');
+});
+
+test('a new Codex side chat sends the next message after its first turn is rejected', async (t) => {
+  const root = await directory(t);
+  const script = join(root, 'codex.mjs');
+  // Like the Codex CLI, this server cannot read a thread before it accepts a turn.
+  await writeFile(
+    script,
+    `
+    import { randomUUID } from 'node:crypto';
+    import { createInterface } from 'node:readline';
+    const saved = new Set();
+    const send = (frame) => console.log(JSON.stringify(frame));
+    createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method, params } = JSON.parse(line);
+      const reply = (result) => send({ id, result });
+      const reject = (message) => send({ id, error: { code: -32600, message } });
+      if (method === 'initialize') reply({ userAgent: 'codex/0.175.0' });
+      else if (method === 'config/read') reply({ config: {} });
+      else if (method === 'thread/start') reply({ thread: { id: randomUUID() } });
+      else if (method === 'thread/read' && !saved.has(params.threadId))
+        reject('thread not loaded: ' + params.threadId);
+      else if (method === 'turn/start') {
+        const { threadId } = params;
+        const text = JSON.stringify(params.input);
+        if (text.includes('Rejected message')) return reject('invalid thread id');
+        saved.add(threadId);
+        const turn = { id: randomUUID(), status: 'completed' };
+        reply({ turn });
+        send({ method: 'turn/started', params: { threadId, turn } });
+        const item = { id: 'answer', type: 'agentMessage', text };
+        send({ method: 'item/completed', params: { threadId, turnId: turn.id, item } });
+        send({ method: 'turn/completed', params: { threadId, turn } });
+      } else if (id !== undefined) reply({});
+    });
+    `,
+  );
+  const runtimes = createRuntimeHost({
+    bindRuntime: createHarnessRuntime,
+    completeInference: async () => assert.fail('unexpected inference'),
+    profiles: [
+      {
+        ...profile,
+        historySidechat: true,
+        driver: {
+          kind: 'codex',
+          historyHome: root,
+          options: { command: process.execPath, commandArgs: [script], cwd: root },
+        },
+      },
+    ],
+    tools: { list: async () => [], invoke: async () => assert.fail('unexpected tool') },
+    systemPrompt: '',
+  });
+  const side = await titleFixture(t, { runtimes });
+  t.after(() => runtimes.close());
+  await side.rename('Review A');
+  await side.waitForTurn(await side.send('Rejected message'), 'failed');
+  await side.finishTurn('Next message');
+  const { messages } = await side.chat.get(owner, side.conversationId);
+  const [rejected, next, answer] = messages.map(({ text }) => text);
+  assert.deepEqual([rejected, next], ['Rejected message', 'Next message']);
+  assert.match(answer, /Next message/);
+  assert.doesNotMatch(answer, /Rejected message/);
 });
 
 test('shutdown drains execution once while final conversation reads are still available', async (t) => {
