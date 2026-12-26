@@ -587,6 +587,118 @@ test('sliding dedup window expires by TTL even within turn budget and allows edi
   );
 });
 
+test('a local correction can restore earlier wording without refreshing unchanged or rejected hits', async () => {
+  const calls = [];
+  const assessor = {
+    async assess(_, { candidates }) {
+      calls.push(candidates.map(({ snippets }) => snippets[0].content));
+      return candidates.map(({ id }) => ({ id, relevant: calls.length !== 3 }));
+    },
+  };
+  const memoryId = 'generated:atlas';
+  async function turn(previous, revision, content) {
+    const result = await compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous: previous && JSON.parse(JSON.stringify(previous)),
+      recalls: [recall([{ memoryId, revision, content }])],
+      assessor,
+    });
+    assert.doesNotMatch(result.text, /"revision"|"idHash"/);
+    assert.equal(new Set(result.hashes).size, result.hashes.length);
+    return result;
+  }
+  const first = await turn(undefined, 1, 'Paid');
+  const second = await turn(first.window, 2, 'All');
+  const rejected = await turn(second.window, 3, 'Paid');
+  assert.equal(rejected.text, '');
+  const restored = await turn(rejected.window, 3, 'Paid');
+  assert.deepEqual(
+    parse(restored.text).items.map((item) => item.content),
+    ['Paid'],
+  );
+  assert.equal((await turn(restored.window, 3, 'Paid')).text, '');
+  assert.equal((await turn(restored.window, 4, ' Paid\r\n')).text, '');
+  assert.deepEqual(calls, [['Paid'], ['All'], ['Paid'], ['Paid']]);
+});
+
+test('the current local revision wins over a duplicate of the restored passage', async () => {
+  const item = (memoryId, revision, content, confidence = 0.9) => ({
+    memoryId,
+    revision,
+    content,
+    confidence,
+  });
+  const run = (previous, ...items) =>
+    compileMemoryInjection(context, { query: 'Atlas', previous, recalls: [recall(items)] });
+  const first = await run(undefined, item('atlas', 1, 'Paid'), item('atlas', 1, 'Weekly'));
+  const more = await run(first.window, item('atlas', 1, 'Friday'));
+  assert.equal((await run(more.window, item('atlas', 1, 'Paid'))).text, '');
+  const second = await run(more.window, item('atlas', 2, 'All'));
+  const restored = await run(second.window, item('other', 1, 'Paid', 1), item('atlas', 3, 'Paid'));
+  assert.deepEqual(
+    parse(restored.text).items.map(({ path }) => path),
+    ['local/atlas'],
+  );
+  assert.equal((await run(restored.window, item('other', 1, 'Paid'))).text, '');
+  assert.equal((await run(second.hashes, item('atlas', 3, 'Paid'))).text, '');
+});
+
+test('a correction does not repeat unchanged sibling passages or coalesced local excerpts', async () => {
+  const item = (memoryId, revision, content) => ({ memoryId, revision, content, confidence: 0.95 });
+  const run = (previous, ...items) =>
+    compileMemoryInjection(context, { query: 'Atlas', previous, recalls: [recall(items)] });
+  const doc = (version, rule) => [
+    item('report', version, rule),
+    item('report', version, 'On Mondays'),
+  ];
+  const first = await run(undefined, ...doc(1, 'Paid'));
+  const second = await run(first.window, item('other', 1, 'On Mondays'), ...doc(2, 'All'));
+  const third = await run(second.window, ...doc(3, 'Paid'));
+  assert.deepEqual(
+    parse(third.text).items.map(({ content }) => content),
+    ['Paid'],
+  );
+  assert.equal(third.window.entries.find(({ hash }) => hash === first.hashes[1]).turn, 1);
+  const separate = await run(undefined, item('left', 1, 'Email'), item('right', 1, 'Chat'));
+  const identical = [item('left', 2, 'Draft only'), item('right', 2, 'Draft only')];
+  const merged = await run(separate.window, ...identical);
+  assert.equal(parse(merged.text).items.length, 1);
+  assert.equal((await run(merged.window, ...identical.reverse())).text, '');
+});
+
+test('a sibling alone cannot acknowledge a correction that was rejected or absent', async () => {
+  const run = (previous, revision, ...items) =>
+    compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous,
+      recalls: [
+        recall(
+          items.map(([content, confidence = 1]) => ({
+            memoryId: 'atlas',
+            revision,
+            content,
+            confidence,
+          })),
+        ),
+      ],
+    });
+  const first = await run(undefined, 1, ['Paid']);
+  const second = await run(first.window, 2, ['All']);
+  for (const extra of [[], [['Paid', 0.1]]]) {
+    const sibling = await run(second.window, 3, ['Monday'], ...extra);
+    assert.deepEqual(
+      parse(sibling.text).items.map(({ content }) => content),
+      ['Monday'],
+    );
+    const retry = await run(sibling.window, 3, ['Paid']);
+    assert.deepEqual(
+      parse(retry.text).items.map(({ content }) => content),
+      ['Paid'],
+    );
+    assert.equal((await run(retry.window, 3, ['Paid'])).text, '');
+  }
+});
+
 test('assessor skips already-windowed candidates when all candidates fit within TopK', async () => {
   const seen = [];
   const assessor = {

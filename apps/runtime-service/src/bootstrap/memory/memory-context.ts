@@ -106,7 +106,13 @@ const withinBudget = (text: string) =>
 const fingerprint = (text: string) =>
   createHash('sha256').update(text.normalize('NFC').replace(/\r\n?/g, '\n').trim()).digest('hex');
 
+// Only the host's local store supplies revisions. Plugin recall keeps its existing schema.
+interface InjectionRecall extends PromptMemoryRecall {
+  items: readonly (PromptMemoryRecall['items'][number] & { revision?: number })[];
+}
+
 type Candidate = PromptMemoryRecall['items'][number] & {
+  local?: NonNullable<MemoryContextWindowEntry['local']>;
   source: string;
   hash: string;
 };
@@ -140,6 +146,10 @@ const memoryExcerpt = (text: string) => {
     : normalized;
 };
 
+function passageKey({ hash, local }: Pick<MemoryContextWindowEntry, 'hash' | 'local'>) {
+  return local ? local.idHash + ':' + hash : hash;
+}
+
 function normalizePreviousWindow(
   previous?: readonly string[] | MemoryContextWindow,
 ): MemoryContextWindow {
@@ -156,14 +166,16 @@ function normalizePreviousWindow(
   const deduped = new Map<string, MemoryContextWindowEntry>();
   for (const entry of window.entries) {
     if (!entry?.hash || !Number.isFinite(entry.turn)) continue;
-    const existing = deduped.get(entry.hash);
+    const key = passageKey(entry);
+    const existing = deduped.get(key);
     if (
       !existing ||
       entry.turn > existing.turn ||
       (entry.turn === existing.turn && entry.injectedAt > existing.injectedAt)
     ) {
-      deduped.set(entry.hash, {
+      deduped.set(key, {
         hash: entry.hash,
+        ...(entry.local ? { local: entry.local } : {}),
         turn: Math.floor(entry.turn),
         injectedAt: typeof entry.injectedAt === 'string' ? entry.injectedAt : '',
       });
@@ -192,6 +204,63 @@ function pruneMemoryWindowEntries(
   return active;
 }
 
+// A -> B -> A is a correction. Comparing all excerpts from the latest emitted
+// revision also keeps unchanged passages of a multi-chunk document suppressed.
+function restoresWording(item: Candidate, entries: readonly MemoryContextWindowEntry[]) {
+  if (!item.local) return false;
+  const { idHash, revision } = item.local;
+  let prior = 0;
+  let matching = 0;
+  for (const entry of entries) {
+    if (entry.local?.idHash !== idHash) continue;
+    // Seeing another passage of this revision does not prove this one was sent.
+    if (entry.local.revision > revision) return false;
+    if (entry.local.revision < revision) prior = Math.max(prior, entry.local.revision);
+    if (entry.hash === item.hash) matching = Math.max(matching, entry.local.revision);
+  }
+  return prior > matching;
+}
+
+function advanceMemoryWindow(
+  previous: readonly MemoryContextWindowEntry[],
+  candidates: readonly Candidate[],
+  unique: ReadonlyMap<string, Candidate>,
+  emitted: readonly string[],
+  turn: number,
+  injectedAt: string,
+): MemoryContextWindowEntry[] {
+  const entries = new Map(previous.map((entry) => [passageKey(entry), entry]));
+  const revisions = new Map<string, number>();
+  for (const candidate of candidates) {
+    const { hash, local } = candidate;
+    if (!emitted.includes(hash)) continue;
+    // A single rendered copy can cover matching local excerpts from several documents.
+    const winner = unique.get(hash);
+    if (candidate !== winner) {
+      if (!winner?.local || !local) continue;
+      if (candidate.confidence !== undefined && candidate.confidence < memoryInjectionMinConfidence)
+        continue;
+    }
+    entries.set(passageKey(candidate), { hash, turn, injectedAt, ...(local ? { local } : {}) });
+    if (local) revisions.set(local.idHash, local.revision);
+  }
+  // Unchanged passages still belong to the newly delivered revision. Carry
+  // their original clock and turn forward without extending suppression.
+  for (const candidate of candidates) {
+    const { local } = candidate;
+    if (!local || revisions.get(local.idHash) !== local.revision) continue;
+    const key = passageKey(candidate);
+    const entry = entries.get(key);
+    if (
+      entry?.local &&
+      entry.local.revision < local.revision &&
+      !restoresWording(candidate, previous)
+    )
+      entries.set(key, { ...entry, local });
+  }
+  return [...entries.values()];
+}
+
 /** One budget for all recall sources. User text is never parsed or rewritten. */
 export async function compileMemoryInjection(
   context: RequestContext,
@@ -200,7 +269,7 @@ export async function compileMemoryInjection(
     /** Trigger time; recalled memories are dated relative to its local day. */
     now?: string;
     context?: string;
-    recalls: readonly PromptMemoryRecall[];
+    recalls: readonly InjectionRecall[];
     /** Memory IDs already resident in USER.md for this turn; excluded before assessment and TopK. */
     excludeMemoryIds?: ReadonlySet<string>;
     previous?: readonly string[] | MemoryContextWindow;
@@ -255,6 +324,18 @@ export async function compileMemoryInjection(
             : item.readPath
               ? `remote/${item.readPath.replace(/^remote\//, '')}`
               : undefined,
+        ...(recall.source === 'pa' &&
+        item.memoryId &&
+        typeof item.revision === 'number' &&
+        Number.isSafeInteger(item.revision) &&
+        item.revision > 0
+          ? {
+              local: {
+                idHash: createHash('sha256').update(item.memoryId).digest('hex'),
+                revision: item.revision,
+              },
+            }
+          : {}),
         hash: fingerprint(item.content),
       })),
     )
@@ -262,7 +343,13 @@ export async function compileMemoryInjection(
   // Prefer the strongest already reported signal when two stores return the same full text.
   candidates.sort((a, b) => (b.confidence ?? -1) - (a.confidence ?? -1));
   const unique = new Map<string, Candidate>();
-  for (const item of candidates) if (!unique.has(item.hash)) unique.set(item.hash, item);
+  for (const item of candidates) {
+    // Prefer the corrected local path over an already-seen copy of the same text.
+    if (activeHashes.has(item.hash) && restoresWording(item, activeEntries)) {
+      activeHashes.delete(item.hash);
+      unique.set(item.hash, item);
+    } else if (!unique.has(item.hash)) unique.set(item.hash, item);
+  }
   const items = [...unique.values()];
   const unscored = items.filter((item) => item.confidence === undefined);
   // Skip LLM assessment when every unscored item is already covered by the active dedup window.
@@ -444,15 +531,19 @@ export async function compileMemoryInjection(
   const recalledMemories: RecalledMemorySummary[] = [];
   const text = render(selected, emitted, recalledMemories);
   const recordedAt = hasNowMs ? nowIso : '';
-  const nextEntries: MemoryContextWindowEntry[] = [
-    ...activeEntries,
-    ...emitted.map((hash) => ({ hash, turn: currentTurn, injectedAt: recordedAt })),
-  ];
+  const nextEntries = advanceMemoryWindow(
+    activeEntries,
+    candidates,
+    unique,
+    emitted,
+    currentTurn,
+    recordedAt,
+  );
   const window: MemoryContextWindow = {
     turn: currentTurn,
     entries: nextEntries,
   };
-  const hashes = nextEntries.map((entry) => entry.hash);
+  const hashes = [...new Set(nextEntries.map((entry) => entry.hash))];
   return {
     text,
     hashes,

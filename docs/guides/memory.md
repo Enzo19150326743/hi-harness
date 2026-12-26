@@ -38,6 +38,8 @@ Main checks a limited set of direct questions, saved checks and confirmed event 
 
 When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend. Memories already injected in the same conversation are deduplicated within a sliding window (recent 6 turns and 30 minutes) across restarts and session changes, and become eligible again once the window expires, the memory content changes, or the conversation context compacts.
 
+If you change a local memory from “paid accounts” to “all accounts” and then back to “paid accounts”, the earlier wording can appear again as soon as the correction is relevant. Saving the same wording again does not reset the window.
+
 An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
 
 ## Get suggestions from recent memories
