@@ -71,15 +71,18 @@ function matchesSubject(scope: string, normalized: string, terms: Set<string>) {
   return false;
 }
 
+type FollowupEvent = {
+  event: Event;
+  terms: Set<string>;
+  normalized: string;
+  before: number;
+};
+type RankedInput = { score: number; input: RelatedInput };
+
 // Keep normalized text and token sets for one lookup only. Do not split
 // individual events or let a later group reset the batch-wide evidence budget.
 function* followupWindows(received: readonly ReceivedEvent[], conversationId: string) {
-  let group: {
-    event: Event;
-    terms: Set<string>;
-    normalized: string;
-    before: number;
-  }[] = [];
+  let group: FollowupEvent[] = [];
   let size = 0;
   for (const { event } of received) {
     if (
@@ -115,73 +118,81 @@ export async function relatedMainInputs(
   received: readonly ReceivedEvent[],
 ): Promise<RelatedInput[]> {
   const since = Date.now() - horizon;
-  const best = new Map<string, { score: number; input: RelatedInput }>();
+  const best = new Map<string, RankedInput>();
   for (const material of followupWindows(received, conversationId)) {
     const lookupTerms = new Set<string>();
     for (const { normalized, terms } of material) addSubjectTerms(lookupTerms, normalized, terms);
-    const inputs = (
-      await read(context, conversationId, {
-        terms: [...lookupTerms],
-        body: material.map(({ normalized }) => normalized).join('\0'),
-      })
-    )
-      .filter(
-        ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
-      )
-      .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
-        checkScope,
-        scope: checkScope?.normalize('NFKC').toLowerCase(),
-        sourceId,
-        memoryId,
-        createdAt,
-        text,
-        ...features(checkScope ? checkScope + ' ' + text : text),
-      }));
-    if (!inputs.length) continue;
-
-    for (const { event, terms, before, normalized } of material) {
-      const matches = [];
-      const scopedTexts = new Set<string>();
-      for (const input of inputs) {
-        const { scope, identifiers, words, pairs } = input;
-        if (Date.parse(input.createdAt) >= before) continue;
-        if (scope && !matchesSubject(scope, normalized, terms)) continue;
-        const matchedCode = [...identifiers].some((id) => terms.has(id));
-        if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
-        const score =
-          (matchedCode ? 6 : 0) +
-          3 * words.filter((term) => terms.has(term)).length +
-          2 * pairs.filter((term) => terms.has(term)).length;
-        if (score < 6) continue;
-        if (scope) scopedTexts.add(input.text);
-        matches.push({ input, score });
-      }
-      // Prefer a project check for this event. The same message may still match another event.
-      for (const { input, score } of matches) {
-        const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
-        if (!scope && scopedTexts.has(text)) continue;
-        // An identical criterion can apply to two different subjects in the same update.
-        const key = JSON.stringify([scope, text]);
-        if (score <= (best.get(key)?.score ?? 0)) continue;
-        best.set(key, {
-          score,
-          input: {
-            request_id: event.request_id,
-            createdAt,
-            text,
-            ...(sourceId.startsWith('message:')
-              ? { messageId: sourceId.slice('message:'.length) }
-              : {}),
-            ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
-          },
-        });
-      }
-    }
+    const sources = await read(context, conversationId, {
+      terms: [...lookupTerms],
+      body: material.map(({ normalized }) => normalized).join('\0'),
+    });
+    rankFollowups(material, sources, since, best);
   }
   return [...best.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, 2)
     .map(({ input }) => input);
+}
+
+function rankFollowups(
+  material: readonly FollowupEvent[],
+  sources: Awaited<ReturnType<ReadFollowupSources>>,
+  since: number,
+  best: Map<string, RankedInput>,
+) {
+  const inputs = sources
+    .filter(
+      ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
+    )
+    .map(({ sourceId, memoryId, checkScope, createdAt, text }) => ({
+      checkScope,
+      scope: checkScope?.normalize('NFKC').toLowerCase(),
+      sourceId,
+      memoryId,
+      createdAt,
+      text,
+      ...features(checkScope ? checkScope + ' ' + text : text),
+    }));
+  if (!inputs.length) return;
+
+  for (const { event, terms, before, normalized } of material) {
+    const matches = [];
+    const scopedTexts = new Set<string>();
+    for (const input of inputs) {
+      const { scope, identifiers, words, pairs } = input;
+      if (Date.parse(input.createdAt) >= before) continue;
+      if (scope && !matchesSubject(scope, normalized, terms)) continue;
+      const matchedCode = [...identifiers].some((id) => terms.has(id));
+      if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
+      const score =
+        (matchedCode ? 6 : 0) +
+        3 * words.filter((term) => terms.has(term)).length +
+        2 * pairs.filter((term) => terms.has(term)).length;
+      if (score < 6) continue;
+      if (scope) scopedTexts.add(input.text);
+      matches.push({ input, score });
+    }
+    // Prefer a project check for this event. The same message may still match another event.
+    for (const { input, score } of matches) {
+      const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
+      if (!scope && scopedTexts.has(text)) continue;
+      // An identical criterion can apply to two different subjects in the same update.
+      const key = JSON.stringify([scope, text]);
+      if (score <= (best.get(key)?.score ?? 0)) continue;
+      best.set(key, {
+        score,
+        input: {
+          request_id: event.request_id,
+          createdAt,
+          text,
+          ...(sourceId.startsWith('message:')
+            ? { messageId: sourceId.slice('message:'.length) }
+            : {}),
+          ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
+        },
+      });
+    }
+  }
 }
 
 /** Recheck the delivered originals and current evidence instead of persisting a second copy. */
