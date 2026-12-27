@@ -89,6 +89,7 @@ export async function relatedMainInputs(
     const before = Date.parse(event.timestamp);
     const matches = [];
     const scopedTexts = new Set<string>();
+    const specificity = new Map<string, number>();
     let group: string | null | undefined;
     for (const input of inputs) {
       if (input.followupGroup) {
@@ -107,10 +108,16 @@ export async function relatedMainInputs(
         2 * pairs.filter((term) => terms.has(term)).length;
       if (score < 6) continue;
       if (scope) scopedTexts.add(input.text);
-      matches.push({ input, score });
+      // Resolve equivalent checks for this event before ranking the batch.
+      const criterion = JSON.stringify([scope, input.text]);
+      const priority = !input.followupGroup ? 0 : input.followupGroup === 'all_groups' ? 1 : 2;
+      if (priority <= (specificity.get(criterion) ?? -1)) continue;
+      specificity.set(criterion, priority);
+      matches.push({ input, score, criterion, priority });
     }
     // Prefer a project check for this event. The same message may still match another event.
-    for (const { input, score } of matches) {
+    for (const { input, score, criterion, priority } of matches) {
+      if (priority !== specificity.get(criterion)) continue;
       const { sourceId, memoryId, checkScope, scope, text, createdAt } = input;
       if (!scope && scopedTexts.has(text)) continue;
       // An identical criterion can apply to two different subjects in the same update.

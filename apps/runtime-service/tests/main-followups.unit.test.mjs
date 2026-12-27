@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventGroup } from '../dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup, relatedMainInputs } from '../dist/bootstrap/events/main-followups.js';
 import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
 
@@ -217,6 +218,62 @@ test('a project check and its unscoped copy leave room for a second event', asyn
       eventBatch: { batch_id: 'updates', events },
     });
     assert.equal(followup.query, [conversion.event.body, status.event.body].join('\n'));
+  }
+});
+
+test('equivalent checks use the most specific source per event and leave space for another project', async () => {
+  const update = (id) =>
+    event('RX42 renewal conversion fell', id, {
+      client: {
+        app: 'chat',
+        os: 'service',
+        detail: {
+          connection_id: 'work',
+          plugin_id: 'im',
+          source_conversation_id: id,
+          source_conversation: { app: 'chat', kind: 'group', id },
+        },
+      },
+    });
+  const a = update('a');
+  const b = update('b');
+  const status = event('LY97 approved', 'other');
+  const check = (id, followupGroup) => ({
+    ...past('Compare renewal conversion for paying accounts.'),
+    sourceId: 'message:' + id,
+    checkScope: 'RX42',
+    followupGroup,
+  });
+  const rule = check('a', eventGroup(a.event));
+  const anyGroup = check('groups', 'all_groups');
+  const common = check('common');
+  const other = { ...past('LY97 status'), sourceId: 'message:ly', checkScope: 'LY97' };
+  const choices = async (inputs, events) =>
+    (await relatedMainInputs(async () => inputs, context, 'main', events))
+      .map(({ request_id, messageId }) => [request_id, messageId])
+      .sort();
+  for (const inputs of [
+    [common, anyGroup, rule, other],
+    [other, rule, anyGroup, common],
+  ]) {
+    for (const batch of [
+      [a, status],
+      [status, a],
+    ]) {
+      assert.deepEqual(await choices(inputs, batch), [
+        ['a', 'a'],
+        ['other', 'ly'],
+      ]);
+    }
+    // A general check remains usable by another event, including a separate group.
+    assert.deepEqual(await choices(inputs, [a, b]), [
+      ['a', 'a'],
+      ['b', 'groups'],
+    ]);
+    assert.deepEqual(await choices([...inputs, check('b', eventGroup(b.event))], [b, a]), [
+      ['a', 'a'],
+      ['b', 'b'],
+    ]);
   }
 });
 

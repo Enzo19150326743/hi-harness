@@ -97,10 +97,10 @@ export interface MemoryDocument extends MemoryCandidate {
   updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
-  /** Literal subject of a reusable check in the user's own words. */
-  checkScope?: string;
   /** A verified group hash, "all_groups" for group updates only, or null if unresolved. */
   checkGroup?: string | null;
+  /** Literal subject of a reusable check in the user's own words. */
+  checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
 /** Manual lookup has no event constraint. Automatic reuse needs a verified

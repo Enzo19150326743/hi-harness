@@ -382,7 +382,11 @@ test('an edit can withdraw global eligibility from an existing observation', () 
   assert.equal(updated.global, undefined);
 });
 
-function planCheck(sources, condition, { old, replace, global = false, cited, forgotten } = {}) {
+function planCheck(
+  sources,
+  condition,
+  { old, replace, siblings = [], confidence = 0.9, global = false, cited, forgotten } = {},
+) {
   const { text, sourceTime } = sources[0];
   const evidence = sources.map(({ sourceId, text }) => ({ sourceId, quote: text }));
   const edit = old && !replace;
@@ -392,12 +396,18 @@ function planCheck(sources, condition, { old, replace, global = false, cited, fo
     title: 'RX42 pricing',
     description: text,
     content: text,
-    confidence: 0.9,
+    confidence,
     check_scope: 'RX42',
     check_source: condition,
     global,
     edit_target: edit ? 'M1' : null,
-    target: replace ? [{ memory_path: 'M1', type: 'conflict', global: false }] : [],
+    target: replace
+      ? [old, ...siblings].map((doc) => ({
+          memory_path: wikiFileName(doc.memoryId),
+          type: 'conflict',
+          global: false,
+        }))
+      : [],
     occur_date: null,
     valid_to: null,
     update_time: '2026-12-10 10:00:00',
@@ -407,7 +417,7 @@ function planCheck(sources, condition, { old, replace, global = false, cited, fo
     sessions: sources,
     events: [],
     environment: { now: sourceTime, timezone: 'UTC' },
-    existingContext: { memories: old ? [old] : [], superseded: {}, promotedIds: [] },
+    existingContext: { memories: old ? [old, ...siblings] : [], superseded: {}, promotedIds: [] },
   });
   const [candidate] = memories;
   return planOperation(
@@ -491,4 +501,20 @@ test('a recovered quote or an earlier question cannot broaden a check', () => {
   const cited = [{ sourceId: reply.sourceId, quote: question.text }];
   const recovered = planCheck([question], allGroups, { old, cited });
   assert.equal(recovered.changes[0].checkGroup, null);
+});
+
+test('corrections inherit only applicable restrictions, even when a conflicted rule survives', () => {
+  const old = planCheck([check], thisGroup).addition;
+  const correction = makeSource('Count RX42 shipping instead.', undefined, 'message:2');
+  const other = { ...old, memoryId: 'other', checkGroup: 'room-b', checkScope: 'LY97' };
+  for (const confidence of [0.6, 0.9]) {
+    const replace = (target, siblings = []) =>
+      planCheck([correction], null, { old: target, siblings, replace: true, confidence });
+    assert.equal(replace(other).addition.checkGroup, undefined);
+    assert.equal(replace(old, [other]).addition.checkGroup, 'room-a');
+    assert.equal(replace(old, [{ ...other, checkScope: 'ｒｘ４２' }]).addition.checkGroup, null);
+    assert.equal(replace({ ...old, checkGroup: null }).addition.checkGroup, null);
+    // An intervening edit can clear the project tag while retaining its group.
+    assert.equal(replace({ ...old, checkScope: undefined }).addition.checkGroup, 'room-a');
+  }
 });

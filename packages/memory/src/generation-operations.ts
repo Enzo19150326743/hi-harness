@@ -468,6 +468,7 @@ export function planOperation(
       targets.some((t) => t.memory_path === op.edit_target && t.type === 'conflict'),
   );
   let obsolete = false;
+  let inheritedGroup: string | null | undefined;
   for (const t of targets) {
     const old = docs.get(t.memory_path)!;
     if (forgotten.has(old.memoryId)) continue;
@@ -484,6 +485,20 @@ export function planOperation(
         (!trusted || isTrustedUserSource(source)) && Date.parse(source.sourceTime) >= latest,
     );
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
+    // Inherit before testing deletion. An earlier edit can clear the project tag,
+    // so only rule out a conflict target when both projects are known to differ.
+    if (
+      isNewer &&
+      t.type === 'conflict' &&
+      old.checkGroup !== undefined &&
+      (!result.checkScope ||
+        !old.checkScope ||
+        result.checkScope.normalize('NFKC').toLowerCase() ===
+          old.checkScope.normalize('NFKC').toLowerCase())
+    ) {
+      inheritedGroup =
+        inheritedGroup === undefined || inheritedGroup === old.checkGroup ? old.checkGroup : null;
+    }
     if (!isNewer) {
       // The very same sentence can point at a new group when quoted in a new
       // reply. Record the changed binding without counting extra support.
@@ -616,17 +631,8 @@ export function planOperation(
     changes.push(change);
   }
   if (obsolete) return { changes: [], removals: [], addition: undefined, targetDetails };
-  // A conflict replacement gets a new ID. Retain the previous restriction just
-  // as an in-place edit would, unless the user supplied a new one.
-  if (result.type === 'user' && result.checkGroup === undefined && removals.length) {
-    const removed = new Set(removals.map((r) => r.memoryId));
-    const groups = new Set(
-      [...docs.values()]
-        .filter((old) => removed.has(old.memoryId) && old.checkGroup !== undefined)
-        .map((old) => old.checkGroup),
-    );
-    if (groups.size) result.checkGroup = groups.size === 1 ? ([...groups][0] ?? null) : null;
-  }
+  if (result.type === 'user' && result.checkGroup === undefined && inheritedGroup !== undefined)
+    result.checkGroup = inheritedGroup;
   return {
     changes,
     removals,

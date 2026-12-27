@@ -555,11 +555,13 @@ export function createManagedConversationService(
         throw new ApplicationError('conflict', 'External message key reused');
       message = (await state.message(input.conversationId, previous.messageId))!;
     } else {
+      const eventDeliveryId = await input.resolveEventDelivery?.(state.tx);
       message = await append(state, {
         conversationId: input.conversationId,
         role: 'system',
         text: input.text,
         sourceRef: input.sourceRef,
+        ...(eventDeliveryId && { eventDeliveryId }),
         ...(input.transcriptOnly && { transcriptOnly: true }),
       });
       await input.beforeCommit?.(state.tx);

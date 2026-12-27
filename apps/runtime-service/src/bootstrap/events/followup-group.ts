@@ -5,12 +5,14 @@ import {
   type ConversationView,
   type Event,
   type MessageView,
+  type OutputInput,
   type RequestContext,
 } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import { type ConversationContextPort, quotedEventDeliveries } from '@hi-harness/conversations';
 import type { EventDelivery, EventService } from '@hi-harness/events';
-import type { StorageService } from '@hi-harness/storage';
+import type { StorageService, StorageTransaction } from '@hi-harness/storage';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 
 /** A room name can change or be reused. Bind only to consistent channel locators. */
 export function eventGroup(event: Event): string | null {
@@ -53,6 +55,60 @@ export function batchGroup(batch: DecidedEventsBatch, conversationId: string) {
     key = group;
   }
   return action && key ? key : null;
+}
+
+/**
+ * An event run can accept further deliveries before it publishes a reminder.
+ * Use only that run's accepted inputs. An event reference can disambiguate
+ * deliveries, but it cannot name an unrelated event from the archive.
+ */
+export async function outputEventDelivery(
+  tx: StorageTransaction,
+  conversationId: string,
+  runId: string,
+  initial: string,
+  input: OutputInput,
+) {
+  const eventIds = new Set([
+    ...(input.itemRef?.type === 'event' ? [input.itemRef.id] : []),
+    ...(input.recheck?.eventId ? [input.recheck.eventId] : []),
+    ...(input.actions ?? []).flatMap((a) => (a.recheck?.eventId ? [a.recheck.eventId] : [])),
+  ]);
+  if (eventIds.size > 1 || (input.itemRef && !eventIds.size)) return;
+  const deliveries = new Set([initial]);
+  const rows = await tx.conversationRows<MessageView>({
+    kind: 'messages',
+    conversationId,
+    steeringRunId: runId,
+  });
+  for (const { value: m } of rows) {
+    if (m.origin !== 'event') continue;
+    if (m.steering?.receipt.status !== 'accepted' || !m.sourceRef?.startsWith('event:')) return;
+    deliveries.add(m.sourceRef.slice('event:'.length));
+  }
+  if (deliveries.size > 1 && !eventIds.size) return;
+  let match: string | undefined;
+  for (const { id, value } of await tx.getMany<EventDelivery>('event_deliveries', [
+    ...deliveries,
+  ])) {
+    if (
+      id !== value.deliveryId ||
+      value.target.type !== 'main_session' ||
+      value.target.id !== conversationId
+    )
+      continue;
+    if (
+      !value.batch.events.some(
+        ({ event, decision_result }) =>
+          decision_result.tag === 'do' &&
+          (!eventIds.size || eventIds.has(eventIdFromRequestId(event.request_id))),
+      )
+    )
+      continue;
+    if (match) return;
+    match = id;
+  }
+  return match;
 }
 
 /** Keep the quoted material out of user evidence. Only a verified Main event

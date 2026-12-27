@@ -3,10 +3,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { liveDecisionSnapshot } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  createConversationEventReceiver,
+  liveDecisionSnapshot,
+} from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
 import {
   batchGroup,
   eventGroup,
+  quotedReplies,
 } from '../../apps/runtime-service/dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup } from '../../apps/runtime-service/dist/bootstrap/events/main-followups.js';
 import { compileDecisionContext, compileEventDispatch } from '../../packages/context/dist/index.js';
@@ -18,6 +23,13 @@ import {
   memorySourceFromEvent,
 } from '../../packages/memory/dist/generation.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { createDebugExecution, debugContext } from '../../packages/conversations/dist/debug.js';
+import {
+  createEventDecisionService,
+  createEventService,
+} from '../../packages/events/dist/index.js';
+import { createUnifiedOutput } from '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js';
+import { createPromptService } from '../../packages/prompts/dist/index.js';
 
 const context = {
   scope: { tenantId: 'local', accountId: 'test', agentId: 'default' },
@@ -26,12 +38,20 @@ const context = {
   traceId: 't',
 };
 
-async function setup(t) {
+async function setup(t, active = false) {
   const dataRoot = await mkdtemp(join(tmpdir(), 'hh-main-followups-'));
   const storage = await openSqliteStorage({ dataRoot });
   const conversations = createConversationService({
     storage,
     runtimeProfileId: 'test',
+    ...(active && {
+      execution: {
+        ...createDebugExecution(storage, 60000),
+        canSteerCurrent: async () => true,
+        steer: async () => ({ status: 'accepted' }),
+      },
+      context: debugContext,
+    }),
     authorizeDispatch: async () => {},
   });
   t.after(async () => {
@@ -76,10 +96,97 @@ function updatePreview({ storage, conversations, conversation }, memory, receive
   return { snapshot, prepare };
 }
 
-test('a check explicitly limited to a quoted update stays with its group across both routing passes', async (t) => {
-  const { storage, conversations, conversation } = await setup(t);
+async function quoteSecondDelivery({ storage, conversations, conversation }, incoming, text) {
   const { conversationId } = conversation;
-  const time = new Date(Date.now() - 60000).toISOString();
+  const receiver = createConversationEventReceiver(storage, conversations);
+  const events = createEventService({
+    storage,
+    receiver,
+    mergeWindowMs: async () => 0,
+    snapshot: async () => liveDecisionSnapshot(storage, conversations, context),
+    decision: createEventDecisionService({
+      async evaluate({ questions }, _, capture) {
+        await capture('{}');
+        return { [questions[0].id]: 'do' };
+      },
+    }),
+  });
+  const deliver = async (id, group) => {
+    const { eventId } = await events.ingest(context, incoming(id, group).event);
+    await events.processPending(context);
+    await events.processDeliveries(context);
+    return eventId;
+  };
+  await deliver('first', 'b');
+  let runId;
+  for (let i = 0; i < 200 && !runId; i++) {
+    await delay(10);
+    runId = (await conversations.eventDeliveryAdmission(context, conversationId)).runId;
+  }
+  assert.ok(runId);
+  const id = await deliver('second', 'a');
+  const history = async () =>
+    (await conversations.history(context, conversationId, { afterSeq: 0, limit: 20 })).items;
+  const [first, second] = await history();
+  assert.equal(second.steering.runId, runId);
+  assert.equal(second.steering.receipt.status, 'accepted');
+  const outputs = createUnifiedOutput({
+    storage,
+    conversations,
+    scheduler: () => undefined,
+    runtimes: {
+      nativeInferenceModels: async () => [],
+      complete: async () =>
+        JSON.stringify({ decision: 'inapp', reason: 'Update', category: 'other' }),
+    },
+  });
+  try {
+    const origin = {
+      conversationId,
+      runId,
+      trigger: { kind: 'event', sourceId: first.sourceRef.slice(6), summary: first.text },
+    };
+    await outputs.request(
+      context,
+      {
+        reason: 'update',
+        itemRef: { type: 'event', id },
+        content: { type: 'text', text: 'Renewal report' },
+      },
+      { origin, callId: 'report' },
+    );
+    for (let i = 0; i < 200 && !outputs.isIdle(); i++) await delay(10);
+    assert.ok(outputs.isIdle());
+  } finally {
+    await outputs.close();
+  }
+  const speak = (await history()).find((m) => m.sourceRef?.startsWith('speak:'));
+  assert.equal(speak.eventDeliveryId, second.sourceRef.slice('event:'.length));
+  const quote = {
+    mode: 'message',
+    messageId: speak.messageId,
+    role: 'assistant',
+    text: speak.text,
+    createdAt: speak.createdAt,
+  };
+  const rendered = await createPromptService().render({
+    id: 'conversation.message-quote',
+    version: '1.1.0',
+    variables: { quote: JSON.stringify(quote), message: text },
+  });
+  const { message } = await conversations.send(context, {
+    conversationId,
+    clientMessageId: 'criterion',
+    quote,
+    text: rendered.text,
+    displayText: text,
+  });
+  return (await quotedReplies(storage, context, conversation, [message])).get(message.messageId);
+}
+
+async function groupFixture(t, active = false) {
+  const env = await setup(t, active);
+  const { conversationId } = env.conversation;
   const incoming = (key, room = 'a', connection = 'work', kind = 'group') => {
     const event = {
       request_id: key,
@@ -104,55 +211,86 @@ test('a check explicitly limited to a quoted update stays with its group across 
   };
   const group = eventGroup(incoming('original').event);
   const text = 'Only in this group, compare RX42 renewal conversion for paying accounts.';
-  const message = {
-    sourceId: 'message:rule',
-    role: 'user',
-    origin: 'session',
-    preferenceEligible: true,
-    text,
-    sourceTime: time,
-    receivedAt: time,
-    timezone: 'UTC',
-    followupGroup: group,
-  };
-  const model = {
+  const reply = active
+    ? await quoteSecondDelivery(env, incoming, text)
+    : { text, followupGroup: group };
+  let output;
+  const memory = createMemoryService(env.storage, {
     model: 'fixture',
     contextWindow: 128000,
     async generate(_ctx, input) {
       const prompt = memoryGenerationPrompt(input);
       assert.ok(!prompt.includes(group));
-      assert.match(prompt, /"quoted_update":"group"/);
-      return {
-        output: [
-          {
-            type: 'add',
-            memory_type: 'user',
-            title: 'Renewals',
-            description: text,
-            content: text,
-            confidence: 0.9,
-            check_scope: 'RX42',
-            check_source: { kind: 'quoted_group', quote: 'Only in this group' },
-            global: false,
-            edit_target: null,
-            target: [],
-            occur_date: null,
-            valid_to: null,
-            update_time: time.slice(0, 19).replace('T', ' '),
-            evidence: [{ sourceId: message.sourceId, quote: text }],
-          },
-        ],
-      };
+      if (output[0].check_source) assert.match(prompt, /"quoted_update":"group"/);
+      return { output };
     },
-  };
-  const memory = createMemoryService(storage, model);
-  await memory.generate(context, {
-    environment: { now: time, timezone: 'UTC', user: 'Test', goals: [] },
-    events: [],
-    sessions: [{ conversationId, messages: [message] }],
   });
-  const [{ memoryId }] = await memory.bySource(context, message.sourceId);
-  const doc = await memory.get(context, memoryId);
+  async function write(step, content, confidence, prior, relation) {
+    const time = new Date(Date.now() - (4 - step) * 60000).toISOString();
+    const sourceId = 'message:' + step;
+    const message = {
+      sourceId,
+      role: 'user',
+      origin: 'session',
+      preferenceEligible: true,
+      text: content,
+      sourceTime: time,
+      receivedAt: time,
+      timezone: 'UTC',
+      ...(!prior ? reply : {}),
+    };
+    const path = prior && prior.memoryId.replaceAll(':', '-') + '.md';
+    output = [
+      {
+        type: relation === 'merge' ? 'edit' : 'add',
+        memory_type: 'user',
+        title: 'Renewals',
+        description: content,
+        content,
+        confidence,
+        check_scope: 'RX42',
+        check_source: prior ? null : { kind: 'quoted_group', quote: 'Only in this group' },
+        global: false,
+        edit_target: relation === 'merge' ? path : null,
+        target: prior ? [{ memory_path: path, type: relation, global: false }] : [],
+        occur_date: null,
+        valid_to: null,
+        update_time: time.slice(0, 19).replace('T', ' '),
+        evidence: [{ sourceId, quote: content }],
+      },
+    ];
+    await memory.generate(context, {
+      environment: { now: time, timezone: 'UTC', user: 'Test', goals: [] },
+      events: [],
+      sessions: [{ conversationId, messages: [message] }],
+    });
+    const check = (await memory.bySource(context, sourceId)).find(
+      (doc) => doc.checkScope === 'RX42',
+    );
+    return memory.get(context, check.memoryId);
+  }
+  const doc = await write(1, text, 0.9);
+  // A keyword hit for a different lead must not reintroduce a restricted rule.
+  const projection = createMemoryGenerationProjection(env.storage, {});
+  const visible = (check, events) =>
+    projection.filterForConversation(
+      context,
+      [
+        {
+          memoryId: 'generated:' + check.memoryId,
+          source: { version: String(check.revision) },
+          content: check.content,
+        },
+      ],
+      env.conversation,
+      events && { eventGroup: batchGroup({ batch_id: 'batch', events }, conversationId) },
+    );
+  return { env, incoming, group, memory, write, doc, visible };
+}
+
+test('a quoted output follows its second event delivery in both routing passes', async (t) => {
+  const { env, incoming, group, memory, doc, visible } = await groupFixture(t, true);
+  const { storage, conversations, conversation } = env;
   const right = incoming('right');
   right.event.client.detail.source_conversation.title = 'Renamed';
   const wrong = [
@@ -188,29 +326,45 @@ test('a check explicitly limited to a quoted update stays with its group across 
     assert.equal(followup?.query, events.includes(right) ? right.event.body : undefined);
     assert.ok(!JSON.stringify(hits).includes(group));
   }
-  // A keyword hit for a different lead must not reintroduce the scoped rule.
-  const projection = createMemoryGenerationProjection(storage, {});
-  const items = [
-    {
-      memoryId: 'generated:' + doc.memoryId,
-      source: { version: String(doc.revision) },
-      content: text,
-    },
-  ];
-  const visible = (events) =>
-    projection.filterForConversation(context, items, conversation, {
-      eventGroup: batchGroup({ batch_id: 'batch', events }, conversationId),
-    });
-  assert.equal((await visible([right])).length, 1);
-  assert.deepEqual(await visible(wrong), []);
-  assert.deepEqual(await visible([right, ...wrong]), []);
-  assert.equal((await projection.filterForConversation(context, items, conversation)).length, 1);
+  assert.equal((await visible(doc, [right])).length, 1);
+  assert.deepEqual(await visible(doc, wrong), []);
+  assert.deepEqual(await visible(doc, [right, ...wrong]), []);
+  assert.equal((await visible(doc)).length, 1);
   await memory.remove(context, doc.memoryId, doc.revision);
-  assert.deepEqual(await visible([right]), []);
+  assert.deepEqual(await visible(doc, [right]), []);
   assert.equal(
     await updatePreview({ storage, conversations, conversation }, memory, right).prepare(),
     undefined,
   );
+});
+
+test('a tentative conflict stays in the quoted group after confirmation', async (t) => {
+  const { env, incoming, group, memory, doc, write, visible } = await groupFixture(t);
+  const correction = await write(2, 'Use RX42 active accounts instead.', 0.6, doc, 'conflict');
+  assert.equal((await memory.get(context, doc.memoryId)).confidence.toFixed(2), '0.36');
+  assert.equal(correction.checkGroup, group);
+  const right = incoming('right');
+  const other = incoming('other', 'b');
+  const direct = incoming('private', 'a', 'work', 'direct');
+  assert.equal((await visible(correction, [right])).length, 1);
+  assert.deepEqual(await visible(correction, [other]), []);
+  assert.deepEqual(await visible(correction, [direct]), []);
+  const confirmed = await write(
+    3,
+    'Compare RX42 renewal conversion for active accounts.',
+    0.9,
+    correction,
+    'merge',
+  );
+  assert.equal(confirmed.memoryId, correction.memoryId);
+  for (const event of [right, other, direct]) {
+    const { snapshot, prepare } = updatePreview(env, memory, event);
+    assert.deepEqual(
+      ((await snapshot()) ?? []).map((hit) => hit.text),
+      event === right ? [confirmed.content] : [],
+    );
+    assert.equal((await prepare())?.query, event === right ? right.event.body : undefined);
+  }
 });
 
 test('a past Main question without a saved memory reaches both routing modes and a do turn', async (t) => {

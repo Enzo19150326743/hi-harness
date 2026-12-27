@@ -69,7 +69,7 @@ export async function quotedEventDeliveries(
   const originals = new Map<string, MessageView | null>();
   for (const { value: m } of rows)
     originals.set(m.messageId, originals.has(m.messageId) ? null : m);
-  const runs = new Map<string, string>();
+  const runs = new Map<string, { runId: string; deliveryId: string | undefined }>();
   for (const m of replies) {
     const q = m.quote;
     if (q?.role !== 'assistant') continue;
@@ -91,19 +91,21 @@ export async function quotedEventDeliveries(
       continue;
     result.set(m.messageId, null);
     const id = runId(original);
-    if (id) runs.set(m.messageId, id);
+    if (id) runs.set(m.messageId, { runId: id, deliveryId: original.eventDeliveryId });
   }
   if (!runs.size) return result;
   const work = await tx.conversationRows<Work>({
     kind: 'work',
     conversationId,
-    runIds: [...runs.values()],
+    runIds: [...runs.values()].map((r) => r.runId),
   });
   const byRun = new Map(work.map(({ value }) => [value.view.runId, value]));
-  for (const [messageId, id] of runs) {
-    const turn = byRun.get(id);
+  for (const [messageId, source] of runs) {
+    const turn = byRun.get(source.runId);
     if (!turn || !allowed(turn.origin, context)) continue;
-    if (turn.trigger?.kind === 'event') result.set(messageId, turn.trigger.sourceId);
+    // More events can join a running turn. Never infer an older output's
+    // source from the event that happened to start the turn.
+    if (turn.trigger?.kind === 'event') result.set(messageId, source.deliveryId ?? null);
     else result.delete(messageId);
   }
   return result;

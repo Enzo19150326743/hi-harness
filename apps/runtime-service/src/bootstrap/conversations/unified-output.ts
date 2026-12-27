@@ -17,6 +17,7 @@ import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
 import { artifactItems } from '../artifacts.js';
+import { outputEventDelivery } from '../events/followup-group.js';
 
 const reviewPromptVersion = '1.6.0';
 const verdict = z.object({
@@ -571,7 +572,12 @@ export function createUnifiedOutput(options: {
           );
         const { content } = input;
         if (content.type === 'text') {
+          const { conversationId, runId, trigger } = call.origin;
           const message = await conversations.appendExternalMessage(context, {
+            ...(trigger?.kind === 'event' && {
+              resolveEventDelivery: (tx) =>
+                outputEventDelivery(tx, conversationId, runId, trigger.sourceId, input),
+            }),
             conversationId: call.origin.conversationId,
             messageKey: call.deliveryId,
             text: content.text,

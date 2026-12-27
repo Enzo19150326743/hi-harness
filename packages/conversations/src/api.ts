@@ -27,6 +27,10 @@ export interface ExternalMessageInput {
   text: string;
   sourceRef: string;
   transcriptOnly?: true;
+  /** Resolve the source once, in the transaction creating the output. */
+  resolveEventDelivery?: (
+    tx: import('@hi-harness/storage').StorageTransaction,
+  ) => Promise<string | undefined>;
   /** Evidence cited by a Main Chat output. Results named here are marked as reported. */
   evidenceRefs?: readonly string[];
 }

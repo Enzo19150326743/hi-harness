@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createPromptService } from '@hi-harness/prompts';
-import { eventGroup, quotedReplies, recallGroup } from '../dist/bootstrap/events/followup-group.js';
+import {
+  eventGroup,
+  outputEventDelivery,
+  quotedReplies,
+  recallGroup,
+} from '../dist/bootstrap/events/followup-group.js';
 
 const context = {
   scope: { tenantId: 'local', accountId: 'owner', agentId: 'agent' },
@@ -37,7 +42,7 @@ async function reply(message, { displayText = message, reference = quote } = {})
   return { ...main, messageId: 'reply', seq: 2, role: 'user', quote: reference, text, displayText };
 }
 
-function storage(events, origin = context) {
+function storage(events, origin = context, legacy = false) {
   const original = {
     ...main,
     messageId: quote.messageId,
@@ -45,6 +50,7 @@ function storage(events, origin = context) {
     seq: 1,
     role: 'system',
     sourceRef: 'speak:main:run',
+    ...(!legacy && { eventDeliveryId: 'delivery' }),
   };
   const turn = {
     view: { ...main, runId: 'run' },
@@ -92,9 +98,10 @@ test('quoting an earlier user message supplies no group or quoted evidence', asy
   assert.deepEqual(result.get('reply'), { text: criterion });
 });
 
-test('a missing, mixed or differently owned delivery cannot establish a group', async () => {
+test('a legacy, missing, mixed or differently owned delivery cannot establish a group', async () => {
   const messages = [await reply(criterion)];
   for (const source of [
+    storage([update('A')], context, true),
     storage(undefined),
     storage([{ ...update('A'), event: { client: { app: 'im', detail: {} } } }]),
     storage([update('A'), update('B')]),
@@ -104,6 +111,28 @@ test('a missing, mixed or differently owned delivery cannot establish a group', 
     const result = await quotedReplies(source, context, main, messages);
     assert.deepEqual(result.get('reply'), { text: criterion, followupGroup: null });
   }
+});
+
+test('a second delivery needs an unambiguous reference to an accepted event', async () => {
+  const steered = {
+    origin: 'event',
+    sourceRef: 'event:second',
+    steering: { runId: 'run', receipt: { status: 'accepted' } },
+  };
+  const tx = {
+    conversationRows: async () => [{ value: steered }],
+    getMany: async (_name, ids) =>
+      ids.map((id) => {
+        const item = update(id);
+        item.event.request_id = id;
+        return { id, value: { deliveryId: id, target, batch: { events: [item] } } };
+      }),
+  };
+  const resolve = (input) => outputEventDelivery(tx, main.conversationId, 'run', 'first', input);
+  assert.equal(await resolve({}), undefined);
+  assert.equal(await resolve({ itemRef: { type: 'event', id: 'unrelated' } }), undefined);
+  steered.steering.receipt.status = 'unknown';
+  assert.equal(await resolve({}), undefined);
 });
 
 test('automatic recall uses a quoted or pinned update while plain questions keep their scope', async () => {
