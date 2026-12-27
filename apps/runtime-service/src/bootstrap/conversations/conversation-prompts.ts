@@ -62,6 +62,40 @@ function readManagedBlock(profile: string) {
   return profile.slice(start, finish + end.length);
 }
 
+// Retrieval and relevance assessment must use the same preceding message.
+// A Main event or explicit reference already has its own context.
+export function previousRecallText(input: Parameters<ConversationContextPort['compile']>[1]) {
+  const { trigger, conversation } = input;
+  const main = (conversation.purpose ?? 'main') === 'main';
+  if (
+    main &&
+    (input.background ||
+      input.eventBatch ||
+      trigger.role !== 'user' ||
+      trigger.origin ||
+      trigger.quote ||
+      trigger.eventReference)
+  )
+    return '';
+  for (let i = input.messages.length - 1; i >= 0; i--) {
+    const message = input.messages[i]!;
+    if (message.seq >= trigger.seq) continue;
+    if (main) {
+      if (message.displayText === '' || message.transcriptOnly) continue;
+      const visible =
+        (message.role === 'user' && !message.origin) ||
+        message.role === 'assistant' ||
+        message.sourceRef?.startsWith('speak:') ||
+        message.sourceRef?.startsWith('goal:') ||
+        message.sourceRef?.startsWith('task-created:');
+      if (!visible) continue;
+    }
+    const text = main ? (message.displayText ?? message.text) : message.text;
+    return Array.from(text.trim()).slice(-300).join('');
+  }
+  return '';
+}
+
 export async function transformConversationPrompt(
   plugins: Pick<PluginHost, 'transformPrompt'>,
   context: RequestContext,
@@ -83,8 +117,7 @@ export async function transformConversationPrompt(
   const prompts = createPromptService();
   const feedback = await backgroundFeedback(context, input, readBudgetPolicy);
   pack = { ...pack, ...(feedback.stage ? { backgroundBudgetStage: feedback.stage } : {}) };
-  const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
-  const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+  const recent = previousRecallText(input);
   const recallQuery = input.eventBatch
     ? input.eventBatch.events
         .map(({ event }) =>

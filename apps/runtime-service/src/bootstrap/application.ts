@@ -44,6 +44,7 @@ import {
   observeForConversation,
 } from '@hi-harness/model-usage';
 import {
+  previousRecallText,
   transformConversationPrompt,
   type ResidentMemorySnapshot,
 } from './conversations/conversation-prompts.js';
@@ -2649,8 +2650,7 @@ async function startWithProvider(
       const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
-        const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
-        const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+        const recent = previousRecallText(input);
         const residentMemory = await projection?.residentMemorySnapshot(context);
         const residentCount = residentMemory
           ? residentMemory.ids.length + residentMemory.customizedIds.length
