@@ -20,9 +20,16 @@ import {
 import { ApplicationError, ChannelError } from '../../packages/contracts/dist/index.js';
 import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
 import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
-import { withEventContext } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
+import {
+  liveDecisionSnapshot,
+  withEventContext,
+} from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
 import { eventSearchTool } from '../../packages/tools/dist/index.js';
-import { compileConversationContext } from '../../packages/context/dist/index.js';
+import {
+  compileConversationContext,
+  compileDecisionContext,
+  compileEventDispatch,
+} from '../../packages/context/dist/index.js';
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
@@ -2417,6 +2424,124 @@ test('plugin commands and receipts stay in chat but never enter initial or conti
     before.recentMessages.map((message) => message.text),
   );
 });
+
+async function mainRoutingFixture(t) {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const hidden = 'Internal draft saying the supplier has already been notified.';
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes: fakeRuntimes({ answer: hidden }),
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const client = createChatClient({
+    request: (_path, _method, body) =>
+      bundle.chat.append(owner, { conversationId, ...body }, 'receipt'),
+  });
+  t.after(async () => {
+    client.close();
+    await bundle.close();
+    await storage.close();
+  });
+  async function ask(text, quote, displayText) {
+    const { messageId } = await client.send(
+      conversationId,
+      text,
+      randomUUID(),
+      { response: 'receipt', displayText },
+      undefined,
+      quote,
+    );
+    return eventually(async () => {
+      const { messages, turns } = await conversations.snapshot(owner, conversationId);
+      const turn = turns.find((item) => item.messageId === messageId);
+      if (turn?.state === 'succeeded')
+        return {
+          runId: turn.runId,
+          stored: messages.find((item) => item.messageId === messageId).text,
+        };
+    });
+  }
+  const publish = (text, sourceRef) =>
+    conversations.appendExternalMessage(owner, {
+      conversationId,
+      messageKey: randomUUID(),
+      text,
+      sourceRef,
+    });
+  async function routing() {
+    const snapshot = await liveDecisionSnapshot(storage, conversations, owner);
+    const now = new Date().toISOString();
+    const event = {
+      request_id: 'vendor',
+      timestamp: now,
+      client: { app: 'chat', os: 'service', detail: {} },
+      body: 'Revised supplier quotes arrived.',
+    };
+    const input = { ...snapshot, batch_id: 'update', events: [{ event, receive_timestamp: now }] };
+    return {
+      recent: JSON.parse(snapshot.routing_rules[0].progress).recentMessages,
+      decision: (await compileDecisionContext(input)).questions[0].instructions,
+      dispatch: await compileEventDispatch(input, 'events.json', 1),
+    };
+  }
+  return { conversationId, hidden, ask, publish, routing };
+}
+
+test('Main event routing counts visible messages and excludes the native final behind a delivered reply', async (t) => {
+  const { conversationId, hidden, ask, publish, routing } = await mainRoutingFixture(t);
+  const question = 'Compare RX42 and DX99 before contacting either supplier.';
+  const answer = 'Neither supplier has been notified.';
+  const { runId } = await ask(question);
+  await publish(answer, 'speak:' + conversationId + ':' + runId);
+  for (let i = 0; i < 18; i++) await publish('Task ' + i, 'task-created:' + i);
+  const { recent, decision, dispatch } = await routing();
+  assert.equal(recent.length, 20);
+  assert.deepEqual(
+    recent.slice(0, 2).map(({ role, text }) => [role, text]),
+    [
+      ['user', question],
+      ['assistant', answer],
+    ],
+  );
+  for (const prompt of [decision, dispatch]) {
+    assert.ok(prompt.includes(question));
+    assert.ok(prompt.includes(answer));
+    assert.ok(!prompt.includes(hidden));
+  }
+});
+
+for (const variant of ['long message', 'long selection', 'short message']) {
+  test(
+    'Main event routing retains the user correction after a ' + variant + ' quote',
+    async (t) => {
+      const { conversationId, ask, publish, routing } = await mainRoutingFixture(t);
+      const { runId } = await ask('Which suppliers need a reminder?');
+      const excerpt = 'RX42 "报价" 📦\\2026\n';
+      const report =
+        excerpt + 'RX42 still needs a reminder. '.repeat(variant === 'short message' ? 1 : 120);
+      const { messageId } = await publish(report, 'speak:' + conversationId + ':' + runId);
+      const quote =
+        variant === 'long selection'
+          ? { mode: 'selection', messageId, text: report.slice(0, 2400) }
+          : { mode: 'message', messageId };
+      const correction = 'Cancel reminders for RX42. Follow up only on DX99.';
+      const { stored } = await ask(correction, quote, 'Update reminders');
+      const { recent, decision, dispatch } = await routing();
+      const latest = recent.findLast((m) => m.role === 'user');
+      assert.ok(latest.text.includes(correction));
+      assert.ok(latest.text.length <= 2000);
+      if (variant === 'short message') assert.equal(latest.text, stored);
+      const quoted = JSON.parse(latest.text.split('\n').find((line) => line.startsWith('{')));
+      assert.equal(quoted.role, 'assistant');
+      assert.equal(quoted.mode, quote.mode);
+      assert.ok(quoted.text.startsWith(excerpt));
+      for (const prompt of [decision, dispatch]) assert.ok(prompt.includes(correction));
+    },
+  );
+}
 
 test('selectRuntime session initialization does not compile historical non-user messages as queued inputs', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });

@@ -226,6 +226,37 @@ function dispatchCandidates(unfinished: Work[]) {
 function humanMessage(message?: MessageView) {
   return message?.role === 'user' && !message.origin;
 }
+
+/** Keep the current request when its quote would consume the routing preview.
+ * Only shorten the original JSON. A client-supplied display label may differ
+ * from what the user actually sent to the model. */
+function decisionMessageText({ text, quote }: MessageView, limit: number) {
+  if (text.length <= limit) return text;
+  const original = quote && JSON.stringify(quote);
+  const at = original ? text.indexOf(original) : -1;
+  if (!quote || !original || at < 0) return text.slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+
+  const after = text.slice(at + original.length);
+  const preview = { ...quote, text: '…' };
+  let room = limit - at - after.length - JSON.stringify(preview).length;
+  // Spend only the remaining space on the quote, including JSON escapes.
+  let excerpt = '';
+  for (const char of quote.text) {
+    room -= JSON.stringify(char).length - 2;
+    if (room < 0) break;
+    excerpt += char;
+  }
+  const result = text.slice(0, at) + JSON.stringify({ ...preview, text: excerpt + '…' }) + after;
+  if (result.length <= limit) return result;
+  // The request itself overflows. Keep its ending as well as the opening.
+  const end = Math.floor(limit / 4);
+  return (
+    result.slice(0, limit - end - 1).replace(/[\uD800-\uDBFF]$/, '') +
+    '…' +
+    result.slice(-end).replace(/^[\uDC00-\uDFFF]/, '')
+  );
+}
+
 function submittedAttachments(message: MessageView) {
   if (!humanMessage(message) || message.cardResponse || message.userInputReply) return [];
   // Quotes and references expand text with material that the user did not attach.
@@ -1600,7 +1631,8 @@ export function createManagedConversationService(
                     recentMainMessages = (await visibleMessages(rows)).filter(
                       (message) =>
                         eligible(message) &&
-                        (message.role === 'user' || message.role === 'assistant') &&
+                        (message.role === 'user' ||
+                          (message.role === 'assistant' && message.displayText !== '')) &&
                         !message.origin &&
                         !message.eventReference &&
                         !message.cardResponse &&
@@ -3310,11 +3342,12 @@ export function createManagedConversationService(
               messageIds: recent.map((m) => m.messageId),
             })
           : [];
-        const recentMessages = recent.map(({ messageId, role, text, createdAt, sourceRef }) => {
+        const recentMessages = recent.map((message) => {
+          const { messageId, role, createdAt, sourceRef } = message;
           const turn = turns.find((w) => w.view.messageId === messageId);
           return {
             role,
-            text,
+            text: decisionMessageText(message, 2000),
             createdAt,
             ...(sourceRef !== undefined && { sourceRef }),
             ...(turn && { turnState: turn.view.state }),

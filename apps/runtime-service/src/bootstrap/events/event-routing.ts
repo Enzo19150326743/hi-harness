@@ -143,7 +143,7 @@ export async function liveDecisionSnapshot(
             // External speak/Goal messages are stored as system records but represent
             // delivered assistant replies, just as they do in the chat projection.
             role: role === 'system' ? 'assistant' : role,
-            text: text.slice(0, 2000),
+            text,
             createdAt,
             sourceRef,
             turnState,
