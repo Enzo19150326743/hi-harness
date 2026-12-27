@@ -175,6 +175,8 @@ test('main chat reserves automatic recall for durable memory and can search and 
   const inputs = [];
   const toolsSeen = [];
   const evidence = [];
+  let delivered = 'Acknowledged.';
+  let nativeFinal = 'Acknowledged.';
   const provider = createServer(async (req, res) => {
     if (req.url !== '/v1/chat/completions') return res.writeHead(404).end();
     const chunks = [];
@@ -207,7 +209,7 @@ test('main chat reserves automatic recall for durable memory and can search and 
                 'request_output',
                 {
                   reason: 'direct_reply',
-                  content: { type: 'text', text: 'Acknowledged.' },
+                  content: { type: 'text', text: delivered },
                 },
               ]
             : undefined;
@@ -222,7 +224,7 @@ test('main chat reserves automatic recall for durable memory and can search and 
             },
           ],
         }
-      : { content: 'Acknowledged.' };
+      : { content: nativeFinal };
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     for (const [value, reason] of [
       [{ role: 'assistant' }, null],
@@ -259,6 +261,9 @@ test('main chat reserves automatic recall for durable memory and can search and 
 
   const token = 'recent-memory-test-account-token-'.repeat(2);
   const assessments = [];
+  const short = 'Which one?';
+  const compare = 'Compare the Alpha Neptune contract and the Beta Orion invoice.';
+  const followups = [];
   let compileInput;
   const startService = () =>
     startRuntimeService(
@@ -298,7 +303,17 @@ test('main chat reserves automatic recall for durable memory and can search and 
         memoryReranker: {
           profile: 'recent-fixture',
           async close() {},
-          async assess(_context, { query: text, candidates }) {
+          async assess(_context, { query: text, context: recent, candidates }) {
+            if (text === short || text === compare) {
+              followups.push({
+                query: text,
+                recent,
+                paths: candidates.flatMap(({ snippets }) =>
+                  snippets.map(({ memoryId }) => memoryId),
+                ),
+              });
+              return candidates.map(({ id }) => ({ id, relevant: true }));
+            }
             if (text === query) {
               assessments.push(
                 candidates.flatMap(({ snippets }) => snippets.map(({ content }) => content)),
@@ -420,9 +435,34 @@ test('main chat reserves automatic recall for durable memory and can search and 
 
   // Advance 4 more turns (total 6 turns since injection: within 6-turn window, never refreshed),
   // then the 7th turn after injection ages the memory out and recalls it again.
-  for (let i = 1; i <= 4; i++) {
-    await send(`Unrelated follow-up turn ${i}.`, `intervening-turn-${i}`);
+  // The next question refers to request_output, even when the same run's
+  // internal final text names a different project.
+  delivered = 'Beta Orion invoice';
+  nativeFinal = 'Alpha Neptune contract';
+  await send('Summarize the report.', 'different-replies');
+  for (const [id, content] of [
+    ['alpha', nativeFinal],
+    ['beta', delivered],
+  ]) {
+    await memory.upsert({
+      memoryId: id,
+      operationId: id,
+      expectedRevision: null,
+      content,
+      format: 'text',
+      source: { kind: 'document', id },
+    });
   }
+  await send(short, 'implicit-followup');
+  assert.deepEqual(followups, [{ query: short, recent: delivered, paths: ['local/beta'] }]);
+  assert.ok(inputs.at(-1).includes('local/beta'));
+  assert.ok(!inputs.at(-1).includes('local/alpha'));
+  // The other document is still retrievable on explicit request.
+  await send(compare, 'explicit-comparison');
+  assert.ok(inputs.at(-1).includes('local/alpha'));
+
+  delivered = nativeFinal = 'Acknowledged.';
+  await send('Unrelated follow-up turn.', 'intervening-turn');
   await send(query, 'ask-after-window-expires');
   assert.ok(inputs.at(-1).includes('local/' + keyword.memoryId));
   assert.equal(assessments.length, 2);

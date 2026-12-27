@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
-import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
+import {
+  previousRecallText,
+  transformConversationPrompt,
+} from '../dist/bootstrap/conversations/conversation-prompts.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
   scope: { tenantId: 'test', accountId: 'a', agentId: 'a' },
@@ -865,5 +868,39 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
       expected,
       name,
     );
+  }
+});
+
+test('only a direct Main follow-up borrows the previous visible reply', () => {
+  const trigger = { role: 'user', seq: 4, text: 'Which one?' };
+  const input = {
+    conversation: { purpose: 'main' },
+    trigger,
+    messages: [
+      { role: 'system', sourceRef: 'speak:main:run', seq: 1, text: 'Orion' },
+      {
+        role: 'system',
+        sourceRef: 'output-receipt:run',
+        seq: 2,
+        text: 'Internal',
+        displayText: '',
+      },
+      { role: 'assistant', seq: 3, text: 'Neptune', displayText: '' },
+      trigger,
+    ],
+  };
+  assert.equal(previousRecallText(input), 'Orion');
+  assert.equal(previousRecallText({ ...input, eventBatch: { events: [] } }), '');
+  assert.equal(previousRecallText({ ...input, background: { sessionPolicy: 'reuse' } }), '');
+  for (const extra of [
+    { quote: { mode: 'message', messageId: 'other' } },
+    { eventReference: { eventId: 'other' } },
+    { origin: 'event' },
+  ]) {
+    assert.equal(previousRecallText({ ...input, trigger: { ...trigger, ...extra } }), '');
+  }
+  // Goal and sidechat history have separate context policies.
+  for (const purpose of ['goal', 'history']) {
+    assert.equal(previousRecallText({ ...input, conversation: { purpose } }), 'Neptune');
   }
 });
