@@ -581,6 +581,11 @@ test('SQLite v2 end-to-end across all 9 stores and 2 PAs (routing, triggers, FTS
     await upsertDoc(pa1Ctx, 'doc-pa1', 'zephyr architecture design document', 'vec-v1');
     await upsertDoc(pa2Ctx, 'doc-pa2', 'quasar deployment checklist', 'vec-v1');
 
+    assert.deepEqual(
+      await manager.memory.documents.activeRevisions(PA1, ['doc-pa1', 'doc-pa2', 'missing']),
+      new Map([['doc-pa1', 1]]),
+    );
+
     // FTS5 search isolated per PA
     const kwPa1 = await manager.memory.documents.keywordSearch(PA1, ['zephyr'], {}, 10);
     assert.equal(kwPa1.length, 1);

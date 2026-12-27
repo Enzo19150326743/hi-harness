@@ -113,7 +113,7 @@ interface InjectionRecall extends PromptMemoryRecall {
     Partial<Pick<MemoryRecallItem, 'revision' | 'sourceSpan' | 'headingPath'>>)[];
 }
 
-type Candidate = PromptMemoryRecall['items'][number] & {
+type Candidate = InjectionRecall['items'][number] & {
   local?: NonNullable<MemoryContextWindowEntry['local']>;
   source: string;
   hash: string;
@@ -261,6 +261,7 @@ export async function compileMemoryInjection(
     windowTurns?: number;
     windowMs?: number;
     assessor?: MemoryContextAssessor;
+    activeRevisions?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>;
     useLocalRrfFallback?: boolean;
     assignTag?: (readPath: string) => string;
   },
@@ -413,7 +414,43 @@ export async function compileMemoryInjection(
     assessmentUnavailable = true;
     statuses.push({ source: 'recall', partial: true, reason: 'memory_relevance_unavailable' });
   }
-  const eligible = items
+  // Relevance can take seconds. Keep the verdict tied to the exact local revision it scored,
+  // including when assessment failed and the original store order is used as a fallback.
+  const ids = new Set(
+    candidates.flatMap((item) =>
+      item.source === 'local' && item.memoryId && item.revision !== undefined
+        ? [item.memoryId]
+        : [],
+    ),
+  );
+  let current: ReadonlyMap<string, number> | undefined;
+  if (ids.size && input.activeRevisions) {
+    try {
+      current = await input.activeRevisions([...ids]);
+    } catch {
+      current = new Map();
+      statuses.push({ source: 'pa', partial: true, reason: 'memory_revision_unavailable' });
+    }
+  }
+  const valid = (item: Candidate) =>
+    !current ||
+    item.source !== 'local' ||
+    !item.memoryId ||
+    item.revision === undefined ||
+    current.get(item.memoryId) === item.revision;
+  const liveCandidates = current ? candidates.filter(valid) : candidates;
+  // A removed winner must not hide an independently scored copy or lend it a verdict.
+  if (current) {
+    for (const [hash, winner] of unique) {
+      if (valid(winner)) continue;
+      relevant.delete(hash);
+      const replacement = liveCandidates.find((item) => item.hash === hash);
+      if (replacement) unique.set(hash, replacement);
+      else unique.delete(hash);
+    }
+  }
+  const liveItems = [...unique.values()];
+  const eligible = liveItems
     .filter(
       (item) =>
         relevant.has(item.hash) ||
@@ -423,10 +460,11 @@ export async function compileMemoryInjection(
   // Unscored local hits retain the store's RRF order after stable sorting and deduplication.
   // A successful rejection must never be overridden, and remote hits have no local rank.
   const useRrf = input.useLocalRrfFallback && assessmentUnavailable && !eligible.length;
-  const ranked = (useRrf ? unscored.filter((item) => item.source === 'local') : eligible).slice(
-    0,
-    memoryInjectionTopK,
-  );
+  const ranked = (
+    useRrf
+      ? liveItems.filter((item) => item.source === 'local' && item.confidence === undefined)
+      : eligible
+  ).slice(0, memoryInjectionTopK);
   // Do not backfill remembered slots with progressively weaker candidates on later turns.
   const selected = ranked.filter((item) => !activeHashes.has(item.hash));
   const partial = statuses.filter((status) => status.partial);
@@ -525,7 +563,7 @@ export async function compileMemoryInjection(
   const recordedAt = hasNowMs ? nowIso : '';
   const nextEntries = advanceMemoryWindow(
     activeEntries,
-    candidates,
+    liveCandidates,
     unique,
     emitted,
     currentTurn,

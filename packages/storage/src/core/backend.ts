@@ -495,6 +495,11 @@ export interface MemoryBackendReader {
     revision: number,
   ): Promise<readonly { side: 'before' | 'after'; content: string; occurredAt: string }[]>;
   getDocument(scope: DataScope, memoryId: string): Promise<BackendMemoryDocument | null>;
+  /** Read current active revisions without loading the documents. */
+  activeDocumentRevisions?(
+    scope: DataScope,
+    ids: readonly string[],
+  ): Promise<ReadonlyMap<string, number>>;
   getDocumentContext?(scope: DataScope, memoryId: string): Promise<RequestContext | null>;
   listDocuments(
     scope: DataScope,

@@ -162,6 +162,77 @@ test('main chat assesses local lexical and semantic evidence together before inj
   }
 });
 
+test('a concurrent correction or removal retires only the affected recall hits', async (t) => {
+  const dataRoot = await testDirectory('hh-recall-update-');
+  const token = 'memory-test-account-token-'.repeat(2);
+  const pluginCatalog = join(dataRoot, 'plugins.json');
+  await writeStorageOnlyCatalog(pluginCatalog);
+  const config = readConfig(
+    { HH_API_TOKEN: token },
+    {
+      version: 1,
+      logLevel: 'silent',
+      pluginCatalog,
+      gateway: { host: '127.0.0.1', port: 0 },
+      storage: { dataRoot },
+      agent: { config: { workspaceRoot: join(dataRoot, 'agents') } },
+      memory: { enabled: true, graph: { enabled: false } },
+    },
+  );
+  let scored;
+  const service = await startRuntimeService(config, {
+    context: debugContext,
+    agentDefineProviders: [localAgentDefinePlugin],
+    createExecution: ({ storage }) => createDebugExecution(storage, 0),
+    memoryReranker: {
+      profile: 'fixture',
+      async close() {},
+      async assess(_context, { candidates }) {
+        if (!scored) {
+          scored = candidates
+            .flatMap(({ snippets }) => snippets.map(({ content }) => content))
+            .sort();
+          await memory.remove({ memoryId: 'owner', operationId: 'remove', expectedRevision: 1 });
+          await upsert('budget', 'RX42 costs 40.', 1);
+        }
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+  });
+  t.after(() => service.stop());
+  const client = createGatewayClient({ baseUrl: service.url, token });
+  const memory = createMemoryClient({
+    request: (path, method = 'GET', body) => client.request(method, path, body),
+  });
+  const upsert = (memoryId, content, expectedRevision = null) =>
+    memory.upsert({
+      memoryId,
+      operationId: memoryId + '-' + expectedRevision,
+      expectedRevision,
+      format: 'text',
+      content,
+      source: { kind: 'document', id: memoryId },
+    });
+  await upsert('owner', 'RX42 belongs to Rita.');
+  await upsert('budget', 'RX42 costs 50.');
+  await upsert('shipping', 'RX42 includes delivery.');
+  const { conversationId } = await client.main();
+  async function ask(turn) {
+    await client.send(conversationId, 'RX42', 'check-' + turn);
+    return t.waitFor(async () => {
+      const { messages } = await client.snapshot();
+      const replies = messages.filter(({ role }) => role === 'assistant');
+      assert.equal(replies.length, turn);
+      return replies.at(-1).text;
+    });
+  }
+  const first = await ask(1);
+  assert.deepEqual(scored, ['RX42 belongs to Rita.', 'RX42 costs 50.', 'RX42 includes delivery.']);
+  assert.match(first, /includes delivery/);
+  assert.doesNotMatch(first, /Rita|costs/);
+  assert.match(await ask(2), /RX42 costs 40/);
+});
+
 test('main chat reserves automatic recall for durable memory and can search and read originals on demand', async (t) => {
   const dataRoot = await testDirectory('hh-main-recent-recall-');
   const runtimeConfigPath = join(dataRoot, 'runtime.json');

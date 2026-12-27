@@ -595,6 +595,74 @@ const passage = (memoryId, revision, content, start = 0, headingPath = []) => ({
   sourceSpan: { start, end: start + content.length },
 });
 
+test('fallback drops stale passages and their dedup aliases, even when relevance fails', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([
+        passage('edited', 2, 'Friday'),
+        passage('live', 1, 'Friday'),
+        passage('removed', 1, 'Monday'),
+      ]),
+    ],
+    useLocalRrfFallback: true,
+    async activeRevisions() {
+      return new Map([
+        ['live', 1],
+        ['edited', 3],
+      ]);
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.path),
+    ['local/live'],
+  );
+  assert.equal(result.window.entries.length, 1);
+  assert.equal(result.recalledMemories.length, 1);
+  assert.equal(result.initialText, result.text);
+});
+
+test('a stale winner cannot lend its verdict to another path with the same wording', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([passage('removed', 1, 'Friday'), { ...passage('gone', 1, 'Monday'), confidence: 1 }]),
+      recall([{ content: 'Friday' }, { content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    assessor: {
+      async assess(_, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+    async activeRevisions() {
+      return new Map();
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => [item.source, item.content]),
+    [['remote', 'Monday']],
+  );
+});
+
+test('a failed revision read keeps independently scored remote evidence', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([{ ...passage('old', 2, 'Friday'), confidence: 1 }]),
+      recall([{ content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    async activeRevisions() {
+      throw Error('private diagnostic');
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.content),
+    ['Monday'],
+  );
+  assert.equal(parse(result.text).partial, true);
+  assert.doesNotMatch(result.text, /Friday|private diagnostic/);
+});
+
 test('a local correction can restore earlier wording without refreshing unchanged or rejected hits', async () => {
   const calls = [];
   const assessor = {

@@ -40,6 +40,8 @@ When Main chat adds memories to a reply's context, **Memories in context** appea
 
 If you change a local memory from “paid accounts” to “all accounts” and then back to “paid accounts”, the earlier wording can appear again as soon as the correction is relevant. Saving the same wording again does not reset the window.
 
+If you edit or delete a local memory while the assistant is assessing its relevance, the assistant skips the outdated excerpt when it checks the version before adding it to the reply context. The updated memory can be recalled on a later turn. Earlier messages stay in the conversation.
+
 An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
 
 ## Get suggestions from recent memories
