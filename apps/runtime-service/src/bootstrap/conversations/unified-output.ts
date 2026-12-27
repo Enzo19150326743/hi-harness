@@ -12,7 +12,8 @@ import {
 import { createOutputService, builtinOutputDeclarations } from '@hi-harness/notifications';
 import { deliverCard, presentArtifactsInput } from '@hi-harness/tools';
 import { createPromptService } from '@hi-harness/prompts';
-import type { ConversationService } from '@hi-harness/conversations';
+import { readRunEventChecks, type ConversationService } from '@hi-harness/conversations';
+import { changedEventCheck } from '@hi-harness/memory/generation';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
@@ -215,6 +216,35 @@ export function createUnifiedOutput(options: {
           origin.replyToRunId,
         );
         direct ||= original?.trigger.kind === 'human';
+      }
+      // A Main event check cites its source message first. The citation alone
+      // is not proof: the host must have offered the check to this very run.
+      const ref = input.evidenceRefs?.[0];
+      const trigger = origin.trigger;
+      if (
+        !direct &&
+        ref &&
+        trigger?.kind === 'event' &&
+        (conversation.purpose ?? 'main') === 'main' &&
+        input.reason === 'update' &&
+        input.content.type === 'text' &&
+        !input.actions &&
+        (!input.itemRef || input.itemRef.type === 'event')
+      ) {
+        const stale = await storage.transaction(context, async (tx) => {
+          const checks = await readRunEventChecks(tx, context, origin.runId);
+          const matches = checks?.filter(
+            (check) =>
+              check.deliveryId === trigger.sourceId &&
+              check.messageId === ref &&
+              (!input.itemRef || check.eventId === input.itemRef.id) &&
+              (!input.recheck?.eventId || input.recheck.eventId === check.eventId),
+          );
+          if (matches?.length !== 1) return false;
+          const { memoryId, version } = matches[0]!;
+          return changedEventCheck(tx, memoryId, version, options.now?.().getTime() ?? Date.now());
+        });
+        if (stale) return { direct, valid: false, reason: 'item_changed', evidence: null };
       }
       let goalId = conversation.goalId;
       let deadline: string | undefined;

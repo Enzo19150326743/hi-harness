@@ -82,6 +82,7 @@ interface NativeRecord {
   /** Native text item → recorded message id, so replace/append updates one message. */
   items: Record<string, string>;
   followupDraftIds?: readonly string[];
+  eventChecks?: ContextPack['eventChecks'];
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
   memoryContext?: MemoryContextWindow;
   compactionCount?: number;
@@ -157,6 +158,16 @@ function rejectedBeforeStart({ events }: ConversationRunDetail) {
     last.failureReason === 'runtime_rejected' &&
     !events.some((event) => event.nativeRunId)
   );
+}
+
+/** Read the bounded evidence stored with the run, even after its frozen request is retired. */
+export async function readRunEventChecks(
+  tx: StorageTransaction,
+  context: RequestContext,
+  runId: string,
+) {
+  const record = await tx.get<NativeRecord>(records, runId);
+  return record?.value.principalId === context.principalId ? record.value.eventChecks : undefined;
 }
 
 async function readRun(tx: StorageTransaction, context: RequestContext, runId: string) {
@@ -1361,6 +1372,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...(memoryWindow ? { memoryContext: memoryWindow } : {}),
         binding,
         items: {},
+        ...(request.context.eventChecks?.length && { eventChecks: request.context.eventChecks }),
         ...(followupDrafts.length
           ? { followupDraftIds: followupDrafts.map((draft) => draft.draftId) }
           : {}),
@@ -1454,6 +1466,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         continuation,
         continuationKey,
         followupDrafts: _drafts,
+        eventChecks: _eventChecks,
         freshBackground: _compilerFresh,
         backgroundTask: _compilerTask,
         recalledMemories: _recalledMemories,
