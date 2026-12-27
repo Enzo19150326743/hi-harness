@@ -90,6 +90,7 @@ interface NativeRecord {
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
   runId: string;
+  reuseBackground?: true;
   continuationKey?: string;
   compactionGeneration?: number;
   goal?: GoalContextSnapshot;
@@ -115,6 +116,8 @@ interface LiveSession {
   configurationWithoutSystemPrompt: string;
   pendingHandoff?: true;
   hasSuccessfulRun?: true;
+  /** Only the latest scheduled inputs seen by this process on this exact binding. */
+  residentBackgroundRunIds?: readonly string[];
   promptUpdateUnconfirmed?: true;
   unconfirmedRunId?: string;
   /** Session context last sent in full to this native session. */
@@ -1143,6 +1146,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ) {
           delete current.goalContextSnapshot;
           current.contextSnapshot = null;
+          delete current.residentBackgroundRunIds;
           delete current.memoryContext;
           current.pendingContext = {
             runId,
@@ -1161,6 +1165,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           current.view.sessionId === recorded.sessionId &&
           current.pendingContext?.runId === runId
         ) {
+          // A scheduled turn may open Main before the first ordinary turn. Keep
+          // only the five loops the restore summary would otherwise replay in full.
+          if (event.state === 'succeeded' && current.pendingContext.reuseBackground)
+            current.residentBackgroundRunIds = [
+              ...(current.residentBackgroundRunIds ?? []),
+              runId,
+            ].slice(-5);
+          else delete current.residentBackgroundRunIds;
           if (event.state === 'unknown_outcome') current.unconfirmedRunId = runId;
           else if (current.unconfirmedRunId === runId) delete current.unconfirmedRunId;
           if (event.state === 'succeeded') {
@@ -1272,6 +1284,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw new ConversationPreparationError(new Error(backgroundExpired));
       const fresh = request.background?.sessionPolicy === 'fresh';
       const incremental = request.historyMode === 'continuation';
+      const resident = request.residentBackgroundRunIds;
       const matchingContinuation = (requireSnapshot: boolean) => {
         if (fresh || request.historyMode === 'restore' || !request.context.continuation)
           return undefined;
@@ -1287,15 +1300,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           candidate.configuration !== runtimeSessionConfigurationKey(request.context.runtime)
         )
           return undefined;
+        if (resident)
+          return resident.every((id) => candidate.residentBackgroundRunIds?.includes(id))
+            ? candidate
+            : undefined;
         if (!requireSnapshot && request.background) return candidate;
         return request.context.continuationKey !== undefined &&
           candidate.continuationKey === request.context.continuationKey
           ? candidate
           : undefined;
       };
-      const retained = incremental ? matchingContinuation(true) : undefined;
-      // An incremental compilation omitted history. Only rebuild before creating a dispatch ledger.
-      if (incremental && !retained) throw new ContinuationUnavailable();
+      const retained = incremental || resident ? matchingContinuation(true) : undefined;
+      // Rebuild a request with omitted history only before creating a dispatch ledger.
+      if ((incremental || resident) && !retained) throw new ContinuationUnavailable();
       // Keep the frozen request and its idempotency hash independent of the native handoff.
       const dispatchContext = { ...request.context };
       const session =
@@ -1347,8 +1364,13 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       );
       const entry = live.get(sessionKey);
       // Reading session history above can yield to a session replacement or configuration change.
+      if (resident && matchingContinuation(true) !== retained) throw new ContinuationUnavailable();
+      // The first ordinary turn still needs its full persona, history and initial memories.
       const continued =
-        !!entry && entry.view === session && matchingContinuation(incremental) === entry;
+        !resident &&
+        !!entry &&
+        entry.view === session &&
+        matchingContinuation(incremental) === entry;
       if (incremental && !continued) throw new ContinuationUnavailable();
       const memoryWindow = extractMemoryWindow(request.context, continued);
       const ledger: NativeRecord = {
@@ -1484,6 +1506,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         entry.pendingContext = {
           runId: id,
           ...(continuationKey !== undefined && !request.background && { continuationKey }),
+          ...(request.background?.sessionPolicy === 'reuse' && { reuseBackground: true as const }),
           compactionGeneration: 0,
           ...(request.context.backgroundBudgetStage
             ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
@@ -1686,6 +1709,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       storage: options.storage,
       execution: port,
       context: compiler,
+      residentBackgroundRuns(context, conversation, binding) {
+        if (!sourceCompiler.supportsIncrementalHistory) return;
+        return liveContinuationSession(
+          context,
+          conversation.conversationId,
+          conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
+          binding.bindingId,
+          true,
+        )?.residentBackgroundRunIds;
+      },
       canContinue(context, conversation, binding) {
         return (
           sourceCompiler.supportsIncrementalHistory === true &&

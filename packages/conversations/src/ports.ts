@@ -35,6 +35,8 @@ export interface ConversationRunRequest {
   runtimeProfileId: string;
   sessionPolicy: 'reuse_main';
   historyMode?: 'continuation' | 'restore';
+  /** These Run bodies were left out of a full restore and require the original live session. */
+  residentBackgroundRunIds?: readonly string[];
   background?: BackgroundRunPolicy;
   binding?: ConversationBinding;
   trigger?: RunTrigger;
@@ -137,6 +139,7 @@ export interface ConversationContextPort {
       conversation: ConversationView;
       continuationOnly?: true;
       truncatedHistory?: true;
+      residentBackgroundRunIds?: readonly string[];
       messages: readonly MessageView[];
       /** Earlier Main chat messages eligible for optional memory recall. */
       recentMainMessages?: readonly MessageView[];
@@ -182,6 +185,11 @@ export interface ConversationDependencies {
   storage: StorageService;
   execution?: ConversationExecutionPort;
   context?: ConversationContextPort;
+  residentBackgroundRuns?(
+    context: RequestContext,
+    conversation: ConversationView,
+    binding: ConversationBinding,
+  ): readonly string[] | undefined;
   canContinue?(
     context: RequestContext,
     conversation: ConversationView,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { mkdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
@@ -1404,6 +1404,101 @@ test('event previews reach the adapter only with a page-capable host tool', asyn
     assert.equal(sent.includes('"partial":true'), reader === eventSearchTool);
   }
 });
+
+for (const mode of ['retained', 'expired', 'compacted', 'failed', 'non-incremental']) {
+  test('Main restores earlier requests after scheduled turns (' + mode + ')', async (t) => {
+    const workspace = await directory(t);
+    const storage = await openSqliteStorage({ dataRoot: workspace });
+    const runtimes = fakeRuntimes();
+    const adapter = await runtimes.acquire();
+    const observe = adapter.observe;
+    adapter.observe = async function* (handle) {
+      for await (const event of observe(handle)) {
+        if (event.type === 'terminal' && mode === 'compacted' && runtimes.calls.length === 2) {
+          yield { ...event, type: 'context_compacted' };
+          yield { ...event, sequence: event.sequence + 1 };
+        } else if (event.type === 'terminal' && mode === 'failed' && runtimes.calls.length === 2) {
+          yield { ...event, state: 'failed', failureReason: 'scheduled_check_failed' };
+        } else yield event;
+      }
+    };
+    const open = () =>
+      createRuntimeConversationService({
+        storage,
+        runtimes,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+        context: {
+          supportsIncrementalHistory: mode !== 'non-incremental',
+          async compile(ctx, input) {
+            const pack = await compileConversationContext(ctx, {
+              ...input,
+              agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+            });
+            if (mode === 'expired' && input.residentBackgroundRunIds) {
+              // Lose the adapter between preparation and dispatch.
+              const session = runtimes.sessions.length;
+              adapter.isCurrent = () => runtimes.sessions.length !== session;
+            }
+            return pack;
+          },
+        },
+      });
+    let bundle = open();
+    t.after(async () => {
+      await bundle.close();
+      await storage.close();
+    });
+    const { conversationId } = await bundle.conversations.main(owner);
+    async function send(text, background = false) {
+      const input = { conversationId, clientMessageId: randomUUID(), text };
+      const { turn } = background
+        ? await bundle.conversations.enqueueBackground(owner, {
+            ...input,
+            trigger: {
+              kind: 'platform',
+              sourceId: input.clientMessageId,
+              summary: 'Scheduled review',
+            },
+            policy: { sessionPolicy: 'reuse' },
+            displayText: '',
+          })
+        : await bundle.conversations.send(owner, input);
+      await eventually(async () =>
+        (await bundle.conversations.snapshot(owner)).turns.some(
+          (x) =>
+            x.turnId === turn.turnId &&
+            x.state === (background && mode === 'failed' ? 'failed' : 'succeeded'),
+        ),
+      );
+      return runtimes.calls.at(-1);
+    }
+    await send('Wait for my sign-off before publishing. ' + 'Brief '.repeat(550));
+    await bundle.close();
+    bundle = open();
+    // The last five scheduled turns can exhaust the 64k inline restore budget.
+    const jobs = [];
+    for (let i = 0; i < (mode === 'retained' ? 5 : 1); i++)
+      jobs.push(await send('Background source ' + i + '\n' + 'x'.repeat(12400), true));
+    const first = await send('Compare the two projects.');
+    assert.equal(runtimes.calls.length, jobs.length + 2);
+    assert.equal(first.runtimeSessionId === jobs[0].runtimeSessionId, mode !== 'expired');
+    assert.match(first.context.instruction, /You are Assistant, the user/);
+    assert.match(first.context.instruction, /Wait for my sign-off/);
+    assert.equal(first.context.instruction.includes('Background source'), mode !== 'retained');
+    assert.match(
+      await readFile(join(workspace, 'conversations', conversationId + '.jsonl'), 'utf8'),
+      /Background source 0/,
+    );
+    if (mode === 'retained') {
+      await bundle.close();
+      bundle = open();
+      const restored = await send('Please check the last scheduled review.');
+      assert.notEqual(restored.runtimeSessionId, first.runtimeSessionId);
+      assert.match(restored.context.instruction, /Background source 4/);
+    }
+  });
+}
 
 test('reuse background turns continue without re-injecting prompt and keep first human turn full', async (t) => {
   const workspace = await directory(t);

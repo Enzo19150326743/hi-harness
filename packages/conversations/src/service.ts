@@ -1550,6 +1550,14 @@ export function createManagedConversationService(
                   conversation.purpose !== 'history' &&
                   binding &&
                   deps.canContinue?.(work.origin, conversation, binding);
+                const residentBackgroundRunIds =
+                  !continuationOnly &&
+                  !work.forceFullHistory &&
+                  !work.background &&
+                  (conversation.purpose ?? 'main') === 'main' &&
+                  binding
+                    ? deps.residentBackgroundRuns?.(work.origin, conversation, binding)
+                    : undefined;
                 const historyWork = work.background
                   ? []
                   : await state.work({ conversationId, historyExceptionsAfter: work.view.turnId });
@@ -1699,6 +1707,7 @@ export function createManagedConversationService(
                   messages,
                   ...(recentMainMessages?.length ? { recentMainMessages } : {}),
                   ...(continuationOnly ? { continuationOnly: true as const } : {}),
+                  ...(residentBackgroundRunIds && { residentBackgroundRunIds }),
                   ...(work.trigger ? { runTrigger: work.trigger } : {}),
                   ...(work.background ? { background: work.background } : {}),
                   ...(binding ? { binding } : {}),
@@ -1778,6 +1787,9 @@ export function createManagedConversationService(
             : work.forceFullHistory
               ? { historyMode: 'restore' }
               : {}),
+          ...(input.residentBackgroundRunIds && {
+            residentBackgroundRunIds: input.residentBackgroundRunIds,
+          }),
           ...(input.binding ? { binding: input.binding } : {}),
         };
         const prepared = await measurePreparation('persist_prepared_request', () =>
