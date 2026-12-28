@@ -1245,6 +1245,178 @@ test('idempotent duplicate retry keeps unconfirmed receipt when reconcile fails 
   assert.equal(before.calls.length, 1);
 });
 
+for (const change of [
+  'rules',
+  'profile',
+  'stricter policy',
+  'moved workspace',
+  'live prompt update',
+  'pause',
+  'last task',
+  'cancel',
+  'restart before submit',
+  'restart after submit',
+]) {
+  test('background dispatch checks the original goal once more: ' + change, async (t) => {
+    const workspace = await directory(t);
+    const storage = await openSqliteStorage({ dataRoot: workspace });
+    const runtimes = fakeRuntimes();
+    let permission = change === 'stricter policy' ? 'full' : 'ask';
+    let prompt = 'initial';
+    let paused;
+    const start = () =>
+      createRuntimeConversationService({
+        storage,
+        runtimes,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+        goalState: (ctx, id) => storage.goals.get(ctx.scope, id),
+        context: withGoalContext(storage, {
+          async compile(ctx, input) {
+            const pack = await compileConversationContext(ctx, {
+              ...input,
+              agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+            });
+            pack.runtime = { permission, systemPrompt: prompt };
+            if (change === 'moved workspace') pack.artifactRoot = join(workspace, permission);
+            return pack;
+          },
+        }),
+      });
+    let bundle = start();
+    t.after(async () => {
+      await bundle.close();
+      await storage.close();
+    });
+    const main = await bundle.conversations.main(owner);
+    const goal = await storage.goals.create(owner.scope, {
+      ownerPrincipalId: owner.principalId,
+      homeConversationId: main.conversationId,
+      title: 'Renewals',
+      description: 'Check the weekly report',
+      kind: 'outcome',
+      rules: ['Alert below 82%'],
+      doneWhen: ['Report reviewed'],
+    });
+    const { conversationId } = await bundle.conversations.goal(owner, goal);
+    const { task } = await storage.tasks.create(owner.scope, {
+      owner: { goalId: goal.goalId },
+      worker: 'agent',
+      title: 'Contact vendor',
+      description: 'Request a quote',
+      doneWhen: ['Received'],
+    });
+    const correct = async () => {
+      permission = change === 'stricter policy' ? 'ask' : 'full';
+      if (change === 'profile' || change.startsWith('restart'))
+        await writeFile(join(workspace, 'USER.md'), 'Use the last 12 hours');
+      if (change === 'profile') return;
+      const result = await storage.goals.update(owner.scope, {
+        goalId: goal.goalId,
+        expectedRevision: goal.revision,
+        patch:
+          change === 'pause'
+            ? { state: 'paused' }
+            : change === 'cancel'
+              ? { state: 'cancelled' }
+              : { rules: { replace: [{ number: 1, text: 'Alert below 75%' }] } },
+      });
+      if (change === 'pause') paused = result.goal;
+    };
+    const adapter = await runtimes.acquire();
+    if (change === 'live prompt update') {
+      await sendLargeEvent(bundle.conversations, conversationId);
+      prompt = 'updated';
+      adapter.updateSessionSystemPrompt = correct;
+    }
+    const open = adapter.createSession;
+    let snapshot;
+    adapter.createSession = async (input) => {
+      adapter.createSession = open;
+      if (change.startsWith('restart')) {
+        // Save the exact queue state just before the first native receipt.
+        snapshot = await storage.transaction(owner, async (tx) => {
+          const [work] = await tx.conversationRows({ kind: 'work', conversationId, limit: 1 });
+          const request = await tx.get('conversation-work-requests', work.id);
+          return { work, request };
+        });
+        if (change === 'restart before submit') throw new Error('interrupted while opening');
+      } else if (change === 'last task') {
+        await storage.tasks.delete(owner.scope, {
+          taskId: task.taskId,
+          expectedRevision: task.revision,
+        });
+      } else await correct();
+      return open(input);
+    };
+    const text = 'Compare with Project B. For this run only, keep 85%.';
+    const { turn } = await bundle.conversations.enqueueBackground(owner, {
+      conversationId,
+      clientMessageId: randomUUID(),
+      text,
+      trigger: { kind: 'platform', sourceId: 'schedule', summary: 'Review renewals' },
+      policy: { sessionPolicy: change === 'rules' ? 'fresh' : 'reuse' },
+    });
+    const wait = (state) =>
+      eventually(async () =>
+        (await bundle.conversations.snapshot(owner)).turns.some(
+          (t) => t.turnId === turn.turnId && t.state === state,
+        ),
+      );
+    if (change === 'pause') {
+      await eventually(() => paused);
+      await wait('queued');
+      assert.equal(runtimes.calls.length, 0);
+      await storage.goals.update(owner.scope, {
+        goalId: goal.goalId,
+        expectedRevision: paused.revision,
+        patch: { state: 'active' },
+      });
+      await bundle.conversations.resume(owner);
+    }
+    if (change.startsWith('restart')) {
+      await wait(change === 'restart before submit' ? 'failed' : 'succeeded');
+      await bundle.close();
+      await correct();
+      // Restore only the queue, retaining any native ledger entry committed during submit.
+      await storage.transaction(owner, async (tx) => {
+        for (const [collection, row] of [
+          ['conversation-work', snapshot.work],
+          ['conversation-work-requests', snapshot.request],
+        ]) {
+          const current = await tx.get(collection, turn.turnId);
+          await tx.put(collection, {
+            id: turn.turnId,
+            expectedRevision: current?.revision ?? null,
+            value: row.value,
+          });
+        }
+      });
+      bundle = start();
+      await bundle.conversations.resume(owner);
+    }
+    const cancelled = change === 'cancel' || change === 'moved workspace';
+    await wait(cancelled ? 'cancelled' : 'succeeded');
+    if (cancelled) return assert.equal(runtimes.calls.length, 0);
+    if (change === 'live prompt update') assert.equal(runtimes.sessions.length, 1);
+    assert.equal(runtimes.calls.length, change === 'live prompt update' ? 2 : 1);
+    const { context } = runtimes.calls.at(-1);
+    assert.equal(context.backgroundTask.instruction, text);
+    assert.equal(context.goalContextSnapshot.goalId, goal.goalId);
+    assert.equal(context.runtime.permission, 'ask');
+    if (change === 'last task') assert.doesNotMatch(context.instruction, /Contact vendor/);
+    else if (change === 'profile') assert.match(context.instruction, /Use the last 12 hours/);
+    else if (change === 'restart after submit' || change === 'pause')
+      assert.match(context.instruction, /Alert below 82%/);
+    else {
+      assert.match(context.instruction, /Alert below 75%/);
+      if (change === 'restart before submit')
+        assert.match(context.instruction, /Use the last 12 hours/);
+      assert.doesNotMatch(context.instruction, /Alert below 82%/);
+    }
+  });
+}
+
 function largeEventBatch(target) {
   const timestamp = new Date().toISOString();
   return {

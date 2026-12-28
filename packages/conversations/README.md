@@ -78,6 +78,8 @@ Goal 会话的工具列表排除 goals_create 和 goals_advance，适用于默�
 
 Runtime 配置按 PA 统一保存。切换时已准备的请求和运行中的 Run 保留原配置，下一次派发按最新设置重建所需的底层 Session；业务原文保留，不复用私有推理。派发时若绑定的原生会话仍在且会话上下文未变，发送 Context 的 continuation，否则发送完整 instruction；编译输入附带本会话的 Run 记录，供 Context 恢复历史。当前编译器尚无自动摘要、检查点压缩。PA AgentDefinition、Prompt transforms 随请求冻结，Runtime 校验其 scope 与绑定一致；PA workspace 不作为底层会话工作目录的绑定条件。
 
+The managed runtime can prepare an enqueued background turn again until its first native ledger entry. It rechecks the target Goal, its task batch, the user profile and background admission. An edit allows one refresh. A second edit during preparation cancels that occurrence. On restart a prepared background turn without a ledger entry returns to the queue. Prompt transforms can run again on the original input. The target, instructions and runtime settings stay pinned. A newly required approval still applies. A change of workspace or enterprise context cancels the pending turn. An existing ledger entry always uses the original request for reconciliation.
+
 ChatService.mainConversation 返回同一持久主聊的元数据和已选 Runtime，供桌面在切页或重新打开时恢复选择；该查询不打开底层 Session。
 
 ChatService.get 直接读取历史，不探测原生 Runtime、不编译 Prompt。桌面可先恢复历史，实际发送仍由执行链创建原生 Session；显式打开已有同配置、同主体的 live Session 时跳过重复上下文编译。

@@ -28,5 +28,6 @@ export {
 } from './memory.js';
 export { restoredHistory, restoredHistoryMaxChars, writeTranscript } from './transcript.js';
 
+export { isCurrentUserProfile } from './conversation.js';
 export { createSessionReferenceService } from './session-references.js';
 export { mainGoalDueLimit, taskTimeText } from './task-view.js';

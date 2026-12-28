@@ -6,7 +6,13 @@ import { goalEventMaterial } from './event-material.js';
 import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
 import { enabledSkills, type Skill } from '@hi-harness/skills';
-import { ensureMemory, isCurrentAgentDefault, memoryFiles, memoryMaxChars } from './memory.js';
+import {
+  ensureMemory,
+  isCurrentAgentDefault,
+  memoryFiles,
+  memoryMaxChars,
+  readMemory,
+} from './memory.js';
 import { readEnterpriseContext } from './enterprise-context.js';
 import { restoredHistory, restoredHistoryMaxChars, writeTranscript } from './transcript.js';
 import { goalEditNotice } from './goal-edit-notice.js';
@@ -889,6 +895,17 @@ async function skillPrompt(skills: Skill[]) {
         .join('\n\n'),
     },
   });
+}
+
+// Use the same profile view as compilation, without creating workspace files.
+export async function isCurrentUserProfile(pack: ContextPack): Promise<boolean> {
+  const saved = pack.contextSnapshot?.['USER.md'];
+  const agent = pack.agentDefinition;
+  if (saved === undefined || !agent) return true;
+  const current = pack.goalContextSnapshot
+    ? await goalUserMemory(agent)
+    : (await readMemory(agent, 'user')).text.slice(0, memoryMaxChars).trim() || '（未填写）';
+  return current === saved;
 }
 
 /** Goal reads user memory but does not create or receive an unfilled template. */

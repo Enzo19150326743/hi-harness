@@ -31,6 +31,8 @@ export interface ConversationRunRequest {
   /** Visible user inputs held for this dispatch, frozen with its history snapshot. */
   heldMessageSeqs?: readonly number[];
   triggerText?: string;
+  /** Background Goal task board before compilation. Null means no task batch yet. */
+  goalTaskRevision?: string | null;
   context: ContextPack;
   runtimeProfileId: string;
   sessionPolicy: 'reuse_main';

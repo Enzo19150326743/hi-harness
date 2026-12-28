@@ -82,7 +82,12 @@ import {
   sidechatResultRef,
   dispatchedSidechatResult,
 } from './sidechat-handoffs.js';
-import { deleteWorkRequest, getWorkRequest, putWorkRequest } from './work-requests.js';
+import {
+  deleteWorkRequest,
+  getWorkRequest,
+  goalTaskRevision,
+  putWorkRequest,
+} from './work-requests.js';
 
 import {
   activeSteeringCollection,
@@ -253,6 +258,13 @@ type Payload<T> = T extends { cursor: string } ? Omit<T, 'cursor'> : never;
 /** Preparation failed before the execution port could dispatch a native Run. */
 export class ContinuationUnavailable extends Error {}
 
+/** The native ledger has no entry for this automatic turn. It can safely return to admission. */
+export class BackgroundRecheck extends Error {
+  constructor(readonly reason: 'paused' | 'changed' | 'cancelled') {
+    super(reason);
+  }
+}
+
 export class ConversationPreparationError extends Error {
   constructor(cause: unknown) {
     super('runtime_preparation_failed', { cause });
@@ -367,6 +379,7 @@ export function createConversationService(deps: ConversationDependencies): Conve
 export function createManagedConversationService(
   deps: ConversationDependencies,
   runtime?: {
+    hasRunRecord(tx: StorageTransaction, work: Work): Promise<boolean>;
     sidechatRuntimeIds(context: RequestContext, view: ConversationView): string[] | undefined;
     permissionModes(
       context: RequestContext,
@@ -681,8 +694,32 @@ export function createManagedConversationService(
         for (const work of initialQueue) {
           if (work.phase === 'blocked' && work.view.state === 'unknown_outcome')
             await settleUnconfirmed(state, work);
-          else if (work.requestRef && (work.phase === 'submitted' || work.phase === 'dispatching'))
-            work.recoveringAfterRestart = true;
+          else if (
+            work.requestRef &&
+            (work.phase === 'submitted' || work.phase === 'dispatching')
+          ) {
+            // The request was prepared but may never have reached the native ledger.
+            // A recorded run must always use the original request for reconciliation.
+            if (
+              runtime &&
+              work.background &&
+              work.phase === 'dispatching' &&
+              !work.view.runId &&
+              !work.legacyUnresolved &&
+              !(await runtime.hasRunRecord(tx, work))
+            ) {
+              if (work.cancelRequested) {
+                work.phase = 'settled';
+                await update(state, work, {
+                  state: 'cancelled',
+                  reason: 'Cancelled before dispatch',
+                });
+              } else {
+                work.phase = 'queued';
+                await update(state, work, { state: 'queued', reason: '' });
+              }
+            } else work.recoveringAfterRestart = true;
+          }
         }
         recoveredSteerPending = await recoverSteering(state);
         state.control.revision = await state.flush();
@@ -1447,13 +1484,16 @@ export function createManagedConversationService(
           ),
       );
       if (frozen === null) return;
-      let request = frozen;
+      // A queued request with a frozen reference has been returned by the native
+      // adapter before its first submission. Keep its execution configuration pinned.
+      const refresh = work.background && work.phase === 'queued' ? frozen : undefined;
+      let request = refresh ? undefined : frozen;
       runtimeProfileId = request?.runtimeProfileId;
       requestPersisted ||= Boolean(frozen);
       if (!request) {
         preparationStage = '读取会话历史和运行配置';
         stageStartedAt = performance.now();
-        const { turnAttachments, ...input } = await tracedSpan(
+        const { turnAttachments, taskRevision, ...input } = await tracedSpan(
           'conversation.prepare.history',
           traceScope(work.origin),
           () =>
@@ -1522,6 +1562,15 @@ export function createManagedConversationService(
                   state,
                   await requireConversation(state, conversationId),
                 );
+                if (refresh) {
+                  conversation.runtimeProfileId = refresh.runtimeProfileId;
+                  delete conversation.runtimeModel;
+                  delete conversation.runtimePermission;
+                  const settings = refresh.context.runtime;
+                  if (settings?.model) conversation.runtimeModel = settings.model;
+                  if (settings?.permission) conversation.runtimePermission = settings.permission;
+                  compiledTrigger = { ...trigger, text: refresh.triggerText ?? trigger.text };
+                }
                 if (work.dispatchPermission !== undefined) {
                   const permission = work.dispatchPermission;
                   if (
@@ -1689,6 +1738,10 @@ export function createManagedConversationService(
                     : [];
                 return {
                   conversation,
+                  taskRevision:
+                    work.background && conversation.goalId
+                      ? await goalTaskRevision(state.tx, conversation.goalId)
+                      : undefined,
                   heldMessageSeqs: heldMessages.map((m) => m.seq),
                   turnAttachments: [
                     ...heldMessages.flatMap(submittedAttachments),
@@ -1768,6 +1821,7 @@ export function createManagedConversationService(
           triggerMessageId: work.view.messageId,
           ...(input.heldMessageSeqs.length && { heldMessageSeqs: input.heldMessageSeqs }),
           triggerText: input.trigger.text,
+          ...(taskRevision !== undefined ? { goalTaskRevision: taskRevision } : {}),
           context: pack,
           runtimeProfileId: input.conversation.runtimeProfileId ?? deps.runtimeProfileId,
           ...(work.trigger ? { trigger: work.trigger } : {}),
@@ -1780,6 +1834,28 @@ export function createManagedConversationService(
               : {}),
           ...(input.binding ? { binding: input.binding } : {}),
         };
+        if (refresh) {
+          if (
+            pack.agentDefinition?.workspace !== refresh.context.agentDefinition?.workspace ||
+            pack.artifactRoot !== refresh.context.artifactRoot ||
+            pack.systemContext !== refresh.context.systemContext ||
+            pack.runtime?.cwd !== refresh.context.runtime?.cwd
+          )
+            throw new BackgroundRecheck('cancelled');
+          // Keep the original runtime. A newly required approval must still be honored.
+          const settings =
+            pack.runtime?.permission === 'ask'
+              ? { ...refresh.context.runtime, permission: 'ask' as const }
+              : refresh.context.runtime;
+          const { runtime: _runtime, agentDefinition: _agent, ...materials } = pack;
+          request.context = {
+            ...materials,
+            ...(settings ? { runtime: settings } : {}),
+            ...(refresh.context.agentDefinition
+              ? { agentDefinition: refresh.context.agentDefinition }
+              : {}),
+          };
+        }
         const prepared = await measurePreparation('persist_prepared_request', () =>
           transaction(context, async (state) => {
             const current = (await state.get('conversation-work', work.view.turnId))!;
@@ -1841,13 +1917,41 @@ export function createManagedConversationService(
           await update(state, current, { reason: retryingPreparation });
           return;
         }
-        if (error instanceof ContinuationUnavailable && current.requestRef && !current.view.runId) {
-          await deleteWorkRequest(state.tx, current.view.turnId);
-          delete current.requestRef;
-          current.forceFullHistory = true;
+        if (error instanceof BackgroundRecheck && current.background && !current.view.runId) {
+          if (
+            current.cancelRequested ||
+            error.reason === 'cancelled' ||
+            (current.refreshedBackground && error.reason === 'changed')
+          ) {
+            current.phase = 'settled';
+            await update(state, current, {
+              state: 'cancelled',
+              reason:
+                current.cancelRequested || error.reason === 'cancelled'
+                  ? 'Cancelled before dispatch'
+                  : 'background_context_changed',
+            });
+            return;
+          }
+          if (error.reason === 'changed') current.refreshedBackground = true;
           current.phase = 'queued';
           await update(state, current, { state: 'queued', reason: '' });
           return;
+        }
+        // A failed refresh also has a reference, but nothing to reconcile.
+        if (
+          current.requestRef &&
+          !current.view.runId &&
+          (error instanceof ContinuationUnavailable || current.phase === 'queued')
+        ) {
+          await deleteWorkRequest(state.tx, current.view.turnId);
+          delete current.requestRef;
+          if (error instanceof ContinuationUnavailable) {
+            current.forceFullHistory = true;
+            current.phase = 'queued';
+            await update(state, current, { state: 'queued', reason: '' });
+            return;
+          }
         }
         if (current.requestRef && !(error instanceof ConversationPreparationError)) {
           await settleUnconfirmed(state, current);
@@ -1868,7 +1972,11 @@ export function createManagedConversationService(
                   : 'Execution preparation failed',
         });
       });
-      if (error instanceof ContinuationUnavailable || preparationReason === backgroundExpired)
+      if (
+        error instanceof BackgroundRecheck ||
+        error instanceof ContinuationUnavailable ||
+        preparationReason === backgroundExpired
+      )
         return;
       if (!requestPersisted && error !== cancelledPreparation && !work.background)
         await deps.onPreparationAborted?.(work.origin, conversationId);
@@ -3375,7 +3483,7 @@ export function createManagedConversationService(
           );
         if (work.phase === 'settled') return false;
         work.cancelRequested = true;
-        if (!work.requestRef) {
+        if (!work.requestRef || (work.background && work.phase === 'queued')) {
           work.phase = 'settled';
           await update(state, work, { state: 'cancelled', reason: 'Cancelled before dispatch' });
           return work.background ? ('background' as const) : true;

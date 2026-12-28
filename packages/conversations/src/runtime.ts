@@ -13,6 +13,7 @@ import {
   isBackgroundPauseReason,
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
+  backgroundPauseFor,
   RuntimeRecoveringError,
   canQuoteMessage,
   MessageQuoteInputSchema,
@@ -38,7 +39,7 @@ import {
 } from '@hi-harness/contracts';
 import { conversationMessageKey, type StorageTransaction } from '@hi-harness/storage';
 import { createExecutionService, executionRunId } from '@hi-harness/execution';
-import { compileConversationContext } from '@hi-harness/context';
+import { compileConversationContext, isCurrentUserProfile } from '@hi-harness/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
 import type {
   ConversationContextPort,
@@ -47,6 +48,7 @@ import type {
   ConversationRunUpdate,
 } from './ports.js';
 import {
+  BackgroundRecheck,
   ContinuationUnavailable,
   ConversationPreparationError,
   createManagedConversationService,
@@ -69,6 +71,7 @@ import {
   type TranscriptBinding,
 } from './session-transcript.js';
 import { createNativeImagePages } from './native-image-pages.js';
+import { goalTaskRevision } from './work-requests.js';
 import type { Work } from './conversation-rows.js';
 
 /** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
@@ -1250,6 +1253,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [],
     };
   }
+  async function checkBackground(context: RequestContext, request: ConversationRunRequest) {
+    await options.authorizeDispatch?.(context);
+    if (
+      options.canStartBackground &&
+      modelUsageSourceForTrigger(request.trigger) === 'background'
+    ) {
+      // The queue owns pause reasons and retries when the budget store is unavailable.
+      const admission = await options.canStartBackground(context).catch(() => false);
+      if (backgroundPauseFor(admission)) throw new BackgroundRecheck('paused');
+    }
+    const goal = request.context.goalContextSnapshot;
+    if (goal && options.goalState && !request.context.replyToRunId) {
+      const current = await options.goalState(context, goal.goalId);
+      const state = typeof current === 'string' ? current : current.state;
+      if (state !== 'active')
+        throw new BackgroundRecheck(state === 'paused' ? 'paused' : 'cancelled');
+      if (typeof current !== 'string' && current.revision !== goal.revision)
+        throw new BackgroundRecheck('changed');
+    }
+    if (!(await isCurrentUserProfile(request.context))) throw new BackgroundRecheck('changed');
+  }
   const port = traceServiceObject<ConversationExecutionPort>('conversation.execution', {
     async submit(context, request) {
       if (dataScopeKey(context.scope) !== dataScopeKey(request.context.scope))
@@ -1271,6 +1295,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       )
         throw new ConversationPreparationError(new Error(backgroundExpired));
       const fresh = request.background?.sessionPolicy === 'fresh';
+      // A plugin can delay compilation. Opening or updating a live session can also yield.
+      if (request.background)
+        await checkBackground(context, request).catch((error: unknown) => {
+          if (error instanceof BackgroundRecheck) throw error;
+          throw new ConversationPreparationError(error);
+        });
       const incremental = request.historyMode === 'continuation';
       const matchingContinuation = (requireSnapshot: boolean) => {
         if (fresh || request.historyMode === 'restore' || !request.context.continuation)
@@ -1313,16 +1343,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sessionKey = fresh
         ? backgroundKey(context, id)
         : identity(context, request.owner.conversationId);
-      if (
-        request.background?.latestStartAt !== undefined &&
-        Date.now() >= request.background.latestStartAt
-      ) {
+      try {
+        if (request.background) await checkBackground(context, request);
+        if (
+          request.background?.latestStartAt !== undefined &&
+          Date.now() >= request.background.latestStartAt
+        )
+          throw new Error(backgroundExpired);
+      } catch (error) {
         const current = live.get(sessionKey);
-        if (fresh && current) {
+        if (fresh && current && current.view === session) {
           await current.adapter.closeSession(current.session);
           live.delete(sessionKey);
         }
-        throw new ConversationPreparationError(new Error(backgroundExpired));
+        if (error instanceof BackgroundRecheck) throw error;
+        throw new ConversationPreparationError(error);
       }
       const introducedDrafts =
         (request.background
@@ -1438,6 +1473,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
                 await indexTranscriptMessage(tx, row.value, { binding: entry.transcript });
             }
           }
+          if (request.background) {
+            const work = await tx.get<Work>('conversation-work', request.requestKey);
+            if (work?.value.cancelRequested) throw new BackgroundRecheck('cancelled');
+            const goal = request.context.goalContextSnapshot;
+            if (
+              goal &&
+              request.goalTaskRevision !== undefined &&
+              (await goalTaskRevision(tx, goal.goalId)) !== request.goalTaskRevision
+            )
+              throw new BackgroundRecheck('changed');
+          }
           await tx.put(records, { id, expectedRevision: null, value: ledger });
           await putRunDetail(tx, record);
         })
@@ -1447,6 +1493,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             await current.adapter.closeSession(current.session);
             live.delete(sessionKey);
           }
+          if (error instanceof BackgroundRecheck) throw error;
           throw new ConversationPreparationError(error);
         });
       // A live native session already holds the session context and history.
@@ -1734,7 +1781,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         reportError(context, runtime ?? '', scene, error);
       },
       runtimeProfileId: options.runtimeProfileId ?? 'default',
-      ...(options.goalState ? { goalState: options.goalState } : {}),
+      ...(options.goalState
+        ? {
+            goalState: async (context: RequestContext, id: string) => {
+              const goal = await options.goalState!(context, id);
+              return typeof goal === 'string' ? goal : goal.state;
+            },
+          }
+        : {}),
       authorizeDispatch:
         options.authorizeDispatch ??
         (async (context) => {
@@ -1754,6 +1808,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       },
     },
     {
+      async hasRunRecord(tx, work) {
+        const { conversationId, turnId } = work.view;
+        const id = executionRunId(work.origin, { kind: 'conversation', conversationId }, turnId);
+        return !!(await tx.get(records, id));
+      },
       sidechatRuntimeIds,
       permissionModes: (context, profileId) =>
         permissionModes(

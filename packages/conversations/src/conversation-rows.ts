@@ -57,6 +57,8 @@ export interface Work {
   phase: 'queued' | 'dispatching' | 'submitted' | 'blocked' | 'settled';
   /** Frozen request lives in `conversation-work-requests` until the turn settles. */
   requestRef?: WorkRequestRef;
+  /** Bound re-preparation when a background input changes repeatedly before admission. */
+  refreshedBackground?: true;
   forceFullHistory?: true;
   recoveringAfterRestart?: true;
   attemptId?: string;

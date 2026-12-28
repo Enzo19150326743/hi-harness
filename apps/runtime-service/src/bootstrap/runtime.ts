@@ -1000,7 +1000,7 @@ export async function assembleRuntime(
       const goal = await storage.goals.get(request.scope, goalId);
       if (!goal || goal.ownerPrincipalId !== request.principalId)
         throw new ApplicationError('not_found', 'Goal not found');
-      return goal.state;
+      return { state: goal.state, revision: goal.revision };
     },
     async prepareSessionInstructions(request, input, pack, delivery) {
       const runtime = (pack.runtime ??= {});
