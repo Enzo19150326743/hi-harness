@@ -386,6 +386,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? schema.properties
           : undefined;
       const eventPaging =
+        input.eventPaging !== false &&
         selectedProfile?.hostTools !== false &&
         !(input.background?.sessionPolicy === 'fresh' && eventReader?.interactiveOnly) &&
         properties &&
@@ -1754,6 +1755,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       },
     },
     {
+      async hasRunRecord(tx, work) {
+        const { conversationId, turnId } = work.view;
+        const id = executionRunId(work.origin, { kind: 'conversation', conversationId }, turnId);
+        return !!(await tx.get(records, id));
+      },
       sidechatRuntimeIds,
       permissionModes: (context, profileId) =>
         permissionModes(

@@ -1362,6 +1362,215 @@ test('session tool policy keeps full events when the adapter cannot page', async
   }
 });
 
+for (const scenario of [
+  'forget',
+  'change goal',
+  'pause',
+  'end',
+  'budget',
+  'held reply',
+  'reader added',
+  'reader removed',
+  'after submission',
+  'user reply',
+]) {
+  test('restart with a prepared event: ' + scenario, async (t) => {
+    const workspace = await directory(t);
+    const storage = await openSqliteStorage({ dataRoot: workspace });
+    const runtimes = fakeRuntimes();
+    const original = 'Supplier says 82% was last year’s target.';
+    let memoryRecall = 'Old private reminder. ' + original;
+    let allowed = true;
+    let batch;
+    let reads = 0;
+    let tools = scenario === 'reader removed' ? [eventSearchTool] : [];
+    runtimes.definition = async () => ({ systemPrompt: '', version: '2', tools });
+    const start = () =>
+      createRuntimeConversationService({
+        storage,
+        runtimes,
+        runtimeProfileId: 'codex',
+        pollIntervalMs: 10,
+        canStartBackground: async () => allowed,
+        goalState: async (ctx, id) => (await storage.goals.get(ctx.scope, id)).state,
+        context: withGoalContext(
+          storage,
+          withEventContext(
+            () => ({
+              async getDelivery(ctx, id) {
+                assert.equal(id, 'delivery');
+                reads++;
+                return { batch };
+              },
+            }),
+            {
+              async compile(ctx, input) {
+                const pack = await compileConversationContext(ctx, {
+                  ...input,
+                  memoryRecall,
+                  agentDefinition: { scope: ctx.scope, name: 'Assistant', workspace },
+                });
+                pack.runtime = { permission: memoryRecall ? 'ask' : 'full' };
+                return pack;
+              },
+            },
+          ),
+        ),
+      });
+    let bundle = start();
+    t.after(async () => {
+      await bundle.close();
+      await storage.close();
+    });
+    const main = await bundle.conversations.main(owner);
+    const goal = ['pause', 'end', 'change goal'].includes(scenario)
+      ? await storage.goals.create(owner.scope, {
+          ownerPrincipalId: owner.principalId,
+          homeConversationId: main.conversationId,
+          title: 'Renewals',
+          description: 'Review the numbers',
+          kind: 'outcome',
+          rules: ['Alert below 82%'],
+          doneWhen: ['Reviewed'],
+        })
+      : undefined;
+    const { conversationId } = goal ? await bundle.conversations.goal(owner, goal) : main;
+    batch = largeEventBatch(
+      goal
+        ? { type: 'goal_session', id: goal.goalSessionId }
+        : { type: 'main_session', id: conversationId },
+    );
+    batch.events[0].event.body = scenario.startsWith('reader')
+      ? 'x'.repeat(30000) + original + 'y'.repeat(30000)
+      : original;
+    batch.events.push(...largeEventBatch({ type: 'main_session', id: 'another' }).events);
+    const user = scenario === 'user reply';
+    const input = {
+      conversationId,
+      clientMessageId: 'delivery',
+      wake: 'now',
+      text: 'Compare both projects. Keep 85% for this check.',
+      ...(user
+        ? {}
+        : {
+            trigger: { kind: 'event', sourceId: 'delivery', summary: 'Renewal report' },
+            sourceRef: 'event:delivery',
+          }),
+    };
+    const recorded = scenario === 'after submission';
+    const adapter = await runtimes.acquire();
+    const open = adapter.createSession;
+    let saved;
+    adapter.createSession = async (input) => {
+      adapter.createSession = open;
+      saved = await storage.transaction(owner, async (tx) => {
+        const [work] = await tx.conversationRows({ kind: 'work', conversationId, limit: 1 });
+        return [work.value, (await tx.get('conversation-work-requests', work.id)).value];
+      });
+      if (scenario === 'held reply')
+        await bundle.conversations.deliver(owner, {
+          conversationId,
+          clientMessageId: 'later',
+          wake: 'next',
+          text: 'Reply after the event was prepared',
+        });
+      if (!recorded) throw new Error('stopped before submission');
+      return open(input);
+    };
+    const { turn } = await bundle.conversations.deliver(owner, input);
+    const wait = (id, state) =>
+      eventually(async () =>
+        (await bundle.conversations.snapshot(owner)).turns.find(
+          (row) => row.turnId === id && row.state === state,
+        ),
+      );
+    await wait(turn.turnId, recorded ? 'succeeded' : 'failed');
+    await bundle.close();
+    // Restore the queue at session open. Keep the actual ledger if the adapter received the run.
+    await storage.transaction(owner, async (tx) => {
+      for (const [index, key] of ['conversation-work', 'conversation-work-requests'].entries()) {
+        const id = turn.turnId;
+        await tx.put(key, {
+          id,
+          expectedRevision: (await tx.get(key, id))?.revision ?? null,
+          value: saved[index],
+        });
+      }
+    });
+    memoryRecall = undefined;
+    tools = scenario === 'reader added' ? [eventSearchTool] : [];
+    allowed = scenario !== 'budget';
+    const patch = (goal, patch) =>
+      storage.goals.update(owner.scope, {
+        goalId: goal.goalId,
+        expectedRevision: goal.revision,
+        patch,
+      });
+    const changes = { rules: { replace: [{ number: 1, text: 'Alert below 75%' }] } };
+    if (goal)
+      await patch(
+        goal,
+        scenario === 'pause'
+          ? { state: 'paused' }
+          : scenario === 'end'
+            ? { state: 'cancelled' }
+            : changes,
+      );
+    bundle = start();
+    const queue = bundle.conversations;
+    await queue.resume(owner);
+    if (scenario === 'pause' || !allowed) {
+      await wait(turn.turnId, 'queued');
+      const { turn: human } = await queue.send(owner, {
+        conversationId,
+        clientMessageId: 'question',
+        text: 'Where is my update?',
+      });
+      await wait(human.turnId, 'succeeded');
+      assert.equal(runtimes.calls.length, 1);
+      assert.doesNotMatch(runtimes.calls[0].context.instruction, /Supplier says/);
+      if (goal)
+        await patch(await storage.goals.get(owner.scope, goal.goalId), {
+          state: 'active',
+          ...changes,
+        });
+      allowed = true;
+      await queue.resume(owner);
+    }
+    await wait(turn.turnId, scenario === 'end' ? 'cancelled' : 'succeeded');
+    assert.equal(
+      await storage.transaction(owner, (tx) => tx.get('conversation-work-requests', turn.turnId)),
+      null,
+    );
+    if (scenario === 'end') return assert.equal(runtimes.calls.length, 0);
+    assert.equal((await queue.deliver(owner, input)).turn.turnId, turn.turnId);
+    const calls = runtimes.calls.filter((c) => user || c.context.runTrigger.kind === 'event');
+    assert.equal(calls.length, 1);
+    const { instruction, runtime } = calls[0].context;
+    assert.equal(runtime.permission, 'ask');
+    if (user || recorded) {
+      assert.equal(reads, user ? 0 : 1);
+      assert.match(instruction, /Old private reminder/);
+      if (user) assert.ok(instruction.includes(input.text));
+      return;
+    }
+    assert.doesNotMatch(instruction, /Old private reminder|HIDDEN|Alert below 82%/);
+    assert.equal(instruction.split(original).length, 2);
+    assert.deepEqual(runtime.toolNames, []);
+    if (goal) assert.match(instruction, /Alert below 75%/);
+    if (scenario === 'held reply') {
+      assert.doesNotMatch(instruction, /Reply after the event/);
+      const { turn: next } = await queue.send(owner, {
+        conversationId,
+        clientMessageId: 'read',
+        text: 'Check for updates',
+      });
+      await wait(next.turnId, 'succeeded');
+      assert.match(runtimes.calls.at(-1).context.instruction, /Reply after the event/);
+    }
+  });
+}
+
 test('event previews reach the adapter only with a page-capable host tool', async (t) => {
   const workspace = await directory(t);
   const storage = await openSqliteStorage({ dataRoot: workspace });
