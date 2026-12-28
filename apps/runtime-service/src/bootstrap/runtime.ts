@@ -5,6 +5,7 @@ import { createDesktopGoals } from './goals/desktop-goals.js';
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { createHarnessRuntime, runHarnessInference } from '@hi-harness/execution';
 import { readAppDisplayLanguage, renderDeviceEnvironment } from './device-environment.js';
+import { staleWikiRecalls } from '@hi-harness/memory/generation';
 import { currentRuntimeName } from './current-runtime.js';
 import { observePreparation } from '@hi-harness/observability';
 import { createSubagentResults } from './conversations/subagent-results.js';
@@ -937,6 +938,7 @@ export async function assembleRuntime(
       supportsIncrementalHistory: true,
     });
   const bundle = createRuntimeConversationService({
+    staleWikiRecalls,
     handoffDirectory: join(storage.databasePath, '..', '..', 'sidechat-handoffs'),
     ...(integration?.canStartBackground
       ? { canStartBackground: integration.canStartBackground }

@@ -1,4 +1,5 @@
 import type {
+  WikiRecallReference,
   ChatProfile,
   ChatSnapshot,
   ConversationRun,
@@ -198,6 +199,10 @@ export interface RuntimeConversationOptions {
   sidechatTitleModel?(
     context: RequestContext,
   ): Promise<import('@hi-harness/contracts').OutputReviewModel | null>;
+  staleWikiRecalls?(
+    tx: import('@hi-harness/storage').StorageTransaction,
+    refs: readonly WikiRecallReference[],
+  ): Promise<readonly WikiRecallReference[]>;
   modelUsage?: import('@hi-harness/model-usage').ModelUsageService;
   previewArtifactFile?: import('./ports.js').ConversationDependencies['previewArtifactFile'];
   snapshotData?(

@@ -734,6 +734,33 @@ test('an edited sibling cannot refresh a passage missing from the intermediate r
   }
 });
 
+test('only the rendered Wiki document contributes a session reference', async () => {
+  const item = (id, content, confidence = 0.95) => ({
+    ...passage('generated:' + id, 41, content),
+    wikiRevision: 3,
+    confidence,
+  });
+  const input = {
+    query: 'weekly report',
+    recalls: [
+      recall([
+        item('a', 'Weekly report'),
+        item('copy', 'Weekly report'),
+        item('b', 'Rejected', 0.1),
+        passage('plain', 1, 'Document'),
+      ]),
+      recall([item('remote', 'Other source')], 'remote'),
+    ],
+  };
+  const first = await compileMemoryInjection(context, input);
+  assert.deepEqual(first.wikiRecalls, [{ memoryId: 'a', tag: 'M1', revision: 3 }]);
+  assert.doesNotMatch(first.text, /wikiRevision|generated:copy/);
+  assert.deepEqual(
+    (await compileMemoryInjection(context, { ...input, previous: first.window })).wikiRecalls,
+    [],
+  );
+});
+
 test('assessor skips already-windowed candidates when all candidates fit within TopK', async () => {
   const seen = [];
   const assessor = {

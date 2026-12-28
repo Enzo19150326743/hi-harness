@@ -105,6 +105,7 @@ import { withMemoryIdeaSuggestions } from './memory/memory-idea-suggestions.js';
 import {
   createLlmMemoryModel,
   createMemoryGenerationProjection,
+  generatedMemorySourceKind,
   createMemoryService as createMemoryGenerationService,
   memorySourceTimeInZone,
   parseMemoryGenerationOutput,
@@ -2695,6 +2696,9 @@ async function startWithProvider(
                 revision: item.revision,
                 headingPath: item.headingPath,
                 sourceSpan: item.sourceSpan,
+                ...(item.source.kind === generatedMemorySourceKind
+                  ? { wikiRevision: Number(item.source.version) }
+                  : {}),
                 ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
               };
             }),

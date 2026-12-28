@@ -718,6 +718,13 @@ export const promptManifest = [
     variables: ['skills'],
   },
   {
+    id: 'conversation.recall-update',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/recall-update.v1.md',
+    variables: ['tags'],
+  },
+  {
     id: 'conversation.account-identity',
     version: '1.1.0',
     status: 'draft',

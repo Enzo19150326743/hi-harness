@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   DecisionProviderError,
+  type WikiRecallReference,
   type MemoryContextWindow,
   type MemoryContextWindowEntry,
   type MemoryRecallItem,
@@ -109,14 +110,16 @@ const fingerprint = (text: string) =>
 
 // Only the host's local store supplies revisions. Plugin recall keeps its existing schema.
 interface InjectionRecall extends PromptMemoryRecall {
-  items: readonly (PromptMemoryRecall['items'][number] &
-    Partial<Pick<MemoryRecallItem, 'revision' | 'sourceSpan' | 'headingPath'>>)[];
+  items: readonly (PromptMemoryRecall['items'][number] & { wikiRevision?: number } & Partial<
+      Pick<MemoryRecallItem, 'revision' | 'sourceSpan' | 'headingPath'>
+    >)[];
 }
 
 type Candidate = PromptMemoryRecall['items'][number] & {
   local?: NonNullable<MemoryContextWindowEntry['local']>;
   source: string;
   hash: string;
+  wikiRevision?: number;
 };
 
 async function assessWithTimeout<T>(assess: (signal: AbortSignal) => Promise<T>): Promise<T> {
@@ -268,6 +271,7 @@ export async function compileMemoryInjection(
   text: string;
   hashes: readonly string[];
   window: MemoryContextWindow;
+  wikiRecalls: readonly WikiRecallReference[];
   initialText: string;
   initialHashes: readonly string[];
   recalledMemories: readonly RecalledMemorySummary[];
@@ -439,6 +443,7 @@ export async function compileMemoryInjection(
       input.assignTag ? input.assignTag(item.readPath) : `M${localTagIndex++}`,
     );
   }
+  const wikiRecalls: WikiRecallReference[] = [];
   const render = (
     selected: typeof items,
     emitted: string[],
@@ -501,6 +506,18 @@ export async function compileMemoryInjection(
           raw.source === 'local' && raw.memoryId?.startsWith(generatedMemoryPrefix)
             ? raw.memoryId.slice(generatedMemoryPrefix.length)
             : undefined;
+        // Only packed excerpts reach the session. Identical-text aliases never do.
+        if (
+          wikiId &&
+          item.tag &&
+          raw.local &&
+          raw.wikiRevision !== undefined &&
+          Number.isSafeInteger(raw.wikiRevision) &&
+          raw.wikiRevision > 0 &&
+          !wikiRecalls.some((ref) => ref.tag === item.tag)
+        ) {
+          wikiRecalls.push({ memoryId: wikiId, revision: raw.wikiRevision, tag: item.tag });
+        }
         summaries.push({
           source: raw.source,
           ...(wikiId ? { memoryId: wikiId } : {}),
@@ -540,6 +557,7 @@ export async function compileMemoryInjection(
     text,
     hashes,
     window,
+    wikiRecalls,
     initialText: text,
     initialHashes: hashes,
     recalledMemories,

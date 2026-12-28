@@ -114,6 +114,12 @@ export interface MemoryContextWindow {
   entries: readonly MemoryContextWindowEntry[];
 }
 
+export interface WikiRecallReference {
+  memoryId: string;
+  revision: number;
+  tag: string;
+}
+
 export interface ContextPack {
   /** Name for local diagnostics, never sent to the model. */
   conversationTitle?: string;
@@ -164,6 +170,8 @@ export interface ContextPack {
   goalContextSnapshot?: GoalContextSnapshot;
   /** Dynamic context sections last delivered; compared only within one live session. */
   contextSnapshot?: Readonly<Record<string, string>>;
+  /** Host-only source versions for Wiki excerpts included in this input. */
+  wikiRecalls?: readonly WikiRecallReference[];
   /** Full-text hashes of recalled memories active in the conversation dedup window; never model input. */
   memoryContext?: readonly string[];
   /** Hashes accompanying instruction when acquire replaces the native session after compilation. */

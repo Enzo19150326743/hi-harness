@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
+import { staleWikiRecalls } from '../../packages/memory/dist/generation.js';
 import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
 
 const context = {
@@ -52,6 +53,7 @@ async function fixture(t, options = {}) {
       return session;
     },
     async send(input) {
+      assert.equal(input.context.wikiRecalls, undefined);
       sentInstructions.push(input.context.instruction);
       return {
         runId: input.runId,
@@ -99,6 +101,7 @@ async function fixture(t, options = {}) {
   const createBundle = (store) =>
     createRuntimeConversationService({
       storage: store,
+      staleWikiRecalls: options.check ?? staleWikiRecalls,
       runtimes,
       context: withGoalContext(store, {
         compile: async (ctx, input) => {
@@ -117,7 +120,9 @@ async function fixture(t, options = {}) {
               {
                 source: 'pa',
                 partial: false,
-                items: [{ content: 'MEMORY_CONTEXT_EVIDENCE', confidence: 0.91 }],
+                items: options.items?.(input) ?? [
+                  { content: 'MEMORY_CONTEXT_EVIDENCE', confidence: 0.91 },
+                ],
               },
             ],
           });
@@ -139,6 +144,7 @@ async function fixture(t, options = {}) {
             memoryContextWindow: memory.window,
             recalledMemories: memory.recalledMemories,
             initialRecalledMemories: memory.initialRecalledMemories,
+            wikiRecalls: memory.wikiRecalls,
             instruction: memory.initialText + pack.instruction,
             continuation: memory.text + pack.continuation,
           };
@@ -172,6 +178,7 @@ async function fixture(t, options = {}) {
     main,
     conversation,
     sentInstructions,
+    storage,
     get bundle() {
       return bundle;
     },
@@ -398,3 +405,148 @@ for (const purpose of ['main', 'goal']) {
     );
   }
 }
+
+const wiki = (id, revision, content) => ({
+  memoryId: 'generated:' + id,
+  revision: revision + 10, // Search index and source versions can differ.
+  wikiRevision: revision,
+  content,
+  headingPath: [],
+  sourceSpan: { start: 0, end: content.length },
+  confidence: 0.95,
+});
+const notice = /earlier recall excerpts tagged M1 /;
+
+test('a failed input stays in the native session but a failed update is retried', async (t) => {
+  const f = await fixture(t, {
+    terminalStates: ['failed', 'failed', 'succeeded', 'succeeded'],
+    items: ({ trigger }) => (trigger.text === 'first' ? [wiki('rule', 1, 'Paid only')] : []),
+  });
+  const id = f.main.conversationId;
+  await f.storage.transaction(context, (tx) =>
+    tx.put('memory-documents', {
+      id: 'rule',
+      expectedRevision: null,
+      value: { content: 'Paid only' },
+    }),
+  );
+  assert.match(await f.runTurn(id, 'first', 'failed'), /Paid only/);
+  await f.storage.transaction(context, (tx) => tx.delete('memory-documents', 'rule'));
+  const retry = await f.runTurn(id, 'second', 'failed');
+  assert.match(retry, notice);
+  assert.doesNotMatch(retry, /Paid only|generated:rule/);
+  assert.match(await f.runTurn(id, 'third'), notice);
+  assert.doesNotMatch(await f.runTurn(id, 'fourth'), notice);
+});
+
+test('scheduled work checks the session it actually reuses, beyond the dedup window', async (t) => {
+  const f = await fixture(t, {
+    windowTurns: 1,
+    items: ({ trigger }) =>
+      trigger.text === 'first' ? [wiki('a', 1, 'Paid only'), wiki('b', 1, 'All bids')] : [],
+  });
+  const id = f.main.conversationId;
+  const background = async (sessionPolicy) => {
+    const { turn } = await f.bundle.conversations.enqueueBackground(context, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      text: 'Check this report',
+      trigger: { kind: 'event', sourceId: randomUUID(), summary: 'Report' },
+      policy: { sessionPolicy },
+    });
+    await eventually(async () =>
+      (await f.bundle.conversations.snapshot(context)).turns.some(
+        (t) => t.turnId === turn.turnId && t.state === 'succeeded',
+      ),
+    );
+    return f.sentInstructions.at(-1);
+  };
+  await f.storage.transaction(context, async (tx) => {
+    for (const key of ['a', 'b'])
+      await tx.put('memory-documents', {
+        id: key,
+        expectedRevision: null,
+        value: { content: key === 'a' ? 'Paid only' : 'All bids' },
+      });
+  });
+  await f.runTurn(id, 'first');
+  for (const text of ['next', 'unrelated', 'another'])
+    assert.doesNotMatch(await f.runTurn(id, text), notice);
+  await f.storage.transaction(context, (tx) =>
+    tx.put('memory-state', {
+      id: 'current',
+      expectedRevision: null,
+      value: { removed: {}, superseded: { a: 'new' } },
+    }),
+  );
+  assert.doesNotMatch(await background('fresh'), notice);
+  const reused = await background('reuse');
+  assert.match(reused, notice);
+  assert.doesNotMatch(reused, /M2|Paid only|All bids/);
+  assert.doesNotMatch(await background('reuse'), notice);
+});
+
+test('steering sees an edit and keeps tracking the replacement with the same tag', async (t) => {
+  const f = await fixture(t, {
+    items: ({ trigger }) =>
+      trigger.text === 'A'
+        ? [wiki('rule', 1, 'Old value')]
+        : trigger.text === 'B'
+          ? [wiki('rule', 2, 'New value')]
+          : [],
+  });
+  const id = f.conversation.conversationId;
+  const write = (expectedRevision, content) =>
+    f.storage.transaction(context, (tx) =>
+      tx.put('memory-documents', { id: 'rule', expectedRevision, value: { content } }),
+    );
+  await write(null, 'Old value');
+  const finish = await f.holdTurn('A');
+  await write(1, 'New value');
+  const steer = await f.steer('B');
+  assert.match(steer, notice);
+  assert.match(steer, /New value/);
+  await finish();
+  assert.doesNotMatch(await f.runTurn(id, 'C'), notice);
+  await f.storage.transaction(context, (tx) => tx.delete('memory-documents', 'rule'));
+  assert.match(await f.runTurn(id, 'D'), notice);
+});
+
+test('a failed check keeps chat usable and retries without treating a disabled cache as a removal', async (t) => {
+  let calls = 0;
+  const f = await fixture(t, {
+    items: ({ trigger }) => (trigger.text === 'first' ? [wiki('a', 1, 'Unchanged')] : []),
+    async check(tx, refs) {
+      if (++calls === 1) throw Error('read hook unavailable');
+      return staleWikiRecalls(
+        { ...tx, canReuse: async () => false, get: tx.get.bind(tx), getItem: tx.getItem.bind(tx) },
+        refs,
+      );
+    },
+  });
+  await f.storage.transaction(context, (tx) =>
+    tx.put('memory-documents', {
+      id: 'a',
+      expectedRevision: null,
+      value: { content: 'Unchanged' },
+    }),
+  );
+  const id = f.main.conversationId;
+  await f.runTurn(id, 'first');
+  assert.match(await f.runTurn(id, 'check'), notice);
+  assert.doesNotMatch(await f.runTurn(id, 'still current'), notice);
+  assert.equal(calls, 2);
+  await f.restart();
+  assert.doesNotMatch(await f.runTurn(id, 'new session'), notice);
+  assert.equal(calls, 2);
+});
+
+test('compaction drops the old session references before a new turn', async (t) => {
+  const f = await fixture(t, {
+    items: ({ trigger }) => (trigger.text === 'A' ? [wiki('rule', 1, 'Old value')] : []),
+  });
+  const finish = await f.holdTurn('A');
+  await finish.compact();
+  await finish();
+  assert.doesNotMatch(await f.runTurn(f.conversation.conversationId, 'B'), notice);
+});

@@ -1,6 +1,7 @@
 import {
   ApplicationError,
   dataScopeKey,
+  type WikiRecallReference,
   type RequestContext,
   type SourceConversation,
 } from '@hi-harness/contracts';
@@ -21,6 +22,35 @@ type GenerationState = {
   managedText?: string;
   pending?: unknown;
 };
+
+// Supersession can retire a Wiki document without changing its own revision.
+function retiredIds(state: GenerationState, key: string) {
+  const ids: string[] = JSON.parse(key);
+  return ids.filter((id) => state.superseded[id] || state.removed[id]);
+}
+
+/** Check the authoritative Wiki even if publishing its search projection is delayed. */
+export async function staleWikiRecalls(
+  tx: StorageTransaction,
+  refs: readonly WikiRecallReference[],
+) {
+  const retired = await tx.getItem(
+    'memory-state',
+    'current',
+    retiredIds,
+    JSON.stringify(refs.map((ref) => ref.memoryId)),
+  );
+  const stale = [];
+  for (const ref of refs) {
+    if (retired?.value.includes(ref.memoryId)) stale.push(ref);
+    else if (!(await tx.canReuse('memory-documents', ref.memoryId, ref.revision))) {
+      // Storage hooks can disable the fast path even for an unchanged record.
+      const current = await tx.get('memory-documents', ref.memoryId);
+      if (current?.revision !== ref.revision) stale.push(ref);
+    }
+  }
+  return stale;
+}
 
 function residentUserProfileIds(state: GenerationState | undefined): Set<string> {
   if (!state || state.pending) return new Set();

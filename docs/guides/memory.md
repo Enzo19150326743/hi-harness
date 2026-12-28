@@ -26,6 +26,8 @@ With Memory enabled, you can ask the assistant in main chat or a side chat to sa
 
 Open **Memory → Memory library** to see the result. Forgetting a saved entry removes it from the library and recall.
 
+In a long chat, the assistant may still see a previous excerpt after you change or forget the entry. When Main or a Goal reuses the same live session, it flags outdated excerpts from recent local memory recalls, even if the model failed to answer the earlier turn. A scheduled check reusing that session gets the same warning. You can still ask what the old rule was or compare projects.
+
 ## When new information answers an earlier question
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
