@@ -5,6 +5,7 @@ import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
 import { attentionInput } from './attention-input.js';
+import { restoreEventSettings, selectEventRuntime } from './event-recovery.js';
 import { recoveryHistory } from './recovery-history.js';
 import {
   createLogger,
@@ -55,6 +56,7 @@ import type {
 } from './api.js';
 import type {
   ConversationDependencies,
+  ConversationRunRequest,
   ConversationRunUpdate,
   SidechatTitleInput,
 } from './ports.js';
@@ -692,34 +694,49 @@ export function createManagedConversationService(
         const state = new ConversationRows(tx, control, true);
         initialQueue = await state.work({ unfinished: true });
         for (const work of initialQueue) {
-          if (work.phase === 'blocked' && work.view.state === 'unknown_outcome')
+          if (work.phase === 'blocked' && work.view.state === 'unknown_outcome') {
             await settleUnconfirmed(state, work);
-          else if (
-            work.requestRef &&
-            (work.phase === 'submitted' || work.phase === 'dispatching')
-          ) {
-            // The request was prepared but may never have reached the native ledger.
-            // A recorded run must always use the original request for reconciliation.
-            if (
-              runtime &&
-              work.background &&
-              work.phase === 'dispatching' &&
-              !work.view.runId &&
-              !work.legacyUnresolved &&
-              !(await runtime.hasRunRecord(tx, work))
-            ) {
-              if (work.cancelRequested) {
-                work.phase = 'settled';
-                await update(state, work, {
-                  state: 'cancelled',
-                  reason: 'Cancelled before dispatch',
-                });
-              } else {
-                work.phase = 'queued';
-                await update(state, work, { state: 'queued', reason: '' });
-              }
-            } else work.recoveringAfterRestart = true;
+            continue;
           }
+          if (!work.requestRef || (work.phase !== 'submitted' && work.phase !== 'dispatching'))
+            continue;
+
+          // Only a prepared background job or inbox delivery without a native
+          // record can be rebuilt. Everything else reconciles its original request.
+          if (
+            !runtime ||
+            work.phase !== 'dispatching' ||
+            work.view.runId ||
+            work.legacyUnresolved ||
+            (!work.background && work.trigger?.kind !== 'event') ||
+            (await runtime.hasRunRecord(tx, work))
+          ) {
+            work.recoveringAfterRestart = true;
+            continue;
+          }
+          if (!work.background) {
+            const message = await state.message(work.view.conversationId, work.view.messageId);
+            if (message?.origin !== 'event' || message.replyToRunId) {
+              work.recoveringAfterRestart = true;
+              continue;
+            }
+          }
+          if (work.cancelRequested) {
+            work.phase = 'settled';
+            await update(state, work, {
+              state: 'cancelled',
+              reason: 'Cancelled before dispatch',
+            });
+            continue;
+          }
+          // Background jobs keep their request for admission checks. An inbox
+          // retry pins its original runtime but recompiles the event material.
+          if (!work.background) {
+            work.eventRetryRef = work.requestRef;
+            delete work.requestRef;
+          }
+          work.phase = 'queued';
+          await update(state, work, { state: 'queued', reason: '' });
         }
         recoveredSteerPending = await recoverSteering(state);
         state.control.revision = await state.flush();
@@ -1469,6 +1486,7 @@ export function createManagedConversationService(
       preparationStage = '读取已冻结请求';
       stageStartedAt = performance.now();
       // Settling deletes the record; a turn that settled meanwhile must not be resent.
+      let eventRetry: ConversationRunRequest | undefined;
       const frozen = await tracedSpan(
         'conversation.prepare.read_request',
         traceScope(work.origin),
@@ -1477,6 +1495,12 @@ export function createManagedConversationService(
             read(context, async (state) => {
               const current = (await state.get('conversation-work', work.view.turnId))!;
               if (current.phase === 'settled') return null;
+              if (current.eventRetryRef)
+                eventRetry = await getWorkRequest(
+                  state.tx,
+                  work.view.turnId,
+                  current.eventRetryRef,
+                );
               return current.requestRef
                 ? getWorkRequest(state.tx, work.view.turnId, current.requestRef)
                 : undefined;
@@ -1593,7 +1617,11 @@ export function createManagedConversationService(
                       'Worker permission changed before dispatch',
                     );
                 }
+                if (eventRetry) selectEventRuntime(conversation, trigger, work.trigger, eventRetry);
+                // A reply may have overtaken the paused event. Prepare a full fallback so a
+                // session switch cannot discard the original execution settings on retry.
                 const continuationOnly =
+                  !eventRetry &&
                   !work.forceFullHistory &&
                   !work.background &&
                   conversation.purpose !== 'history' &&
@@ -1678,7 +1706,16 @@ export function createManagedConversationService(
                   messages = previous ? [previous, ...delta] : delta;
                 } else {
                   ({ messages, truncated } = await recoveryHistory(
-                    historyPages(),
+                    // A later held delivery belongs to the next input, even after restart.
+                    historyPages(
+                      eventRetry
+                        ? Math.max(
+                            trigger.seq,
+                            eventRetry.context.inputVersions['throughSeq'] ?? 0,
+                            ...(eventRetry.heldMessageSeqs ?? []),
+                          )
+                        : undefined,
+                    ),
                     eligible,
                     trigger.messageId,
                     binding?.acceptedThroughSeq,
@@ -1748,6 +1785,10 @@ export function createManagedConversationService(
                     ...submittedAttachments(trigger),
                   ],
                   trigger: compiledTrigger,
+                  ...(eventRetry &&
+                  !eventRetry.context.runtime?.toolNames?.includes('events_search')
+                    ? { eventPaging: false }
+                    : {}),
                   ...(truncated ? { truncatedHistory: true as const } : {}),
                   messages,
                   ...(recentMainMessages?.length ? { recentMainMessages } : {}),
@@ -1783,7 +1824,7 @@ export function createManagedConversationService(
           ),
         );
         const pack = {
-          ...compiled,
+          ...(eventRetry ? restoreEventSettings(compiled, eventRetry.context) : compiled),
           ...(turnAttachments.length ? { turnAttachments } : {}),
           ...(input.trigger.replyToRunId ? { replyToRunId: input.trigger.replyToRunId } : {}),
           ...(work.background?.latestStartAt !== undefined
@@ -1868,6 +1909,7 @@ export function createManagedConversationService(
               await update(state, current, { state: 'cancelled', reason: backgroundExpired });
               return false;
             }
+            delete current.eventRetryRef;
             current.requestRef = await putWorkRequest(state.tx, current.view.turnId, request!);
             current.phase = 'dispatching';
             await update(state, current, { state: 'starting', reason: '' });

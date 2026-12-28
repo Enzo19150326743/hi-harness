@@ -389,6 +389,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? schema.properties
           : undefined;
       const eventPaging =
+        input.eventPaging !== false &&
         selectedProfile?.hostTools !== false &&
         !(input.background?.sessionPolicy === 'fresh' && eventReader?.interactiveOnly) &&
         properties &&
