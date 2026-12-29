@@ -1628,14 +1628,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         invalidate();
         throw error;
       }
-      if (receipt.status === 'accepted' && !receipt.disposition)
-        await options.modelUsage?.capturePrompt(
-          context,
-          'run:' + runId,
-          'hh_steer',
-          () => ({ instruction }),
-          submittedAt,
-        );
+      // Apply the receipt before awaiting prompt capture. A terminal event
+      // can consume and clear the pending context while capture is in flight.
       const steerMemoryWindow = pack ? extractMemoryWindow(pack, true) : undefined;
       let steerApplied = false;
       if (receipt.status === 'unknown' || (receipt.status === 'accepted' && receipt.disposition))
@@ -1666,6 +1660,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           steeringNoticeSent: true,
         };
       }
+      if (receipt.status === 'accepted' && !receipt.disposition)
+        await options.modelUsage?.capturePrompt(
+          context,
+          'run:' + runId,
+          'hh_steer',
+          () => ({ instruction }),
+          submittedAt,
+        );
       if (
         receipt.status === 'accepted' &&
         !receipt.disposition &&

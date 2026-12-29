@@ -102,6 +102,7 @@ async function fixture(t, options = {}) {
     createRuntimeConversationService({
       storage: store,
       staleWikiRecalls: options.check ?? staleWikiRecalls,
+      modelUsage: options.modelUsage,
       runtimes,
       context: withGoalContext(store, {
         compile: async (ctx, input) => {
@@ -511,6 +512,50 @@ test('steering sees an edit and keeps tracking the replacement with the same tag
   await f.storage.transaction(context, (tx) => tx.delete('memory-documents', 'rule'));
   assert.match(await f.runTurn(id, 'D'), notice);
 });
+
+for (const compact of [false, true]) {
+  test(
+    compact
+      ? 'compaction clears an accepted Wiki excerpt while steer capture is pending'
+      : 'a turn ending during steer capture retains the accepted Wiki excerpt for stale checks',
+    async (t) => {
+      const release = Promise.withResolvers();
+      let capturing = false;
+      const f = await fixture(t, {
+        items: ({ trigger }) => (trigger.text === 'B' ? [wiki('rule', 1, 'Paid only')] : []),
+        modelUsage: {
+          async record() {},
+          async capturePrompt(_context, _id, source) {
+            if (source !== 'hh_steer') return;
+            capturing = true;
+            await release.promise;
+          },
+        },
+      });
+      await f.storage.transaction(context, (tx) =>
+        tx.put('memory-documents', {
+          id: 'rule',
+          expectedRevision: null,
+          value: { content: 'Paid only' },
+        }),
+      );
+      const finish = await f.holdTurn('A');
+      const pending = f.steer('B');
+      try {
+        await eventually(() => capturing);
+        if (compact) await finish.compact();
+        await finish();
+      } finally {
+        release.resolve();
+      }
+      assert.match(await pending, /Paid only/);
+      await f.storage.transaction(context, (tx) => tx.delete('memory-documents', 'rule'));
+      const next = await f.runTurn(f.conversation.conversationId, 'C');
+      if (compact) assert.doesNotMatch(next, notice);
+      else assert.match(next, notice);
+    },
+  );
+}
 
 test('a failed check keeps chat usable and retries without treating a disabled cache as a removal', async (t) => {
   let calls = 0;
