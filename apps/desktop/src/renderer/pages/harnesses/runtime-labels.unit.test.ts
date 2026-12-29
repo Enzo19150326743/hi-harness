@@ -21,3 +21,11 @@ test('TRAE CLI is present in the Runtime settings catalog and search', () => {
   assert.equal(runtimeSearch('trae').matches('trae'), true);
   assert.equal(runtimeSearch('traecli').matches('trae'), true);
 });
+
+test('Kimi Code CLI is present in the Runtime settings catalog and search with dedicated icon', () => {
+  assert.ok(runtimeDisplayOrder.includes('kimi'));
+  assert.equal(harnessLabels.kimi, 'Kimi Code CLI');
+  assert.equal(runtimeIcons.kimi, './source-kimi.svg');
+  assert.equal(runtimeSearch('kimi').matches('kimi'), true);
+  assert.equal(runtimeSearch('moonshot').matches('kimi'), true);
+});

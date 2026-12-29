@@ -172,7 +172,11 @@ export interface PlannedMemoryStore {
     limit: number,
   ): Promise<readonly BackendMemoryHit[]>;
   pruneEventVectors(limit: number): Promise<number>;
-  configureProfiles(profiles: { vector: string | null; graph: string | null }): Promise<void>;
+  configureProfiles(profiles: {
+    vector: string | null;
+    graph: string | null;
+    legacyGraph?: string;
+  }): Promise<void>;
   graphEnabled(scope: DataScope, defaultEnabled: boolean): Promise<boolean>;
   setGraphEnabled(scope: DataScope, enabled: boolean): Promise<void>;
   recoverJobs(): Promise<void>;
@@ -443,7 +447,11 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
     profile: string,
     now: string,
     activeJobs?: readonly BackendMemoryJobRow[],
-  ): Promise<{ readonly jobId: string; readonly createdAt: string }> {
+  ): Promise<{
+    readonly jobId: string;
+    readonly createdAt: string;
+    readonly previous: BackendMemoryJobRow | null;
+  }> {
     const reader = readGateway.reader.memory;
     const existing = reader.findJobByTuple
       ? await reader.findJobByTuple(scope, memoryId, revision, kind, profile)
@@ -455,6 +463,7 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
             job.profile === profile,
         ) ?? null);
     return {
+      previous: existing,
       jobId: existing?.jobId ?? randomUUID(),
       createdAt: existing?.createdAt ?? now,
     };
@@ -1077,6 +1086,7 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
           const mutations: LogicalMutation[] = [];
 
           // Track evolving document state and latest context within this batch when both vector & graph change.
+          let adoptedLinks = false;
           const docCache = new Map<string, BackendMemoryDocument>();
           const contextCache = new Map<string, RequestContext>();
 
@@ -1104,6 +1114,14 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               continue;
             const currentProfile = doc.index[item.kind].indexVersion ?? null;
             if (currentProfile === item.profile) continue;
+            // Opening a store without a graph provider must not invalidate a finished index
+            // or turn a failed, potentially billed job into a fresh request on the next open.
+            if (
+              item.kind === 'graph' &&
+              !item.profile &&
+              (doc.index.graph.state === 'ready' || doc.index.graph.state === 'failed')
+            )
+              continue;
             if (
               item.kind === 'graph' &&
               (doc.index.graph.reason === 'not_requested' ||
@@ -1143,20 +1161,46 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
                   )
                 : false;
 
-            if (item.kind === 'graph') {
-              mutations.push({
-                op: 'entity.delete',
-                entityType: 'memory_graph',
-                scope: group.scope,
-                target: { kind: 'parent', parentKey: item.memoryId },
-              });
-            }
-
-            const nextState: BackendMemoryIndexState = vectorAlreadyReady
-              ? 'ready'
-              : item.profile
-                ? 'pending'
-                : 'disabled';
+            // Rename an exact pre-upgrade index in place. A model change after migration
+            // then reuses this profile without calling the extractor again.
+            const adopt =
+              item.kind === 'graph' &&
+              item.profile &&
+              currentProfile &&
+              currentProfile === profiles.legacyGraph &&
+              (doc.index.graph.state === 'ready' ||
+                doc.index.graph.state === 'failed' ||
+                doc.index.graph.state === 'disabled');
+            const target =
+              item.profile && !vectorAlreadyReady
+                ? await resolveJobIdentity(
+                    group.scope,
+                    item.memoryId,
+                    doc.revision,
+                    item.kind,
+                    item.profile,
+                    now,
+                    activeJobs,
+                  )
+                : null;
+            const previousFailure =
+              item.kind === 'graph' && target?.previous?.state === 'failed'
+                ? target.previous
+                : null;
+            // Keep the last published graph until completeJob replaces it atomically.
+            // Edits and deletions still clear the previous revision immediately.
+            const nextState: BackendMemoryIndexState = adopt
+              ? doc.index.graph.state
+              : previousFailure
+                ? 'failed'
+                : vectorAlreadyReady
+                  ? 'ready'
+                  : item.profile
+                    ? 'pending'
+                    : 'disabled';
+            const reason = adopt
+              ? (doc.index.graph.reason ?? null)
+              : (previousFailure?.reason ?? null);
             const updatedDoc: BackendMemoryDocument = {
               ...doc,
               index: {
@@ -1175,31 +1219,23 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
               entityType: 'memory_document',
               scope: group.scope,
               key: item.memoryId,
-              state: toDocumentState(updatedDoc, latestContext, {
-                ...(item.kind === 'vector'
-                  ? {
-                      vectorProfile: item.profile,
-                      vectorState: nextState,
-                      vectorReason: null,
-                    }
-                  : {
-                      graphProfile: item.profile,
-                      graphState: nextState,
-                      graphReason: null,
-                    }),
-              }),
+              state: {
+                ...toDocumentState(
+                  updatedDoc,
+                  latestContext,
+                  item.kind === 'vector'
+                    ? { vectorProfile: item.profile, vectorState: nextState, vectorReason: null }
+                    : { graphProfile: item.profile, graphState: nextState, graphReason: reason },
+                ),
+                ...(adopt
+                  ? { adoptGraphFrom: currentProfile, adoptGraphLinks: !adoptedLinks }
+                  : {}),
+              },
             });
+            if (adopt) adoptedLinks = true;
 
-            if (item.profile && !vectorAlreadyReady) {
-              const { jobId, createdAt } = await resolveJobIdentity(
-                group.scope,
-                item.memoryId,
-                doc.revision,
-                item.kind,
-                item.profile,
-                now,
-                activeJobs,
-              );
+            if (target && item.profile) {
+              const { jobId, createdAt } = target;
               mutations.push({
                 op: 'entity.put',
                 entityType: 'memory_job',
@@ -1211,9 +1247,9 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
                   revision: doc.revision,
                   kind: item.kind,
                   profile: item.profile,
-                  state: 'pending',
+                  state: nextState === 'disabled' ? 'skipped' : nextState,
                   claimToken: null,
-                  reason: null,
+                  reason,
                   context: latestContext,
                   createdAt,
                   updatedAt: now,

@@ -191,6 +191,12 @@
       "path": "./packages/harness-driver-trae"
     },
     {
+      "path": "./packages/harness-driver-workbuddy"
+    },
+    {
+      "path": "./packages/harness-driver-kimi"
+    },
+    {
       "path": "./plugins/channels/windows-notifications"
     },
     {

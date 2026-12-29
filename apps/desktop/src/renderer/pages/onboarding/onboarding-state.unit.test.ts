@@ -19,6 +19,8 @@ test('runtime search matches aliases by prefix and searches each name, profile a
     runtimeDisplayOrder.filter((kind) => runtimeSearch(query).matches(kind));
   assert.deepEqual(results('Pi'), ['pi']);
   assert.deepEqual(results('anth'), ['claude-code']);
+  for (const query of ['WorkBuddy', 'CodeBuddy', 'Tencent', '腾讯'])
+    assert.deepEqual(results(query), ['workbuddy']);
   assert.deepEqual(results('chat'), ['codex']);
   assert.deepEqual(results('ude_code'), ['claude-code']);
   const fields = ['local', 'GPT-5'];

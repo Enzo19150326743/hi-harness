@@ -43,6 +43,8 @@ test('runtime delegation guidance reports only the current runtime and uses bene
     ['gemini', 'Gemini CLI'],
     ['dsh', 'DeepSeek Harness'],
     ['trae', 'TRAE CLI'],
+    ['workbuddy', 'WorkBuddy'],
+    ['kimi', 'Kimi Code CLI'],
     ['custom-harness', 'custom-harness'],
     ['  custom-trimmed  ', 'custom-trimmed'],
     ['', 'unknown'],

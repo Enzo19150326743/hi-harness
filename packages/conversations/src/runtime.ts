@@ -300,6 +300,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
       profile?.kind === 'gemini' ||
+      profile?.kind === 'workbuddy' ||
       profile?.kind === 'antigravity' ||
       profile?.kind === 'qwen-code'
     )
@@ -2114,8 +2115,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ? 'runtime_connection_lost'
         : undefined) ??
       (latest?.state === 'failed' && !latest.runId
-        ? latest.reason === 'runtime_session_busy'
-          ? 'runtime_session_busy'
+        ? latest.reason === 'runtime_session_busy' ||
+          latest.reason === 'runtime_session_validation_unavailable' ||
+          latest.reason === 'model_request_rejected'
+          ? latest.reason
           : 'runtime_preparation_failed'
         : undefined);
     const status = latest?.state === 'cancelling' ? 'starting' : (latest?.state ?? 'idle');
@@ -3499,6 +3502,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'OpenCode';
     case 'claude-code':
       return 'Claude Code';
+    case 'workbuddy':
+      return 'WorkBuddy';
     case 'gemini':
       return 'Gemini CLI';
     case 'dsh':

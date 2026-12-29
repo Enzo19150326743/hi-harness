@@ -17,6 +17,7 @@ export const modelKey = (model: RuntimeModelSelection) =>
 const effortKeys = {
   default: 'desktop.modelPicker.effort.default',
   off: 'desktop.modelPicker.effort.off',
+  on: 'desktop.modelPicker.effort.on',
   none: 'desktop.modelPicker.effort.none',
   minimal: 'desktop.modelPicker.effort.minimal',
   low: 'desktop.modelPicker.effort.low',
@@ -180,6 +181,7 @@ export const modelSelectionKey = (model: RuntimeModelSelection) =>
 export const EFFORT_ORDER = [
   'default',
   'off',
+  'on',
   'none',
   'minimal',
   'low',

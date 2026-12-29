@@ -365,6 +365,8 @@ export interface BackendMemoryReceipt {
 }
 
 export interface BackendMemorySearchFilter {
+  /** Internal read-only compatibility for a same-revision graph refresh. */
+  includePreviousGraph?: boolean;
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];

@@ -24,6 +24,12 @@ When a sidechat times out preparing a user message before dispatch, the Runtime 
 
 Earlier versions could close a turn before dispatch. Only those failed inputs show `preparationTimedOut: true` on the message. They require manual resubmission if still needed. Neither flag authorizes replay when delivery is uncertain.
 
+## Sign in to WorkBuddy
+
+Check `GET /v1/harness-installations/workbuddy/status`. To install or update the CLI, a local administrator can call `POST /v1/harness-installations/workbuddy/install` or `installHarness('workbuddy')` in the Client SDK. Each install resolves the npm `latest` tag and returns the verified CLI version. Status checks never trigger updates. The service verifies the installed entry in its final location before activating it. A failed update leaves the previous entry selected. Start Chinese site sign-in separately with `POST /v1/harness-installations/workbuddy/configure`. The Client SDK exposes `startWorkBuddyLogin()`. An existing login returns `completed` after model discovery. For `started`, show the returned `authorizationUrl` as a browser link and poll `harnessSetupStatus('workbuddy')` until `actionPending` clears. Keep the URL out of logs and persistent storage. Use `cancelWorkBuddyLogin()` to stop the pending login. Setup status belongs to the current CLI entry. Reading status after a restart checks existing credentials without opening a login page. If the saved native session for a sidechat cannot be verified, the chat reports `runtime_session_validation_unavailable` and the service withholds the prompt.
+
+The service starts the detected CLI on password-protected loopback HTTP. After a Runtime restart, Main and Goal chats rebuild context from hi harness history. Only sidechats (`purpose === 'history'`) resume a saved `nativeSessionId` via ACP `session/load`. The driver checks model and reasoning updates before sending a prompt. A failed load propagates to the caller. The driver never resends a prompt after losing the connection.
+
 ## Send images with a chat message
 
 The first message in a new desktop sidechat can contain just an image. With no caption, the Runtime uses the first attachment’s filename for the title. Retrying the same submission reuses both the draft and message IDs and preserves a title you set manually.

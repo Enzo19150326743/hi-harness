@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { checkPluginRuntimeApi } from '@hi-harness/plugin-sdk';
 import { readLocalCodexLogin } from '@hi-harness/credentials';
 import {
+  ApplicationError,
   installableHarnessKinds,
   pluginPackageSpec,
   isInstallableHarnessKind,
@@ -11,6 +12,7 @@ import {
 } from '@hi-harness/contracts';
 import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { devNull, homedir } from 'node:os';
@@ -23,11 +25,13 @@ import {
   updatePrivateTextFile,
   withPrivateTempDirectory,
   installPrivateDirectory,
+  removeDirectory,
   isLocalExecutableFile,
   resolveLocalExecutableFile,
   isLocalRegularFile,
   isPrivateTempDirectoryError,
   listDirectories,
+  listRegularFiles,
 } from '@hi-harness/fs';
 import { createHarness, selectedHarnesses } from '@hi-harness/harness-adapter';
 import {
@@ -46,6 +50,7 @@ import {
   systemTool,
 } from './codex.js';
 import { antigravityRelease, antigravityCliVersion } from './antigravity.js';
+import { kimiRelease, kimiCliVersion } from './kimi.js';
 import {
   installEnvironment,
   npmMetadataTimeoutMs,
@@ -79,6 +84,32 @@ function qwenConfigFilePaths(
   const dir = resolve(env.QWEN_HOME?.trim() || join(homedir(), '.qwen'));
   return qwenConfigFiles.map((name) => join(dir, name));
 }
+async function kimiConfigFilePaths(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<string[]> {
+  const home = (windows ? env.USERPROFILE : env.HOME)?.trim() || homedir();
+  const kimiCodeDir = resolve(env.KIMI_CODE_HOME?.trim() || join(home, '.kimi-code'));
+  const legacyDir = resolve(env.KIMI_SHARE_DIR?.trim() || join(home, '.kimi'));
+  const [currentCreds, legacyCreds] = await Promise.all([
+    listRegularFiles(join(kimiCodeDir, 'credentials')),
+    listRegularFiles(join(legacyDir, 'credentials')),
+  ]);
+  return [
+    join(kimiCodeDir, 'config.toml'),
+    join(kimiCodeDir, 'config.json'),
+    join(kimiCodeDir, 'region'),
+    ...currentCreds
+      .filter((name) => name.endsWith('.json'))
+      .sort()
+      .map((name) => join(kimiCodeDir, 'credentials', name)),
+    join(legacyDir, 'config.toml'),
+    join(legacyDir, 'config.json'),
+    ...legacyCreds
+      .filter((name) => name.endsWith('.json'))
+      .sort()
+      .map((name) => join(legacyDir, 'credentials', name)),
+  ];
+}
 function traeConfigFilePaths(
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): string[] {
@@ -103,6 +134,7 @@ export async function acpEntryIdentity(
   const files = [entry.command, ...entry.args.filter(isAbsolute)];
   if (options.kind === 'qwen-code') files.push(...qwenConfigFilePaths(options.env));
   if (options.kind === 'trae') files.push(...traeConfigFilePaths(options.env));
+  if (options.kind === 'kimi') files.push(...(await kimiConfigFilePaths(options.env)));
   const revisions = await Promise.all(files.map(localFileRevision));
   return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
 }
@@ -115,12 +147,25 @@ export const harnessKinds = installableHarnessKinds.filter(
       kind !== 'antigravity' &&
       kind !== 'claude-code' &&
       kind !== 'gemini' &&
+      kind !== 'workbuddy' &&
       kind !== 'qwen-code' &&
-      kind !== 'trae') ||
+      kind !== 'trae' &&
+      kind !== 'kimi') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
 type Entry = { command: string; args: string[] };
+export function workBuddySource(entry: Entry) {
+  return createHash('sha256')
+    .update(JSON.stringify([entry.command, entry.args]))
+    .digest('hex');
+}
+
+const workBuddyReleases = z.array(z.object({ id: z.string().uuid(), version: z.string() }));
+function parseWorkBuddyReleases(text: string | undefined) {
+  return workBuddyReleases.parse(JSON.parse(text ?? '[]'));
+}
+
 export function claudeCodeLoginCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command + ' auth login';
@@ -128,6 +173,11 @@ export function claudeCodeLoginCommand(entry: Entry) {
 export function qwenCodeSignInCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command;
+}
+export function kimiLoginCommand(entry: Entry, region?: 'mainland-cn' | 'global') {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  const suffix = region === 'global' ? ' login --region global' : ' login';
+  return (windows ? '& ' : '') + command + suffix;
 }
 export function traeSignInCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
@@ -147,7 +197,9 @@ const executableNames = (kind: InstallKind): readonly string[] =>
           ? ['qwen']
           : kind === 'trae'
             ? ['traecli', 'traex']
-            : [kind];
+            : kind === 'workbuddy'
+              ? ['codebuddy', 'codebuddy-code', 'workbuddy-cli']
+              : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -159,6 +211,8 @@ const versions: Record<ManagedInstallKind, string> = {
   gemini: '0.73.0',
   'qwen-code': '0.30.9',
   trae: '0.226.0',
+  workbuddy: 'latest',
+  kimi: kimiCliVersion,
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -188,6 +242,33 @@ const traeHashes: Record<string, string> = {
 
 const openCodePackage = '@opencode/cli';
 const claudeCodePackage = '@anthropic-ai/claude-code';
+const workBuddyPackage = '@tencent-ai/codebuddy-code';
+
+function workBuddyEntry(cli: string): Entry {
+  return { command: process.execPath, args: [join(cli, 'bin/codebuddy')] };
+}
+
+async function* bundledWorkBuddyEntries(home: string) {
+  const cli = 'resources/app.asar.unpacked/cli';
+  if (process.platform === 'darwin') {
+    for (const apps of ['/Applications', join(home, 'Applications')])
+      yield workBuddyEntry(join(apps, 'WorkBuddy.app/Contents/Resources/app.asar.unpacked/cli'));
+  } else if (process.platform === 'linux') {
+    yield workBuddyEntry(join('/opt/WorkBuddy', cli));
+  } else if (windows) {
+    const local = process.env.LOCALAPPDATA;
+    for (const base of [local && join(local, 'Programs'), process.env.ProgramFiles]) {
+      if (!base || !isAbsolute(base)) continue;
+      const app = join(base, 'WorkBuddy');
+      yield workBuddyEntry(join(app, cli));
+      const versions = join(app, 'versions');
+      const installed = (await listDirectories(versions))
+        .filter((name) => /^\d+\.\d+\.\d+$/.test(name))
+        .sort((a, b) => b.localeCompare(a, 'en', { numeric: true }));
+      for (const version of installed) yield workBuddyEntry(join(versions, version, cli));
+    }
+  }
+}
 // The npm package links its platform binary at bin/claude.exe on Unix as well as Windows.
 function claudeCodeEntry(root: string) {
   return direct(join(root, 'node_modules', claudeCodePackage, 'bin', 'claude.exe'));
@@ -199,6 +280,8 @@ function openCodeEntry(root: string, name = openCodePackage) {
 
 function* executableEntries(dir: string, name: string) {
   yield direct(join(dir, windows ? name + '.exe' : name));
+  if (windows && name === 'codebuddy')
+    yield workBuddyEntry(join(dir, 'node_modules', workBuddyPackage));
   if (windows && name === 'claude') yield claudeCodeEntry(dir);
   if (windows && name === 'opencode') {
     // npm may only expose a .cmd shim. Probe its native executable directly.
@@ -229,8 +312,10 @@ async function isHarnessExecutableFile(command: string) {
 }
 
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
+  if (kind === 'workbuddy') return workBuddyEntry(join(root, 'node_modules', workBuddyPackage));
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
   if (kind === 'trae') return direct(join(root, windows ? 'traex.exe' : 'traex'));
+  if (kind === 'kimi') return direct(join(root, windows ? 'kimi.exe' : 'kimi'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
   if (kind === 'claude-code') return claudeCodeEntry(root);
@@ -264,14 +349,7 @@ const curlDownload = [
   '2',
 ];
 
-async function fetchArchive(
-  progress: InstallProgress,
-  url: string,
-  archive: string,
-  hash: string,
-  algorithm: 'sha256' | 'sha512',
-  encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
-) {
+async function downloadArchive(progress: InstallProgress, url: string, archive: string) {
   progress.phase('downloading', 'package');
   const child = spawn(
     systemTool('curl'),
@@ -292,6 +370,17 @@ async function fetchArchive(
   } finally {
     await stop();
   }
+}
+
+async function fetchArchive(
+  progress: InstallProgress,
+  url: string,
+  archive: string,
+  hash: string,
+  algorithm: 'sha256' | 'sha512',
+  encoding: 'hex' | 'base64' = algorithm === 'sha256' ? 'hex' : 'base64',
+) {
+  await downloadArchive(progress, url, archive);
   progress.phase('installing', 'verifying');
   if ((await hashLocalFile(archive, algorithm, encoding)) !== hash)
     throw new Error('harness_install_integrity');
@@ -463,7 +552,23 @@ async function installPackage(
   stage: string,
   scratch: string,
   progress: InstallProgress,
+  npmCli?: string,
 ) {
+  if (kind === 'kimi') {
+    const release = kimiRelease(platform);
+    const archive = join(scratch, 'kimi-code.tar.gz');
+    await downloadArchive(progress, release.url, archive);
+    progress.phase('installing', 'extracting');
+    await exec(systemTool('tar'), ['-xzf', archive, '-C', stage, release.binary], {
+      env: installEnvironment(scratch),
+      windowsHide: true,
+    });
+    progress.phase('installing', 'verifying');
+    const executable = managedEntry('kimi', stage).command;
+    if ((await hashLocalFile(executable, 'sha256', 'hex')) !== release.sha256)
+      throw new Error('harness_install_integrity');
+    return;
+  }
   if (kind === 'trae') {
     const hash = traeHashes[platform];
     const manifestPlatform = traePlatforms[platform];
@@ -528,8 +633,10 @@ async function installPackage(
     return;
   }
   progress.phase('preparing', 'npm');
-  const installWith = await npmInstaller(scratch, undefined, progress);
-  if (!usesPrivateNode(kind)) {
+  const installWith = await npmInstaller(scratch, npmCli, progress);
+  if (kind === 'workbuddy') {
+    await installWith(process.execPath, stage, [workBuddyPackage + '@' + versions.workbuddy]);
+  } else if (!usesPrivateNode(kind)) {
     const name = kind === 'opencode' ? openCodePackage : claudeCodePackage;
     await installWith(process.execPath, stage, [name + '@' + versions[kind]]);
   } else {
@@ -570,9 +677,10 @@ export function openCodeTransport(version: string) {
 }
 
 // This lightweight probe only reads a CLI version.
-async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv) {
+async function cliVersion(entry: Entry, cwd: string, env: NodeJS.ProcessEnv, signal?: AbortSignal) {
   const shim = windowsShimCommand(entry.command);
   const { stdout } = await exec(shim.command, [...entry.args, '--version'], {
+    signal,
     timeout: 5000,
     windowsHide: true,
     maxBuffer: 65536,
@@ -600,6 +708,32 @@ export async function probeHarness(kind: InstallKind, entry: Entry, signal?: Abo
 async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
   try {
     if (signal?.aborted) return;
+    if (kind === 'workbuddy')
+      return await withPrivateTempDirectory(async (cwd) => {
+        const env = { ...installEnvironment(cwd), CODEBUDDY_FORCE_LITE_WB_BUNDLE: '1' };
+        const version = await cliVersion(entry, cwd, env, signal);
+        if (!version || signal?.aborted) return;
+        // A version string alone does not distinguish the HTTP ACP CLI from other launchers.
+        let compatible = false;
+        const harness = createHarness('workbuddy', {
+          cwd,
+          env,
+          command: entry.command,
+          commandArgs: entry.args,
+          cliVersion: version,
+          ...(signal && { probeSignal: signal }),
+          timeoutMs: 10000,
+          onCliReady: () => {
+            compatible = true;
+          },
+        });
+        try {
+          await harness.describe();
+          return compatible && !signal?.aborted ? version : undefined;
+        } finally {
+          await harness.dispose();
+        }
+      });
     if (kind === 'claude-code') {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
@@ -623,27 +757,34 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
       kind === 'antigravity' ||
       kind === 'gemini' ||
       kind === 'qwen-code' ||
-      kind === 'trae'
+      kind === 'trae' ||
+      kind === 'kimi'
     ) {
       return await withPrivateTempDirectory(async (cwd) => {
+        if (signal?.aborted) return;
         const env = installEnvironment(cwd);
         if (kind === 'dsh') {
           env.DSH_HOME = join(cwd, '.dsh');
           env.DSH_TELEMETRY_DISABLED = '1';
         }
         const harness = createHarness(kind, {
-          ...(kind === 'trae' && { probeOnly: true }),
+          ...((kind === 'kimi' || kind === 'trae') && { probeOnly: true }),
           cwd,
           command: entry.command,
           commandArgs: entry.args,
           env,
         });
+        const stop = () => {
+          void harness.dispose().catch(() => {});
+        };
+        signal?.addEventListener('abort', stop, { once: true });
         try {
           const info = await harness.describe();
-          if (info.availability !== 'ready') return;
+          if (signal?.aborted || info.availability !== 'ready') return;
           // The dsh ACP agent reports its plugin version independently of the installed CLI.
           return kind === 'dsh' ? await cliVersion(entry, cwd, env) : info.version;
         } finally {
+          signal?.removeEventListener('abort', stop);
           await harness.dispose();
         }
       });
@@ -713,6 +854,7 @@ export function createHarnessInstallations(
     now?: () => number;
     probeCacheTtlMs?: number;
     darwinLoginPathDirs?: () => Promise<string[]>;
+    npmCli?: string;
   } = {},
 ) {
   const now = options.now ?? Date.now;
@@ -758,6 +900,47 @@ export function createHarnessInstallations(
   }
   const tools = join(directory, 'harnesses', 'tools');
   const root = (kind: ManagedInstallKind) => join(tools, kind + '-' + versions[kind] + '-managed');
+  // Only the atomic manifest publishes a release. Older CLIs can still own
+  // running sessions or be needed to read history after the next upgrade.
+  const releasesFile = join(tools, 'workbuddy-releases.json');
+  const releaseRoot = (id: string) => join(tools, 'workbuddy-releases', id);
+  async function installWorkBuddy(progress: InstallProgress): Promise<Found> {
+    const id = randomUUID();
+    const target = releaseRoot(id);
+    const entry = managedEntry('workbuddy', target);
+    let version: string | undefined;
+    await installPrivateDirectory(target, async (stage, scratch) => {
+      await installPackage('workbuddy', stage, scratch, progress, options.npmCli);
+      progress.phase('checking');
+      version = await probeHarness('workbuddy', managedEntry('workbuddy', stage));
+      if (!version) throw new Error('harness_install_probe_failed');
+    });
+    if (!version || (await probeHarness('workbuddy', entry)) !== version) {
+      await removeDirectory(target);
+      throw new Error('harness_install_probe_failed');
+    }
+    const release: { id: string; version: string } = { id, version };
+    let selected = entry;
+    await updatePrivateTextFile(releasesFile, async (text) => {
+      const releases = parseWorkBuddyReleases(text);
+      const same = releases.find((item) => item.version === release.version);
+      if (same) {
+        const existing = managedEntry('workbuddy', releaseRoot(same.id));
+        if ((await probeHarness('workbuddy', existing)) === release.version) {
+          selected = existing;
+          release.id = same.id;
+        }
+      }
+      return JSON.stringify([
+        release,
+        ...releases.filter((item) => item.version !== release.version),
+      ]);
+    });
+    workBuddyGeneration += 1;
+    clearProbeCache();
+    if (selected !== entry) await removeDirectory(target);
+    return { ...selected, version };
+  }
   const darwinShellPathTtlMs = 30 * 60_000;
   let darwinShellPathCache: { dirs: string[]; expiresAt: number } | undefined;
   let darwinShellPathPending: Promise<string[]> | undefined;
@@ -870,7 +1053,7 @@ export function createHarnessInstallations(
     ]);
   }
   async function* candidates(kind: InstallKind, signal?: AbortSignal): AsyncGenerator<Entry> {
-    if (kind === 'opencode' || kind === 'claude-code') {
+    if (kind === 'opencode' || kind === 'claude-code' || kind === 'kimi') {
       // Prefer the host's unqualified command, even when an earlier directory has only opencode2.
       const path = (process.env.PATH ?? '').split(delimiter).filter(isAbsolute);
       for (const name of executableNames(kind))
@@ -884,6 +1067,12 @@ export function createHarnessInstallations(
       if (saved.lastVerified && isAbsolute(saved.lastVerified)) yield direct(saved.lastVerified);
       if (saved.fallback && isAbsolute(saved.fallback)) yield direct(saved.fallback);
     } else {
+      if (kind === 'workbuddy') {
+        const releases = parseWorkBuddyReleases(
+          await readLocalConfigText(releasesFile, { optional: true }),
+        );
+        for (const release of releases) yield managedEntry(kind, releaseRoot(release.id));
+      }
       yield managedEntry(kind, root(kind));
       const otherVersions = (await listDirectories(tools))
         .filter((name) => {
@@ -905,10 +1094,15 @@ export function createHarnessInstallations(
         };
     }
     const home = homedir();
+    if (kind === 'workbuddy') yield* bundledWorkBuddyEntries(home);
     const binaryNames = executableNames(kind);
     const dirs = [
       ...(kind === 'opencode' ? [] : (process.env.PATH ?? '').split(delimiter)),
       ...(kind === 'opencode' ? [join(home, '.opencode/bin')] : []),
+      ...(windows && kind === 'workbuddy' && process.env.APPDATA
+        ? [join(process.env.APPDATA, 'npm')]
+        : []),
+      ...(kind === 'kimi' ? [join(home, '.kimi-code/bin')] : []),
       join(home, '.local/bin'),
       join(home, 'Library/pnpm'),
       join(home, '.bun/bin'),
@@ -944,6 +1138,12 @@ export function createHarnessInstallations(
       }
       if (windows && kind === 'qwen-code') {
         const script = join(dir, 'node_modules/@qwen-code/qwen-code/cli-entry.js');
+        if (await isLocalRegularFile(script))
+          for (const nodeDir of directories)
+            yield { command: join(nodeDir, 'node.exe'), args: [script] };
+      }
+      if (windows && kind === 'kimi') {
+        const script = join(dir, 'node_modules/@moonshot-ai/kimi-code/dist/main.mjs');
         if (await isLocalRegularFile(script))
           for (const nodeDir of directories)
             yield { command: join(nodeDir, 'node.exe'), args: [script] };
@@ -1003,6 +1203,7 @@ export function createHarnessInstallations(
   const probes = new Map<string, ReturnType<typeof inspectHarness>>();
   const verifiedProbeTtlMs = options.probeCacheTtlMs ?? 30 * 60_000;
   let probeGeneration = 0;
+  let workBuddyGeneration = 0;
   const verifiedProbes = new Map<
     string,
     {
@@ -1012,6 +1213,7 @@ export function createHarnessInstallations(
     }
   >();
   const refreshingProbes = new Map<string, Promise<unknown>>();
+  class SupersededWorkBuddyProbe extends Error {}
   function clearProbeCache() {
     probeGeneration += 1;
     verifiedProbes.clear();
@@ -1030,17 +1232,25 @@ export function createHarnessInstallations(
       versionOnly &&
       kind !== 'opencode' &&
       kind !== 'antigravity' &&
+      kind !== 'workbuddy' &&
       kind !== 'gemini' &&
       kind !== 'dsh' &&
       kind !== 'claude-code' &&
       kind !== 'qwen-code' &&
-      kind !== 'trae'
+      kind !== 'trae' &&
+      kind !== 'kimi'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)
-        : probe(kind, entry, signal);
+        : probe(kind, entry, signal, revision);
     return task.then(
-      (result) => {
+      async (result) => {
+        if (signal?.aborted) return result;
+        if (
+          kind === 'workbuddy' &&
+          revision !== (await acpEntryIdentity({ ...entry, version: '' }))
+        )
+          throw new SupersededWorkBuddyProbe();
         if (generation !== probeGeneration) return result;
         if (result) {
           verifiedProbes.set(cacheKey, {
@@ -1087,9 +1297,9 @@ export function createHarnessInstallations(
     }
     return runFreshProbe(kind, entry, versionOnly, cacheKey, revision, signal);
   }
-  function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal) {
+  function probe(kind: InstallKind, entry: Entry, signal?: AbortSignal, revision?: string | null) {
     if (signal) return inspectHarness(kind, entry, signal);
-    const key = JSON.stringify([kind, entry.command, entry.args]);
+    const key = JSON.stringify([probeGeneration, kind, entry.command, entry.args, revision]);
     const existing = probes.get(key);
     if (existing) return existing;
     const result = inspectHarness(kind, entry).finally(() => probes.delete(key));
@@ -1108,6 +1318,7 @@ export function createHarnessInstallations(
     signal?: AbortSignal,
     transport?: 'http' | 'acp',
   ) {
+    if (kind === 'workbuddy') return discoverWorkBuddy(versionOnly, signal);
     if (kind !== 'codex') return find(kind, versionOnly, signal, transport);
     if (signal) return find(kind, versionOnly, signal);
     if (versionOnly)
@@ -1118,11 +1329,38 @@ export function createHarnessInstallations(
       findingCodex = undefined;
     }));
   }
+  async function discoverWorkBuddy(
+    versionOnly: boolean,
+    signal?: AbortSignal,
+    requiredSource?: string,
+  ) {
+    // Re-enumerate after a managed WorkBuddy install or an external replacement at the same path.
+    // A continuously changing launcher must not keep a status request alive indefinitely.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (signal?.aborted) return;
+      const generation = workBuddyGeneration;
+      try {
+        const entry = await find('workbuddy', versionOnly, signal, undefined, requiredSource);
+        if (signal?.aborted) return;
+        if (generation === workBuddyGeneration) return entry;
+      } catch (error) {
+        if (!(error instanceof SupersededWorkBuddyProbe)) throw error;
+      }
+    }
+    if (!signal?.aborted) throw new ApplicationError('unavailable', 'harness_install_probe_failed');
+  }
   async function* installedEntries(kind: InstallKind, signal?: AbortSignal) {
     if (!selectedHarnesses().includes(kind) || signal?.aborted) return;
     const seen = new Set<string>();
-    for await (const entry of candidates(kind, signal)) {
+    for await (let entry of candidates(kind, signal)) {
       if (signal?.aborted) return;
+      if (kind === 'workbuddy' && !windows && !entry.args.length) {
+        // npm links use /usr/bin/env node. Finder can omit Node from the Runtime's PATH.
+        const target = await resolveLocalExecutableFile(entry.command);
+        if (!target) continue;
+        if (target.endsWith('/' + workBuddyPackage + '/bin/codebuddy'))
+          entry = { command: process.execPath, args: [target] };
+      }
       const key = JSON.stringify(entry);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1144,9 +1382,11 @@ export function createHarnessInstallations(
     versionOnly = false,
     signal?: AbortSignal,
     transport?: 'http' | 'acp',
+    requiredSource?: string,
   ): Promise<Found | undefined> {
     let unsupported: Found | undefined;
     for await (const entry of installedEntries(kind, signal)) {
+      if (requiredSource && workBuddySource(entry) !== requiredSource) continue;
       const result = await cachedProbe(kind, entry, versionOnly, signal);
       if (signal?.aborted) return;
       if (result) {
@@ -1183,6 +1423,8 @@ export function createHarnessInstallations(
     clearProbeCache();
     if (!selectedHarnesses().includes(kind)) throw new Error('harness_unavailable');
     if (!isInstallableHarnessKind(kind)) throw new Error('harness_install_unsupported');
+    // Explicit WorkBuddy installs must resolve npm's latest tag even when discovery found an older CLI.
+    if (kind === 'workbuddy') return installWorkBuddy(progress);
     const current = await discover(kind);
     if (current && !current.unsupportedOpenCode) return current;
     if (kind === 'codex') {
@@ -1193,7 +1435,7 @@ export function createHarnessInstallations(
       }
     } else {
       await installPrivateDirectory(root(kind), async (stage, scratch) => {
-        await installPackage(kind, stage, scratch, progress);
+        await installPackage(kind, stage, scratch, progress, options.npmCli);
         progress.phase('checking');
         const version = await probeHarness(kind, managedEntry(kind, stage));
         if (
@@ -1315,7 +1557,7 @@ export function createHarnessInstallations(
         harnessKinds.map((kind) => [
           kind,
           {
-            ...(kind !== 'codex' && { version: versions[kind] }),
+            ...(kind !== 'codex' && versions[kind] !== 'latest' && { version: versions[kind] }),
             estimatedBytes: estimatedBytes[kind],
             privateNode: usesPrivateNode(kind),
           },
@@ -1344,6 +1586,7 @@ export function createHarnessInstallations(
       for await (const _ of installedEntries(kind)) return true;
       return false;
     },
+    findWorkBuddySource: (source: string) => discoverWorkBuddy(false, undefined, source),
     geminiDataRoot: directory,
     install(kind: InstallKind) {
       let task = pending.get(kind);

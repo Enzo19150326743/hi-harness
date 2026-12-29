@@ -4,6 +4,7 @@ import {
   verifyDshReferences,
 } from './dsh-reference-acceptance.jsx';
 import { configureAntigravity, verifyAntigravity } from './antigravity-acceptance.js';
+import { configureKimi, isKimiAcceptance, verifyKimi } from './kimi-acceptance.js';
 import { configureOpenCodeChat, verifyOpenCodeModelPicker } from './opencode-model-acceptance.js';
 import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
@@ -71,6 +72,7 @@ const taskRequests = [];
 const confirmationRequests = [];
 let failedOperations = 0;
 const cliInstalled = {
+  ...(mode === 'workbuddy' && { workbuddy: false }),
   dsh: mode === 'acp-setup' || mode === 'acp-setup-remote',
   ...((mode === 'claude-code' || mode === 'acp-member') && { 'claude-code': false }),
 };
@@ -143,6 +145,8 @@ Object.assign(client, {
     items: taskRows.map(({ worker, state }) => ({ worker, state, count: 1 })),
   }),
   profiles: async (kind, view) => {
+    if (mode === 'workbuddy' && kind === mode)
+      return [profile(kind, workBuddyReady ? 'ready' : 'unavailable')];
     if (screen === 'onboarding' && view === 'selection') return [profile('claude-code', 'ready')];
     if (openCodeSelection && kind === 'opencode') {
       const legacy = { ...profile(kind, 'ready', 'legacy'), capabilities: { version: '1.19.5' } };
@@ -232,6 +236,22 @@ Object.assign(client, {
   }),
   installHarness: async (kind) => {
     installRequests.push(kind);
+    if (mode === 'workbuddy' && kind === mode) {
+      workBuddyTransfer = {
+        kind,
+        attemptId: 'workbuddy-' + installRequests.length,
+        phase: 'downloading',
+        cancellable: true,
+        download: { receivedBytes: 2048, totalBytes: 8192, totalKind: 'estimated' },
+      };
+      await new Promise((resolve) => {
+        releaseInstall = resolve;
+      });
+      if (workBuddyTransfer.phase === 'cancelled') throw Error('harness_install_cancelled');
+      workBuddyTransfer = undefined;
+      cliInstalled.workbuddy = true;
+      return { version: '2.191.3' };
+    }
     if (openCodeInstall && kind === 'opencode') {
       cliInstalled.opencode = true;
       return { version: managedOpenCodeVersion };
@@ -285,6 +305,30 @@ Object.assign(client, {
 });
 
 const root = document.querySelector('#root');
+const domesticLogin = 'https://copilot.tencent.com/login?platform=CLI&state=fixture';
+let workBuddyTransfer;
+let workBuddyChecks = 0;
+let workBuddyReady = false;
+if (mode === 'workbuddy') {
+  client.harnessInstallProgress = async () => (workBuddyTransfer ? [workBuddyTransfer] : []);
+  client.cancelHarnessInstall = async (kind, attemptId) => {
+    assert(kind === mode && attemptId === workBuddyTransfer.attemptId, 'Unexpected cancellation');
+    workBuddyTransfer = { kind, attemptId, phase: 'cancelled' };
+    releaseInstall();
+  };
+  client.cancelWorkBuddyLogin = async () => ({ status: 'cancelled' });
+  client.startWorkBuddyLogin = async () => ({
+    status: 'started',
+    setup: { localRuntime: true },
+    authorizationUrl: domesticLogin,
+  });
+  client.harnessSetupStatus = async () => {
+    if (++workBuddyChecks === 1) throw Error('Transient connection failure');
+    if (workBuddyChecks === 2) return { actionPending: true };
+    workBuddyReady = true;
+    return { actionPending: false, modelReady: true };
+  };
+}
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
 const onboardingSession = {
   account: { tenantId: 'fixture', accountId: 'fixture', providerId: 'fixture' },
@@ -296,14 +340,39 @@ if (screen === 'onboarding') {
   client.connections = async () => [];
   client.channelApplications = async () => ({ applications: [] });
 }
-const referenceChat =
-  mode === 'antigravity'
-    ? configureAntigravity(screen)
-    : screen === 'references' || screen === 'preview'
-      ? configureDshReferenceChat(mode)
-      : screen === 'opencode-chat'
-        ? configureOpenCodeChat()
-        : null;
+function workBuddyHistory() {
+  const chat = {
+    conversationId: 'wb-chat',
+    kind: 'workbuddy',
+    profileId: 'workbuddy',
+    purpose: 'history',
+    messages: [],
+    events: [],
+    runs: [],
+    status: 'failed',
+    failureReason: 'runtime_session_validation_unavailable',
+    canSend: true,
+  };
+  Object.assign(client, {
+    profiles: async () => [profile('workbuddy', 'ready')],
+    models: async () => [],
+    watch: () => ({ close() {}, refresh() {} }),
+    get: async () => chat,
+  });
+  return chat;
+}
+const kimiMode = isKimiAcceptance(screen, mode);
+const referenceChat = kimiMode
+  ? configureKimi(screen, mode)
+  : mode === 'workbuddy' && screen === 'chat'
+    ? workBuddyHistory()
+    : mode === 'antigravity'
+      ? configureAntigravity(screen)
+      : screen === 'references' || screen === 'preview'
+        ? configureDshReferenceChat(mode)
+        : screen === 'opencode-chat'
+          ? configureOpenCodeChat()
+          : null;
 if (screen === 'preview') {
   referenceChat.messages.push({
     role: 'assistant',
@@ -343,7 +412,7 @@ function App() {
   const [hidden, setHidden] = useState(false);
   const language = useDesktopLanguage();
   const [countSlot, setCountSlot] = useState(null);
-  const [currentProfileId, setCurrentProfileId] = useState('pi');
+  const [currentProfileId, setCurrentProfileId] = useState(mode === 'kimi-only' ? '' : 'pi');
   const [pendingProfile, setPendingProfile] = useState(null);
   return (
     <main data-language={language}>
@@ -862,6 +931,16 @@ async function verifyInstallRetry() {
 }
 
 async function verify() {
+  if (kimiMode) {
+    return verifyKimi(screen, mode, waitFor, changeLanguage, () => {
+      if (!releaseSwitch) return false;
+      const release = releaseSwitch;
+      releaseSwitch = undefined;
+      release();
+      return true;
+    });
+  }
+
   if (screen === 'runs') {
     await waitFor(() => root.querySelector('[data-state="running"]'));
     const first = root.querySelector('details');
@@ -913,6 +992,67 @@ async function verify() {
     toggle.click();
     await waitFor(() => toggle.getAttribute('aria-pressed') === 'false');
     assert(!panel(), 'The previous preview reopened when Main became visible');
+    return;
+  }
+  if (mode === 'workbuddy') {
+    if (screen === 'chat') {
+      await waitFor(() => text().includes('无法恢复 WorkBuddy 原会话'));
+      await changeLanguage('en');
+      await waitFor(() => text().includes('WorkBuddy could not restore this session'));
+      return;
+    }
+    const onboarding = screen === 'onboarding';
+    const row = () => (onboarding ? root.querySelector('.gd-item[data-id="workbuddy"]') : detail());
+    if (onboarding) (await waitFor(() => root.querySelector('button.gd-more'))).click();
+    else await openRuntime('workbuddy');
+    const install = await waitFor(() =>
+      onboarding ? row()?.querySelector('.gd-action') : action(),
+    );
+    assert(
+      install.textContent === '安装' && !installRequests.length,
+      'Expected explicit installation',
+    );
+    await changeLanguage('en');
+    assert(install.textContent === 'Install', 'Missing English install action');
+    install.click();
+    await waitFor(() => releaseInstall);
+    await waitFor(() => row()?.querySelector('[role=progressbar][aria-valuenow="25"]'));
+    assert(installRequests.join() === 'workbuddy', 'Unexpected install request');
+    if (!onboarding) {
+      (await waitFor(() => item('.rt-transfer-end button', 'Cancel installation'))).click();
+      await waitFor(() => action()?.textContent === 'Install' && !action().disabled);
+      assert(!cliInstalled.workbuddy && !row().querySelector('.rt-failed'), 'Cancellation failed');
+      action().click();
+      await waitFor(() => row()?.querySelector('[role=progressbar][aria-valuenow="25"]'));
+    }
+    releaseInstall();
+    const login = await waitFor(() => item('button', 'Sign in to WorkBuddy'));
+    await changeLanguage('zh-CN');
+    assert(login.textContent === '登录 WorkBuddy', 'Missing Chinese sign-in action');
+    login.click();
+    const link = await waitFor(() => item('a', '打开登录页面'));
+    assert(link.href === domesticLogin, 'Missing Chinese site login link');
+    await waitFor(() => workBuddyChecks === 1);
+    await waitFor(() => workBuddyChecks === 2);
+    assert(
+      link.isConnected && !text().includes('未能连接 WorkBuddy'),
+      'Lost login after failed poll',
+    );
+    item('.cr-row-actions button', '取消').click();
+    await waitFor(() => !link.isConnected);
+    (await waitFor(() => item('button', '登录 WorkBuddy'))).click();
+    await waitFor(() => item('a', '打开登录页面'));
+    if (onboarding) {
+      const choice = await waitFor(() => row()?.querySelector('input[type=radio]:enabled'));
+      choice.click();
+      await waitFor(() => choice.checked);
+    } else {
+      await waitFor(() => status()?.classList.contains('ready'));
+    }
+    assert(
+      workBuddyReady && installRequests.length === (onboarding ? 1 : 2),
+      'Unexpected WorkBuddy login state',
+    );
     return;
   }
   if (screen === 'onboarding') {

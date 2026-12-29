@@ -55,7 +55,7 @@ test(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a89sAAAAASUVORK5CYII=';
     let imageRequests = 0;
     let listRequests = 0;
-    const catalog = [{ id: 'image-fixture' }];
+    let catalog = { data: [{ id: 'image-fixture' }] };
     const errors = [];
     const provider = createServer(async (req, res) => {
       try {
@@ -66,7 +66,7 @@ test(
             return;
           }
           res.setHeader('content-type', 'application/json');
-          res.end(JSON.stringify({ data: catalog }));
+          res.end(JSON.stringify(catalog));
           return;
         }
         const chunks = [];
@@ -184,15 +184,27 @@ test(
     assert.equal(saved.hasApiKey, true);
     assert.equal(await available(), true);
     assert.ok(!JSON.stringify(saved).includes(config.apiKey));
+    catalog = {
+      models: [
+        { slug: 'image-fixture' },
+        { slug: ' image-new ', display_name: 'New image' },
+        { slug: 'image-new' },
+      ],
+    };
+    const names = [['image-new', 'New image']];
+    assert.deepEqual(
+      await gateway.request('POST', modelsRoute, { baseUrl: config.baseUrl, includeNames: true }),
+      { models: ['image-fixture', 'image-new'], modelNames: names },
+    );
     const beforeRead = listRequests;
     assert.deepEqual(saved.models, ['image-fixture']);
     assert.deepEqual(await gateway.request('GET', route), saved);
     assert.equal(listRequests, beforeRead);
-    catalog.push({ id: 'image-new' });
     const refreshed = await gateway.request('POST', modelsRoute + '/refresh', {
       expectedRevision: saved.revision,
     });
     assert.deepEqual(refreshed.models, ['image-fixture', 'image-new']);
+    assert.deepEqual(refreshed.modelNames, names);
     assert.equal(refreshed.model, saved.model);
     assert.deepEqual(await gateway.request('GET', route), refreshed);
     assert.equal(listRequests, beforeRead + 1);

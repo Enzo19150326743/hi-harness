@@ -4,7 +4,8 @@ import {
   extractAcpModels,
   fetchGeminiApiModels,
   findAcpModelConfig,
-  type AcpClient,
+  AcpClient,
+  type AcpConnection,
   type AcpInitializeResult,
   type AcpModeInfo,
   type AcpSessionResult,
@@ -101,7 +102,7 @@ export class AntigravityDriver extends AcpSessionDriver {
         ? await observeSubagents(options.cwd, () => this.childActivity(client))
         : undefined;
     try {
-      const started = await super.launchClient({
+      const started = await AcpClient.start({
         ...options,
         ...(settings && { args: settings.args }),
         ...(observer && { env: { ...options.env, ...observer.env } }),
@@ -152,7 +153,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   }
 
   protected override async applySessionMode(
-    client: AcpClient,
+    client: AcpConnection,
     nativeId: string,
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
@@ -176,7 +177,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   protected override async resolveDiscoveredModels(
     created: AcpSessionResult,
     env: NodeJS.ProcessEnv,
-    client: AcpClient,
+    client: AcpConnection,
   ) {
     const models = extractAcpModels(created);
     const { models: catalog, cacheable } = await fetchGeminiApiModels(

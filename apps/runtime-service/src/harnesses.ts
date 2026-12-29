@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
+import { ApplicationError, isHhHistory, isRuntimeKind, dataScopeKey } from '@hi-harness/contracts';
 import {
   createHarness,
   harnessModelProtocols,
@@ -14,8 +14,9 @@ import {
 } from '@hi-harness/runtime';
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
 import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/codex';
-import { acpEntryIdentity } from './install/harness-tools.js';
+import { acpEntryIdentity, workBuddySource } from './install/harness-tools.js';
 import { geminiLaunch, readSavedGeminiApiKey } from './install/gemini-setup.js';
+import { workBuddyEnvironment } from './install/workbuddy-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { withPrivateTempDirectory } from '@hi-harness/fs';
 import { referenceSource } from './session-reference-sources.js';
@@ -103,7 +104,9 @@ function configureRuntimeProfile(
       | 'opencode'
       | 'gemini'
       | 'qwen-code'
-      | 'trae',
+      | 'trae'
+      | 'workbuddy'
+      | 'kimi',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -112,6 +115,8 @@ function configureRuntimeProfile(
     commandArgs?: string[];
     entryIdentity?: string | null;
     useGeminiApiKey?: boolean;
+    cliVersion?: string;
+    cliSource?: string;
   }> {
     const commandAlias =
       kind === 'antigravity'
@@ -129,7 +134,7 @@ function configureRuntimeProfile(
         : options.harnessInstallations;
     const googleCli = kind === 'gemini' || kind === 'antigravity';
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
-      localHarnessEnvironment(native.env),
+      localHarnessEnvironment(kind === 'workbuddy' ? workBuddyEnvironment(native.env) : native.env),
       kind === 'opencode'
         ? installations?.discover(kind, true, undefined, 'acp')
         : installations?.discover(kind),
@@ -150,11 +155,17 @@ function configureRuntimeProfile(
       commandArgs.push('--no-daemon');
     return {
       ...launch,
-      ...(kind === 'dsh' ||
+      ...(kind === 'workbuddy' && {
+        cliVersion: selected.version,
+        cliSource: workBuddySource(selected),
+      }),
+      ...(kind === 'workbuddy' ||
+      kind === 'dsh' ||
       kind === 'claude-code' ||
       kind === 'opencode' ||
       kind === 'qwen-code' ||
-      kind === 'trae'
+      kind === 'trae' ||
+      kind === 'kimi'
         ? { entryIdentity: await acpEntryIdentity(selected, { kind, env: baseEnv }) }
         : {}),
       command: selected.command,
@@ -178,7 +189,9 @@ function configureRuntimeProfile(
     ...base,
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
-      !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
+      configured.kind === 'workbuddy' ||
+      configured.kind === 'kimi' ||
+      (!!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini')),
     managedEntry:
       !!options.harnessInstallations &&
       (openCodeAcp
@@ -186,10 +199,12 @@ function configureRuntimeProfile(
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
+            configured.kind === 'workbuddy' ||
             configured.kind === 'qwen-code' ||
             configured.kind === 'trae' ||
             configured.kind === 'claude-code' ||
-            configured.kind === 'dsh') &&
+            configured.kind === 'dsh' ||
+            configured.kind === 'kimi') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
@@ -200,11 +215,15 @@ function configureRuntimeProfile(
       configured.kind === 'gemini' ||
       configured.kind === 'qwen-code' ||
       configured.kind === 'trae' ||
+      configured.kind === 'workbuddy' ||
+      configured.kind === 'kimi' ||
       openCodeAcp) && {
       deferSessionCreation: true,
     }),
-    ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
-    ...(configured.kind === 'trae' && { permissionModes: ['ask', 'full'] as const }),
+    ...((openCodeAcp || configured.kind === 'kimi' || configured.kind === 'trae') && {
+      permissionModes: ['ask', 'full'] as const,
+      ...(openCodeAcp && { reportsChildSessions: true }),
+    }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
@@ -213,12 +232,14 @@ function configureRuntimeProfile(
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'workbuddy' ||
       configured.kind === 'qwen-code' ||
       configured.kind === 'trae' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
+      configured.kind === 'kimi' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
-    ...(configured.kind === 'codex' || openCodeAcp
+    ...(configured.kind === 'codex' || configured.kind === 'workbuddy' || openCodeAcp
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'
         ? { nativeSessionScope: 'conversation-model' as const }
@@ -228,7 +249,9 @@ function configureRuntimeProfile(
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'gemini' ||
     configured.kind === 'qwen-code' ||
-    configured.kind === 'trae'
+    configured.kind === 'trae' ||
+    configured.kind === 'workbuddy' ||
+    configured.kind === 'kimi'
       ? { defaultPermission: 'ask' as const }
       : {}),
     ...(configured.kind === 'codex' &&
@@ -327,6 +350,7 @@ function configureRuntimeProfile(
     }),
     ...(configured.kind === 'codex' ||
     configured.kind === 'dsh' ||
+    configured.kind === 'workbuddy' ||
     configured.kind === 'claude-code' ||
     configured.kind === 'qwen-code' ||
     configured.kind === 'trae'
@@ -353,10 +377,12 @@ function configureRuntimeProfile(
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
+          configured.kind === 'workbuddy' ||
           configured.kind === 'qwen-code' ||
           configured.kind === 'trae' ||
           configured.kind === 'claude-code' ||
-          configured.kind === 'dsh'
+          configured.kind === 'dsh' ||
+          configured.kind === 'kimi'
         )
           throw new Error('runtime_custom_model_unsupported');
         connectionProfile = {
@@ -478,10 +504,52 @@ function configureRuntimeProfile(
                 }
               : {}),
           });
+        } else if (config.kind === 'workbuddy') {
+          if (options.useHostCredentials && !(await options.useHostCredentials(trusted.scope)))
+            throw new Error('harness_unavailable');
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
+          entryIdentity = identity;
+          harness = createHarness('workbuddy', {
+            ...config.options,
+            ...resolved,
+            ...(resolved.cliSource && {
+              findCliSource: async (source: string) => {
+                let previous;
+                try {
+                  previous = await options.harnessInstallations?.findWorkBuddySource?.(source);
+                } catch {
+                  return undefined;
+                }
+                if (!previous || workBuddySource(previous) !== source) return undefined;
+                return {
+                  ...previous,
+                  args: [...previous.args, ...(config.options.commandArgs ?? [])],
+                };
+              },
+            }),
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
         } else if (config.kind === 'dsh') {
           const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;
           harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+          });
+        } else if (config.kind === 'kimi') {
+          const { entryIdentity: identity, ...resolved } = await entry(
+            'kimi',
+            config.options,
+            () =>
+              new ApplicationError(
+                'harness_cli_missing',
+                'No usable Kimi Code CLI installation was found',
+              ),
+          );
+          entryIdentity = identity;
+          harness = createHarness('kimi', {
             ...config.options,
             ...resolved,
           });

@@ -358,6 +358,6 @@ export const mount = mediaModelForm({
 });
 ```
 
-OpenAI 兼容网关可以直接使用默认模型发现和传输。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`；回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
+默认模型发现逻辑读取 OpenAI 兼容网关的 `data[].id` 或 Codex 目录的 `models[].slug`。两种列表同时存在时，优先使用 `data`。选择器会优先显示 `display_name`，请求仍使用模型 ID。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`。回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
 
 私有语音协议可通过 `registerSpeechInput` 第三个参数注入 `sampleRate`、`supportsRealtime`、`openTranscription`、`transcribeFile`，通过 `registerSpeechOutput` 第三个参数的 `synthesizeSpeech` 适配 TTS 和设置内试听。适配器接收 `SpeechConnection` 与取消信号，流式实现返回 `TranscriptionStream`，必须响应取消。SDK 继续负责已认证路由、调用者隔离、分块限制和会话清理。图片生成保留在图片插件的 provider handler；Agent 工具也应复用同一套下游适配器。

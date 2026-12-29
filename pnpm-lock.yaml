@@ -1058,6 +1058,16 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
 
+  packages/harness-driver-kimi:
+    dependencies:
+      '@hi-harness/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
   packages/harness-driver-openclaw:
     dependencies:
       '@hi-harness/harness-adapter':
@@ -1117,6 +1127,16 @@ importers:
         version: 22.20.5
 
   packages/harness-driver-trae:
+    dependencies:
+      '@hi-harness/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
+  packages/harness-driver-workbuddy:
     dependencies:
       '@hi-harness/harness-adapter':
         specifier: workspace:*

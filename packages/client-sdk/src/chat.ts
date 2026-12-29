@@ -459,6 +459,12 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       ),
     discoverGptModels: (credential: import('@hi-harness/contracts').ModelCatalogCredential) =>
       request<string[]>('/v1/model-configurations/discover-gpt', 'POST', credential),
+    discoverModelCatalog: (credential: import('@hi-harness/contracts').ModelCatalogCredential) =>
+      request<import('@hi-harness/contracts').ModelCatalogEntry[]>(
+        '/v1/model-configurations/discover-gpt',
+        'POST',
+        { ...credential, includeNames: true },
+      ),
     importGptModels: (
       credential: import('@hi-harness/contracts').GptImportCredential,
       models: string[],
@@ -569,7 +575,7 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<import('@hi-harness/contracts').OpenCodeSetupStatus>(
         '/v1/harness-installations/opencode/setup',
       ),
-    harnessSetupStatus: (kind: 'dsh' | 'gemini' | 'antigravity') =>
+    harnessSetupStatus: (kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
       ),
@@ -581,6 +587,30 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
         '/v1/harness-installations/' + kind + '/configure',
         'POST',
         input,
+      ),
+    startWorkBuddyLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/workbuddy/configure',
+        'POST',
+        {},
+      ),
+    cancelWorkBuddyLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/workbuddy/configure/cancel',
+        'POST',
+        {},
+      ),
+    startKimiLogin: (options?: { region?: import('@hi-harness/contracts').KimiLoginRegion }) =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/kimi/configure',
+        'POST',
+        options?.region ? { region: options.region } : {},
+      ),
+    cancelKimiLogin: () =>
+      request<import('@hi-harness/contracts').NativeCliActionResult>(
+        '/v1/harness-installations/kimi/configure/cancel',
+        'POST',
+        {},
       ),
     startDshConfigure: () =>
       request<import('@hi-harness/contracts').NativeCliActionResult>(

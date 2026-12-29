@@ -72,11 +72,16 @@ export interface GatewayServices {
       context: RequestContext,
     ): Promise<import('@hi-harness/contracts').OpenCodeSetupStatus>;
     setupStatus?(
-      kind: 'dsh' | 'gemini' | 'antigravity',
+      kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity',
       canManage: boolean,
     ): Promise<import('@hi-harness/contracts').NativeCliSetupStatus>;
-    startConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
-    cancelConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    startConfigure?(
+      kind: 'dsh' | 'workbuddy' | 'kimi',
+      options?: { region?: import('@hi-harness/contracts').KimiLoginRegion },
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    cancelConfigure?(
+      kind: 'dsh' | 'workbuddy' | 'kimi',
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
     configureGemini?(
       input: {
         apiKey?: string;

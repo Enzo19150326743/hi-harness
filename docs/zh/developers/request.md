@@ -24,6 +24,12 @@ v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemin
 
 旧版本可能在准备超时后结束轮次。这些失败消息会带有 `preparationTimedOut: true`，仍需执行时请手动重发。两种标记都不能作为交付结果不确定时重放请求的依据。
 
+## 登录 WorkBuddy
+
+通过 `GET /v1/harness-installations/workbuddy/status` 检查安装。安装或更新 CLI 时，本机管理员可调用 `POST /v1/harness-installations/workbuddy/install` 或客户端 SDK 的 `installHarness('workbuddy')`。每次安装都会解析 npm 的 `latest` 标签，成功后返回已验证的 CLI 版本。查询状态不会触发更新。服务在正式目录验证新入口后才切换版本，升级失败时保留原入口。另行通过 `POST /v1/harness-installations/workbuddy/configure` 发起登录。使用客户端 SDK 时调用 `startWorkBuddyLogin()`。已有有效登录态时，模型发现成功后返回 `completed`。收到 `started` 时，将返回的 `authorizationUrl` 显示为浏览器链接，轮询 `harnessSetupStatus('workbuddy')`，直到 `actionPending` 变为假。请勿将链接写入日志或持久化存储。调用 `cancelWorkBuddyLogin()` 可以取消正在进行的登录。登录状态只对应当前 CLI 入口。重启后读取状态会检查已有凭据，不会启动交互式登录。若无法验证旁聊保存的原生会话，聊天状态会报告 `runtime_session_validation_unavailable`，服务不会发送本轮提示。
+
+服务启动检测到的 CLI，通过带密码的本机回环 HTTP 连接。Runtime 重启后，主聊和 Goal 聊天从 hi harness 的历史消息重建上下文。只有旁聊（`purpose === 'history'`）会通过 ACP `session/load` 续接已保存的 `nativeSessionId`。驱动在发送消息前确认模型和推理强度。恢复失败时向调用方返回错误。连接中断后驱动不会自动重发消息。
+
 ## 发送聊天图片
 
 桌面端新建旁聊时，第一条消息可以只发图片。没有配文时，Runtime 用第一个附件的文件名作为标题。重试同一次发送时，沿用草稿和消息的 ID，并保留手动设置的标题。

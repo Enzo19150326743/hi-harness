@@ -5,6 +5,8 @@ Reproducible 7-arm evaluation suite for `@hh/memory` on [LongMemEval](https://gi
 - **End-to-end `codex-cli` Agent Reader** (`--reader codex`, default): simulates `hi-harness` product memory reading via `<system-reminder><memory source="recall">` pre-injection (`apps/runtime-service/src/bootstrap/memory/memory-context.ts` format) **plus** live `memory_search` and `memory_get` MCP tools (`packages/memory-access/src/index.ts` contract) backed by the question's isolated SQLite store.
 - **Fixed-context OpenAI Reader** (`--reader openai`): single-turn Reader (`gpt-4.1-2025-04-14`, `temperature=0`) for pure retrieval-budget comparisons without multi-turn tool calls.
 
+See the [20-question paired ablation](ablation/README.md) for product retrieval with raw sessions, generated notes, two graph sources and per-query costs. Its frozen summary runs offline.
+
 ## Control Arms
 
 | Arm                 | Index Content                  | Retrieval / Gate                                                                                          | Reader Context                                                      |

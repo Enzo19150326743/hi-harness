@@ -11,7 +11,11 @@ import { SettingsFieldGroup } from '../settings/settings-field-group.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/components.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
-import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hi-harness/contracts';
+import type {
+  ModelCatalogEntry,
+  RuntimeModelConfiguration,
+  RuntimeModelProtocol,
+} from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { GptModelImport } from './gpt-model-import.js';
 import { UiSelect } from '../../ui/ui-select.js';
@@ -434,7 +438,7 @@ function ModelForm({
     { name: 'SiliconFlow', url: 'https://api.siliconflow.cn/v1', protocol: 'chat-completions' },
   ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
   const [provider, setProvider] = useState(presets[0]?.url ?? 'custom');
-  const [ids, setIds] = useState<string[]>();
+  const [catalog, setCatalog] = useState<ModelCatalogEntry[]>();
   const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
   const limitSupported = protocol === 'responses';
@@ -468,15 +472,15 @@ function ModelForm({
         onClose={onCancel}
         busy={busy}
         onSubmit={async () => {
-          if (ids) {
+          if (catalog) {
             await submit();
             return;
           }
           setBusy(true);
           setError('');
           try {
-            const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
-            if (catalog.length) setIds(catalog);
+            const models = await client.discoverModelCatalog({ baseUrl: url, apiKey: key.trim() });
+            if (models.length) setCatalog(models);
             else setError(t('settings.modelSettings.noAvailableModels'));
           } catch {
             setError(t('settings.modelSettings.gptDiscoveryFailed'));
@@ -484,9 +488,9 @@ function ModelForm({
             setBusy(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid}
+        submitDisabled={!key.trim() || !url.trim() || Boolean(catalog && !model) || limitInvalid}
         submitLabel={
-          ids
+          catalog
             ? t('settings.modelSettings.saveModel')
             : t('settings.modelSettings.verifyKeyAndGetModels')
         }
@@ -505,7 +509,7 @@ function ModelForm({
             setKey('');
             setModel('');
             setName('');
-            setIds(undefined);
+            setCatalog(undefined);
             setError('');
             setProtocol(
               (presets.find((p) => p.url === next)?.protocol as RuntimeModelProtocol) ??
@@ -537,7 +541,7 @@ function ModelForm({
             onChange={(e) => {
               setKey(e.target.value);
               setEditingKey(true);
-              setIds(undefined);
+              setCatalog(undefined);
               setModel('');
               setError('');
             }}
@@ -556,7 +560,7 @@ function ModelForm({
                 value={baseUrl}
                 onChange={(e) => {
                   setBaseUrl(e.target.value);
-                  setIds(undefined);
+                  setCatalog(undefined);
                   setModel('');
                 }}
               />
@@ -572,15 +576,19 @@ function ModelForm({
             )}
           </>
         )}
-        {ids && (
+        {catalog && (
           <UiSelect
             label={t('settings.modelSettings.modelId')}
             value={model}
             disabled={busy}
-            options={ids.map((id) => ({ label: id, value: id }))}
+            options={catalog.map(({ id, name }) => ({
+              value: id,
+              label: name,
+              ...(name !== id && { detail: id }),
+            }))}
             onChange={(id) => {
               setModel(id);
-              setName(id);
+              setName(catalog.find((entry) => entry.id === id)?.name ?? id);
             }}
           />
         )}

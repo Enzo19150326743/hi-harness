@@ -69,6 +69,7 @@ type Saved = {
   revision: number;
   hasApiKey: boolean;
   models?: string[];
+  modelNames?: [string, string][];
   verified?: boolean;
 };
 export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiModule['mount'] {
@@ -144,7 +145,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         const model = current?.hasApiKey
           ? current.enabled
             ? current.verified
-              ? current.model
+              ? (new Map(current.modelNames).get(current.model) ?? current.model)
               : t.pending
             : t.disabled
           : t.unset;
@@ -344,13 +345,20 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
       }
       const reusableKey = () =>
         Boolean(current?.hasApiKey && url.value.trim() === current.baseUrl && !key.value.trim());
-      function fillModels(ids: readonly string[], selected: string, restoreSavedRealtime = false) {
+      function fillModels(
+        ids: readonly string[],
+        selected: string,
+        modelNames?: Saved['modelNames'],
+        restoreSavedRealtime = false,
+      ) {
+        const names = new Map(modelNames);
+        const option = (id: string) => new Option(names.get(id) ?? id, id);
         const splitTranscription = definition.kind === 'asr' && officialOpenAi();
         const mainIds = splitTranscription
           ? ids.filter((id) => !/^gpt-live-transcribe(?:-|$)/.test(id))
           : ids;
         model.replaceChildren(new Option(t.select, ''));
-        for (const id of mainIds) model.add(new Option(id, id));
+        for (const id of mainIds) model.add(option(id));
         model.value = mainIds.includes(selected) ? selected : mainIds[0] || '';
         if (realtimeChoice && splitTranscription) {
           const realtimeIds = ids.filter((id) => /^gpt-live-transcribe(?:-|$)/.test(id));
@@ -359,10 +367,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           // should replace an existing selection that is absent from that cache.
           if (restoreSavedRealtime && selectedRealtime && !realtimeIds.includes(selectedRealtime))
             realtimeIds.unshift(selectedRealtime);
-          realtimeChoice.replaceChildren(
-            new Option(t.select, ''),
-            ...realtimeIds.map((id) => new Option(id, id)),
-          );
+          realtimeChoice.replaceChildren(new Option(t.select, ''), ...realtimeIds.map(option));
           realtimeChoice.value = realtimeIds.includes(selectedRealtime)
             ? selectedRealtime
             : realtimeIds[0] || '';
@@ -374,6 +379,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
         fillModels(
           current.models ?? (current.verified ? [current.model] : []),
           current.model,
+          current.modelNames,
           true,
         );
         verified = Boolean(current.verified || current.models?.length);
@@ -392,7 +398,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
           render(result);
           if (!modal.open) return;
           const ids = current.models ?? [];
-          fillModels(ids, selected);
+          fillModels(ids, selected, current.modelNames);
           verified = true;
           if (ids.length) status.textContent = '';
           else notify(status, t.empty, 'danger', true);
@@ -736,8 +742,12 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
               expectedRevision: current?.revision ?? null,
             });
           } else {
-            const ids = await ctx.client.request('POST', '/models', credentials);
+            const catalog = (await ctx.client.request('POST', '/models', {
+              ...credentials,
+              includeNames: true,
+            })) as Pick<Saved, 'models' | 'modelNames'>;
             if (!modal.open) return;
+            const ids = catalog.models;
             if (!Array.isArray(ids) || !ids.length) {
               notify(status, t.empty, 'danger', true);
               return;
@@ -745,6 +755,7 @@ export function mediaModelForm(definition: MediaModelFormDefinition): PluginUiMo
             fillModels(
               ids.filter((id): id is string => typeof id === 'string'),
               current?.model || '',
+              catalog.modelNames,
             );
             if (
               current?.verified &&

@@ -235,3 +235,57 @@ dialog.cr-model-dialog {
 .cr-gemini-form .cr-actions {
   margin-top: 0;
 }
+.cr-kimi-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cr-kimi-guidance p {
+  margin: 0;
+}
+.cr-kimi-command,
+.cr-kimi-login-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.cr-kimi-pending {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-region {
+  align-items: center;
+  gap: 8px;
+}
+.cr-kimi-region-label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-device {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.cr-kimi-device-row {
+  align-items: center;
+  gap: 10px;
+}
+.cr-kimi-device-code {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-command .cli-code {
+  flex: 1 1 10rem;
+}
+.cr-kimi-guidance a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

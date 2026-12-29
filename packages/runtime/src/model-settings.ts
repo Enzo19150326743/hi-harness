@@ -12,6 +12,7 @@ import { z } from 'zod';
 import {
   ApplicationError,
   dataScopeKey,
+  parseModelCatalog,
   requireInferenceModel,
   type OutputService,
   type RequestContext,
@@ -229,6 +230,9 @@ export function createRuntimeModelSettings(options: {
   }
   const api: RuntimeModelSettings = {
     async discoverGptModels(context, input) {
+      return (await api.discoverModelCatalog(context, input)).map(({ id }) => id);
+    },
+    async discoverModelCatalog(context, input) {
       const parsed = z
         .union([
           credentialSchema,
@@ -255,18 +259,8 @@ export function createRuntimeModelSettings(options: {
               : 'unavailable';
         throw new ApplicationError(code, 'OpenAI model catalog request failed');
       }
-      const catalog = z
-        .object({ data: z.array(z.object({ id: z.string() })) })
-        .safeParse(await response.json().catch(() => null));
-      if (!catalog.success)
-        throw new ApplicationError('unavailable', 'Invalid OpenAI model catalog');
-      return [
-        ...new Set(
-          catalog.data.data
-            .map((m) => m.id)
-            .filter((id) => text.safeParse(id).success && (base !== openAiUrl || isGptModel(id))),
-        ),
-      ].sort();
+      const catalog = parseModelCatalog(await response.json().catch(() => null));
+      return base === openAiUrl ? catalog.filter(({ id }) => isGptModel(id)) : catalog;
     },
     async importGptModels(context, input) {
       const parsed = z

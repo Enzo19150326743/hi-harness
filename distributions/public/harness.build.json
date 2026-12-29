@@ -9,6 +9,8 @@
     "claude-code",
     "gemini",
     "qwen-code",
-    "trae"
+    "trae",
+    "workbuddy",
+    "kimi"
   ]
 }

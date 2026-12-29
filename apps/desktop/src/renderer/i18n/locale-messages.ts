@@ -1427,6 +1427,13 @@ export const zhCN = {
   'settings.harnessSettings.needsSetup': '待设置',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     '使用服务主机上的 Antigravity CLI（agy），可用已有登录或 Gemini API Key。',
+  'settings.harnessSettings.workBuddyDescription':
+    '可使用 WorkBuddy 自带的 CLI，或安装腾讯 CodeBuddy CLI。首次登录可在浏览器中使用微信扫码。',
+  'settings.harnessSettings.workBuddyVerify': '检查登录状态',
+  'settings.harnessSettings.workBuddyLogin': '登录 WorkBuddy',
+  'settings.harnessSettings.workBuddyOpen': '打开登录页面',
+  'settings.harnessSettings.workBuddyFailed': '未能连接 WorkBuddy。请检查安装和登录状态后重试。',
+  'settings.harnessSettings.workBuddyLocal': '请在本机的单用户 Runtime 中登录 WorkBuddy。',
   'settings.harnessSettings.usesYourConfiguredGemini':
     '使用本机已安装的 Gemini CLI（gemini）及其账号或 API Key 模型。',
   'settings.harnessSettings.usesYourConfiguredQwenCode':
@@ -1439,6 +1446,31 @@ export const zhCN = {
     '如需登录，请在服务主机终端运行下面的命令，然后点击「重新检测」。',
   'settings.harnessSettings.traeNoCliAccess':
     'TRAE CLI 已登录，但当前账号没有可用的 CLI 模型或权限。请联系组织管理员确认 TRAE CLI 访问权限。',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    '使用服务主机上的 Kimi Code CLI（kimi）及其登录状态和模型。',
+  'settings.harnessSettings.kimiCliMissing':
+    '服务主机上未检测到可用的 Kimi Code CLI。可在此安装，或在服务主机安装后点击「重新检测」。',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI 需要登录或确认账号权限。请点击「登录 Kimi」或在终端运行 kimi login，并确认订阅状态。',
+  'settings.harnessSettings.kimiSignIn':
+    '可在浏览器中直接登录 Kimi；若连接到远端或无桌面环境的主机，可在终端运行以下命令后点击「重新检测」。',
+  'settings.harnessSettings.kimiLoginButton': '登录 Kimi',
+  'settings.harnessSettings.kimiReloginButton': '重新登录',
+  'settings.harnessSettings.kimiLoginPending': '请在浏览器中完成登录…',
+  'settings.harnessSettings.kimiLoginFailed':
+    '未能完成 Kimi 登录。请检查浏览器授权和账号权限后重试，或在终端运行 kimi login。',
+  'settings.harnessSettings.kimiRegionLabel': '账号区域',
+  'settings.harnessSettings.kimiRegionCn': '中国大陆（kimi.com）',
+  'settings.harnessSettings.kimiRegionGlobal': '国际站（kimi.ai）',
+  'settings.harnessSettings.kimiDeviceFallback':
+    '若浏览器未自动打开，可手动打开授权链接并输入授权码：',
+  'settings.harnessSettings.kimiOpenVerificationUrl': '打开授权页面 ↗',
+  'settings.harnessSettings.kimiDeviceCodeLabel': '授权码',
+  'settings.harnessSettings.kimiCopyCode': '复制授权码',
+  'settings.harnessSettings.kimiCopyCommand': '复制命令',
+  'settings.harnessSettings.kimiDocsLink': '查看 Kimi Code CLI 文档 ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    '成功列出模型不代表当前账号一定可以发起对话；如首次发送提示授权失败，请检查登录状态和订阅权限。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -2474,6 +2506,7 @@ export const zhCN = {
   'settings.onboarding.checking': '检测中',
   'settings.onboarding.unverified': '待核实',
   'settings.onboarding.needsConfiguration': '需配置',
+  'settings.onboarding.needsSignIn': '需登录',
   'settings.onboarding.notInstalled': '未安装',
   'settings.onboarding.installFirst': '请先安装 {name}',
   'settings.onboarding.disconnected': '未接入',
@@ -3186,11 +3219,21 @@ export const zhCN = {
   'desktop.chat.historySummaryOnlyNotice': '正在续接原生会话；此前的历史聊天原文未导入。',
   'desktop.chat.quota': '模型额度已用完，请换一个可用模型',
   'desktop.chat.authorization': '模型授权失败，请检查模型凭据或访问权限',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI 授权失败。请在服务主机运行 kimi login，并确认当前账号的订阅或访问权限。',
   'desktop.chat.rateLimit': '模型请求受到限流，请稍后重试或换一个模型',
   'desktop.chat.contextLength': '会话内容超出模型容量，请缩短输入或换一个模型',
   'desktop.chat.modelUnavailable': '模型服务暂时不可用，请稍后重试或换一个模型',
   'desktop.chat.retryingPreparation': '准备超时，正在自动重试，请勿重复发送',
   'desktop.chat.preparationTimedOut': '准备超时，这条消息未执行。请重新发送原文。',
+  'desktop.chat.workBuddyAuth': '请在「设置 → Runtime → WorkBuddy」中重新登录。',
+  'desktop.chat.workBuddyHistory':
+    '无法恢复 WorkBuddy 原会话。请切回原账号、工作目录和 CLI 后重试，或新建旁聊。这里的消息仍会保留。',
+  'desktop.chat.workBuddySetup':
+    '请在「设置 → Runtime → WorkBuddy」中检查安装、登录状态和所选模型。',
+  'desktop.chat.workBuddyModel': 'WorkBuddy 未接受当前请求。请选择可用的模型和推理强度后再试。',
+  'desktop.chat.workBuddyLost':
+    '与 WorkBuddy 的连接中断。请先检查工具是否已经执行，再决定是否重试。',
   'desktop.chat.preparationFailed': '执行准备失败，请检查执行器和模型配置',
   'desktop.chat.deadlineMissed': '后台任务已错过启动时间，本次已跳过',
   'desktop.chat.codexBusy': '原会话仍被 Codex 占用，消息未发送。请释放原会话后重新发送。',
@@ -3347,6 +3390,7 @@ export const zhCN = {
   'desktop.modelPicker.switchRuntime': '切换到 {name}',
   'desktop.modelPicker.effort.default': '默认',
   'desktop.modelPicker.effort.off': '关闭',
+  'desktop.modelPicker.effort.on': '开启',
   'desktop.modelPicker.effort.none': '关闭',
   'desktop.modelPicker.effort.minimal': '极低',
   'desktop.modelPicker.effort.low': '低',
@@ -3592,12 +3636,15 @@ export const zhCN = {
   'settings.runtime.claude-code': '沿用已有的 Claude 账号，或在终端登录。',
   'settings.runtime.pi': '使用已配置的模型，也可以添加新模型。',
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
+  'settings.runtime.workBuddyVendor': '腾讯',
+  'settings.runtime.workbuddy': '安装腾讯 CodeBuddy CLI，使用微信扫码登录 WorkBuddy。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
   'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
   'settings.runtime.trae': '沿用 TRAE CLI 的登录和组织模型配置。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
+  'settings.runtime.kimi': '安装或沿用 Kimi Code CLI，并在浏览器中登录。',
   'settings.runtimeModels.noSelection': '当前会话未指定模型。',
   'settings.harnessSettings.currentRuntime': '当前 Runtime',
   'settings.harnessSettings.readyRuntimes': '可直接使用',
@@ -5611,6 +5658,15 @@ export const en = {
   'settings.harnessSettings.needsSetup': 'Needs setup',
   'settings.harnessSettings.usesYourConfiguredAntigravity':
     'Uses Antigravity CLI (agy) on the Runtime host with your existing sign-in or a Gemini API key.',
+  'settings.harnessSettings.workBuddyDescription':
+    'Use the CLI bundled with WorkBuddy or install Tencent CodeBuddy CLI. You can sign in with WeChat in your browser.',
+  'settings.harnessSettings.workBuddyVerify': 'Check sign-in',
+  'settings.harnessSettings.workBuddyLogin': 'Sign in to WorkBuddy',
+  'settings.harnessSettings.workBuddyOpen': 'Open sign-in page',
+  'settings.harnessSettings.workBuddyFailed':
+    'Could not connect to WorkBuddy. Check the installation and sign-in status, then try again.',
+  'settings.harnessSettings.workBuddyLocal':
+    'Sign in to WorkBuddy on a local, single-user Runtime.',
   'settings.harnessSettings.usesYourConfiguredGemini':
     'Uses your installed Gemini CLI (gemini) and account or API key models.',
   'settings.harnessSettings.usesYourConfiguredQwenCode':
@@ -5623,6 +5679,31 @@ export const en = {
     'To sign in, run the command below on the service host, then select Check again.',
   'settings.harnessSettings.traeNoCliAccess':
     'TRAE CLI is signed in, but this account has no CLI models or access. Ask your organization administrator to confirm TRAE CLI access.',
+  'settings.harnessSettings.usesYourConfiguredKimi':
+    'Uses Kimi Code CLI (kimi), sign-in state, and models on the service host.',
+  'settings.harnessSettings.kimiCliMissing':
+    'No usable Kimi Code CLI was found on the service host. Install it here or on the service host, then select Check again.',
+  'settings.harnessSettings.kimiAuthRequired':
+    'Kimi Code CLI requires sign-in or account access. Select Sign in to Kimi or run kimi login, and verify your subscription.',
+  'settings.harnessSettings.kimiSignIn':
+    'Sign in directly through your browser, or run the command below on remote or headless hosts and select Check again.',
+  'settings.harnessSettings.kimiLoginButton': 'Sign in to Kimi',
+  'settings.harnessSettings.kimiReloginButton': 'Sign in again',
+  'settings.harnessSettings.kimiLoginPending': 'Continue sign-in in your browser…',
+  'settings.harnessSettings.kimiLoginFailed':
+    'Could not complete Kimi sign-in. Check browser authorization and account access, or run kimi login in a terminal.',
+  'settings.harnessSettings.kimiRegionLabel': 'Account region',
+  'settings.harnessSettings.kimiRegionCn': 'Mainland China (kimi.com)',
+  'settings.harnessSettings.kimiRegionGlobal': 'Global (kimi.ai)',
+  'settings.harnessSettings.kimiDeviceFallback':
+    'If your browser did not open, open the link below and enter this code:',
+  'settings.harnessSettings.kimiOpenVerificationUrl': 'Open sign-in link ↗',
+  'settings.harnessSettings.kimiDeviceCodeLabel': 'Code',
+  'settings.harnessSettings.kimiCopyCode': 'Copy code',
+  'settings.harnessSettings.kimiCopyCommand': 'Copy command',
+  'settings.harnessSettings.kimiDocsLink': 'View Kimi Code CLI docs ↗',
+  'settings.harnessSettings.kimiModelDiscoveryNote':
+    'Listing models does not confirm prompt access. If the first message fails with an authorization error, check your sign-in state and subscription.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -6779,6 +6860,7 @@ export const en = {
   'settings.onboarding.checking': 'Checking',
   'settings.onboarding.unverified': 'Unverified',
   'settings.onboarding.needsConfiguration': 'Needs configuration',
+  'settings.onboarding.needsSignIn': 'Needs sign-in',
   'settings.onboarding.notInstalled': 'Not installed',
   'settings.onboarding.installFirst': 'Please install {name} first',
   'settings.onboarding.disconnected': 'Disconnected',
@@ -7542,6 +7624,8 @@ export const en = {
   'desktop.chat.quota': 'Model quota reached. Select another available model.',
   'desktop.chat.authorization':
     'Model authentication failed. Check the model credentials and access.',
+  'desktop.chat.kimiAuthorization':
+    'Kimi Code CLI authorization failed. Run kimi login on the service host and verify your subscription or account access.',
   'desktop.chat.rateLimit':
     'Model requests are rate-limited. Try again later or choose another model.',
   'desktop.chat.contextLength':
@@ -7552,6 +7636,15 @@ export const en = {
     'Preparation timed out. Retrying automatically. No need to resend.',
   'desktop.chat.preparationTimedOut':
     'Preparation timed out before execution. Please resend the original message.',
+  'desktop.chat.workBuddyAuth': 'Sign in again in Settings → Runtime → WorkBuddy.',
+  'desktop.chat.workBuddyHistory':
+    'WorkBuddy could not restore this session. Switch back to the original account, workspace and CLI, or start a new side chat. Your messages here are preserved.',
+  'desktop.chat.workBuddySetup':
+    'Check the installation, sign-in and selected model in Settings → Runtime → WorkBuddy.',
+  'desktop.chat.workBuddyModel':
+    'WorkBuddy could not accept this request. Choose an available model and reasoning level.',
+  'desktop.chat.workBuddyLost':
+    'WorkBuddy disconnected. Check whether the tool already ran before retrying.',
   'desktop.chat.preparationFailed':
     'Could not prepare the run. Check the runtime and model configuration.',
   'desktop.chat.deadlineMissed': 'The background task missed its scheduled start and was skipped.',
@@ -7722,6 +7815,7 @@ export const en = {
   'desktop.modelPicker.switchRuntime': 'Switch to {name}',
   'desktop.modelPicker.effort.default': 'Default',
   'desktop.modelPicker.effort.off': 'Off',
+  'desktop.modelPicker.effort.on': 'On',
   'desktop.modelPicker.effort.none': 'None',
   'desktop.modelPicker.effort.minimal': 'Minimal',
   'desktop.modelPicker.effort.low': 'Low',
@@ -7975,6 +8069,9 @@ export const en = {
   'settings.runtime.claude-code': 'Use an existing Claude account or sign in from the terminal.',
   'settings.runtime.pi': 'Use an existing model or add a new one.',
   'settings.runtime.openclaw': 'Connect to the OpenClaw gateway after installation.',
+  'settings.runtime.workBuddyVendor': 'Tencent',
+  'settings.runtime.workbuddy':
+    'Install Tencent CodeBuddy CLI and sign in to WorkBuddy with WeChat.',
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
   'settings.runtime.qwen-code':
     'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
@@ -7983,6 +8080,7 @@ export const en = {
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',
   'settings.runtime.dsh': 'Use your model settings or add an API key.',
+  'settings.runtime.kimi': 'Install or reuse Kimi Code CLI, then sign in through your browser.',
   'settings.runtimeModels.noSelection': 'No model specified for the current chat.',
   'settings.harnessSettings.currentRuntime': 'Current runtime',
   'settings.harnessSettings.readyRuntimes': 'Ready to use',

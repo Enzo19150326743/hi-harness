@@ -394,10 +394,17 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
   assert.equal((await post('update', { trial: { archive } })).status, 413);
   for (const [method, route] of [
     ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
-    ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code'].map((kind) => [
+    ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code', 'kimi'].map((kind) => [
       'GET',
       '/v1/runtime-profiles?kind=' + kind + '&view=selection',
     ]),
+    ['GET', '/v1/runtime-profiles?kind=kimi'],
+    ['GET', '/v1/harness-installations/kimi/status'],
+    ['GET', '/v1/harness-installations/kimi/setup'],
+    ['POST', '/v1/harness-installations/kimi/install'],
+    ['POST', '/v1/harness-installations/kimi/install/cancel'],
+    ['POST', '/v1/harness-installations/kimi/configure'],
+    ['POST', '/v1/harness-installations/kimi/configure/cancel'],
     ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/harness-installations/opencode/setup'],
     ['GET', '/v1/harness-installations/antigravity/setup'],

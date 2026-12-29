@@ -1818,9 +1818,12 @@ export function createManagedConversationService(
     } catch (error) {
       // Cancellation settles the turn. Shutdown and pause leave an interrupted retry queued.
       if (error === cancelledPreparation) return;
+      const cause = error instanceof ConversationPreparationError ? error.cause : undefined;
       const preparationReason =
-        error instanceof ConversationPreparationError && error.cause instanceof Error
-          ? error.cause.message
+        cause instanceof Error
+          ? 'reason' in cause && cause.reason === 'model_request_rejected'
+            ? cause.reason
+            : cause.message
           : undefined;
       await transaction(context, async (state) => {
         const current = (await state.get('conversation-work', work.view.turnId))!;
@@ -1858,7 +1861,9 @@ export function createManagedConversationService(
           state: preparationReason === backgroundExpired ? 'cancelled' : 'failed',
           reason:
             preparationReason === unconfirmedExecution ||
+            preparationReason === 'model_request_rejected' ||
             preparationReason === 'runtime_session_busy' ||
+            preparationReason === 'runtime_session_validation_unavailable' ||
             preparationReason === backgroundExpired
               ? preparationReason
               : error instanceof Error && error.message === preparationTimeout

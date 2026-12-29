@@ -58,6 +58,7 @@ export {
   extractAcpModels,
   findAcpModelConfig,
   mapAcpUsage,
+  type AcpConnection,
   type AcpConfigOption,
   type AcpConfigOptionValue,
   type AcpInitializeResult,

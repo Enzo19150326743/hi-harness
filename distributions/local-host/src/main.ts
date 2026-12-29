@@ -53,6 +53,7 @@ async function main(
       claudeCodeLoginCommand,
       createHarnessInstallations,
       harnessKinds,
+      kimiLoginCommand,
       qwenCodeSignInCommand,
       traeLoginStatus,
       traeModelStatus,
@@ -78,6 +79,7 @@ async function main(
           status.traeModelStatus =
             status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
         }
+        if (kind === 'kimi' && entry) status.kimiLoginCommand = kimiLoginCommand(entry);
       }),
     );
     process.stdout.write(JSON.stringify(status));

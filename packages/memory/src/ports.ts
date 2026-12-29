@@ -148,6 +148,8 @@ export type KnownMemoryEntity = Pick<
   'key' | 'name' | 'type' | 'subtype' | 'identity'
 >;
 export interface GraphExtractor {
+  /** Exact pre-upgrade fingerprint of the same fact format and settings. */
+  readonly legacyProfile?: string;
   readonly profile: string;
   extract(
     job: MemoryIndexJob,

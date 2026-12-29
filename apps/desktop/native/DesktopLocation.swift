@@ -105,10 +105,13 @@ struct DesktopLocation {
     static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
         guard path.utf8.count <= 600 else { return false }
         if verb == "GET" {
-            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/status$"#, options: .regularExpression) != nil
+            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh|kimi)/status$"#, options: .regularExpression) != nil ||
+                path == "/v1/harness-installations/kimi/setup"
         }
         guard verb == "POST" else { return false }
-        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
+        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh|kimi)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil ||
+            path == "/v1/harness-installations/kimi/configure" ||
+            path == "/v1/harness-installations/kimi/configure/cancel"
     }
 
     // Match the SDK's unread page and its single optional history cursor in wire order.
@@ -152,6 +155,26 @@ struct DesktopLocation {
         guard let id = encoded.removingPercentEncoding, id != ".", id != "..",
               id.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         return id.addingPercentEncoding(withAllowedCharacters: allowed) == encoded
+    }
+
+    static func allowsWorkBuddyRoute(verb: String, path: String) -> Bool {
+        switch verb {
+        case "GET":
+            if path == "/v1/harness-installations/workbuddy/status" ||
+                path == "/v1/harness-installations/workbuddy/setup" { return true }
+            guard path.hasPrefix("/v1/runtime-profiles?kind=workbuddy") else { return false }
+            return path.range(
+                of: #"^/v1/runtime-profiles\?kind=workbuddy(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?\z"#,
+                options: .regularExpression
+            ) != nil
+        case "POST":
+            return path == "/v1/harness-installations/workbuddy/install" ||
+                path == "/v1/harness-installations/workbuddy/install/cancel" ||
+                path == "/v1/harness-installations/workbuddy/configure" ||
+                path == "/v1/harness-installations/workbuddy/configure/cancel"
+        default:
+            return false
+        }
     }
 
     static func allowsGoalUpdatesV2Route(verb: String, path: String) -> Bool {
