@@ -295,7 +295,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       | undefined,
   ): readonly import('@hi-harness/contracts').RuntimePermission[] {
     if (profile?.permissionModes) return profile.permissionModes;
-    if (profile?.kind === 'pi') return ['ask', 'full'];
+    if (profile?.kind === 'pi' || profile?.kind === 'trae') return ['ask', 'full'];
     if (
       profile?.kind === 'codex' ||
       profile?.kind === 'claude-code' ||
@@ -2481,7 +2481,8 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (
           (selectedProfile.kind !== 'pi' &&
             selectedProfile.kind !== 'gemini' &&
-            selectedProfile.kind !== 'qwen-code') ||
+            selectedProfile.kind !== 'qwen-code' &&
+            selectedProfile.kind !== 'trae') ||
           !(error instanceof ApplicationError || error instanceof ChannelError) ||
           error.code !== 'unavailable'
         )
@@ -3504,6 +3505,8 @@ function harnessSourceLabel(kind: import('@hi-harness/contracts').RuntimeKind): 
       return 'DeepSeek Harness';
     case 'qwen-code':
       return 'Qwen Code';
+    case 'trae':
+      return 'TRAE CLI';
     default:
       return kind;
   }

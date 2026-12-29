@@ -15,6 +15,8 @@ import {
   dshDesktopCommands,
   probeHarness,
   probeHarnessVersion,
+  traeLoginStatus,
+  traeModelStatus,
 } from '../../apps/runtime-service/dist/install/harness-tools.js';
 import { createDshSetupManager } from '../../apps/runtime-service/dist/install/dsh-setup.js';
 import {
@@ -69,7 +71,7 @@ function acpPeerSource(name, version, trace, agentVersion = '1.0.0') {
   return `
     if (process.argv.includes('--version')) {
       console.log(${JSON.stringify(version)});
-    } else if (process.argv.includes('acp')) {
+    } else if (process.argv.includes('acp') || process.argv.includes('--acp')) {
       require('node:readline').createInterface({ input: process.stdin }).on('line', (line) => {
         const request = JSON.parse(line);
         if (request.method !== 'initialize') process.exit(1);
@@ -118,6 +120,9 @@ test('dsh install reuses a verified prerelease and shares its probe across concu
   assert.equal(manager.installPlans()['qwen-code'].version, '0.30.9');
   assert.equal(manager.installPlans()['qwen-code'].privateNode, true);
   assert.ok((manager.installPlans()['qwen-code'].estimatedBytes ?? 0) > 0);
+  assert.equal(manager.installPlans().trae.version, '0.226.0');
+  assert.equal(manager.installPlans().trae.privateNode, false);
+  assert.equal(manager.installPlans().trae.estimatedBytes, 197_745_345);
   await manager.install('dsh');
   assert.notEqual(manager.progress()[0].attemptId, attempt.attemptId);
 });
@@ -139,6 +144,73 @@ test('Qwen Code entry identity changes with Qwen settings and credential revisio
   assert.equal(
     await acpEntryIdentity(entry, { kind: 'dsh', env }),
     await acpEntryIdentity(entry, { kind: 'dsh', env }),
+  );
+});
+
+test('TRAE CLI entry identity changes with TRAE config and credential revisions', async (t) => {
+  const dir = await temporary(t);
+  const traeHome = join(dir, 'trae-home');
+  await mkdir(join(traeHome, 'cli', 'secrets'), { recursive: true });
+  const env = { TRAE_HOME: traeHome };
+  const entry = { command: process.execPath, args: [], version: '0.226.0' };
+  const initial = await acpEntryIdentity(entry, { kind: 'trae', env });
+  assert.equal(await acpEntryIdentity(entry, { kind: 'trae', env }), initial);
+  await writeFile(join(traeHome, 'traecli.toml'), 'model = "trae-pro"\n');
+  const afterConfig = await acpEntryIdentity(entry, { kind: 'trae', env });
+  assert.notEqual(afterConfig, initial);
+  await writeFile(join(traeHome, 'cli', 'auth.json'), JSON.stringify({ token: 'first' }));
+  const afterAuth = await acpEntryIdentity(entry, { kind: 'trae', env });
+  assert.notEqual(afterAuth, afterConfig);
+  await writeFile(join(traeHome, 'cli', 'secrets', 'traecli_auth.age'), 'encrypted');
+  const afterSecret = await acpEntryIdentity(entry, { kind: 'trae', env });
+  assert.notEqual(afterSecret, afterAuth);
+});
+
+test('TRAE CLI probe uses ACP initialize without requiring a signed-in account', async (t) => {
+  const dir = await temporary(t);
+  const trace = join(dir, 'calls');
+  const peer = join(dir, 'trae-peer.cjs');
+  await writeFile(peer, acpPeerSource('traecli-acp', '0.226.0', trace, '0.226.0'));
+  assert.equal(await probeHarness('trae', { command: process.execPath, args: [peer] }), '0.226.0');
+  assert.equal(await readFile(trace, 'utf8'), 'initialize\n');
+});
+
+test('TRAE CLI login and model status distinguish signed out, signed in without access, and available models', async (t) => {
+  const dir = await temporary(t);
+  const binary = join(dir, cliName('traecli'));
+  await writeFile(
+    binary,
+    await cliFixture(`
+      const args = process.argv.slice(2);
+      if (args[0] === 'login' && args[1] === 'status') {
+        if (process.env.TRAE_TEST_LOGIN === 'signed_in') process.exit(0);
+        process.stderr.write('没有本地 TRAE 登录。\\n');
+        process.exit(1);
+      }
+      if (args[0] === 'models' && args[1] === '--json') {
+        console.log(process.env.TRAE_TEST_MODELS === 'available' ? '[{"id":"trae-pro"}]' : '[]');
+        process.exit(0);
+      }
+      process.exit(2);
+    `),
+    { mode: 0o700 },
+  );
+  const entry = { command: binary, args: [] };
+  assert.equal(
+    await traeLoginStatus(entry, { ...process.env, TRAE_TEST_LOGIN: 'signed_out' }),
+    'signed_out',
+  );
+  assert.equal(
+    await traeLoginStatus(entry, { ...process.env, TRAE_TEST_LOGIN: 'signed_in' }),
+    'signed_in',
+  );
+  assert.equal(
+    await traeModelStatus(entry, { ...process.env, TRAE_TEST_MODELS: 'empty' }),
+    'unavailable',
+  );
+  assert.equal(
+    await traeModelStatus(entry, { ...process.env, TRAE_TEST_MODELS: 'available' }),
+    'available',
   );
 });
 

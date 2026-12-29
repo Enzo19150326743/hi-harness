@@ -78,6 +78,7 @@ const descriptions = {
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
   gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
   'qwen-code': 'settings.harnessSettings.usesYourConfiguredQwenCode',
+  trae: 'settings.harnessSettings.usesYourConfiguredTrae',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
@@ -716,6 +717,11 @@ export function HarnessSettingsPanel({
       if (kind === 'claude-code' && !status.claudeCodeLoginCommand)
         delete next.claudeCodeLoginCommand;
       if (kind === 'qwen-code' && !status.qwenCodeSignInCommand) delete next.qwenCodeSignInCommand;
+      if (kind === 'trae') {
+        if (!status.traeSignInCommand) delete next.traeSignInCommand;
+        if (!status.traeLoginStatus) delete next.traeLoginStatus;
+        if (!status.traeModelStatus) delete next.traeModelStatus;
+      }
       if (kind === 'opencode') {
         if (!status.openCodeVersion) delete next.openCodeVersion;
         if (!status.openCodeAcpVersion) delete next.openCodeAcpVersion;
@@ -761,7 +767,8 @@ export function HarnessSettingsPanel({
         kind === 'antigravity' ||
         kind === 'claude-code' ||
         kind === 'gemini' ||
-        kind === 'qwen-code'
+        kind === 'qwen-code' ||
+        kind === 'trae'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
@@ -786,6 +793,7 @@ export function HarnessSettingsPanel({
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'qwen-code' ||
+            kind === 'trae' ||
             kind === 'claude-code') &&
             !items.some((item) => item.availability === 'ready'))
           ? 'settings.harnessSettings.cliInstalled'
@@ -848,7 +856,8 @@ export function HarnessSettingsPanel({
           const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
           const isQwenCode = kind === 'qwen-code';
-          const showCliStatus = isDsh || isClaudeCode || isQwenCode;
+          const isTrae = kind === 'trae';
+          const showCliStatus = isDsh || isClaudeCode || isQwenCode || isTrae;
           if (
             showCliStatus &&
             result &&
@@ -1602,6 +1611,27 @@ export function HarnessSettingsPanel({
                           command={localHarnesses?.qwenCodeSignInCommand}
                           fallback="qwen"
                         />
+                      )}
+                      {isTrae && (
+                        <>
+                          {localHarnesses?.traeLoginStatus === 'signed_in' &&
+                          localHarnesses?.traeModelStatus === 'unavailable' ? (
+                            <p>{t('settings.harnessSettings.traeNoCliAccess')}</p>
+                          ) : (
+                            <HarnessSignInHint
+                              visible={Boolean(
+                                installed &&
+                                  localHarnesses?.canManage &&
+                                  !localError &&
+                                  !progress &&
+                                  localHarnesses?.traeLoginStatus !== 'signed_in',
+                              )}
+                              message="settings.harnessSettings.traeSignIn"
+                              command={localHarnesses?.traeSignInCommand}
+                              fallback="traecli login"
+                            />
+                          )}
+                        </>
                       )}
                       {(isGemini || isAntigravity) &&
                         (ready || localHarnesses?.[kind]) &&

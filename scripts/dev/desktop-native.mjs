@@ -36,6 +36,7 @@ const nativeSources = [
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/CollectorQueue.swift',
   'apps/desktop/native/DesktopWindow.swift',
+  'apps/desktop/native/DesktopPreview.swift',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',

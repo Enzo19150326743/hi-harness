@@ -220,6 +220,14 @@ const registry: {
     enabled: () => false,
     open: async ({ options }) => createHarness('qwen-code', options),
   },
+  trae: {
+    label: 'TRAE CLI',
+    iconUrl: '/source-trae.svg',
+    access: 'profile',
+    // TRAE CLI native session transcript references are not implemented yet.
+    enabled: () => false,
+    open: async ({ options }) => createHarness('trae', options),
+  },
   openclaw: {
     label: 'OpenClaw',
     iconUrl: '/source-openclaw.svg',

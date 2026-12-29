@@ -47,6 +47,7 @@ export interface RuntimeProfileConfiguration
     | BuiltDriver<'antigravity'>
     | BuiltDriver<'gemini'>
     | BuiltDriver<'qwen-code'>
+    | BuiltDriver<'trae'>
     | BuiltDriver<'claude-code'>
     | (BuiltDriver<'codex'> & {
         /** Trusted host override for the history reader only. */

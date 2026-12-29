@@ -3,6 +3,7 @@ import { prepareProgressArtifact } from '@hi-harness/conversations';
 import path from 'node:path';
 import {
   ApplicationError,
+  localPreviewPolicy,
   type ArtifactPreview,
   type ConversationArtifactInput,
   type JsonValue,
@@ -84,39 +85,6 @@ export function artifactItems(input: PresentArtifactsInput): ConversationArtifac
   });
 }
 
-const images: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-};
-const textExtensions = new Set([
-  'txt',
-  'csv',
-  'tsv',
-  'json',
-  'yaml',
-  'yml',
-  'xml',
-  'log',
-  'sql',
-  'py',
-  'js',
-  'ts',
-  'jsx',
-  'tsx',
-  'sh',
-  'css',
-  'go',
-  'rs',
-  'java',
-  'c',
-  'h',
-  'cpp',
-]);
-
 export type GeneratedImages = { codexHome: string; historyHome?: string; threadId: string };
 export async function resolveGeneratedImagePath(
   filename: string,
@@ -148,26 +116,15 @@ export async function previewArtifactFile(
   filename: string,
   generatedImages?: GeneratedImages,
 ): Promise<ArtifactPreview> {
-  const subtype = path.extname(filename).slice(1).toLowerCase();
-  const kind =
-    subtype === 'wav'
-      ? 'audio'
-      : images[subtype]
-        ? 'image'
-        : ['md', 'markdown'].includes(subtype)
-          ? 'markdown'
-          : ['html', 'htm'].includes(subtype)
-            ? 'html'
-            : textExtensions.has(subtype)
-              ? 'text'
-              : undefined;
-  if (!kind)
+  const policy = localPreviewPolicy(filename);
+  if (!policy)
     return {
       kind: 'unavailable',
       reasonCode: 'unsupported_type',
       reason: 'Preview is not available for this file format.',
     };
   try {
+    const { kind, suffix } = policy;
     let relative = path.relative(root, filename);
     if (relative.startsWith('..' + path.sep) || relative === '..') {
       const canonicalRoot = await canonicalWorkspaceRoot(root).catch((e: unknown) => {
@@ -186,19 +143,24 @@ export async function previewArtifactFile(
       const resolved = await resolveGeneratedImagePath(filename, generatedImages);
       if (resolved) ({ root, relative } = resolved);
     }
-    const bytes = await readWorkspaceBytes(
-      root,
-      relative,
-      kind === 'audio' || kind === 'image' ? 16 * 1024 * 1024 : 1024 * 1024,
-    );
-    if (kind === 'audio')
-      return { kind, mimeType: 'audio/wav', base64: Buffer.from(bytes).toString('base64') };
-    if (kind === 'image')
-      return {
-        kind,
-        mimeType: images[subtype]!,
-        base64: Buffer.from(bytes).toString('base64'),
-      };
+    const bytes = await readWorkspaceBytes(root, relative, policy.maxBytes);
+    const invalid = {
+      kind: 'unavailable',
+      reasonCode: 'unsupported_type',
+      reason: 'File contents do not match the preview format.',
+    } as const;
+    if (kind === 'image' || kind === 'audio') {
+      const data = Buffer.from(bytes);
+      if (kind === 'audio') {
+        if (data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WAVE')
+          return invalid;
+        return { kind, mimeType: 'audio/wav', base64: data.toString('base64') };
+      }
+      const mimeType = sniffSafeImageMimeType(bytes);
+      if (!mimeType || mimeType !== 'image/' + (suffix === 'jpg' ? 'jpeg' : suffix)) return invalid;
+      return { kind, mimeType, base64: data.toString('base64') };
+    }
+    if (bytes.includes(0)) return invalid;
     let content: string;
     try {
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);

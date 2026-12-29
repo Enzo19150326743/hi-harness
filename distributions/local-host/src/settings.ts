@@ -411,6 +411,18 @@ export async function writeLaunchConfiguration(
             },
           ]
         : []),
+      ...(selected.includes('trae') &&
+      !additional.some(
+        (profile) => profile.profileId === 'trae' || ('kind' in profile && profile.kind === 'trae'),
+      )
+        ? [
+            {
+              profileId: 'trae',
+              kind: 'trae',
+              cwd: join(directory, 'runtime-workspace'),
+            },
+          ]
+        : []),
       ...selected
         .filter((kind) => kind === 'dsh' && !additional.some((p) => p.profileId === kind))
         .map((kind) => ({ profileId: kind, kind, cwd: join(directory, 'runtime-workspace') })),

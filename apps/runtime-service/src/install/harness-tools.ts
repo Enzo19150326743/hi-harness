@@ -79,6 +79,18 @@ function qwenConfigFilePaths(
   const dir = resolve(env.QWEN_HOME?.trim() || join(homedir(), '.qwen'));
   return qwenConfigFiles.map((name) => join(dir, name));
 }
+function traeConfigFilePaths(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): string[] {
+  const home = (windows ? env.USERPROFILE : env.HOME)?.trim() || homedir();
+  const traeHome = resolve(env.TRAE_HOME?.trim() || join(home, '.trae'));
+  const cliHome = resolve(env.TRAECLI_HOME?.trim() || join(traeHome, 'cli'));
+  return [
+    join(traeHome, 'traecli.toml'),
+    join(cliHome, 'auth.json'),
+    join(cliHome, 'secrets', 'traecli_auth.age'),
+  ];
+}
 /** Identify both the executable and the installed script behind a Node launcher. */
 export async function acpEntryIdentity(
   entry: { command: string; args: readonly string[]; version: string } | undefined,
@@ -90,6 +102,7 @@ export async function acpEntryIdentity(
   if (!entry) return null;
   const files = [entry.command, ...entry.args.filter(isAbsolute)];
   if (options.kind === 'qwen-code') files.push(...qwenConfigFilePaths(options.env));
+  if (options.kind === 'trae') files.push(...traeConfigFilePaths(options.env));
   const revisions = await Promise.all(files.map(localFileRevision));
   return JSON.stringify([entry.command, entry.args, entry.version, revisions]);
 }
@@ -102,7 +115,8 @@ export const harnessKinds = installableHarnessKinds.filter(
       kind !== 'antigravity' &&
       kind !== 'claude-code' &&
       kind !== 'gemini' &&
-      kind !== 'qwen-code') ||
+      kind !== 'qwen-code' &&
+      kind !== 'trae') ||
     selectedHarnesses().includes(kind),
 );
 type ManagedInstallKind = Exclude<InstallKind, 'codex'>;
@@ -115,6 +129,11 @@ export function qwenCodeSignInCommand(entry: Entry) {
   const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
   return (windows ? '& ' : '') + command;
 }
+export function traeSignInCommand(entry: Entry) {
+  const command = [entry.command, ...entry.args].map(shellArgument).join(' ');
+  return (windows ? '& ' : '') + command + ' login';
+}
+export { traeLoginStatus, traeModelStatus } from './trae-setup.js';
 
 const direct = (command: string): Entry => ({ command, args: [] });
 const executableNames = (kind: InstallKind): readonly string[] =>
@@ -126,7 +145,9 @@ const executableNames = (kind: InstallKind): readonly string[] =>
         ? ['opencode', 'opencode2']
         : kind === 'qwen-code'
           ? ['qwen']
-          : [kind];
+          : kind === 'trae'
+            ? ['traecli', 'traex']
+            : [kind];
 const versions: Record<ManagedInstallKind, string> = {
   dsh: '0.2.2-rc.5',
   pi: '1.5.2',
@@ -137,6 +158,7 @@ const versions: Record<ManagedInstallKind, string> = {
   antigravity: antigravityCliVersion,
   gemini: '0.73.0',
   'qwen-code': '0.30.9',
+  trae: '0.226.0',
 };
 const piHashes: Record<string, string> = {
   'darwin-arm64': '56b5e194d485ced555667b8ba3276157a8272e9ecde9e001e428af80985bdd9b',
@@ -145,6 +167,23 @@ const piHashes: Record<string, string> = {
   'linux-x64': '811c6f2c9e7aaee252b5404252e556fb713aa209c1f7f924226aa77d4ef70cb5',
   'windows-arm64': 'e83404bc5a6003ac950683edd9b6cf499dac91ec890d8439a8c32528de534a77',
   'windows-x64': 'e6adb8cb8c84eca14391ad24b363de9d2be98a89ca3ba3fdee1fa4de32b7f2e8',
+};
+// Official public stable manifest: https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/public/stable/latest.json
+const traePlatforms: Record<string, string> = {
+  'darwin-arm64': 'macos-aarch64',
+  'darwin-x64': 'macos-x86_64',
+  'linux-arm64': 'linux-aarch64',
+  'linux-x64': 'linux-x86_64',
+  'windows-arm64': 'windows-aarch64',
+  'windows-x64': 'windows-x86_64',
+};
+const traeHashes: Record<string, string> = {
+  'darwin-arm64': '3aafc30d0d9afaf6df6ed25b7fa8b5e04caf8796cef2ce6f3ced24574767b391',
+  'darwin-x64': '70656d5a3aa4929dd688a0bf9961953e2387dba16aab5e42b07b37b16e521188',
+  'linux-arm64': '076a65a5828c49a08173d9af90a042b658d11550d684d43b6d665b34400c5275',
+  'linux-x64': 'f920e63cb0caf24b9a636833356c9a79681567e2bd0cd2100dded3578a9c0b60',
+  'windows-arm64': '24a7625ce667cd06d7e5f487acbf95002977a409cc25c1ad1a6755ae4f571475',
+  'windows-x64': '44a57ff5190765d209f2575976f99e04f6899bc77735d8f6dec778d3bb1ce9ee',
 };
 
 const openCodePackage = '@opencode/cli';
@@ -191,6 +230,7 @@ async function isHarnessExecutableFile(command: string) {
 
 function managedEntry(kind: ManagedInstallKind, root: string): Entry {
   if (kind === 'antigravity') return direct(join(root, windows ? 'agy.exe' : 'antigravity'));
+  if (kind === 'trae') return direct(join(root, windows ? 'traex.exe' : 'traex'));
   if (kind === 'pi') return direct(join(root, 'pi', windows ? 'pi.exe' : 'pi'));
   if (kind === 'opencode') return openCodeEntry(root);
   if (kind === 'claude-code') return claudeCodeEntry(root);
@@ -424,6 +464,29 @@ async function installPackage(
   scratch: string,
   progress: InstallProgress,
 ) {
+  if (kind === 'trae') {
+    const hash = traeHashes[platform];
+    const manifestPlatform = traePlatforms[platform];
+    if (!hash || !manifestPlatform) throw new Error('harness_install_unsupported');
+    const archive = join(scratch, windows ? 'traex.zip' : 'traex.tar.gz');
+    await fetchArchive(
+      progress,
+      'https://lf-cdn.trae.com.cn/obj/trae-com-cn/trae-cli/v2/releases/' +
+        versions.trae +
+        '/traex-' +
+        manifestPlatform +
+        (windows ? '.zip' : '.tar.gz'),
+      archive,
+      hash,
+      'sha256',
+    );
+    progress.phase('installing', 'extracting');
+    await exec(systemTool('tar'), ['-xf', archive, '-C', stage], {
+      env: installEnvironment(scratch),
+      windowsHide: true,
+    });
+    return;
+  }
   if (kind === 'antigravity') {
     const release = await antigravityRelease(platform);
     // Windows ships a single executable; Unix tarballs extract the `antigravity` binary.
@@ -559,7 +622,8 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
       kind === 'dsh' ||
       kind === 'antigravity' ||
       kind === 'gemini' ||
-      kind === 'qwen-code'
+      kind === 'qwen-code' ||
+      kind === 'trae'
     ) {
       return await withPrivateTempDirectory(async (cwd) => {
         const env = installEnvironment(cwd);
@@ -568,6 +632,7 @@ async function inspectHarness(kind: InstallKind, entry: Entry, signal?: AbortSig
           env.DSH_TELEMETRY_DISABLED = '1';
         }
         const harness = createHarness(kind, {
+          ...(kind === 'trae' && { probeOnly: true }),
           cwd,
           command: entry.command,
           commandArgs: entry.args,
@@ -968,7 +1033,8 @@ export function createHarnessInstallations(
       kind !== 'gemini' &&
       kind !== 'dsh' &&
       kind !== 'claude-code' &&
-      kind !== 'qwen-code'
+      kind !== 'qwen-code' &&
+      kind !== 'trae'
         ? kind === 'codex'
           ? versionForStatus(entry.command)
           : probeHarnessVersion(entry)

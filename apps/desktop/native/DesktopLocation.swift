@@ -105,10 +105,10 @@ struct DesktopLocation {
     static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
         guard path.utf8.count <= 600 else { return false }
         if verb == "GET" {
-            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/status$"#, options: .regularExpression) != nil
+            return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/status$"#, options: .regularExpression) != nil
         }
         guard verb == "POST" else { return false }
-        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
+        return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh)/(?:install|connect|status)(?:/cancel)?$"#, options: .regularExpression) != nil
     }
 
     // Match the SDK's unread page and its single optional history cursor in wire order.
@@ -239,7 +239,7 @@ struct DesktopLocation {
             let iconSource = (Bundle.main.object(forInfoDictionaryKey: "HHModelIconSource") as? String).map { " " + $0 } ?? ""
             let analyticsSource = (Bundle.main.object(forInfoDictionaryKey: "HHDesktopAnalyticsEndpoint") as? String).map { " " + $0 } ?? ""
             let launch = "<meta name=\"hh-launch-id\" content=\"\(Self.launchID)\">"
-            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self' https: http:; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
+            let policy = "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; media-src data: blob:; script-src hh:; style-src hh: 'unsafe-inline'; img-src hh: data: blob:\(iconSource); frame-src 'self'; font-src hh:; connect-src hh://app/hh-pets/ hh://app/hh-default-pet/ hh://app/hh-pet-archive/ hh://app/hh-theme-archive/ blob:\(analyticsSource); base-uri 'none'; form-action 'none'\">"
             data = Data(html.replacingOccurrences(of: "<head>", with: "<head>" + policy + launch).utf8)
         }
         let mime = ["html": "text/html", "js": "text/javascript", "css": "text/css", "svg": "image/svg+xml", "gif": "image/gif", "png": "image/png"][file.pathExtension] ?? "application/octet-stream"

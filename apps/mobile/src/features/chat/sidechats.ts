@@ -46,6 +46,7 @@ const labels: Record<string, string> = {
   pi: 'Pi',
   gemini: 'Gemini CLI',
   'qwen-code': 'Qwen Code',
+  trae: 'TRAE CLI',
   dsh: 'DeepSeek Harness',
 };
 export function harnessName(kind: string) {

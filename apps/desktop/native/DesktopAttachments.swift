@@ -196,6 +196,16 @@ enum DesktopAttachmentFile {
     static func read(_ url: URL, root: URL) throws -> Data {
         try read(url, roots: [root])
     }
+    // Compare the system aliases lexically before probing a chat path. Foundation's
+    // standardizedFileURL shortens /private paths only when the target exists.
+    static func chatFileURL(_ url: URL) -> URL {
+        let normalized = url.standardized
+        let path = normalized.path
+        if path == "/tmp" || path.hasPrefix("/tmp/") || path == "/var" || path.hasPrefix("/var/") {
+            return URL(fileURLWithPath: "/private" + path, isDirectory: url.hasDirectoryPath)
+        }
+        return normalized
+    }
     private static func canonicalURL(_ url: URL) -> URL? {
         // Foundation may shorten /private/var to /var, a symlink rejected by O_NOFOLLOW_ANY.
         guard let path = realpath(url.path, nil) else { return nil }
@@ -214,6 +224,17 @@ enum DesktopAttachmentFile {
         }
         return nil
     }
+    // Only a real directory may be opened directly. Finder must select application bundles.
+    static func isFolder(_ target: URL) throws -> Bool {
+        let meta = try target.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey, .isApplicationKey])
+        return meta.isDirectory == true && meta.isPackage != true && meta.isApplication != true
+    }
+
+    static func previewAction(_ target: URL, limit: Int) throws -> String {
+        let meta = try target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        return meta.isRegularFile == true && (meta.fileSize ?? Int.max) <= limit ? "preview" : "reveal"
+    }
+
     static func read(_ url: URL, roots: [URL]) throws -> Data {
         guard let target = resolve(url, within: roots) else { throw BridgeError(code: "image_outside_workspace") }
         return try readResolved(target)

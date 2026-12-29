@@ -1,6 +1,6 @@
 # 运行时支持
 
-hi harness v1.3.0 随包提供八种 Harness 驱动。OpenCode 1.x 和 2.x 共用一个驱动。配置好其中任意一种，就能开始主聊。
+hi harness v1.3.0 随包提供八种 Harness 驱动。开发版（`main` 分支）还新增 TRAE CLI（`traecli`）。OpenCode 1.x 和 2.x 共用一个驱动。配置好其中任意一种，就能开始主聊。
 
 ![小嗨和可用于主聊的 Harness。](../../assets/readme/hero-zh.webp)
 
@@ -24,8 +24,13 @@ hi harness v1.3.0 随包提供八种 Harness 驱动。OpenCode 1.x 和 2.x 共�
 | Google Antigravity CLI | `agy` 和已有的 CLI 登录或 Gemini API 密钥。                              | `packages/harness-driver-antigravity` |
 | DeepSeek Harness       | 已安装的 `dsh` CLI，以及已配置的模型提供方和凭据。                       | `packages/harness-driver-dsh`         |
 | Gemini CLI             | `gemini` 和已有的 CLI 登录或 Gemini API 密钥。                           | `packages/harness-driver-gemini`      |
+| TRAE CLI               | 已登录且具备组织 CLI 访问权限的 `traecli` CLI。                          | `packages/harness-driver-trae`        |
 
 见 [v1.3.0 发行版驱动清单](https://github.com/hi-harness/hi-harness/blob/v1.3.0/distributions/public/harness.build.json)。自行构建时，请核对所用版本的 `distributions/public/harness.build.json`。
+
+## TRAE CLI
+
+开发版（`main` 分支）通过 ACP（`traecli acp serve`）新增 TRAE CLI 驱动（`packages/harness-driver-trae`）。TRAE CLI 复用 `~/.trae/traecli.toml` 和 `~/.trae/cli/auth.json` 中的登录与配置。请在 Runtime 主机运行 `traecli login` 登录。Runtime 可以安装私有副本 TRAE CLI 0.226.0，不修改系统 `PATH`。
 
 ## Antigravity 和 Gemini CLI 凭证
 

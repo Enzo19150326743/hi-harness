@@ -42,7 +42,7 @@ struct CompanionQuota: Decodable, Identifiable {
     static func runtimeName(_ kind: String) -> String {
         ["codex": "Codex", "claude-code": "Claude Code", "antigravity": "Antigravity",
          "dsh": "DeepSeek Harness", "gemini": "Gemini", "pi": "Pi", "openclaw": "OpenClaw",
-         "opencode": "OpenCode", "qwen-code": "Qwen Code"][kind] ?? kind
+         "opencode": "OpenCode", "qwen-code": "Qwen Code", "trae": "TRAE CLI"][kind] ?? kind
     }
 }
 

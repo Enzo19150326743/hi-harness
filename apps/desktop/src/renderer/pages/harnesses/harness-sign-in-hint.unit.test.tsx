@@ -38,6 +38,20 @@ test('Qwen Code sign-in hint renders a resolved private-install command', () => 
   assert.doesNotMatch(html, /<code class="cli-code">qwen<\/code>/);
 });
 
+test('TRAE CLI sign-in hint renders the resolved login command', () => {
+  const command = "'/private/traecli' login";
+  const html = renderToStaticMarkup(
+    <HarnessSignInHint
+      visible
+      message="settings.harnessSettings.traeSignIn"
+      command={command}
+      fallback="traecli login"
+    />,
+  );
+  assert.match(html, /<code class="cli-code">/);
+  assert.ok(html.includes(command.replaceAll("'", '&#x27;')));
+});
+
 test('Qwen Code sign-in hint falls back to the PATH command and hides without permission', () => {
   const fallback = renderToStaticMarkup(
     <HarnessSignInHint

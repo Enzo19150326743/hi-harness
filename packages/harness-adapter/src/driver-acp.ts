@@ -152,7 +152,8 @@ function selectConfig(
   category: string,
 ) {
   return options?.find(
-    (option): option is SelectConfig => option.type === 'select' && option.category === category,
+    (option): option is SelectConfig =>
+      option.type === 'select' && (option.category === category || option.id === category),
   );
 }
 
@@ -161,7 +162,7 @@ function modelConfig(options: readonly SessionConfigOption[] | null | undefined)
 }
 
 function thoughtLevelConfig(options: readonly SessionConfigOption[] | null | undefined) {
-  return selectConfig(options, 'thought_level');
+  return selectConfig(options, 'thought_level') ?? selectConfig(options, 'reasoning_effort');
 }
 
 function flattenSelectOptions(config: SelectConfig) {

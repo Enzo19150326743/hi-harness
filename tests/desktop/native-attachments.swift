@@ -31,12 +31,43 @@ struct BridgeError: Error { let code: String }
                         resource.replacingOccurrences(of: "native%3A1%2Fabc%20%28%E5%9B%BE%29", with: "%00")] {
             precondition(!DesktopLocation.allowsChatImage(verb: "GET", path: invalid))
         }
+        for value in ["https://example.org/", "http://localhost:8000/sample.pdf"] {
+            precondition(DesktopPreview.allowsWebsite(URL(string: value)))
+        }
+        for value in ["file:///tmp/test", "hh://app/index.html", "javascript:alert(1)", "data:text/plain,x",
+                      "https://name:secret@example.org/", "https://name@example.org/"] {
+            precondition(!DesktopPreview.allowsWebsite(URL(string: value)))
+        }
+        let pdf = Data("%PDF-1.7".utf8)
+        let zip = Data([0x50, 0x4b, 3, 4])
+        precondition(DesktopPreview.matches(pdf, suffix: "pdf"))
+        precondition(!DesktopPreview.matches(zip, suffix: "pdf"))
+        precondition(!DesktopPreview.matches(zip, suffix: "exe"))
+        for ext in ["xlsx", "docx", "pptx"] {
+            precondition(DesktopPreview.matches(zip, suffix: ext))
+            precondition(!DesktopPreview.matches(pdf, suffix: ext))
+        }
         let manager = FileManager.default
         let root = manager.temporaryDirectory.appendingPathComponent("hh-attachment-test-" + UUID().uuidString)
         let outside = root.appendingPathExtension("outside")
         try manager.createDirectory(at: root, withIntermediateDirectories: true)
         try manager.createDirectory(at: outside, withIntermediateDirectories: true)
         defer { try? manager.removeItem(at: root); try? manager.removeItem(at: outside) }
+        for base in ["/tmp", "/var"] {
+            let short = URL(fileURLWithPath: base + "/project", isDirectory: true)
+            let full = URL(fileURLWithPath: "/private" + base + "/project", isDirectory: true)
+            precondition(DesktopAttachmentFile.chatFileURL(short).path == full.path)
+            for directory in [short, full] {
+                let missing = directory.appendingPathComponent("./missing.pdf", isDirectory: false)
+                precondition(DesktopAttachmentFile.chatFileURL(missing).path == full.path + "/missing.pdf")
+            }
+        }
+        precondition(DesktopAttachmentFile.chatFileURL(URL(fileURLWithPath: "/tmp-other/report.pdf", isDirectory: false)).path == "/tmp-other/report.pdf")
+        let large = root.appendingPathComponent("archive.dmg")
+        try Data(repeating: 42, count: 21 * 1024 * 1024).write(to: large)
+        let rootIsFolder = try DesktopAttachmentFile.isFolder(root)
+        let action = try DesktopAttachmentFile.previewAction(large, limit: 1024 * 1024)
+        precondition(rootIsFolder && action == "reveal")
         let gif = Data(base64Encoded: "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")!
         let saved = try DesktopAttachmentFile.save(gif, name: "动画 [1] #?.gif", root: root)
         precondition(saved["kind"] == "image")
@@ -81,6 +112,13 @@ struct BridgeError: Error { let code: String }
         precondition(DesktopAttachmentFile.resolve(secret, within: [root]) == nil)
         precondition(DesktopAttachmentFile.resolve(link, within: [root]) == nil)
         let resolved = DesktopAttachmentFile.resolve(report, within: [root])!
+        let scope = DesktopAttachmentFile.chatFileURL(resolved.deletingLastPathComponent())
+        for file in [resolved, resolved.standardizedFileURL] {
+            let url = DesktopAttachmentFile.chatFileURL(file)
+            precondition(url.path.hasPrefix(scope.path + "/"))
+            precondition(DesktopAttachmentFile.resolve(url, within: [scope])?.path == resolved.path)
+        }
+        precondition(DesktopAttachmentFile.resolve(DesktopAttachmentFile.chatFileURL(alias), within: [scope]) == nil)
         let original = try DesktopAttachmentFile.readResolved(resolved)
         precondition(original == Data("hello".utf8))
         rejects { _ = try DesktopAttachmentFile.readResolved(resolved.deletingLastPathComponent()) }

@@ -1433,6 +1433,12 @@ export const zhCN = {
     '使用本机已安装的 Qwen Code（qwen）及其账号、服务商配置和模型。',
   'settings.harnessSettings.qwenCodeSignIn':
     '如需登录，请在服务主机终端运行下面的命令，然后输入 /auth 完成配置，再点击「重新检测」。',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    '使用本机已安装的 TRAE CLI（traecli）及其账号、组织模型和配置。',
+  'settings.harnessSettings.traeSignIn':
+    '如需登录，请在服务主机终端运行下面的命令，然后点击「重新检测」。',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI 已登录，但当前账号没有可用的 CLI 模型或权限。请联系组织管理员确认 TRAE CLI 访问权限。',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI 已安装。',
   'settings.harnessSettings.antigravitySignIn':
     '可沿用已有登录。如需登录，在服务主机运行 agy acp --login，然后重新检查。',
@@ -3588,6 +3594,7 @@ export const zhCN = {
   'settings.runtime.openclaw': '安装后连接 OpenClaw 网关。',
   'settings.runtime.gemini': '使用 Google 账号登录，或配置 API Key。',
   'settings.runtime.qwen-code': '沿用 Qwen Code 的配置，并在终端完成登录或 /auth。',
+  'settings.runtime.trae': '沿用 TRAE CLI 的登录和组织模型配置。',
   'settings.runtime.opencode': '连接服务主机上的 OpenCode，沿用已有凭据。',
   'settings.runtime.antigravity': '安装后使用 Google 账号登录。',
   'settings.runtime.dsh': '沿用已有的模型配置，或添加 API Key。',
@@ -3681,6 +3688,8 @@ export const zhCN = {
   'desktop.chat.stopRun': '停止本次执行',
   'desktop.chat.artifactPreview': '内容预览栏',
   'desktop.chat.closeArtifactPreview': '关闭内容预览',
+  'desktop.chat.closeAllPreviews': '关闭所有预览',
+  'desktop.chat.resizePreview': '调整预览栏宽度',
   'desktop.chat.assistantPanel': '助手面板',
   'desktop.chat.collapseAssistantPanel': '收起助手面板',
 
@@ -3747,7 +3756,7 @@ export const zhCN = {
   'desktop.artifacts.openOriginalLink': '打开原链接',
   'desktop.artifacts.readFailed': '产物暂时无法读取，请重试。',
   'desktop.artifacts.timeout': '预览加载超时，请重试。',
-  'desktop.artifacts.unavailableUnsupportedType': '此格式暂不支持内嵌预览，可从原文件打开。',
+  'desktop.artifacts.unavailableUnsupportedType': '此格式暂不支持内嵌预览，可在文件夹中查看。',
   'desktop.artifacts.unavailableNotFound': '原文件已不存在。',
   'desktop.artifacts.unavailableTooLarge': '文件超过内嵌预览大小限制。',
   'desktop.artifacts.unavailableInvalidPath': '文件不在已授权工作目录内，或不是普通文件。',
@@ -3761,10 +3770,13 @@ export const zhCN = {
   'desktop.artifacts.imagePreviewFailed': '暂时无法打开图片预览。',
   'desktop.artifacts.preview': '内容预览',
   'desktop.artifacts.refreshPreview': '刷新预览',
+  'desktop.artifacts.viewSource': '查看源码',
   'desktop.artifacts.originalFile': '原文件',
-  'desktop.artifacts.webPreviewHint': '预览已禁用脚本。若页面显示不完整，请打开原链接。',
+  'desktop.artifacts.webFailed': '无法加载网页。请刷新或打开原链接。',
+  'desktop.artifacts.documentFailed':
+    '无法预览此文档。请确认文件有效且系统支持预览，或点击上方文件名定位原文件。',
   'desktop.artifacts.appId': '应用标识：{code}',
-  'desktop.artifacts.loading': '正在读取产物…',
+  'desktop.artifacts.loading': '正在加载预览…',
   'desktop.artifacts.maximize': '放大预览',
   'desktop.artifacts.restore': '还原大小',
   'desktop.artifacts.copyFailed': '复制失败，请重试。',
@@ -3793,14 +3805,12 @@ export const zhCN = {
   'desktop.files.addToChat': '添加到聊天',
   'desktop.markdown.pathCopied': '已复制路径',
   'desktop.markdown.fileMissing': '文件不存在，请核对路径。',
-  'desktop.markdown.revealFailed': '暂时无法在 Finder 中显示文件。',
+  'desktop.markdown.revealFailed': '无法显示此路径，请检查文件位置和访问权限。',
   'desktop.markdown.copyPathFailed': '复制失败，请手动复制路径。',
   'desktop.markdown.revealInExplorer': '在文件资源管理器中显示',
   'desktop.markdown.revealInFinder': '在 Finder 中显示',
   'desktop.markdown.copyPath': '复制文件路径',
-  'desktop.markdown.downloadTitle': '下载文件：{name}',
-  'desktop.markdown.downloadFailed': '下载失败，请检查文件权限。',
-  'desktop.markdown.download': '下载',
+  'desktop.markdown.openDirectory': '打开文件夹',
   'desktop.markdown.footnotes': '脚注',
   'desktop.markdown.backToFootnote': '返回脚注引用 {reference}',
   'desktop.markdown.image': '图片',
@@ -5607,6 +5617,12 @@ export const en = {
     'Uses your installed Qwen Code CLI (qwen), account or provider configuration, and models.',
   'settings.harnessSettings.qwenCodeSignIn':
     'To sign in, run the command below on the service host, then enter /auth, and select Check again.',
+  'settings.harnessSettings.usesYourConfiguredTrae':
+    'Uses your installed TRAE CLI (traecli), account, organization models, and configuration.',
+  'settings.harnessSettings.traeSignIn':
+    'To sign in, run the command below on the service host, then select Check again.',
+  'settings.harnessSettings.traeNoCliAccess':
+    'TRAE CLI is signed in, but this account has no CLI models or access. Ask your organization administrator to confirm TRAE CLI access.',
   'settings.harnessSettings.cliInstalled': '{runtime} CLI is installed.',
   'settings.harnessSettings.antigravitySignIn':
     'Use your existing sign-in or run agy acp --login on the Runtime host, then click Check again.',
@@ -7962,6 +7978,7 @@ export const en = {
   'settings.runtime.gemini': 'Sign in with Google or configure an API key.',
   'settings.runtime.qwen-code':
     'Reuse Qwen Code configuration and complete sign-in or /auth in a terminal.',
+  'settings.runtime.trae': 'Reuse TRAE CLI sign-in and organization model settings.',
   'settings.runtime.opencode':
     'Connect to OpenCode on the service host using your saved credentials.',
   'settings.runtime.antigravity': 'Sign in with your Google account after installing.',
@@ -8063,6 +8080,8 @@ export const en = {
   'desktop.chat.stopRun': 'Stop this run',
   'desktop.chat.artifactPreview': 'Content preview panel',
   'desktop.chat.closeArtifactPreview': 'Close content preview',
+  'desktop.chat.closeAllPreviews': 'Close all previews',
+  'desktop.chat.resizePreview': 'Resize preview pane',
   'desktop.chat.assistantPanel': 'Assistant panel',
   'desktop.chat.collapseAssistantPanel': 'Collapse assistant panel',
 
@@ -8130,7 +8149,7 @@ export const en = {
   'desktop.artifacts.readFailed': 'Could not read the output. Try again.',
   'desktop.artifacts.timeout': 'Preview timed out. Try again.',
   'desktop.artifacts.unavailableUnsupportedType':
-    'Preview is not available for this file format. Open the original file instead.',
+    'Preview is not available for this file format. Show it in its folder instead.',
   'desktop.artifacts.unavailableNotFound': 'The source file no longer exists.',
   'desktop.artifacts.unavailableTooLarge': 'This file exceeds the inline preview size limit.',
   'desktop.artifacts.unavailableInvalidPath':
@@ -8147,11 +8166,13 @@ export const en = {
   'desktop.artifacts.imagePreviewFailed': 'Could not open the image preview.',
   'desktop.artifacts.preview': 'Content preview',
   'desktop.artifacts.refreshPreview': 'Refresh preview',
+  'desktop.artifacts.viewSource': 'View source',
   'desktop.artifacts.originalFile': 'Original file',
-  'desktop.artifacts.webPreviewHint':
-    'Scripts are disabled in previews. If content is missing, open the original link.',
+  'desktop.artifacts.webFailed': 'Could not load this page. Refresh or open the original link.',
+  'desktop.artifacts.documentFailed':
+    'Could not preview this document. Check the file and system preview support, or select its name above to locate it.',
   'desktop.artifacts.appId': 'App ID: {code}',
-  'desktop.artifacts.loading': 'Loading output…',
+  'desktop.artifacts.loading': 'Loading preview…',
   'desktop.artifacts.maximize': 'Expand preview',
   'desktop.artifacts.restore': 'Restore size',
   'desktop.artifacts.copyFailed': 'Copy failed. Try again.',
@@ -8180,14 +8201,12 @@ export const en = {
   'desktop.files.addToChat': 'Add to chat',
   'desktop.markdown.pathCopied': 'Path copied',
   'desktop.markdown.fileMissing': 'File not found. Check the path.',
-  'desktop.markdown.revealFailed': 'Couldn’t show the file in its folder.',
+  'desktop.markdown.revealFailed': 'Couldn’t show this path. Check its location and permissions.',
   'desktop.markdown.copyPathFailed': 'Copy failed. Copy the path manually.',
   'desktop.markdown.revealInExplorer': 'Show in File Explorer',
   'desktop.markdown.revealInFinder': 'Show in Finder',
   'desktop.markdown.copyPath': 'Copy file path',
-  'desktop.markdown.downloadTitle': 'Download file: {name}',
-  'desktop.markdown.downloadFailed': 'Download failed. Check file permissions.',
-  'desktop.markdown.download': 'Download',
+  'desktop.markdown.openDirectory': 'Open folder',
   'desktop.markdown.footnotes': 'Footnotes',
   'desktop.markdown.backToFootnote': 'Back to footnote reference {reference}',
   'desktop.markdown.image': 'Image',
