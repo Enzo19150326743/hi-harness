@@ -32,11 +32,13 @@ With local Memory and event processing enabled, a new message from a connected s
 
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
 
-Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
+Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. A saved check tied to a verified source can also be found after that window, even in a new Main conversation. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
 
 To limit a check to one group, quote a Main Chat update from that group and say which check belongs there. For example, “Only in this group, include installation in Harbor bid comparisons.” Main can reuse the group behind that update without asking you to select it again. A group rename keeps the link. Another group with the same name does not match.
 
-Quoting alone does not limit a check. When a group restriction is recognized but its source is unclear, such as an update covering two groups, the saved check stays out of automatic follow-ups. You can quote a single-group update to clarify it. Older checks without a saved source keep their previous behavior. You can still look up your own notes directly.
+You can also follow up on an event from Activity. For example, “Only on this document, flag changes to the Harbor delivery date.” A channel can identify a document, an email or a thread. If it only identifies one email, a later email with the same subject is not a match.
+
+Quoting alone does not limit a check. If a source restriction is recognized but the source cannot be verified, the saved check stays out of automatic follow-ups. An inactive Goal in the original or current Main conversation also stops a matching source check when it can be identified by its title or a distinct project code. Older checks without a saved source keep their previous behavior. You can still look up your own notes directly.
 
 ## See which memories were recalled
 

@@ -1081,10 +1081,41 @@ export function createSqliteRecordsReader(
         limit: number;
         superseded: string[];
         includeCounts?: boolean;
+        /** Only exact, account-local source checks, without counts. */
+        sourceKeys?: readonly string[];
       },
     ): Promise<{ ids: string[]; counts: { type: string; count: number }[] }> {
       const db = resolveDb(scope, 'main');
       if (!db) return { ids: [], counts: [] };
+      // Keyed separately from the conversation-local recency page. Avoid
+      // scanning old stores before their next writable open installs the index.
+      if (query.sourceKeys) {
+        const exists =
+          table === 'records' &&
+          prepareCached(
+            db,
+            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='records_wiki_source'",
+          ).get();
+        if (!exists || !query.sourceKeys.length || query.type !== 'user')
+          return { ids: [], counts: [] };
+        const ids = prepareCached(
+          db,
+          `SELECT id FROM records INDEXED BY records_wiki_source
+          WHERE ${OWNER} AND ${WIKI_VISIBLE} AND json_extract(value,'$.type')='user'
+          AND json_type(value,'$.checkGroup')='text' AND json_type(value,'$.checkScope')='text'
+          AND json_extract(value,'$.checkGroup') IN (SELECT value FROM json_each(?))
+          AND id NOT IN (SELECT value FROM json_each(?))
+          ORDER BY json_extract(value,'$.createdAt') DESC,id LIMIT ?`,
+        )
+          .all(
+            ...scopeTuple(scope),
+            JSON.stringify(query.sourceKeys),
+            JSON.stringify(query.superseded),
+            query.limit,
+          )
+          .map((row) => String(row['id']));
+        return { ids, counts: [] };
+      }
       const visible = `${OWNER} AND ${WIKI_VISIBLE}
         AND id NOT IN (SELECT value FROM json_each(?))`;
       const params: SQLInputValue[] = [...scopeTuple(scope), JSON.stringify(query.superseded)];

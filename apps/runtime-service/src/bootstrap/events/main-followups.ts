@@ -1,9 +1,9 @@
-import type { Event, ReceivedEvent, RequestContext } from '@hi-harness/contracts';
+import type { ReceivedEvent, RequestContext } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import { tokenizeMemoryText } from '@hi-harness/memory';
 import { matchesCheckGroup, type MemoryService } from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
-import { eventGroup } from './followup-group.js';
+import { bodyText, eventGroup, matchesSubject, inactiveCheck } from './followup-group.js';
 
 export type ReadFollowupSources = MemoryService['recentFollowupSources'];
 type RelatedInput = {
@@ -13,25 +13,10 @@ type RelatedInput = {
   messageId?: string;
   memoryId?: string;
   checkScope?: string;
+  /** Confirms locator equality only. It does not verify the sender or approve an action. */
+  matchedUserSource?: string;
 };
 const horizon = 14 * 24 * 60 * 60 * 1000;
-
-// Only body values describe new information. Repeated JSON keys, client details and
-// source-provided conversation history must not manufacture a match.
-function bodyText(body: Event['body']): string {
-  let text = '';
-  function collect(value: Event['body']) {
-    if (typeof value === 'string') text += value.slice(0, 4096 - text.length) + '\n';
-    else if (value && typeof value === 'object') {
-      for (const part of Object.values(value)) {
-        if (text.length >= 4096) break;
-        collect(part);
-      }
-    }
-  }
-  collect(body);
-  return text.trim();
-}
 
 function features(text: string) {
   const terms = tokenizeMemoryText(text);
@@ -55,6 +40,7 @@ export async function relatedMainInputs(
   context: RequestContext,
   conversationId: string,
   received: readonly ReceivedEvent[],
+  inactive?: Parameters<ConversationContextPort['compile']>[1]['inactiveEventGoals'],
 ): Promise<RelatedInput[]> {
   const events = received.filter(
     ({ event }) =>
@@ -65,11 +51,23 @@ export async function relatedMainInputs(
   );
   if (!events.length) return [];
   const since = Date.now() - horizon;
-  const inputs = (await read(context, conversationId))
+  const sourceKeys = [...new Set(events.flatMap(({ event }) => eventGroup(event) ?? []))];
+  const sources = await read(context, conversationId, { sourceKeys });
+  const stopped = sources.some((s) => s.sourceMains) ? ((await inactive?.()) ?? []) : [];
+  const inputs = sources
     .filter(
-      ({ createdAt, text }) => Date.parse(createdAt) >= since && Array.from(text).length <= 160,
+      (s) =>
+        !s.sourceMains ||
+        !s.checkScope ||
+        !inactiveCheck(stopped, context, conversationId, s.sourceMains, s.checkScope),
     )
-    .map(({ sourceId, memoryId, checkScope, createdAt, text, followupGroup }) => ({
+    .filter(({ createdAt, text, sourceMains }) =>
+      sourceMains
+        ? Array.from(text).length <= 512
+        : Date.parse(createdAt) >= since && Array.from(text).length <= 160,
+    )
+    .map(({ sourceId, memoryId, checkScope, createdAt, text, followupGroup, sourceMains }) => ({
+      sourceMains,
       followupGroup,
       checkScope,
       scope: checkScope?.normalize('NFKC').toLowerCase(),
@@ -98,12 +96,15 @@ export async function relatedMainInputs(
       }
       const { scope, identifiers, words, pairs } = input;
       if (Date.parse(input.createdAt) >= before) continue;
-      if (scope && (/^[a-z0-9]+$/.test(scope) ? !terms.has(scope) : !normalized.includes(scope)))
+      // A resource identifies its own subject, a room alone does not.
+      const resource = input.sourceMains && input.followupGroup?.includes(':');
+      if (!resource && scope && !matchesSubject(scope, normalized, terms, !!input.sourceMains))
         continue;
       const matchedCode = [...identifiers].some((id) => terms.has(id));
-      if (!matchedCode && [...identifiers].some((id) => /\d/.test(id))) continue;
+      if (!input.sourceMains && !matchedCode && [...identifiers].some((id) => /\d/.test(id)))
+        continue;
       const score =
-        (matchedCode ? 6 : 0) +
+        (matchedCode || input.sourceMains ? 6 : 0) +
         3 * words.filter((term) => terms.has(term)).length +
         2 * pairs.filter((term) => terms.has(term)).length;
       if (score < 6) continue;
@@ -132,6 +133,12 @@ export async function relatedMainInputs(
           ...(sourceId.startsWith('message:')
             ? { messageId: sourceId.slice('message:'.length) }
             : {}),
+          ...(input.sourceMains &&
+            input.followupGroup && {
+              matchedUserSource: input.followupGroup.includes(':')
+                ? input.followupGroup.split(':', 1)[0]!
+                : 'group',
+            }),
           ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
         },
       });
@@ -159,6 +166,7 @@ export async function mainEventFollowup(
     context,
     input.conversation.conversationId,
     actions,
+    input.inactiveEventGoals,
   );
   if (!related.length) return;
   const prompts = createPromptService();

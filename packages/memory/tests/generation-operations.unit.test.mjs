@@ -443,6 +443,9 @@ const check = {
 test('a quoted update identifies a group only when the user explicitly limits the check', () => {
   const ordinary = { ...check, text: 'Count RX42 fees.' };
   assert.equal(planCheck([ordinary], null).addition.checkGroup, undefined);
+  for (const kind of ['quoted_group', 'quoted_resource', 'all_groups']) {
+    assert.equal(planCheck([ordinary], { kind, quote: 'RX42' }).addition.checkGroup, null);
+  }
   // A legacy organizer cannot say whether the author intended a restriction.
   assert.equal(planCheck([check], undefined).addition.checkGroup, null);
   const bound = planCheck([check], thisGroup, { global: true }).addition;

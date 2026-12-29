@@ -1,3 +1,4 @@
+import { inactiveSourceGoals } from '../events/followup-group.js';
 import { observePreparation } from '@hi-harness/observability';
 import { ApplicationError, type Goal, type Task } from '@hi-harness/contracts';
 import { mainGoalDueLimit } from '@hi-harness/context';
@@ -88,7 +89,14 @@ export function withGoalContext(
           human,
           goalDue,
         };
-        return compiler.compile(context, { ...input, sourceGoals, activeGoals, taskBoard });
+        let stopped: ReturnType<typeof inactiveSourceGoals> | undefined;
+        return compiler.compile(context, {
+          ...input,
+          sourceGoals,
+          activeGoals,
+          taskBoard,
+          inactiveEventGoals: () => (stopped ??= inactiveSourceGoals(storage.goals, context)),
+        });
       }
       const goalId = input.conversation.goalId!;
       const goal = await storage.goals.get(context.scope, goalId);

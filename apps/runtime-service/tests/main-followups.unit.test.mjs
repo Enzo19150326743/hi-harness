@@ -299,3 +299,45 @@ test('the unscoped copy can still match a different event', async () => {
     );
   }
 });
+
+test('a verified room check can use the complete ID inside a quoted project title', async () => {
+  const app = 'chat';
+  const detail = {
+    plugin_id: 'chat',
+    connection_id: 'work',
+    source_conversation_id: 'east',
+    source_conversation: { app, id: 'east', kind: 'group' },
+  };
+  const item = (body) => event(body, 'r', { client: { app, os: 'web', detail } });
+  const scope = '「Marina」RX42';
+  const saved = {
+    ...past('Only in this room, verify the full invoice for Marina RX42.', 90),
+    memoryId: 'stored',
+    checkScope: scope,
+    sourceMains: ['archived'],
+    followupGroup: eventGroup(item('').event),
+  };
+  const read = async () => [saved];
+  const match = (body) => relatedMainInputs(read, context, 'main', [item(body)]);
+  for (const body of ['Marina RX42 renewal', '“Marina” RX42 renewal', 'RX42 renewal']) {
+    const hits = await match(body);
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].matchedUserSource, 'group');
+    assert(!JSON.stringify(hits).includes(saved.followupGroup));
+  }
+  for (const body of ['Marina RX420 renewal', 'TRX42', 'RX42-WEST', 'Marina', '「Marina」RX42A']) {
+    assert.deepEqual(await match(body), []);
+  }
+  const stopped = async () => [
+    {
+      ownerPrincipalId: context.principalId,
+      homeConversationId: 'archived',
+      state: 'paused',
+      title: 'Marina RX42',
+    },
+  ];
+  assert.deepEqual(
+    await relatedMainInputs(read, context, 'main', [item('RX42 renewal')], stopped),
+    [],
+  );
+});

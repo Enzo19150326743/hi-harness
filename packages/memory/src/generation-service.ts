@@ -1203,17 +1203,19 @@ export function createMemoryService(
         await flushWiki(context);
       }
     },
-    async recentFollowupSources(context, conversationId) {
+    async recentFollowupSources(context, conversationId, filter) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value ?? emptyState();
-        const direct = (source: MemorySource) =>
-          source.conversationId === conversationId &&
+        const trusted = (source: MemorySource) =>
+          (!source.followupOwner || source.followupOwner === context.principalId) &&
           !source.goalId &&
           source.role === 'user' &&
           source.origin === 'session' &&
           source.preferenceEligible === true &&
           !state.retiredPreferenceSources?.includes(source.sourceId) &&
           !state.retiredPreferenceEvidence?.includes(fingerprint([source.sourceId, source.text]));
+        const direct = (source: MemorySource) =>
+          source.conversationId === conversationId && trusted(source);
         const messages = (state.attentionSources ?? [])
           // The reply to an update must not bypass a check's group as a plain question.
           .filter((source) => direct(source) && source.followupGroup === undefined)
@@ -1229,16 +1231,36 @@ export function createMemoryService(
         };
         const observationsPage = await tx.wikiPage({ ...query, type: 'observation' });
         const userPage = await tx.wikiPage({ ...query, type: 'user' });
+        const keys = filter?.sourceKeys;
+        const bySource = keys?.length
+          ? await tx.wikiPage({ ...query, type: 'user', sourceKeys: keys, limit: 32 })
+          : undefined;
         const documents = await tx.getMany<MemoryDocument>('memory-documents', [
-          ...observationsPage.ids,
-          ...userPage.ids,
+          ...new Set([...observationsPage.ids, ...userPage.ids, ...(bySource?.ids ?? [])]),
         ]);
         const now = Date.now();
         const covered = new Set<string>();
         const checks = [];
         const candidates = [];
         for (const { value: memory } of documents) {
-          const source = followupSource(memory, state, now, direct);
+          // A current user check can outlive Main only when the host verified
+          // this source and the author. Do not import other questions or Goals.
+          const exact =
+            memory.checkGroup &&
+            memory.checkGroup !== 'all_groups' &&
+            keys?.includes(memory.checkGroup) &&
+            memory.sources.some(
+              (s) =>
+                s.followupOwner === context.principalId &&
+                s.followupGroup === memory.checkGroup &&
+                memory.evidence.some((e) => e.sourceId === s.sourceId),
+            );
+          const source = followupSource(
+            memory,
+            state,
+            now,
+            (s) => direct(s) || (!!exact && s.followupOwner === context.principalId && trusted(s)),
+          );
           if (memory.type === 'user') {
             // Use a check once, with its current wording. Earlier quotes remain in the Wiki.
             if (!memory.checkScope) continue;
@@ -1247,6 +1269,9 @@ export function createMemoryService(
             if (source && group !== null)
               checks.push({
                 ...(group ? { followupGroup: group } : {}),
+                ...(exact && {
+                  sourceMains: [...new Set(memory.sources.flatMap((s) => s.conversationId ?? []))],
+                }),
                 checkScope: memory.checkScope,
                 sourceId: source.sourceId,
                 text: memory.content,

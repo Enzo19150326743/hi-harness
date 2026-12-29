@@ -254,6 +254,7 @@ function makeComment(
       detail: {
         event_type: type,
         file_token: token,
+        source_resource: { kind: 'document', id: token },
         comment_id: row.comment_id,
         reply_id: item.reply_id,
       },
@@ -365,7 +366,12 @@ async function scan(
         client: {
           os: 'cloud',
           app: 'feishu.docs',
-          detail: { event_type: 'revision', file_token: token, revision },
+          detail: {
+            event_type: 'revision',
+            file_token: token,
+            revision,
+            source_resource: { kind: 'document', id: token },
+          },
         },
         body:
           '飞书文档《' +

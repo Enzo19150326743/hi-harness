@@ -4,7 +4,6 @@ import {
   ApplicationError,
   DecidedEventsBatchSchema,
   type DecisionSnapshot,
-  type Goal,
   type ReceivedEvent,
   type RequestContext,
 } from '@hi-harness/contracts';
@@ -13,6 +12,7 @@ import type { EventDeliveryReceiver, EventService } from '@hi-harness/events';
 import { listActiveGoals } from '@hi-harness/goals';
 import { createPromptService } from '@hi-harness/prompts';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
+import { inactiveSourceGoals } from './followup-group.js';
 import { relatedMainInputs, type ReadFollowupSources } from './main-followups.js';
 import type { defaultScheduleIds } from '../schedules/default-schedules.js';
 
@@ -77,26 +77,7 @@ export async function liveDecisionSnapshot(
         goalConversations.find((item) => item.goalId === entry.goal.goalId)?.conversationId,
       ),
     }));
-  const inactiveGoals: Pick<Goal, 'goalId' | 'goalSessionId' | 'title' | 'state'>[] = [];
-  let cursor: string | undefined;
-  do {
-    const page = await storage.goals.list(context.scope, {
-      limit: 100,
-      filter: { states: ['paused', 'achieved', 'cancelled'] },
-      ...(cursor ? { cursor } : {}),
-    });
-    inactiveGoals.push(
-      ...page.items
-        .filter((goal) => goal.ownerPrincipalId === context.principalId)
-        .map(({ goalId, goalSessionId, title, state }) => ({
-          goalId,
-          goalSessionId,
-          title,
-          state,
-        })),
-    );
-    cursor = page.nextCursor;
-  } while (cursor);
+  const inactiveGoals = await inactiveSourceGoals(storage.goals, context);
   const prompts = createPromptService();
   const mainRouting = await prompts.render({
     id: 'decision.main-routing',
@@ -104,7 +85,9 @@ export async function liveDecisionSnapshot(
     variables: {},
   });
   const relatedInputs = followups
-    ? await relatedMainInputs(followups.read, context, main.conversationId, followups.events)
+    ? await relatedMainInputs(followups.read, context, main.conversationId, followups.events, () =>
+        Promise.resolve(inactiveGoals),
+      )
     : [];
   const checks = relatedInputs.some((item) => item.checkScope)
     ? await prompts.render({ id: 'decision.main-checks', version: '1.0.0', variables: {} })
@@ -155,7 +138,12 @@ export async function liveDecisionSnapshot(
               title: goal.title,
               state: goal.state,
             })),
-            ...inactiveGoals,
+            ...inactiveGoals.map(({ goalId, goalSessionId, title, state }) => ({
+              goalId,
+              goalSessionId,
+              title,
+              state,
+            })),
           ],
         }),
         todo: [],

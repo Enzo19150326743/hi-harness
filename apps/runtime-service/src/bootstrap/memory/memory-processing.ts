@@ -504,6 +504,12 @@ export function createMemoryProcessing(deps: {
           timezone: hostTimezone(),
           // A quoted Main update is context, not the user's own criterion.
           ...(replies.get(m.messageId) ?? { text: m.text }),
+          ...((conversation.purpose ?? 'main') === 'main' &&
+            m.role === 'user' &&
+            !m.origin &&
+            !m.cardResponse &&
+            !m.userInputReply &&
+            !m.sourceRef && { followupOwner: context.principalId }),
           // 对话消息标记为 session 信源，事件消息保留 event，供 wiki 溯源 frontmatter 使用。
           origin: (m.origin ?? 'session') as 'event' | 'session' | 'platform',
           preferenceEligible:

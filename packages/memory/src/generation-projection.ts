@@ -268,7 +268,11 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
         import('@hi-harness/contracts').ConversationView,
         'conversationId' | 'goalId'
       >,
-      options?: { excludeResidentUserProfile?: boolean; eventGroup?: string | null },
+      options?: {
+        excludeResidentUserProfile?: boolean;
+        eventGroup?: string | null;
+        matchesSubject?(scope: string, homes: readonly string[]): boolean;
+      },
     ) {
       return storage.transaction(context, async (tx) => {
         const state = (await tx.get<GenerationState>('memory-state', 'current'))?.value;
@@ -298,6 +302,21 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             !matchesCheckGroup(entry.checkGroup, options.eventGroup)
           )
             continue;
+          if (options?.eventGroup && entry.checkGroup && entry.checkGroup !== 'all_groups') {
+            if (
+              entry.sources.some((s) => s.followupOwner && s.followupOwner !== context.principalId)
+            )
+              continue;
+            if (
+              entry.checkScope &&
+              options.matchesSubject &&
+              !options.matchesSubject(
+                entry.checkScope,
+                entry.sources.flatMap((s) => s.conversationId ?? []),
+              )
+            )
+              continue;
+          }
           if (
             entry.applicability === 'session' &&
             !entry.sources.some((source) => source.conversationId === conversation.conversationId)

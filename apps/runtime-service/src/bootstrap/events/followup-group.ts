@@ -1,20 +1,120 @@
+import { tokenizeMemoryText } from '@hi-harness/memory';
 import { createHash } from 'node:crypto';
 import {
   SourceConversationSchema,
   type DecidedEventsBatch,
   type ConversationView,
   type Event,
+  type Goal,
   type MessageView,
   type OutputInput,
   type RequestContext,
 } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import { type ConversationContextPort, quotedEventDeliveries } from '@hi-harness/conversations';
-import type { EventDelivery, EventService } from '@hi-harness/events';
-import type { StorageService, StorageTransaction } from '@hi-harness/storage';
+import type { EventBatch, EventDelivery, EventService } from '@hi-harness/events';
+import type { SqliteStorageHandle, StorageService, StorageTransaction } from '@hi-harness/storage';
 import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 
-/** A room name can change or be reused. Bind only to consistent channel locators. */
+// Only body values describe new information. Repeated JSON keys, client details and
+// source-provided conversation history must not manufacture a match.
+export function bodyText(body: Event['body']): string {
+  let text = '';
+  function collect(value: Event['body']) {
+    if (typeof value === 'string') text += value.slice(0, 4096 - text.length) + '\n';
+    else if (value && typeof value === 'object') {
+      for (const part of Object.values(value)) {
+        if (text.length >= 4096) break;
+        collect(part);
+      }
+    }
+  }
+  collect(body);
+  return text.trim();
+}
+
+// Match a stable identifier even when the organizer kept surrounding
+// punctuation in the user's literal subject. Do not split compound IDs.
+function codes(text: string) {
+  return [
+    ...new Set(
+      (text.match(/[a-z0-9]+(?:[._:/-][a-z0-9]+)*/g) ?? []).filter(
+        (x) => x.length >= 4 && /[a-z]/.test(x) && /\d/.test(x),
+      ),
+    ),
+  ];
+}
+
+/** A room alone never identifies the subject of a project check. */
+export function matchesSubject(
+  scope: string,
+  normalized: string,
+  terms: ReadonlySet<string>,
+  bound = false,
+) {
+  if (bound) {
+    const ids = codes(scope);
+    if (ids.length === 1) return codes(normalized).includes(ids[0]!);
+  }
+  return /^[a-z0-9]+$/.test(scope) ? terms.has(scope) : normalized.includes(scope);
+}
+
+export type InactiveSourceGoal = Pick<
+  Goal,
+  'homeConversationId' | 'ownerPrincipalId' | 'title' | 'state'
+>;
+
+/** Decision already reads this list. Execution rechecks it once, on demand. */
+export async function inactiveSourceGoals(
+  store: Pick<SqliteStorageHandle['goals'], 'list'>,
+  context: RequestContext,
+) {
+  const rows: (InactiveSourceGoal & Pick<Goal, 'goalId' | 'goalSessionId'>)[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await store.list(context.scope, {
+      limit: 100,
+      filter: { states: ['paused', 'achieved', 'cancelled'] },
+      ...(cursor ? { cursor } : {}),
+    });
+    for (const goal of page.items) {
+      const { goalId, goalSessionId, ownerPrincipalId, homeConversationId, title, state } = goal;
+      if (ownerPrincipalId === context.principalId && state !== 'active')
+        rows.push({ goalId, goalSessionId, ownerPrincipalId, homeConversationId, title, state });
+    }
+    cursor = page.nextCursor;
+  } while (cursor);
+  return rows;
+}
+
+/** A source identifies where to look. It does not restart a stopped project.
+ * Use a full title or a distinct code, never a substring of another project. */
+export function inactiveCheck(
+  goals: readonly InactiveSourceGoal[],
+  context: RequestContext,
+  main: string,
+  homes: readonly string[],
+  subject: string,
+) {
+  const scope = subject.normalize('NFKC').trim().toLowerCase();
+  const ids = codes(scope);
+  return goals.some((g) => {
+    if (
+      g.state === 'active' ||
+      g.ownerPrincipalId !== context.principalId ||
+      (g.homeConversationId !== main && !homes.includes(g.homeConversationId))
+    )
+      return false;
+    const title = g.title.normalize('NFKC').trim().toLowerCase();
+    return (
+      title === scope ||
+      (ids.length === 1 && codes(title).includes(ids[0]!)) ||
+      (/[a-z]/.test(scope) && /\d/.test(scope) && title.split(/[\s()[\]]+/u).includes(scope))
+    );
+  });
+}
+
+/** Opaque source identity. Keep existing room hashes stable across upgrades. */
 export function eventGroup(event: Event): string | null {
   const { app, detail } = event.client;
   const { connection_id: connection, plugin_id: plugin, source_conversation_id: id } = detail;
@@ -25,6 +125,32 @@ export function eventGroup(event: Event): string | null {
     !plugin.trim()
   )
     return null;
+  // The channel owns the resource locator. A URL, a subject line and
+  // arbitrary fields in body/context cannot confer source identity.
+  const resource = detail.source_resource;
+  if (resource !== undefined) {
+    if (
+      !resource ||
+      typeof resource !== 'object' ||
+      Array.isArray(resource) ||
+      !app.trim() ||
+      id !== undefined ||
+      detail.source_conversation !== undefined
+    )
+      return null;
+    const { kind, id: key } = resource;
+    if (
+      (kind !== 'document' && kind !== 'mail' && kind !== 'mail_thread') ||
+      typeof key !== 'string' ||
+      !key.trim() ||
+      key.length > 512
+    )
+      return null;
+    const digest = createHash('sha256')
+      .update(JSON.stringify([plugin, connection, app, kind, key]))
+      .digest('hex');
+    return kind + ':' + digest;
+  }
   const chat = SourceConversationSchema.safeParse(detail.source_conversation).data;
   if (
     !chat ||
@@ -119,10 +245,69 @@ export async function quotedReplies(
   conversation: Pick<ConversationView, 'purpose' | 'conversationId'>,
   messages: readonly MessageView[],
 ) {
+  const sources = new Map<string, { text: string; followupGroup?: string | null }>();
+  // A direct Activity citation has no assistant quote. Recheck the exact
+  // recorded event and Main audience, including a no-action dispatch.
+  const cited = messages.filter(
+    (m) =>
+      m.eventReference &&
+      !m.quote &&
+      m.role === 'user' &&
+      !m.origin &&
+      !m.cardResponse &&
+      !m.userInputReply,
+  );
+  for (const m of cited) sources.set(m.messageId, { text: m.text, followupGroup: null });
+  if (cited.length && (conversation.purpose ?? 'main') === 'main') {
+    await storage.transaction(context, async (tx) => {
+      const pinned = cited.filter((m) => !m.sourceRef && m.eventReference!.decisionBatchId);
+      const ids = [...new Set(pinned.map((m) => m.eventReference!.eventId))];
+      const batches = [...new Set(pinned.map((m) => m.eventReference!.decisionBatchId!))];
+      if (!ids.length) return;
+      const records = await tx.getMany<import('@hi-harness/contracts').EventRecord>('events', ids);
+      const attempts = await tx.getMany<EventBatch>('event_batches', batches);
+      const events = new Map(records.map((r) => [r.value.eventId, r.value.received.event]));
+      const byBatch = new Map(attempts.map((r) => [r.id, r.value]));
+      for (const m of pinned) {
+        const { eventId, decisionBatchId } = m.eventReference!;
+        const event = events.get(eventId);
+        const batch = byBatch.get(decisionBatchId!);
+        const input = batch?.input;
+        if (
+          !event ||
+          !input ||
+          input.batch_id !== decisionBatchId ||
+          !batch.result ||
+          batch.result.batch_id !== decisionBatchId ||
+          m.conversationId !== conversation.conversationId ||
+          eventIdFromRequestId(event.request_id) !== eventId
+        )
+          continue;
+        const main = (target: import('@hi-harness/contracts').EventTarget) =>
+          target.type === 'main_session' && target.id === conversation.conversationId;
+        if (
+          (event.target && !main(event.target)) ||
+          !input.routing_rules.some((r) => main(r.target))
+        )
+          continue;
+        const original = input.events.find((x) => x.event.request_id === event.request_id)?.event;
+        const key = eventGroup(event);
+        if (!original || !key || eventGroup(original) !== key) continue;
+        const entries = batch.result.events.filter((x) => x.event.request_id === event.request_id);
+        const eligible =
+          entries.some((x) => main(x.decision_result.target)) &&
+          entries.every((x) => eventGroup(x.event) === key);
+        if (
+          eligible ||
+          (!entries.length && !event.target && batch.dispatch?.noAction.includes(eventId))
+        )
+          sources.get(m.messageId)!.followupGroup = key;
+      }
+    });
+  }
   const replies = messages.filter(
     (m) => m.quote && m.role === 'user' && !m.origin && !m.cardResponse && !m.userInputReply,
   );
-  const sources = new Map<string, { text: string; followupGroup?: string | null }>();
   if (!replies.length) return sources;
   const prompts = createPromptService();
   for (const m of replies) {
@@ -168,7 +353,34 @@ export async function recallGroup(
   events?: Pick<EventService, 'get'>,
 ) {
   const { conversation, trigger, eventBatch } = input;
-  if (eventBatch) return { eventGroup: batchGroup(eventBatch, conversation.conversationId) };
+  if (eventBatch) {
+    const group = batchGroup(eventBatch, conversation.conversationId);
+    if (!group || trigger.role === 'user') return { eventGroup: group };
+    const inactive = (await input.inactiveEventGoals?.()) ?? [];
+    const material = eventBatch.events
+      .filter(({ decision_result }) => decision_result.tag === 'do')
+      .map(({ event }) => {
+        const body = bodyText(event.decision_preview?.body ?? event.body);
+        return {
+          normalized: body.normalize('NFKC').toLowerCase(),
+          terms: new Set(tokenizeMemoryText(body)),
+        };
+      });
+    return {
+      eventGroup: group,
+      matchesSubject: (scope: string, homes: readonly string[]) =>
+        !inactiveCheck(inactive, context, conversation.conversationId, homes, scope) &&
+        (group.includes(':') ||
+          material.some(({ normalized, terms }) =>
+            matchesSubject(
+              scope.normalize('NFKC').toLowerCase(),
+              normalized,
+              terms,
+              !!homes.length,
+            ),
+          )),
+    };
+  }
   if ((conversation.purpose ?? 'main') !== 'main' || trigger.role !== 'user' || trigger.origin)
     return;
   if (trigger.eventReference) {

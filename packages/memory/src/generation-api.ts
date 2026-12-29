@@ -13,8 +13,10 @@ export const sourceSchema = z.strictObject({
   conversationId: z.string().optional(),
   goalId: z.string().optional(),
   sourceConversation: SourceConversationSchema.optional(),
-  /** Host-only hash of the quoted update's group. Null means no single group was verified. */
+  /** Host-only key of a quoted source. Null means no single source was verified. */
   followupGroup: z.string().nullish(),
+  /** Only the host can associate a verified Main citation with its principal. */
+  followupOwner: z.string().optional(),
   harness: z.string().optional(),
   workspace: z.string().optional(),
   sandbox: z.string().optional(),
@@ -97,7 +99,7 @@ export interface MemoryDocument extends MemoryCandidate {
   updateTime?: string;
   profileReason?: string;
   automaticPreference?: AutomaticPreference;
-  /** A verified group hash, "all_groups" for group updates only, or null if unresolved. */
+  /** An opaque source key, "all_groups" for group updates only, or null if unresolved. */
   checkGroup?: string | null;
   /** Literal subject of a reusable check in the user's own words. */
   checkScope?: string;
@@ -108,7 +110,7 @@ export interface MemoryDocument extends MemoryCandidate {
 export function matchesCheckGroup(restriction: string | null | undefined, group: string | null) {
   return (
     restriction === undefined ||
-    (!!group && (restriction === 'all_groups' || restriction === group))
+    (!!group && ((restriction === 'all_groups' && !group.includes(':')) || restriction === group))
   );
 }
 
@@ -266,6 +268,7 @@ export interface MemoryService {
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
+    filter?: { sourceKeys?: readonly string[] },
   ): Promise<
     readonly {
       sourceId: string;
@@ -274,6 +277,8 @@ export interface MemoryService {
       memoryId?: string;
       checkScope?: string;
       followupGroup?: string;
+      /** The host verified an exact source and its owner at extraction. */
+      sourceMains?: readonly string[];
     }[]
   >;
   scopedPreferences(

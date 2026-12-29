@@ -10,6 +10,7 @@ import { createEventService } from '../../packages/events/dist/index.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createSourceToolService } from '../../packages/tools/dist/index.js';
 import { channelPlugin } from '../../plugins/channels/feishu/dist/index.js';
+import { collectMail, listMail } from '../../plugins/channels/feishu/dist/mail.js';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
 
 test('coordinate a Feishu release through chats, the watched plan and email', async (t) => {
@@ -242,16 +243,26 @@ test('coordinate a Feishu release through chats, the watched plan and email', as
       (e) => e.client.app === 'feishu.im' && JSON.stringify(e.body).includes('发布延期'),
     ),
   );
-  assert.ok(
-    updated.some(
-      (e) => e.client.app === 'feishu.docs' && e.client.detail.event_type === 'revision',
-    ),
-  );
+  const changes = updated.filter((e) => e.client.app === 'feishu.docs');
+  assert.deepEqual(changes.map((e) => e.client.detail.event_type).sort(), [
+    'comment',
+    'reply',
+    'revision',
+  ]);
+  for (const { client } of changes) {
+    assert.equal(client.detail.file_token, 'Doc123');
+    assert.deepEqual(client.detail.source_resource, { kind: 'document', id: 'Doc123' });
+  }
   assert.deepEqual(await mailSubjects(), ['验收完成']);
   await scenario(change);
   await sync(owner, 'mail');
   await sync(owner, 'mail');
   assert.deepEqual((await mailSubjects()).sort(), ['延期确认', '验收完成']);
+  const letters = (await records()).filter((e) => e.client.app === 'feishu.mail');
+  assert.deepEqual(letters.map((e) => e.client.detail.message_id).sort(), ['m3', 'm4']);
+  for (const { client } of letters) {
+    assert.deepEqual(client.detail.source_resource, { kind: 'mail', id: client.detail.message_id });
+  }
   await set('mailRead', false);
   const before = (await commands('+triage')).length;
   await scenario({ mailAt: Date.now() });
@@ -260,4 +271,43 @@ test('coordinate a Feishu release through chats, the watched plan and email', as
   assert.equal((await run('mail_list')).error, 'insufficient_scope');
   assert.ok((await run('chat_list')).chats.length);
   assert.deepEqual((await mailSubjects()).sort(), ['延期确认', '验收完成']);
+});
+
+test('Feishu mail uses only explicit thread identifiers to link messages', async () => {
+  const now = Date.now();
+  const page = await listMail(
+    async () => ({
+      has_more: false,
+      messages: ['thread-1', 'thread-1', 'thread-2', undefined, ' ', 123].map(
+        (thread_id, index) => ({
+          message_id: 'm' + index,
+          thread_id,
+          subject: 'Launch',
+          from: 'qa@example.com',
+          date: String(now),
+        }),
+      ),
+    }),
+    10,
+  );
+  const events = [];
+  await collectMail({ appId: 'app', tenantKey: 'test', openId: 'reader' }, now - 1000, {
+    request: async (key) => (key === 'checkpoint' ? null : page),
+    progress() {},
+    async commit({ event }) {
+      if (event) events.push(event);
+    },
+  });
+  assert.equal(new Set(events.map((event) => event.request_id)).size, 6);
+  assert.deepEqual(
+    events.map((event) => event.client.detail.source_resource),
+    [
+      { kind: 'mail_thread', id: 'thread-1' },
+      { kind: 'mail_thread', id: 'thread-1' },
+      { kind: 'mail_thread', id: 'thread-2' },
+      { kind: 'mail', id: 'm3' },
+      { kind: 'mail', id: 'm4' },
+      { kind: 'mail', id: 'm5' },
+    ],
+  );
 });

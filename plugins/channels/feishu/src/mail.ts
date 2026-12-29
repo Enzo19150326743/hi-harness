@@ -8,6 +8,7 @@ const page = z.object({
   messages: z.array(
     z.object({
       message_id: z.string().min(1),
+      thread_id: z.string().trim().min(1).optional().catch(undefined),
       date: z.string().default(''),
       error: z.string().nullable().default(null),
       from: z.string().default(''),
@@ -42,7 +43,11 @@ export async function listMail(
   const data = page.parse(await run(args));
   if (data.has_more && (!data.page_token || data.page_token === cursor))
     throw new ChannelError('unavailable');
-  return { messages: data.messages, ...(data.has_more ? { nextCursor: data.page_token! } : {}) };
+  const messages = data.messages.map(({ thread_id, ...message }) => ({
+    ...message,
+    ...(thread_id && { thread_id }),
+  }));
+  return { messages, ...(data.has_more ? { nextCursor: data.page_token! } : {}) };
 }
 
 const checkpoint = z.object({ owner: z.string(), since: z.number(), through: z.number() });
@@ -75,7 +80,17 @@ export async function collectMail(
           .update(JSON.stringify(['feishu.mail', owner, item.message_id]))
           .digest('hex'),
         timestamp: new Date(at).toISOString(),
-        client: { os: 'cloud', app: 'feishu.mail', detail: { message_id: item.message_id } },
+        client: {
+          os: 'cloud',
+          app: 'feishu.mail',
+          detail: {
+            message_id: item.message_id,
+            // Only the provider can link messages. A shared sender or subject is insufficient.
+            source_resource: item.thread_id
+              ? { kind: 'mail_thread', id: item.thread_id }
+              : { kind: 'mail', id: item.message_id },
+          },
+        },
         body: { subject: item.subject, from: item.from },
       };
       await run.commit({ event });

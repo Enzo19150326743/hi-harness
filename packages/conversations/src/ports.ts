@@ -94,6 +94,10 @@ export interface ConversationContextPort {
       /** Trusted runtime-selected skill source. */
       additionalSkillWorkspace?: string;
       goalContext?: GoalContext;
+      /** Lazy, scoped to this compilation. Do not serialize this into the prompt. */
+      inactiveEventGoals?: () => Promise<
+        readonly Pick<Goal, 'title' | 'homeConversationId' | 'ownerPrincipalId' | 'state'>[]
+      >;
       /** Brief owned active Goals for the first Main input, not ongoing state injection. */
       activeGoals?: readonly Pick<Goal, 'goalId' | 'title' | 'description'>[];
       /**

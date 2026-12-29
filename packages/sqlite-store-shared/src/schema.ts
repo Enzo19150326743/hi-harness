@@ -321,6 +321,10 @@ export const PROGRESS_META_TASK_INDEX_SQL = `CREATE INDEX IF NOT EXISTS records_
  * kept separate from `PA_MAIN_INDEX_STATEMENTS` so base schema DDL remains strictly v1 (38) compatible.
  */
 export const PA_MAIN_RUNTIME_INDEX_STATEMENTS: readonly string[] = [
+  `CREATE INDEX IF NOT EXISTS records_wiki_source ON records
+    (tenant,account,agent,json_extract(value,'$.checkGroup'),json_extract(value,'$.createdAt') DESC,id)
+    WHERE ${WIKI_VISIBLE} AND json_extract(value,'$.type')='user'
+      AND json_type(value,'$.checkGroup')='text' AND json_type(value,'$.checkScope')='text';`,
   PROGRESS_FEED_TIME_INDEX_SQL,
   PROGRESS_META_TASK_INDEX_SQL,
   // Cover both predicates so a fresh database can seek by run before ANALYZE has collected statistics.

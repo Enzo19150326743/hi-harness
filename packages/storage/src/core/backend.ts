@@ -170,6 +170,8 @@ export interface RecordBackendReader {
       limit: number;
       superseded: string[];
       includeCounts?: boolean;
+      /** Only exact, account-local source checks, without counts. */
+      sourceKeys?: readonly string[];
     },
   ): Promise<{ ids: string[]; counts: { type: string; count: number }[] }>;
   searchEvents(

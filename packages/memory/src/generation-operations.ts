@@ -32,7 +32,7 @@ const operation = z.strictObject({
   check_scope: z.string().nullish(),
   check_source: z
     .strictObject({
-      kind: z.enum(['quoted_group', 'unresolved', 'all_groups']),
+      kind: z.enum(['quoted_group', 'quoted_resource', 'unresolved', 'all_groups']),
       quote: z.string().min(1),
     })
     .nullish(),
@@ -346,7 +346,12 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
 function checkAuthor(op: Operation, candidate: MemoryCandidate, sources: readonly MemorySource[]) {
   const phrase = op.check_source?.quote;
   const subject = op.check_scope?.trim();
-  if (!phrase?.trim()) return;
+  // The subject itself is not independent evidence of a source condition.
+  if (
+    !phrase?.trim() ||
+    phrase.trim().normalize('NFKC').toLowerCase() === subject?.normalize('NFKC').toLowerCase()
+  )
+    return;
   const latest = Math.max(
     ...sources.filter(isTrustedUserSource).map((s) => Date.parse(s.sourceTime)),
   );
@@ -440,11 +445,13 @@ export function planOperation(
   const author = checkAuthor(op, candidate, sources);
   if (op.check_source && op.memory_type === 'user' && op.global === false) {
     const { kind } = op.check_source;
+    const key = author?.followupGroup;
+    const resource = key?.includes(':');
     result.checkGroup =
       kind === 'all_groups' && author
         ? 'all_groups'
-        : kind === 'quoted_group'
-          ? (author?.followupGroup ?? null)
+        : key && kind === (resource ? 'quoted_resource' : 'quoted_group')
+          ? key
           : null;
   } else if (
     result.checkScope &&
