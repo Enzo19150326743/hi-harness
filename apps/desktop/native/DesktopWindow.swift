@@ -150,6 +150,7 @@ private final class DesktopTitlebarDragView: NSView {
     private var developerToolsWindow: NSWindow?
     private weak var developerToolsWebView: WKWebView?
     private var startupComposerLogged = false
+    private var chatPreview: DesktopPreview?
     private var imagePreviews: [DesktopImagePreview] = []
     private lazy var pets = DesktopPets(accounts: accounts, config: config)
     private lazy var companion = DesktopCompanion(accounts: accounts, config: config, pets: pets)
@@ -621,13 +622,17 @@ private final class DesktopTitlebarDragView: NSView {
         companion.togglePanel()
     }
     private func cancelAssets() { for task in assetTasks.values { task.cancel() }; assetTasks.removeAll() }
+    private func closeChatPreview() {
+        chatPreview?.close()
+        chatPreview = nil
+    }
     private func closeImagePreviews() { imagePreviews.forEach { $0.close() }; imagePreviews.removeAll() }
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); sync.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -639,12 +644,13 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return .terminateNow
     }
-    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); pets.close(); companion.close(); collector.cancel(); sync.close() }
+    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); closeChatPreview(); pets.close(); companion.close(); collector.cancel(); sync.close() }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         resetPage()
     }
     private func resetPage() {
+        closeChatPreview()
         companionNavigation.pageEnded()
         unreadPublisher.reset()
         cancelSpeechCapture()
@@ -711,15 +717,6 @@ private final class DesktopTitlebarDragView: NSView {
                 decisionHandler(.cancel)
                 return
             }
-        }
-        // Only the trusted chat page can initiate a sandboxed web preview.
-        if webView === self.webView, navigationAction.targetFrame?.isMainFrame == false,
-           navigationAction.navigationType == .other, navigationAction.sourceFrame.isMainFrame,
-           location.allows(navigationAction.sourceFrame.request.url),
-           let url, url.scheme == "https" || url.scheme == "http",
-           url.host?.isEmpty == false, url.user == nil, url.password == nil {
-            decisionHandler(.allow)
-            return
         }
         decisionHandler(location.allowsNavigation(url, isMainFrame: navigationAction.targetFrame?.isMainFrame != false) ? .allow : .cancel)
     }
@@ -909,7 +906,7 @@ private final class DesktopTitlebarDragView: NSView {
             do {
                 guard !fromDeveloperTools || source === developerToolsWebView else { throw BridgeError(code: "unavailable") }
                 if page != companionNavigation.page,
-                   ["companionReady", "companionContext", "companionNavigationHandled"].contains(method) {
+                   ["companionReady", "companionContext", "companionNavigationHandled", "chatPreview"].contains(method) {
                     throw BridgeError(code: "unavailable")
                 }
                 let result = try await perform(method, input, exportWindow: fromDeveloperTools ? developerToolsWindow : window)
@@ -1065,6 +1062,66 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return file
     }
+    private func previewDocument(_ preview: DesktopPreview, target: URL, revision: String) async throws {
+        guard chatPreview === preview, revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+        let data = try await Task.detached(priority: .userInitiated) { try DesktopAttachmentFile.readResolved(target) }.value
+        guard chatPreview === preview, revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+        try preview.document(data, name: target.lastPathComponent)
+    }
+
+    private func chatPathAction(_ method: String, path: String, input: [String: Any]) async throws -> Any {
+        let revision = identity.revision
+        let roots = try await authorizedFileRoots(input).map(DesktopAttachmentFile.chatFileURL)
+        guard revision == identity.revision, let root = roots.first, input["attachmentId"] == nil,
+              !path.contains("\\"), !path.split(separator: "/").contains(".."),
+              !path.unicodeScalars.contains(where: { $0.properties.isBidiControl })
+        else { throw BridgeError(code: "invalid_request") }
+        let absolute = path.hasPrefix("/")
+        let url = DesktopAttachmentFile.chatFileURL(absolute
+            ? URL(fileURLWithPath: path, isDirectory: false)
+            : root.appendingPathComponent(path, isDirectory: false))
+        let inScope = roots.contains { url.path == $0.path || url.path.hasPrefix($0.path + "/") }
+        let target: URL
+        if !inScope {
+            // No external stat or read. Only a native, one-shot user decision can reveal this path.
+            guard absolute else { throw BridgeError(code: "invalid_request") }
+            if method == "chatPreview" { throw BridgeError(code: "file_outside_workspace") }
+            if method == "inspectChatFile" { return "reveal" }
+            let alert = NSAlert()
+            alert.messageText = DesktopLanguage.text("在 Finder 中查看工作目录外的路径？", "Show a path outside the working folder in Finder?")
+            alert.informativeText = url.path
+            alert.addButton(withTitle: DesktopLanguage.text("取消", "Cancel"))
+            alert.addButton(withTitle: DesktopLanguage.text("在 Finder 中显示", "Show in Finder"))
+            guard await alert.beginSheetModal(for: window) == .alertSecondButtonReturn else { return NSNull() }
+            target = url
+        } else if roots.contains(where: { $0.path == url.path }) {
+            target = url
+        } else {
+            guard FileManager.default.fileExists(atPath: url.path) else { throw BridgeError(code: "not_found") }
+            guard let resolved = DesktopAttachmentFile.resolve(url, within: roots) else { throw BridgeError(code: "file_outside_workspace") }
+            target = resolved
+        }
+        guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
+        guard FileManager.default.fileExists(atPath: target.path) else { throw BridgeError(code: "not_found") }
+        if method == "chatPreview" {
+            guard let preview = chatPreview, preview.id == input["previewId"] as? String,
+                  target.pathExtension.lowercased() == url.pathExtension.lowercased(),
+                  !roots.contains(where: { $0.path == target.path })
+            else { throw BridgeError(code: "invalid_request") }
+            try await previewDocument(preview, target: target, revision: revision)
+            return NSNull()
+        }
+        if method == "inspectChatFile" {
+            return try DesktopAttachmentFile.previewAction(target, limit: input["maxBytes"] as? Int ?? 0)
+        }
+        if try DesktopAttachmentFile.isFolder(target) {
+            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: target.path)
+        } else {
+            NSWorkspace.shared.activateFileViewerSelecting([target])
+        }
+        return NSNull()
+    }
+
     private func importAttachments(_ urls: [URL], root: URL) throws -> [[String: String]] {
         guard urls.count <= 8 else { throw BridgeError(code: "too_many_attachments") }
         return try urls.map { url in
@@ -1223,6 +1280,43 @@ private final class DesktopTitlebarDragView: NSView {
             companionNavigation.reportConversation(id, deliveryId: input["deliveryId"] as? String)
             companion.viewingDidChange()
             return NSNull()
+        case "chatPreview":
+            guard let webView, let id = input["previewId"] as? String, UUID(uuidString: id) != nil,
+                  let operation = input["operation"] as? String else { throw BridgeError(code: "invalid_request") }
+            if operation == "close" {
+                if chatPreview?.id == id { closeChatPreview() }
+                return NSNull()
+            }
+            if operation == "layout" {
+                if chatPreview?.id == id { try chatPreview?.layout(input["bounds"]) }
+                return NSNull()
+            }
+            guard operation == "open" else { throw BridgeError(code: "invalid_request") }
+            closeChatPreview()
+            let preview = DesktopPreview(id: id, parent: webView)
+            chatPreview = preview
+            do {
+                try preview.layout(input["bounds"])
+                if let address = input["url"] as? String, let url = URL(string: address) {
+                    try preview.navigate(url)
+                } else {
+                    guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
+                          !path.hasPrefix("//"), !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+                    else { throw BridgeError(code: "invalid_request") }
+                    if input["attachmentId"] != nil {
+                        guard path.hasPrefix("/") else { throw BridgeError(code: "invalid_request") }
+                        let revision = identity.revision
+                        let target = try await authorizedChatFile(URL(fileURLWithPath: path), input: input)
+                        try await previewDocument(preview, target: target, revision: revision)
+                    } else {
+                        _ = try await chatPathAction(method, path: path, input: input)
+                    }
+                }
+                return NSNull()
+            } catch {
+                if chatPreview === preview { closeChatPreview() }
+                throw error
+            }
         case "chatPetOverlap":
             guard let frames = input["frames"] as? [[String: Double]], frames.count <= 128 else {
                 throw BridgeError(code: "invalid_request")
@@ -1510,15 +1604,18 @@ private final class DesktopTitlebarDragView: NSView {
                 return try DesktopAttachmentFile.save(data, name: name, root: root)
             }
             return NSNull()
-        case "readWorkspaceImage", "downloadFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
-            guard let path = input["path"] as? String, path.count <= 8192,
-                  path.hasPrefix("/"), !path.hasPrefix("//"),
+        case "readWorkspaceImage", "inspectChatFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
+            let scoped = method == "inspectChatFile" || method == "revealAuthorizedFile" ||
+                (method == "revealLocalFile" && input["conversationId"] != nil)
+            guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
+                  (scoped || path.hasPrefix("/")), !path.hasPrefix("//"),
                   !path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
             else { throw BridgeError(code: "invalid_request") }
             let revision = identity.revision
+            if scoped { return try await chatPathAction(method, path: path, input: input) }
             let url = URL(fileURLWithPath: path).standardizedFileURL
             let local = method == "openLocalFile" || method == "revealLocalFile"
-            if local || method == "revealAuthorizedFile" {
+            if local {
                 let target: URL
                 if local && ["conversationId", "messageId", "artifactId", "runId", "attachmentId"].allSatisfy({ input[$0] == nil }) {
                     // Non-chat actions such as revealing a configured extension folder.
@@ -1533,17 +1630,9 @@ private final class DesktopTitlebarDragView: NSView {
                 } else { NSWorkspace.shared.activateFileViewerSelecting([target]) }
                 return NSNull()
             }
-            let roots = method == "readWorkspaceImage" ? [try await attachmentRoot()] : try await authorizedFileRoots(input)
+            let root = try await attachmentRoot()
             guard revision == identity.revision else { throw BridgeError(code: "identity_changed") }
-            let data = try DesktopAttachmentFile.read(url, roots: roots)
-            if method == "readWorkspaceImage" {
-                return try DesktopAttachmentFile.imageSource(data)
-            }
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = url.lastPathComponent
-            guard await panel.beginSheetModal(for: window) == .OK, let destination = panel.url else { return ["cancelled": true] }
-            try data.write(to: destination, options: .atomic)
-            return ["cancelled": false]
+            return try DesktopAttachmentFile.imageSource(DesktopAttachmentFile.read(url, roots: [root]))
         case "chatRequest":
             guard let path = input["path"] as? String,
                   let verb = input["verb"] as? String, ["GET", "POST"].contains(verb)
@@ -1715,6 +1804,7 @@ private final class DesktopTitlebarDragView: NSView {
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
             closeImagePreviews()
+            closeChatPreview()
             cancelAssets()
             sync.close()
             visibleTaskId = nil

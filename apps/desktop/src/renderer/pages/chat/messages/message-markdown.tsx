@@ -1,9 +1,16 @@
+import { OpenChatPreview } from '../cards/preview-context.js';
+import { chatPreviewPolicy, previewUrl } from '../../../host/preview-policy.js';
 import { useResultToast } from '../../../ui/result-toast.js';
 import { chatInlineImagePath, numberFootnoteIdentifiers } from '@hi-harness/client-sdk';
-import type { ChatMessage } from '@hi-harness/contracts';
+import { type ChatMessage } from '@hi-harness/contracts';
 import type { FileScope } from '../../../host/native-channels.js';
 import type { ImageSource } from '../../../host/chat-client.js';
-import { desktopBridge, installedWindows, windowsRequest } from '../../../host/desktop-bridge.js';
+import {
+  desktopBridge,
+  installedWindows,
+  windowsHost,
+  windowsRequest,
+} from '../../../host/desktop-bridge.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import { t } from '../../../i18n/locale.js';
 import Markdown, {
@@ -189,8 +196,10 @@ export function FileReference({
   path,
   children,
   fileScope,
+  toolbar = false,
   onPreview,
 }: {
+  toolbar?: boolean;
   path: string;
   children: ReactNode;
   onPreview?: () => void;
@@ -198,10 +207,31 @@ export function FileReference({
 }) {
   const native = typeof window !== 'undefined' && Boolean(desktopBridge());
   const { showToast, toast } = useResultToast();
-  async function activate() {
+  const preview = onPreview && chatPreviewPolicy(path) ? onPreview : undefined;
+  const folder = /[\\/]$/.test(path);
+  async function copyPath() {
     try {
-      const { activateFileReference } = await import('../../../host/native-channels.js');
-      const result = await activateFileReference(path, fileScope);
+      if (native) {
+        const { attachmentRequest } = await import('../attachments.js');
+        await attachmentRequest('copyText', { text: path });
+      } else await navigator.clipboard.writeText(path);
+      showToast(t('desktop.markdown.pathCopied'));
+    } catch {
+      showToast(t('desktop.markdown.copyPathFailed'), 'danger');
+    }
+  }
+  const copyOnly = Boolean(onPreview && !preview && !fileScope);
+  async function activate() {
+    if (copyOnly) return copyPath();
+    try {
+      if (preview && (!fileScope || !('conversationId' in fileScope))) return preview();
+      const { activateFileReference, routeChatFile } = await import(
+        '../../../host/native-channels.js'
+      );
+      const result =
+        preview && fileScope && 'conversationId' in fileScope
+          ? await routeChatFile(path, fileScope, preview)
+          : await activateFileReference(path, fileScope);
       if (result === 'copied') showToast(t('desktop.markdown.pathCopied'));
     } catch (error) {
       const code = error instanceof Error ? error.message : String(error);
@@ -216,13 +246,17 @@ export function FileReference({
     }
   }
   const absolute = path.startsWith('/') || windowsDrivePath.test(path);
-  const action = onPreview
-    ? t('desktop.artifacts.previewAction')
-    : installedWindows()
-      ? t('desktop.markdown.revealInExplorer')
-      : native
-        ? t('desktop.markdown.revealInFinder')
-        : t('desktop.markdown.copyPath');
+  const action = copyOnly
+    ? t('desktop.markdown.copyPath')
+    : folder && (native || installedWindows())
+      ? t('desktop.markdown.openDirectory')
+      : preview
+        ? t('desktop.artifacts.previewAction')
+        : installedWindows()
+          ? t('desktop.markdown.revealInExplorer')
+          : native
+            ? t('desktop.markdown.revealInFinder')
+            : t('desktop.markdown.copyPath');
   return (
     <span>
       <button
@@ -234,32 +268,26 @@ export function FileReference({
         }
         data-ui-tooltip={`${action}：${path}`}
         aria-label={`${action}：${path}`}
-        onClick={onPreview ?? (() => void activate())}
+        onClick={() => void activate()}
       >
-        <Icon name="file" />
+        <Icon name={toolbar || folder ? 'folder' : 'file'} />
         <span className="markdown-file-link-label">{children}</span>
       </button>
-      {!native && !onPreview && (
+      {!toolbar && !native && !installedWindows() && !preview && (
         <>
           {' '}
           <code>{path}</code>
         </>
       )}
       {toast}
-      {native && absolute && fileScope && 'conversationId' in fileScope && (
+      {(native || installedWindows()) && fileScope && 'conversationId' in fileScope && (
         <button
           type="button"
-          className="markdown-file-download"
-          aria-label={t('desktop.markdown.downloadTitle', { name: String(path) })}
-          onClick={() =>
-            void import('../../../host/native-channels.js').then(({ downloadAuthorizedFile }) =>
-              downloadAuthorizedFile(fileScope, path).catch(() =>
-                showToast(t('desktop.markdown.downloadFailed'), 'danger'),
-              ),
-            )
-          }
+          className="markdown-file-copy"
+          aria-label={t('desktop.markdown.copyPath')}
+          onClick={() => void copyPath()}
         >
-          {t('desktop.markdown.download')}
+          <Icon name="copy" />
         </button>
       )}
     </span>
@@ -406,7 +434,9 @@ function componentsFor(
     h2({ node: _node, id, ...props }) {
       return <h2 {...props} id={id === 'footnote-label' ? footnotePrefix + 'label' : id} />;
     },
-    a({ node, href, children, title, ...props }) {
+    a: function MessageAnchor({ node, href, children, title, ...props }) {
+      const pane = useContext(OpenChatPreview);
+      const openWeb = onPreview ?? pane;
       const footnoteRef = node?.properties.dataFootnoteRef === true;
       if (href && (footnoteRef || node?.properties.dataFootnoteBackref === '')) {
         return (
@@ -461,7 +491,10 @@ function componentsFor(
           );
         }
       }
-      if (href && (href.startsWith('/') || windowsDriveHref.test(href))) {
+      if (
+        href &&
+        (href.startsWith('/') || windowsDriveHref.test(href) || (fileScope && /^file:/i.test(href)))
+      ) {
         const path = fileLinkPath(href);
         return path ? (
           <FileReference path={path} fileScope={fileScope}>
@@ -471,24 +504,18 @@ function componentsFor(
           <>{children}</>
         );
       }
-      let url: URL;
-      try {
-        url = new URL(href ?? '');
-      } catch {
-        return <>{children}</>;
-      }
-      if (url.username || url.password) return <>{children}</>;
-      return url.protocol === 'http:' || url.protocol === 'https:' ? (
+      const url = previewUrl(href ?? '');
+      return url ? (
         <a
           href={url.href}
           data-ui-tooltip={title ?? url.href}
           rel="noreferrer"
           onClick={
-            onPreview
+            openWeb && (desktopBridge() || windowsHost())
               ? (event) => {
                   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
                   event.preventDefault();
-                  onPreview({ title: textOfChildren(children) || url.hostname, webUrl: url.href });
+                  openWeb({ title: textOfChildren(children) || url.hostname, webUrl: url.href });
                 }
               : undefined
           }

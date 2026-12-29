@@ -1,3 +1,6 @@
+import { useContext } from 'react';
+import { chatPreviewPolicy } from '../../../host/preview-policy.js';
+import { OpenChatPreview } from '../cards/preview-context.js';
 import type { ImageSource } from '../../../host/chat-client.js';
 import { t } from '../../../i18n/locale.js';
 import { FileReference } from './message-markdown.js';
@@ -93,6 +96,7 @@ export function UserMessage({
   sources: readonly SessionReferenceSource[];
   onPreview: (reference: MessageReference) => void;
 }) {
+  const openPreview = useContext(OpenChatPreview);
   const { text, references } = messageReferences(message, sources);
   const segments = userParts(text, references, message.attachments);
   const inline = segments.some((part) => typeof part !== 'string' && 'sourceId' in part);
@@ -119,9 +123,17 @@ export function UserMessage({
               return <ChatImage key={index} image={part.image} name={part.name} />;
             const attachmentId = attachmentIdFromPath(part.path);
             if (!attachmentId) return part.name;
+            const preview =
+              openPreview && chatPreviewPolicy(part.path)?.kind === 'document'
+                ? () => openPreview({ attachmentId, path: part.path, title: part.name })
+                : undefined;
             return (
               <div className="message-markdown" key={index}>
-                <FileReference path={part.path} fileScope={{ attachmentId }}>
+                <FileReference
+                  path={part.path}
+                  fileScope={{ attachmentId }}
+                  {...(preview && { onPreview: preview })}
+                >
                   {part.name}
                 </FileReference>
               </div>

@@ -228,23 +228,13 @@
 .artifact-preview-body .artifact-location.message-markdown {
   margin-bottom: 16px;
 }
-.message-web-preview {
-  display: flex;
+.native-preview {
+  display: grid;
   flex: 1;
   min-height: 0;
-  flex-direction: column;
-}
-.message-web-preview iframe {
-  width: 100%;
-  flex: 1;
-  border: none;
-  background: white;
-  color-scheme: light;
-}
-.message-web-preview p {
-  padding: 10px 20px;
-  margin: 0;
-  font-size: 12px;
+  place-items: center;
+  padding: 20px;
   color: var(--muted);
-  border-top: var(--hh-divider-width) solid var(--line);
+  text-align: center;
+  font-size: 13px;
 }

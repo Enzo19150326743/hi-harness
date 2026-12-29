@@ -1123,14 +1123,19 @@ button .hh-loading {
 .message-markdown .markdown-file-link:hover .markdown-file-link-label {
   text-decoration-color: currentColor;
 }
-.message-markdown .markdown-file-download {
+.message-markdown .markdown-file-copy {
   margin-left: 6px;
   padding: 1px 5px;
   border-radius: 5px;
   color: var(--blue);
   font-size: 12px;
 }
-.message-markdown .markdown-file-download:hover {
+.message-markdown .markdown-file-copy svg {
+  width: 14px;
+  height: 14px;
+  vertical-align: middle;
+}
+.message-markdown .markdown-file-copy:hover {
   background: var(--subtle);
 }
 .message-markdown blockquote {
