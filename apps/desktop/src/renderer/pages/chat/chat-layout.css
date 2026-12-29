@@ -1,6 +1,6 @@
 /* Conversation layout follows the approved prototype; actual data stays in ChatView. */
 .app-main {
-  --artifact-panel-width: 52%;
+  --artifact-panel-width: 56%;
 }
 .chat-view.with-artifact {
   width: calc(100% - var(--artifact-panel-width) - 48px);
@@ -29,23 +29,77 @@
   align-items: center;
   flex-shrink: 0;
   gap: 12px;
-  height: 62px;
-  padding: 0 20px;
+  height: 46px;
+  padding: 0 10px;
   border-bottom: var(--hh-divider-width) solid var(--line);
 }
-.chat-artifact-header > svg {
-  width: 19px;
-  height: 19px;
-  flex-shrink: 0;
-}
-.chat-artifact-header strong {
+.preview-tabs {
+  display: flex;
+  gap: 4px;
   flex: 1;
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.preview-tab {
+  display: flex;
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 82px;
+  align-items: center;
+  color: var(--muted);
+  border-radius: 9px;
+  padding: 2px 3px;
+}
+.preview-tab:is(:hover, [data-active='true']) {
+  background: var(--surface-secondary);
+  color: var(--text);
+}
+.preview-tab[data-active='true'] {
+  min-width: 106px;
+}
+.preview-tab button:first-child {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 7px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 500;
+}
+.preview-tab .preview-tab-title {
+  max-width: clamp(100px, 15vw, 240px);
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
-  font-weight: 550;
+  text-overflow: ellipsis;
+}
+.preview-tab svg,
+.preview-tab .preview-format,
+.preview-tab .icon-button {
+  flex-shrink: 0;
+}
+.preview-tab svg {
+  width: 15px;
+  height: 15px;
+}
+.preview-tab .icon-button {
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+}
+.preview-tab .icon-button svg {
+  width: 12px;
+  height: 12px;
+}
+.preview-tab:not([data-active='true']) .icon-button {
+  position: absolute;
+  right: 2px;
+  background: var(--surface-secondary);
+}
+.preview-tab:not(:hover, :focus-within, [data-active='true']) .icon-button {
+  opacity: 0;
+  pointer-events: none;
 }
 .chat-artifact-panel .artifact-preview {
   display: flex;
@@ -57,10 +111,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 20px;
+  padding: 7px 12px;
+  gap: 8px;
   margin: 0;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 13px;
   border-bottom: var(--hh-divider-width) solid var(--line);
 }
 .chat-artifact-panel .artifact-preview > header .pill {
@@ -71,7 +126,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 28px clamp(20px, 3vw, 52px) 60px;
+  padding: 20px clamp(16px, 2vw, 32px) 40px;
   overscroll-behavior: contain;
   font-size: 15px;
   line-height: 1.85;
@@ -143,9 +198,99 @@
   flex: 1;
   min-height: 0;
 }
-.artifact-preview-body > .artifact-frame {
-  min-height: 60vh;
+.artifact-preview-body[data-kind='html'] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
 }
+.artifact-preview-body[data-kind='html'] > .artifact-frame {
+  min-height: 200px;
+  flex: 1;
+  border: none;
+  border-radius: 0;
+  background: white;
+  color-scheme: light;
+}
+.artifact-preview-body:is([data-kind='image'], [data-kind='audio']) {
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.artifact-preview-body[data-kind='image'] .artifact-image {
+  max-height: calc(100dvh - 136px);
+  object-fit: contain;
+  border-radius: 6px;
+}
+.artifact-preview-body audio {
+  width: min(100%, 480px);
+  margin: auto;
+}
+.artifact-preview-body .artifact-text {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  font:
+    13px/1.75 ui-monospace,
+    monospace;
+  tab-size: 4;
+  user-select: text;
+}
+.artifact-preview-body[data-kind='markdown'] > .message-markdown {
+  font-size: 15px;
+  line-height: 1.75;
+  user-select: text;
+}
+.preview-path {
+  min-width: 0;
+  flex: 1;
+}
+.preview-path > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.preview-path.message-markdown .markdown-file-link,
+.preview-mode,
+.preview-path.message-markdown .markdown-file-copy {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 30px;
+  padding: 4px 9px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: inherit;
+  background: var(--surface);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.preview-path.message-markdown .markdown-file-link {
+  min-width: 0;
+  flex-shrink: 1;
+  margin-right: auto;
+}
+.preview-path .markdown-file-link svg {
+  flex: none;
+}
+.preview-path.message-markdown .markdown-file-link-label {
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  direction: rtl;
+}
+.preview-path.message-markdown button:hover,
+.preview-mode:hover {
+  background: var(--default-hover);
+}
+.artifact-preview > header > .icon-button {
+  flex: none;
+}
+
 .artifact-image-open {
   padding: 0;
   width: 100%;
@@ -242,4 +387,103 @@
 }
 .sidechat-fork-origin:hover {
   text-decoration: underline;
+}
+
+.chat-artifact-panel[data-expanded='true'] {
+  width: 100%;
+}
+.preview-tab-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.preview-resize {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto 0 -8px;
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.preview-resize::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 1px;
+  width: 3px;
+  height: 36px;
+  transform: translateY(-50%);
+  background: var(--line);
+  border-radius: 3px;
+}
+.preview-resize:is(:hover, :focus-visible, :active)::after {
+  background: var(--blue);
+}
+.chat-artifact-panel[data-expanded='true'] .preview-resize {
+  display: none;
+}
+.chat-artifact-header > .icon-button {
+  flex: none;
+  height: 28px;
+  width: 28px;
+}
+.chat-artifact-header > .icon-button svg {
+  width: 16px;
+  height: 16px;
+}
+.chat-artifact-header > .preview-close-all {
+  border-radius: 50%;
+  background: var(--surface-secondary);
+}
+.preview-tab .preview-format {
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+.preview-format[data-format='ppt'] {
+  color: var(--hh-warning-ink, var(--danger));
+}
+.preview-format[data-format='pdf'] {
+  width: 21px;
+  font-size: 8px;
+  color: var(--danger);
+}
+.preview-format[data-format='xls'] {
+  color: var(--hh-success-ink);
+}
+.preview-format[data-format='doc'] {
+  color: var(--blue);
+}
+.preview-tab:not(:hover, :focus-within, [data-active='true'])
+  + .preview-tab:not(:hover, [data-active='true'])::before {
+  content: '';
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+}
+@media (max-width: 900px) {
+  .preview-resize,
+  .preview-expand {
+    display: none;
+  }
+}
+.artifact-preview-body[data-kind='image'][data-zoomed='true'] {
+  align-items: flex-start;
+  overflow: auto;
+}
+.artifact-preview-body[data-zoomed='true'] .artifact-image-open {
+  width: max-content;
+  min-width: 100%;
+  max-width: none;
+  cursor: zoom-out;
+}
+.artifact-preview-body[data-kind='image'][data-zoomed='true'] .artifact-image {
+  max-width: none;
+  max-height: none;
 }

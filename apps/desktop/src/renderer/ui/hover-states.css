@@ -99,7 +99,7 @@ summary:not(:where(.tab-card-hit)):active {
   .composer .send,
   .message-source,
   .message-markdown .markdown-file-link,
-  .message-markdown .markdown-file-download,
+  .message-markdown .markdown-file-copy,
   .chat-drawer > button,
   .sidechat-create-menu > button,
   .runs-tabs button,

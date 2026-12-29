@@ -32,6 +32,31 @@ async function readImportedImage(tmp, workspace, file) {
   }
 }
 
+test('native chat targets distinguish folders, files and outside links without authorizing their contents', async (t) => {
+  const tmp = await mkdtemp(join(tmpdir(), 'hh-chat-target-'));
+  t.after(() => rm(tmp, { recursive: true, force: true }));
+  const project = join(tmp, 'project');
+  const folder = join(project, 'folder.md');
+  await mkdir(folder, { recursive: true });
+  await writeFile(join(folder, 'demo.dmg'), 'fixture');
+  const url = new URL(
+    'http://localhost/windows-host/file?action=chatTarget&conversationId=c&messageId=m',
+  );
+  const resolve = (path, roots = [project]) => {
+    url.searchParams.set('path', path);
+    return windowsAttachment(null, url, tmp, () => {}, roots);
+  };
+  assert.equal((await resolve(folder)).directory, true);
+  assert.equal((await resolve('folder.md/demo.dmg')).size, 7);
+  assert.deepEqual(await resolve(join(tmp, 'missing.dmg')), { external: true });
+  await assert.rejects(resolve('../outside'));
+  await assert.rejects(resolve(folder, []));
+  await symlink(tmp, join(project, 'escape'), process.platform === 'win32' ? 'junction' : 'dir');
+  await assert.rejects(resolve('escape'));
+  url.searchParams.set('attachmentId', 'fake');
+  await assert.rejects(resolve(folder));
+});
+
 test('Windows message images, file actions and draft copies stay within the selected roots', async (t) => {
   const tmp = await mkdtemp(join(tmpdir(), 'hh-message-files-'));
   t.after(() => rm(tmp, { recursive: true, force: true }));
@@ -108,6 +133,7 @@ test(
         'apps/desktop/native/RuntimeLog.swift',
         'apps/desktop/native/DesktopLocation.swift',
         'apps/desktop/native/DesktopAttachments.swift',
+        'apps/desktop/native/DesktopPreview.swift',
         'tests/desktop/native-attachments.swift',
         '-o',
         executable,

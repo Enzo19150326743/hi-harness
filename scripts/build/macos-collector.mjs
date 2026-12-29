@@ -103,6 +103,7 @@ const sources = [
   'apps/desktop/native/CollectorApp.swift',
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/DesktopWindow.swift',
+  'apps/desktop/native/DesktopPreview.swift',
   'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',

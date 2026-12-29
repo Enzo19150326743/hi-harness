@@ -7,6 +7,7 @@ import {
   resolveWorkspaceFile,
 } from '@hi-harness/fs';
 import { CHAT_ATTACHMENT_ID_PATTERN } from '@hi-harness/contracts/chat-attachment';
+import { lstat, realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 
@@ -32,6 +33,40 @@ function validName(name) {
   );
 }
 
+// Resolve metadata only for the authenticated native host. Never probe an outside path.
+async function chatTarget(roots, name) {
+  if (
+    roots.length !== 1 ||
+    !path.isAbsolute(roots[0]) ||
+    !name ||
+    name.length > 8192 ||
+    /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ||
+    name.split(/[\\/]/).includes('..') ||
+    (process.platform === 'win32' && (/^[\\/]/.test(name) || /^[A-Za-z]:(?![\\/])/.test(name)))
+  )
+    throw invalid();
+  const root = roots[0];
+  const relative = path.relative(root, path.resolve(root, name));
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
+    if (!path.isAbsolute(name)) throw invalid();
+    return { external: true };
+  }
+  const base = await realpath(root);
+  let target = base;
+  for (const part of relative ? relative.split(path.sep) : []) {
+    if (!validName(part)) throw invalid();
+    target = path.join(target, part);
+    if ((await lstat(target)).isSymbolicLink()) throw invalid();
+  }
+  const resolved = await realpath(target);
+  const suffix = path.relative(base, resolved);
+  if (suffix === '..' || suffix.startsWith('..' + path.sep) || path.isAbsolute(suffix))
+    throw invalid();
+  const stat = await lstat(resolved);
+  if (!stat.isDirectory() && !stat.isFile()) throw invalid();
+  return { path: resolved, directory: stat.isDirectory(), size: stat.size };
+}
+
 export async function windowsAttachment(
   request,
   url,
@@ -53,6 +88,11 @@ export async function windowsAttachment(
     return saveAttachment(Buffer.concat(chunks, size), name, workspace, checkIdentity);
   }
   const filename = url.searchParams.get('path');
+  if (url.pathname === '/windows-host/file' && url.searchParams.get('action') === 'chatTarget') {
+    if (!url.searchParams.has('conversationId') || url.searchParams.has('attachmentId'))
+      throw invalid();
+    return chatTarget(roots, filename);
+  }
   if (!filename || !path.isAbsolute(filename) || filename.length > 8192) throw invalid();
   if (process.platform === 'win32' && !/^[A-Za-z]:[\\/]/.test(filename)) throw invalid();
   const attachmentId = url.searchParams.get('attachmentId');

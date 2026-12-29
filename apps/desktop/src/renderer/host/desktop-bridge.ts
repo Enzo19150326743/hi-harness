@@ -3,6 +3,7 @@ type NativeBridge = { postMessage(input: unknown): Promise<unknown> };
 type WindowsAction =
   | 'applyEmbeddingSettings'
   | 'windowsFile'
+  | 'chatPreview'
   | 'chooseProjectDirectory'
   | 'openAccountAuthorization'
   | 'openFeishuAuthorization'

@@ -59,3 +59,74 @@ export type ArtifactPreview =
   | { kind: 'image'; mimeType: string; base64: string }
   | { kind: 'link'; url: string }
   | { kind: 'unavailable'; reason: string; reasonCode?: ArtifactPreviewUnavailableCode };
+
+const textSuffixes = new Set([
+  'txt',
+  'log',
+  'csv',
+  'tsv',
+  'json',
+  'jsonl',
+  'yaml',
+  'yml',
+  'toml',
+  'xml',
+  'ini',
+  'properties',
+  'sql',
+  'py',
+  'js',
+  'mjs',
+  'cjs',
+  'ts',
+  'jsx',
+  'tsx',
+  'vue',
+  'css',
+  'scss',
+  'go',
+  'rs',
+  'java',
+  'kt',
+  'php',
+  'rb',
+  'cs',
+  'c',
+  'h',
+  'cpp',
+  'hpp',
+  'swift',
+  'm',
+  'mm',
+  'sh',
+  'bash',
+  'zsh',
+  'ps1',
+  'svg',
+]);
+
+/** Classification only. File access still requires the original source scope. */
+export function localPreviewPolicy(path: string) {
+  const name = path.split(/[\\/]/).pop() ?? '';
+  const dot = name.lastIndexOf('.');
+  if (dot < 1) return;
+  const suffix = name.slice(dot + 1).toLowerCase();
+  const kind =
+    suffix === 'wav'
+      ? 'audio'
+      : ['png', 'jpg', 'jpeg', 'gif', 'webp'].includes(suffix)
+        ? 'image'
+        : ['md', 'markdown'].includes(suffix)
+          ? 'markdown'
+          : ['html', 'htm'].includes(suffix)
+            ? 'html'
+            : textSuffixes.has(suffix)
+              ? 'text'
+              : undefined;
+  if (!kind) return;
+  return {
+    kind,
+    suffix,
+    maxBytes: (kind === 'image' || kind === 'audio' ? 20 : 5) * 1024 * 1024,
+  } as const;
+}

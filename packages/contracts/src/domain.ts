@@ -99,6 +99,8 @@ export interface RuntimeSessionConfiguration {
 export interface MemoryContextWindowEntry {
   /** SHA-256 of normalized full memory content. */
   hash: string;
+  /** Host-only identity of the local passage that supplied this excerpt. Absent on older windows. */
+  local?: { passageHash: string; revision: number };
   /** Conversation turn index when this memory was actually injected. */
   turn: number;
   /** ISO-8601 timestamp when this memory was actually injected, or empty when undated. */

@@ -122,6 +122,7 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
     public void OnNavigation()
     {
         documentGeneration++;
+        owner.Preview?.Close();
         storagePreview = null;
         if (runtime == null) owner.Codex?.Reset(false);
         notifications?.ClearContext();
@@ -222,8 +223,12 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                     else error = "identity_changed";
                 } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or HttpRequestException) { error = "runtime_unavailable"; }
                 break;
+            case "chatPreview" when value != null && owner.Preview is { } preview:
+                try { await preview.Handle(value, runtime, Current); }
+                catch (Exception ex) { Console.Error.WriteLine("chat_preview: " + ex.GetType().Name); error = "preview_unavailable"; }
+                break;
             case "windowsFile" when runtime != null && value != null:
-                try { await WindowsChatFiles.Act(runtime, value, () => generation == documentGeneration && owner.IsLoaded); }
+                try { result = await WindowsChatFiles.Act(runtime, value, Current, owner); }
                 catch (Exception ex) { Console.Error.WriteLine("windows_file: " + ex.GetType().Name); error = "file_unavailable"; }
                 break;
             case "configureNotificationSources" when notifications != null && value != null:
