@@ -6,6 +6,10 @@ import { join } from 'node:path';
 import { testDirectory } from '../support/test-directory.mjs';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import { createRuntimeConversationService } from '../../packages/conversations/dist/index.js';
+import {
+  createAttentionReadReceipts,
+  projectAttention,
+} from '../../packages/notifications/dist/index.js';
 import { compileConversationContext } from '../../packages/context/dist/index.js';
 import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
 import { createUnifiedOutput } from '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js';
@@ -175,6 +179,7 @@ async function fixture(t, { loseFirstReceipt = false } = {}) {
   });
   const handoff = (id) => conversations.sidechatHandoff(owner, id);
   return {
+    storage,
     state,
     chat,
     conversations,
@@ -527,4 +532,41 @@ test('only the dispatched turn may commit a receipt and only in Main Chat', asyn
       (m) => m.text === 'wrong result',
     ),
   );
+});
+
+test('auto-settled sidechat results are marked seen without hiding later follow-up turns', async (t) => {
+  const f = await fixture(t);
+  const reads = createAttentionReadReceipts(f.storage);
+  const sidechatResults = async (conversationId) => {
+    const projected = projectAttention(await f.conversations.snapshot(owner));
+    const annotated = await reads.annotate(owner, projected);
+    return annotated.items.filter(
+      (item) => item.kind === 'result' && item.conversationId === conversationId,
+    );
+  };
+
+  const stalled = Promise.withResolvers();
+  t.after(() => stalled.resolve());
+  f.state.stall = stalled.promise;
+  const id = await f.dispatch('Review notifications');
+  const received = await f.status(id, 'received');
+  const beforeReport = await sidechatResults(id);
+  assert.equal(beforeReport.length, 1);
+  assert.equal(beforeReport[0].seen, undefined);
+  const reportedRunId = beforeReport[0].runId;
+
+  f.state.stall = undefined;
+  f.state.main = (runId) => f.output(runId, 'Review notifications finished.', [ref(received)]);
+  await f.ask(f.mainId, 'Report the sidechat result');
+  await f.status(id, 'reported');
+  const afterReport = await sidechatResults(id);
+  assert.equal(afterReport.length, 1);
+  assert.equal(afterReport[0].seen, true);
+
+  await f.ask(id, 'Any follow-up findings?');
+  await f.idle(id);
+  const afterFollowUp = await sidechatResults(id);
+  assert.equal(afterFollowUp.length, 2);
+  assert.equal(afterFollowUp.find((item) => item.runId === reportedRunId)?.seen, true);
+  assert.equal(afterFollowUp.find((item) => item.runId !== reportedRunId)?.seen, undefined);
 });
