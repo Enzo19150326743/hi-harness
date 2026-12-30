@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Lexer } from 'marked';
 import { codeRuns } from '@hi-harness/client-sdk/code';
 import {
   linkedArtifact,
@@ -9,6 +10,17 @@ import {
   tableColumns,
   sameBlock,
 } from '../dist/ui/markdown.js';
+
+test('mobile fences preserve nested code and leave other Marked lexers unchanged', () => {
+  const source = '> ~~~~md\n> a  \n> ~~~~`\n> \n> \t~~~~~\t\n> After';
+  const original = Lexer.lex(source);
+  const [quote] = parseMarkdownBlocks(source);
+  assert.deepEqual(quote.blocks, [
+    { type: 'code', language: 'md', code: 'a  \n~~~~`\n' },
+    { type: 'paragraph', text: 'After' },
+  ]);
+  assert.deepEqual(Lexer.lex(source), original);
+});
 
 test('tables interrupt prose, keep escaped and inline pipes, and align missing cells', () => {
   const [text, table] = parseMarkdownBlocks(

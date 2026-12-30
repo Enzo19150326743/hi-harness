@@ -33,7 +33,8 @@ test('chat renders scoped images in order, loads visible ones and previews cache
       await button.onPress();
     });
   let saveResult = 'saved';
-  const saved = [],
+  const copied = [],
+    saved = [],
     alerts = [],
     references = [];
   const photos = {
@@ -45,7 +46,7 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   globalThis.chatHost = {
     platform,
     async setStringAsync(text) {
-      globalThis.chatHost.copied = text;
+      copied.push(text);
       return true;
     },
     ListRow({ title, onPress }) {
@@ -219,18 +220,92 @@ test('chat renders scoped images in order, loads visible ones and previews cache
         ),
       ),
     );
+  const stream = (streamingText) => {
+    output.length = 0;
+    buttons.delete('chat.sheet.copyText');
+    return act(async () =>
+      root.render(
+        createElement(StreamingAssistantBlock, {
+          assistantName: 'Agent',
+          status: 'running',
+          streamingText,
+        }),
+      ),
+    );
+  };
   const scroll = (top) => act(async () => viewport.scroll({ top, height: 400 }));
 
-  await act(async () =>
-    root.render(
-      createElement(StreamingAssistantBlock, {
-        assistantName: 'Agent',
-        status: 'running',
-        streamingText: '![pending](/Users/me/private',
-      }),
-    ),
-  );
+  await stream('![pending](/Users/me/private');
   assert.deepEqual(output, ['Agent', 'pending']);
+
+  await t.test('shorter and mismatched fences stay inside a tilde block with CRLF', async () => {
+    output.length = 0;
+    await render(['~~~~text', '~~~', '````', '~~~~md', '~~~~', 'After'].join('\r\n'));
+    assert.deepEqual(output, ['Agent', 'text', 'chat.wrapCode', '~~~\n````\n~~~~md', 'After']);
+  });
+
+  const example = `![example](${path})`;
+  for (const [name, open, body, close, quote = ''] of [
+    [
+      'streaming and copying preserve literal Markdown image examples',
+      '```',
+      '```md\n' + example,
+      '````',
+    ],
+    ['a tilde after backticks keeps the fence literal', '```', 'line\n```~\n' + example, '```'],
+    ['a backtick after tildes keeps the fence literal', '~~~', 'line\n~~~`\n' + example, '~~~'],
+    [
+      'a four-space indent keeps the fence and following line in the code',
+      '```',
+      'before\n    ```\nafter',
+      '   ``` \t',
+    ],
+    ['a leading tab keeps a top-level fence literal', '~~~', 'before\n\t~~~\nafter', '~~~'],
+    [
+      'a tab after two quote markers keeps the fence and image example in the code',
+      '~~~',
+      'before\n\t~~~\n' + example,
+      '~~~',
+      '> > ',
+    ],
+    [
+      'a space and tab after a single quote prefix close the code before the paragraph',
+      '~~~',
+      'before\n' + example,
+      ' \t~~~',
+      '> ',
+    ],
+    ['a trailing tab allows the fence to close', '```', 'line', '```\t'],
+  ]) {
+    await t.test(name, async () => {
+      const partial = [open + 'text', ...body.split('\n')].map((line) => quote + line).join('\n');
+      const complete = [partial, quote + close, quote + 'After'].join('\n');
+      copied.length = 0;
+      await stream(partial);
+      assert.deepEqual(output, ['Agent', 'text', 'chat.wrapCode', body]);
+      await stream(complete);
+      assert.deepEqual(output, ['Agent', 'text', 'chat.wrapCode', body, 'After']);
+      await click('chat.sheet.copyText');
+      assert.deepEqual(copied, [body]);
+
+      output.length = 0;
+      buttons.delete('chat.sheet.copyText');
+      await render(complete);
+      assert.deepEqual(output, ['Agent', 'text', 'chat.wrapCode', body, 'After']);
+      await click('chat.sheet.copyText');
+      assert.deepEqual(copied, [body, body]);
+    });
+  }
+
+  await t.test('each quoted fence uses its own column before a lazy continuation', async () => {
+    output.length = 0;
+    copied.length = 0;
+    await render('> ~~~~text\n>  \t~~~\n  > \t~~~~\n>  \t~~~~\n> After\nTail');
+    assert.deepEqual(output, ['Agent', 'text', 'chat.wrapCode', ' \t~~~\n\t~~~~', 'After\nTail']);
+    await click('chat.sheet.copyText');
+    assert.deepEqual(copied, [' \t~~~\n\t~~~~']);
+  });
+
   output.length = 0;
   await render(
     `Before\n![diagram](${path})\nAfter\n\n![web](https://example.org/image.png)\n\n\`\`\`\n![code](${path})\n\`\`\``,
@@ -368,11 +443,12 @@ test('chat renders scoped images in order, loads visible ones and previews cache
   assert.ok(output.includes('missing · chat.imageUnavailable'));
   assert.ok(output.includes('common.retry'));
 
+  copied.length = 0;
   const code = '  const text = "![code](' + path + ')";  \n\n\t// end\n';
   await render('~~~ts\n' + code + '\n~~~');
   const before = calls.length;
   await click('chat.wrapCode');
   await click('chat.sheet.copyText');
-  assert.equal(globalThis.chatHost.copied, code);
+  assert.deepEqual(copied, [code]);
   assert.equal(calls.length, before);
 });
