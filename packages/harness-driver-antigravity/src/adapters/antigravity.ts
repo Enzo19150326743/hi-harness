@@ -70,8 +70,9 @@ export class AntigravityDriver extends AcpSessionDriver {
     return error instanceof AcpRpcError && isStaleModelError(error.message, requested);
   }
 
-  prepareRun(nativeId: string): Promise<void> {
-    return this.prepareModelRecovery(nativeId);
+  override async prepareRun(nativeId: string): Promise<void> {
+    await this.prepareModelRecovery(nativeId);
+    await super.prepareRun(nativeId);
   }
 
   protected override mapFailureReason(error: unknown): RunFailureReason {

@@ -189,7 +189,7 @@ export class WorkBuddyDriver extends AcpSessionDriver {
     }
   }
 
-  async prepareRun(id: string) {
+  override async prepareRun(id: string) {
     const previous = this.sessions.get(id);
     if (!previous?.client.alive || previous.quarantined) {
       const snapshot = previous?.snapshot ?? this.retired.get(id)?.snapshot;
@@ -205,6 +205,7 @@ export class WorkBuddyDriver extends AcpSessionDriver {
       await this.applySessionMode(session.client, id, permission, session.availableModes);
       session.activePermission = permission;
     }
+    await super.prepareRun(id);
   }
   override async setModel(id: string, model?: ModelSelection) {
     await this.prepareRun(id);

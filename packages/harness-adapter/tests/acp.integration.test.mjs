@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { Harness } from '../dist/index.js';
-import { AcpDriver } from '../dist/driver-acp.js';
+import { AcpDriver, AcpSessionDriver, AcpTransportError } from '../dist/driver-acp.js';
 
 const options = {
   cwd: process.cwd(),
@@ -18,6 +18,87 @@ function fixture(t, name = 'test-acp', overrides = {}) {
   t.after(() => harness.dispose());
   return harness;
 }
+
+function sessionFixture(t) {
+  const clients = [];
+  const prompts = [];
+  class SessionDriver extends AcpSessionDriver {
+    mapPermissionMode() {
+      return 'default';
+    }
+    async startClient() {
+      const client = {
+        alive: true,
+        async stop() {
+          this.alive = false;
+        },
+        async request(method, params) {
+          if (method === 'session/new') {
+            return { sessionId: String(clients.length), modes: { currentModeId: 'default' } };
+          }
+          if (method === 'session/close') return {};
+          assert.equal(method, 'session/prompt');
+          prompts.push(params.sessionId);
+          if (this.dropReply) {
+            this.alive = false;
+            throw new AcpTransportError('runtime_connection_lost');
+          }
+          return { stopReason: 'end_turn' };
+        },
+      };
+      clients.push(client);
+      return { client, info: { protocolVersion: 1 }, env: {} };
+    }
+  }
+  const harness = new Harness(new SessionDriver('fixture', options, 'unused', 'Fixture'));
+  t.after(() => harness.dispose());
+  return { harness, clients, prompts };
+}
+
+test('a live ACP peer cannot accept turns for a disconnected session', async (t) => {
+  const { harness, clients, prompts } = sessionFixture(t);
+  const idle = await harness.createConversation();
+  assert.equal((await harness.run(idle.id, 'first')).status, 'completed');
+  const owner = clients.at(-1);
+  const other = await harness.createConversation();
+  owner.alive = false;
+  const caps = await harness.describeCapabilities({ nativeSessionId: idle.nativeId });
+  assert.equal(caps.capabilities['turn.start'].status, 'unavailable');
+  await assert.rejects(harness.run(idle.id, 'second'), /runtime_connection_lost/);
+  assert.equal(harness.getSession(idle.id).outcomeUnknown, false);
+  await harness.closeSession(idle.id);
+  assert.equal((await harness.run(other.id, 'fresh')).status, 'completed');
+  assert.deepEqual(prompts, [idle.nativeId, other.nativeId]);
+});
+
+test('a shared ACP session can disconnect during the before hook without dispatch', async (t) => {
+  const { harness, clients, prompts } = sessionFixture(t);
+  harness.mount({
+    id: 'disconnect',
+    version: '1',
+    hooks: {
+      'run.before': async () => {
+        clients.at(-1).alive = false;
+      },
+    },
+  });
+  const session = await harness.createConversation();
+  await assert.rejects(harness.run(session.id, 'unsent'), /runtime_connection_lost/);
+  await harness.closeSession(session.id);
+  assert.deepEqual(prompts, []);
+});
+
+test('a lost ACP prompt reply keeps the pending run and blocks replay', async (t) => {
+  const { harness, clients, prompts } = sessionFixture(t);
+  const session = await harness.createConversation();
+  clients.at(-1).dropReply = true;
+  const result = await harness.run(session.id, 'sent');
+  assert.equal(result.status, 'unknown');
+  assert.ok(result.nativeId);
+  assert.equal(harness.getSession(session.id).pendingRunId, result.nativeId);
+  await assert.rejects(harness.run(session.id, 'retry'), /reconciliation required/);
+  assert.deepEqual(prompts, [session.nativeId]);
+});
 
 test('ACP validates peer identity before starting conversations', async (t) => {
   const harness = fixture(t, 'wrong executable');
