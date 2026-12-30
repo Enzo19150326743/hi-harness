@@ -1190,6 +1190,7 @@ async function startWithProvider(
                     {
                       ...pack,
                       agentDefinition,
+                      ...(followup?.eventChecks?.length && { eventChecks: followup.eventChecks }),
                     },
                     input.background
                       ? undefined

@@ -42,6 +42,12 @@ import {
 } from '../../apps/runtime-service/dist/bootstrap/conversations/sidechat-dispatch-tools.js';
 import { runPluginCommandFromChat } from '../../apps/runtime-service/dist/plugins/install-command.js';
 
+import { userEvidence, memoryInput } from '../support/automatic-preference.mjs';
+import { createUnifiedOutput } from '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js';
+import { transformConversationPrompt } from '../../apps/runtime-service/dist/bootstrap/conversations/conversation-prompts.js';
+import { mainEventFollowup } from '../../apps/runtime-service/dist/bootstrap/events/main-followups.js';
+import { createMemoryService } from '../../packages/memory/dist/generation.js';
+
 const owner = {
   scope: { tenantId: 'tenant', accountId: 'alice', agentId: 'default' },
   principalId: 'alice',
@@ -1456,6 +1462,132 @@ async function sendLargeEvent(queue, conversationId) {
       (item) => item.turnId === turn.turnId && item.state === 'succeeded',
     ),
   );
+}
+
+for (const phase of ['review', 'desktop', 'unrelated', 'title']) {
+  test('Main rechecks a cited project rule at delivery: ' + phase, async (t) => {
+    const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+    const runtimes = fakeRuntimes();
+    const createdAt = new Date(Date.now() - 60000).toISOString();
+    const text = 'Only compare RX42 conversion for paying accounts.';
+    const sourceId = 'message:rule';
+    const memory = createMemoryService(storage, {
+      model: 'fixture',
+      contextWindow: 128000,
+      generate: async () => ({
+        output: [
+          {
+            type: 'add',
+            memory_type: 'user',
+            title: 'RX42',
+            description: text,
+            content: text,
+            confidence: 0.9,
+            check_scope: 'RX42',
+            global: false,
+            edit_target: null,
+            target: [],
+            occur_date: null,
+            valid_to: null,
+            update_time: createdAt.slice(0, 19).replace('T', ' '),
+            evidence: [{ sourceId, quote: text }],
+          },
+        ],
+      }),
+    });
+    let batch;
+    const bundle = createRuntimeConversationService({
+      storage,
+      runtimes,
+      runtimeProfileId: 'codex',
+      pollIntervalMs: 10,
+      context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
+        async compile(ctx, input) {
+          const followup = await mainEventFollowup(memory.recentFollowupSources, ctx, input);
+          const pack = await compileConversationContext(ctx, input);
+          return transformConversationPrompt(
+            { transformPrompt: async (_, p) => ({ ...p, applied: [], memoryRecalls: [] }) },
+            ctx,
+            input,
+            { ...pack, eventChecks: followup?.eventChecks },
+            { followup },
+          );
+        },
+      }),
+    });
+    const { conversations } = bundle;
+    const release = Promise.withResolvers();
+    let reviewing = false;
+    const outputs = createUnifiedOutput({
+      storage,
+      conversations,
+      scheduler: () => ({ clock: { schedule() {}, cancel() {} } }),
+      now: () => new Date(2026, 10, 23, 12),
+      runtimes: { nativeInferenceModels: async () => [] },
+      reviewModelPriority: ['fixture'],
+      models: {
+        inferenceModelCatalogs: () => [
+          Promise.resolve([{ id: 'fixture', configurationId: 'fixture' }]),
+        ],
+        async complete() {
+          reviewing = true;
+          await release.promise;
+          return JSON.stringify({ decision: 'now', reason: 'New report', category: 'other' });
+        },
+      },
+    });
+    t.after(async () => {
+      release.resolve();
+      await outputs.close();
+      await bundle.close();
+      await storage.close();
+    });
+    const { conversationId } = await conversations.main(owner);
+    const batchInput = memoryInput([
+      userEvidence('rule', text, { conversationId, sourceTime: createdAt, receivedAt: createdAt }),
+    ]);
+    batchInput.environment.now = createdAt;
+    await memory.generate(owner, batchInput);
+    const [{ memoryId }] = await memory.bySource(owner, sourceId);
+    batch = largeEventBatch({ type: 'main_session', id: conversationId });
+    batch.events[0].event.body = 'RX42 paid conversion 8%, previously 9%.';
+    const trigger = { kind: 'event', sourceId: 'test', summary: 'Conversion update' };
+    await conversations.deliver(owner, {
+      conversationId,
+      clientMessageId: 'delivery',
+      text: trigger.summary,
+      wake: 'now',
+      trigger,
+    });
+    await eventually(
+      async () =>
+        runtimes.calls.length &&
+        !(await conversations.activeTurns(owner, conversationId)).turns.length,
+    );
+    const { runId, context: sent } = runtimes.calls[0];
+    assert.ok(sent.instruction.includes(text));
+    assert.equal(sent.eventChecks, undefined);
+    assert.ok(!sent.instruction.includes(memoryId));
+    const input = {
+      reason: 'update',
+      evidenceRefs: [phase === 'unrelated' ? 'different' : 'rule'],
+      content: { type: 'text', text: 'RX42 paid conversion dropped.' },
+    };
+    const call = { origin: { conversationId, runId, trigger }, callId: 'notify' };
+    const { requestId } = await outputs.request(owner, input, call);
+    await eventually(() => reviewing);
+    if (phase === 'title') await memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
+    else if (phase !== 'desktop') await memory.remove(owner, memoryId, null);
+    release.resolve();
+    await eventually(() => outputs.isIdle());
+    const result = await outputs.get(owner, requestId);
+    assert.equal(result.status, phase === 'review' ? 'cancelled' : 'written');
+    if (phase === 'desktop')
+      await memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
+    const claim = await outputs.claim(owner, requestId, 'desktop_notification');
+    assert.equal(!!claim.deliveryId, phase === 'unrelated' || phase === 'title');
+    assert.equal((await outputs.request(owner, input, call)).requestId, requestId);
+  });
 }
 
 test('session tool policy keeps full events when the adapter cannot page', async (t) => {
