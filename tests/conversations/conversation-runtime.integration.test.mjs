@@ -4234,3 +4234,49 @@ test('appendExternalMessageIf commits caller side effects atomically and skips o
   assert.deepEqual(gateAfter?.value, { status: 'done', messageId: appended.messageId });
   assert.equal((await conversations.snapshot(owner)).messages.length, 1);
 });
+
+test('a human turn passes an older background turn waiting on another account', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes({ shutdown: 'succeeded' });
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    maxConcurrentRuns: 1,
+    pollIntervalMs: 10,
+  });
+  t.after(async () => {
+    runtimes.approval.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  async function enqueue(accountId, background) {
+    const ctx = { ...owner, scope: { ...owner.scope, accountId }, principalId: accountId };
+    const { conversationId } = await conversations.main(ctx);
+    const message = { conversationId, clientMessageId: randomUUID(), text: accountId };
+    const { turn } = background
+      ? await conversations.enqueueBackground(ctx, {
+          ...message,
+          trigger: { kind: 'event', sourceId: 'schedule', summary: accountId },
+          policy: { sessionPolicy: 'fresh' },
+        })
+      : await conversations.send(ctx, message);
+    await eventually(async () =>
+      (await conversations.snapshot(ctx)).turns.find(
+        (item) => item.turnId === turn.turnId && item.runId,
+      ),
+    );
+  }
+  await enqueue('active', true);
+  await eventually(() => runtimes.calls.length === 1);
+  await enqueue('waiting', true);
+  await enqueue('user', false);
+  assert.equal(runtimes.calls.length, 1);
+  runtimes.approval.resolve();
+  await eventually(() => runtimes.calls.length === 3);
+  assert.deepEqual(
+    runtimes.calls.map((call) => call.context.scope.accountId),
+    ['active', 'user', 'waiting'],
+  );
+});

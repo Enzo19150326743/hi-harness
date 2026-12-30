@@ -183,6 +183,7 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  maxConcurrentRuns?: number;
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],
