@@ -1,6 +1,6 @@
 # Schedule a check-in
 
-Ask the assistant to return to a particular goal at a particular time. Use the goal conversation so the check-in has the right destination.
+Ask the assistant to return to a particular goal at a particular time. A check-in created in a goal conversation goes there by default. You can schedule new check-ins for active or paused goals only.
 
 ## Describe the work and the time
 
