@@ -247,13 +247,24 @@ export function withEventContext(
     supportsIncrementalHistory: compiler.supportsIncrementalHistory === true,
     async compile(context, input) {
       const reference = input.trigger.eventReference;
+      const source = input.inputTrigger ?? input.runTrigger;
+      let cited: import('@hi-harness/contracts').DecidedEventsBatch | undefined;
       if (reference?.decisionBatchId) {
         const request = await events()?.getRequest(
           context,
           reference.eventId,
           reference.decisionBatchId,
+          (input.conversation.purpose ?? 'main') === 'main' &&
+            input.trigger.role === 'user' &&
+            !input.trigger.origin &&
+            !input.trigger.sourceRef &&
+            (!source || source.kind === 'human')
+            ? input.conversation.conversationId
+            : undefined,
         );
         if (!request) throw new ApplicationError('not_found', 'Decision request not found');
+        if (request.dispatchEvent)
+          cited = { batch_id: reference.decisionBatchId, events: [request.dispatchEvent] };
         const bodies = [request.body, ...(request.additionalBodies ?? [])];
         const original = bodies.map((body, index) => `第 ${index + 1} 批\n${body}`).join('\n\n');
         const trigger = { ...input.trigger, text: `${input.trigger.text}\n\n${original}` };
@@ -292,8 +303,7 @@ export function withEventContext(
           ),
         };
       }
-      const source = input.inputTrigger ?? input.runTrigger;
-      const eventBatch = source?.kind === 'event' ? await targetBatch(source.sourceId) : undefined;
+      const eventBatch = source?.kind === 'event' ? await targetBatch(source.sourceId) : cited;
       const batches = eventBatch ? [eventBatch] : [];
       // Main already stores the target-specific batch. Reuse that snapshot without
       // another storage lookup; legacy clips and non-batch messages stay unchanged.
@@ -356,6 +366,8 @@ export function withEventContext(
                 }),
               }
             : {}),
+          // A citation is external evidence, never a new delivery, recall trigger or schedule.
+          ...(cited ? { eventBatchText: rendered?.texts[0] ?? JSON.stringify(cited) } : {}),
           ...(eventBatch && source?.kind === 'event'
             ? {
                 trigger: { ...input.trigger, text: source.summary },
@@ -374,7 +386,7 @@ export function withEventContext(
         !pack.runtime.toolNames.includes('events_search')
       )
         pack = await compile();
-      if (!eventBatch) return pack;
+      if (!eventBatch || cited) return pack;
       const instructions = eventBatch.events.flatMap(({ event, decision_result }) => {
         const body = event.body;
         return decision_result.tag === 'do' &&

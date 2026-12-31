@@ -145,12 +145,13 @@ export function createEventService(rawDeps: EventDependencies): EventService {
         context,
         async (tx) => (await tx.get<EventBatch>('event_batches', batchId))?.value ?? null,
       ),
-    getRequest: (context, eventId, requestedBatchId) =>
+    getRequest: (context, eventId, requestedBatchId, mainConversationId) =>
       deps.storage.transaction(context, async (tx) => {
         const event = (await tx.get<EventRecord>('events', eventId))?.value;
         if (!event) return null;
         assertCurrentEvent(event);
         const batchId = requestedBatchId ?? event.evaluation?.batchId;
+        let dispatchEvent: DecidedEventsBatch['events'][number] | undefined;
         if (requestedBatchId) {
           const batch = (await tx.get<EventBatch>('event_batches', requestedBatchId))?.value;
           if (
@@ -159,10 +160,19 @@ export function createEventService(rawDeps: EventDependencies): EventService {
             )
           )
             return null;
+          // Reuse this immutable snapshot. The dispatcher's temporary source file is gone.
+          if (mainConversationId && batch.dispatch)
+            dispatchEvent = batch.result?.events.find(
+              ({ event: candidate, decision_result: { target } }) =>
+                candidate.request_id === event.received.event.request_id &&
+                target.type === 'main_session' &&
+                target.id === mainConversationId,
+            );
         }
-        return batchId
-          ? ((await tx.get<DecisionRequest>('event_requests', batchId))?.value ?? null)
-          : null;
+        if (!batchId) return null;
+        const request = (await tx.get<DecisionRequest>('event_requests', batchId))?.value;
+        if (!request) return null;
+        return dispatchEvent ? { ...request, dispatchEvent } : request;
       }),
     getDelivery: (context, deliveryId) =>
       deps.storage.transaction(
