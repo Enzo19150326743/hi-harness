@@ -8,7 +8,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import fs from 'node:fs/promises';
 import { crc32, deflateRawSync } from 'node:zlib';
 import {
   assetContentDigest,
@@ -16,7 +17,7 @@ import {
   createPluginRegistry,
   loadInstalledPlugins,
 } from '../../packages/plugin-sdk/dist/index.js';
-const { zipSync } = createRequire(resolve('packages/plugin-sdk/package.json'))('fflate');
+const { zipSync, unzipSync } = createRequire(resolve('packages/plugin-sdk/package.json'))('fflate');
 const manifest = {
   kind: 'theme',
   contractVersion: 1,
@@ -24,6 +25,8 @@ const manifest = {
   version: '1.0.0',
   name: 'Sample',
 };
+// A 1x1 lossless WebP, independent of the bundled themes.
+const previewWebp = Buffer.from('UklGRhoAAABXRUJQVlA4TA0AAAAvAAAAEAcQERGIiP4HAA==', 'base64');
 const context = (accountId) => ({ scope: { accountId, tenantId: 'test', agentId: 'main' } });
 const archive = (theme) => zipSync({ 'theme.json': Buffer.from(JSON.stringify(theme)) });
 test('declarative themes register without loading code and imports are account scoped', async (t) => {
@@ -81,7 +84,7 @@ test('compact runtime keeps theme resources loadable only under their own direct
   t.after(() => rm(root, { force: true, recursive: true }));
   const dist = join(root, 'dist');
   const path = 'assets/image.webp';
-  const bytes = await readFile('plugins/themes/alpine/assets/preview.webp');
+  const bytes = previewWebp;
   await mkdir(join(root, 'node_modules/test-theme/assets'), { recursive: true });
   await writeFile(join(root, 'node_modules/test-theme', path), bytes);
   const theme = { ...manifest, preview: path };
@@ -169,12 +172,12 @@ test('agent themes require a user run, persist selection without a desktop and p
     root,
   );
   const ctx = { ...context('one'), principalId: 'one' };
-  let text = 'import Tea Garden';
+  let text;
   const tools = createThemeTools(
     themes,
     () => ({
       get: async () => ({ purpose: 'main' }),
-      humanInputsForRun: async () => [{ text }],
+      humanInputsForRun: async () => (text ? [{ text }] : []),
     }),
     async () => root,
   );
@@ -189,15 +192,13 @@ test('agent themes require a user run, persist selection without a desktop and p
     ).output;
   const file = join(root, 'tea.json');
   await writeFile(file, JSON.stringify({ ...manifest, name: 'Tea Garden' }));
-  const args = { path: file, userQuote: text };
+  const args = { path: file };
   assert.equal(
     (await call('theme_import', args, { freshBackground: true })).error,
     'main_chat_required',
   );
-  assert.equal(
-    (await call('theme_import', { ...args, userQuote: 'invented' })).error,
-    'direct_user_instruction_required',
-  );
+  assert.equal((await call('theme_import', args)).error, 'direct_user_instruction_required');
+  text = 'import Tea Garden';
   assert.equal(
     (await call('theme_import', { ...args, path: '../outside.zip' })).error,
     'use_workspace_zip_or_json',
@@ -212,38 +213,38 @@ test('agent themes require a user run, persist selection without a desktop and p
   assert.equal((await call('theme_import', args)).selected, true);
   assert.equal((await call('theme_list', {})).currentId, item.id);
   text = 'switch to official-default';
-  assert.equal(
-    (await call('theme_apply', { id: 'official-default', userQuote: text })).selected,
-    true,
-  );
+  assert.equal((await call('theme_apply', { id: 'official-default' })).selected, true);
   text = 'delete official-default';
   assert.equal(
     (
       await call('theme_delete', {
         id: 'official-default',
         contentDigest: 'a'.repeat(64),
-        userQuote: text,
       })
     ).error,
     'builtin_theme',
   );
-  const deletion = { id: item.id, contentDigest: item.contentDigest, userQuote: '删除这个主题' };
-  text = '不要删除这个主题';
+  const deletion = { id: item.id, contentDigest: item.contentDigest };
+  text = undefined;
   assert.equal((await call('theme_delete', deletion)).error, 'direct_user_instruction_required');
-  await themes.apply(ctx, item.id, item.contentDigest);
-  text = deletion.userQuote;
+  assert.equal(
+    (await call('theme_apply', { id: item.id })).error,
+    'direct_user_instruction_required',
+  );
+  text = 'Apply Tea Garden';
+  assert.equal((await call('theme_apply', { id: item.id })).selected, true);
+  text = 'Delete this theme';
   assert.equal((await call('theme_delete', deletion)).deleted, true);
-  text = args.userQuote;
+  text = 'Import Tea Garden again';
   await call('theme_import', args);
   text = 'delete Tea Garden';
   assert.equal(
-    (await call('theme_delete', { ...deletion, userQuote: text, contentDigest: 'b'.repeat(64) }))
-      .error,
+    (await call('theme_delete', { ...deletion, contentDigest: 'b'.repeat(64) })).error,
     'conflict',
   );
   await themes.apply(ctx, 'official-default', 'a'.repeat(64));
   text = '再试试';
-  assert.equal((await call('theme_delete', { ...deletion, userQuote: text })).deleted, true);
+  assert.equal((await call('theme_delete', deletion)).deleted, true);
   assert.equal((await call('theme_list', {})).items.length, 1);
   assert.ok(changes.length && changes.every((type) => type === 'theme.catalog'));
   stop();
@@ -319,6 +320,34 @@ test('local selection survives restart, protects replacements and resets only on
   assert.equal(changes.length, 5);
   stop();
 });
+test('installing a custom theme cannot reactivate a retired built-in selection', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-retired-theme-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const builtin = { manifest, builtin: true, contentDigest: 'a'.repeat(64) };
+  const old = createManagedThemes(
+    { reserved: (id) => id === manifest.id, catalog: async () => [builtin] },
+    root,
+  );
+  const open = () => createManagedThemes({ reserved: () => false, catalog: async () => [] }, root);
+  for (const startup of [true, false]) {
+    const ctx = context(startup ? 'desktop' : 'agent');
+    await old.apply(ctx, manifest.id, builtin.contentDigest);
+    const themes = open();
+    if (startup) {
+      assert.equal((await themes.catalog(ctx)).currentId, 'official-default');
+      const { assetDirectory } = await import('../../packages/plugin-sdk/dist/asset-packages.js');
+      assert.equal(
+        await readFile(join(assetDirectory(root, ctx), 'current.txt'), 'utf8'),
+        'official-default',
+      );
+    }
+    const item = await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, 'official-default');
+    await themes.apply(ctx, manifest.id, item.contentDigest);
+    await themes.importArchive(ctx, archive(manifest), null);
+    assert.equal((await open().catalog(ctx)).currentId, manifest.id);
+  }
+});
 test('reading an incompatible archive never permits overwriting it without removal', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-theme-legacy-'));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -383,9 +412,16 @@ test('local preferences survive restart and are cleared on removal without a des
   );
   assert.equal((await themes.preferences(other, id, contentDigest)).length, 0);
   await assert.rejects(themes.savePreferences(other, prefs), { code: 'conflict' });
-  await assert.rejects(themes.savePreferences(ctx, pack({ light: { image } })), {
-    code: 'invalid_request',
-  });
+  await themes.savePreferences(ctx, pack({ light: { image, opacity: 0.7 } }));
+  const merged = unzipSync(await open().preferences(ctx, id, contentDigest));
+  assert.deepEqual(Buffer.from(merged[image]), gif);
+  assert.equal(JSON.parse(Buffer.from(merged['preferences.json'])).light.opacity, 0.7);
+  await assert.rejects(
+    themes.savePreferences(ctx, pack({ light: { image: 'assets/missing.gif' } })),
+    {
+      code: 'invalid_request',
+    },
+  );
   await assert.rejects(themes.savePreferences(ctx, pack({ contentDigest: 'b'.repeat(64) })), {
     code: 'conflict',
   });
@@ -488,13 +524,11 @@ test('rejects WebP-SVG polyglots, malformed JPEGs, bad PNG IHDR, zip bombs, and 
     { code: 'invalid_request' },
   );
 
-  // Valid alpine WebP images must still import cleanly
-  const alpinePreview = await readFile('plugins/themes/alpine/assets/preview.webp');
   const imported = await themes.importArchive(
     ctx,
     zipSync({
       'theme.json': Buffer.from(JSON.stringify({ ...manifest, preview: 'assets/preview.webp' })),
-      'assets/preview.webp': alpinePreview,
+      'assets/preview.webp': previewWebp,
     }),
     null,
   );
@@ -550,26 +584,12 @@ test('theme tools expose localization and resolve relative and symlinked workspa
   await mkdir(realWorkspace);
   await mkdir(artifactRoot);
   await symlink(realWorkspace, linkedWorkspace);
-  const builtinAlpine = {
-    manifest: {
-      ...manifest,
-      id: 'alpine',
-      name: '松间雾',
-      localization: { defaultLocale: 'zh-CN', translations: { en: { name: 'Pine Mist' } } },
-    },
-    builtin: true,
-    contentDigest: 'b'.repeat(64),
-  };
+  const official = JSON.parse(await readFile('plugins/themes/default/theme.json', 'utf8'));
   const themes = createManagedThemes(
     {
-      reserved: (id) => id === 'alpine' || id === 'official-default',
+      reserved: (id) => id === official.id,
       catalog: async () => [
-        {
-          manifest: { ...manifest, id: 'official-default' },
-          builtin: true,
-          contentDigest: 'a'.repeat(64),
-        },
-        builtinAlpine,
+        { manifest: official, builtin: true, contentDigest: assetContentDigest(official, []) },
       ],
     },
     root,
@@ -596,8 +616,8 @@ test('theme tools expose localization and resolve relative and symlinked workspa
 
   const listed = await call('theme_list', {});
   assert.equal(
-    listed.items.find((i) => i.id === 'alpine').localization.translations.en.name,
-    'Pine Mist',
+    listed.items.find((i) => i.id === official.id).localization.translations.en.name,
+    'Official Default',
   );
 
   // Relative path in workspace must not be shadowed by artifactRoot
@@ -605,10 +625,7 @@ test('theme tools expose localization and resolve relative and symlinked workspa
     join(realWorkspace, 'rel.json'),
     JSON.stringify({ ...manifest, id: 'rel-theme', name: 'Relative' }),
   );
-  assert.equal(
-    (await call('theme_import', { path: 'rel.json', userQuote: text, apply: false })).installed,
-    true,
-  );
+  assert.equal((await call('theme_import', { path: 'rel.json', apply: false })).installed, true);
 
   // Canonical path under a symlinked workspace root must be accepted
   const canonicalFile = join(await realpath(realWorkspace), 'canon.json');
@@ -616,10 +633,7 @@ test('theme tools expose localization and resolve relative and symlinked workspa
     canonicalFile,
     JSON.stringify({ ...manifest, id: 'canon-theme', name: 'Canonical' }),
   );
-  assert.equal(
-    (await call('theme_import', { path: canonicalFile, userQuote: text, apply: false })).installed,
-    true,
-  );
+  assert.equal((await call('theme_import', { path: canonicalFile, apply: false })).installed, true);
 });
 
 test('disabling official-default theme in plugin policy is rejected and pack.py checks contractVersion and name length', async (t) => {
@@ -653,4 +667,373 @@ test('disabling official-default theme in plugin policy is rejected and pack.py 
   assert.throws(() => execFileSync(python, [script, root, join(root, 'a.zip')], { stdio: 'pipe' }));
   await writeFile(join(root, 'theme.json'), JSON.stringify({ ...manifest, name: 'x'.repeat(65) }));
   assert.throws(() => execFileSync(python, [script, root, join(root, 'b.zip')], { stdio: 'pipe' }));
+});
+
+test('current lookup skips other packages and a full scan preserves cache hits past capacity', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-theme-cache-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ctx = context('catalog');
+  const open = () => createManagedThemes({ reserved: () => false, catalog: async () => [] }, root);
+  const themes = open();
+  let reads = 0;
+  const original = fs.open;
+  const spy = t.mock.method(fs, 'open', (path, ...options) => {
+    if (String(path).endsWith('theme.zip')) reads++;
+    return original(path, ...options);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    spy.mock.restore();
+    syncBuiltinESMExports();
+  });
+  for (let i = 0; i < 80; i++) {
+    const item = await themes.importArchive(ctx, archive({ ...manifest, id: 'sample-' + i }), null);
+    if (i === 0) await themes.apply(ctx, item.manifest.id, item.contentDigest);
+    if ([63, 64, 79].includes(i)) {
+      await themes.catalog(ctx);
+      reads = 0;
+      const second = await themes.catalog(ctx);
+      assert.equal(second.items.length, i + 1);
+      assert.ok(reads <= Math.max(0, i + 1 - 64), 'warm scan reread cached archives');
+    }
+  }
+  reads = 0;
+  const startup = await open().catalog(ctx, true);
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    startup.items.map((i) => i.manifest.id),
+    ['sample-0'],
+  );
+  assert.equal(startup.currentId, 'sample-0');
+});
+
+async function desktopFixture(t, intercept = () => {}) {
+  const root = await mkdtemp(join(tmpdir(), 'hh-theme-roundtrip-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const ctx = { ...context('desktop'), principalId: 'desktop', requestId: 'test', traceId: 'test' };
+  const themes = createManagedThemes({ reserved: () => false, catalog: async () => [] }, root);
+  const a = await themes.importArchive(ctx, archive(manifest), null);
+  const b = await themes.importArchive(ctx, archive({ ...manifest, id: 'alternate' }), null);
+  const { startGateway } = await import('../../packages/gateway/dist/index.js');
+  const { createChatClient } = await import('../../packages/client-sdk/dist/index.js');
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    {
+      status: { execution: 'external' },
+      conversations: {},
+      themes,
+      authenticate: async () => ctx,
+    },
+  );
+  t.after(() => gateway.close());
+  const http = globalThis.fetch;
+  const authorization = 'Bearer fixture';
+  const client = createChatClient({
+    request: async (path, method, body) => {
+      const res = await http(gateway.url + path, {
+        method,
+        headers: { authorization, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal(res.ok, true, path);
+      return res.json();
+    },
+  });
+  const apply = (item) => client.applyTheme(item.manifest.id, item.contentDigest);
+  await apply(a);
+  const { rememberIdentity } = await import(
+    '../../apps/desktop/dist/renderer/host/account-client.js'
+  );
+  const { connectThemes, selectTheme, refreshThemes, current, personalize } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/desktop-theme.js'
+  );
+  const writes = [];
+  let stop;
+  function close() {
+    stop?.();
+    stop = undefined;
+  }
+  t.after(() => {
+    close();
+    rememberIdentity({ revision: null, session: null });
+  });
+  class TestImage {
+    naturalWidth = 1;
+    naturalHeight = 1;
+    async decode() {}
+  }
+  const globals = { document: new EventTarget(), window: new EventTarget(), Image: TestImage };
+  for (const [key, value] of Object.entries(globals)) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() =>
+      old ? Object.defineProperty(globalThis, key, old) : Reflect.deleteProperty(globalThis, key),
+    );
+  }
+  rememberIdentity({ revision: 'local', session: null });
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    if (url === '/hh-theme-archive/preferences') writes.push(unzipSync(options.body));
+    const response = await intercept(url);
+    if (response) return response;
+    return http(gateway.url + url.replace('/hh-theme-archive/', '/v1/themes/archive/'), {
+      ...options,
+      headers: { ...options.headers, authorization },
+    });
+  });
+  stop = connectThemes({
+    client,
+    subscribeThemeChanges: () => () => {},
+    runtimeConnection: { subscribe: () => () => {} },
+  });
+  await refreshThemes();
+  const edit = (mainChatCardColor) => {
+    const skin = current();
+    return personalize({
+      ...skin,
+      source: skin.source ?? skin,
+      theme: { ...skin.theme, appearance: { accent: 'theme', mainChatCardColor } },
+    });
+  };
+  return {
+    a,
+    b,
+    client,
+    apply,
+    selectTheme,
+    refreshThemes,
+    current,
+    edit,
+    close,
+    writes,
+    personalize,
+    themes,
+    ctx,
+  };
+}
+
+test('a slow selection cannot override a newer choice or outlive the picker', async (t) => {
+  const loading = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const { b, selectTheme, current, themes, ctx } = await desktopFixture(t, async (url) => {
+    if (url.endsWith('/alternate/preferences')) {
+      loading.resolve();
+      await resume.promise;
+    }
+  });
+  const newer = await themes.importArchive(ctx, archive({ ...manifest, id: 'newer' }), null);
+  const applied = [];
+  themes.subscribe(ctx, () => applied.push('change'));
+  const slow = selectTheme(b);
+  await loading.promise;
+  await selectTheme(newer);
+  resume.resolve();
+  await slow;
+  assert.equal(current().theme.id, 'newer');
+  assert.equal(applied.length, 1);
+  const { cancelPendingSelection } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/desktop-theme.js'
+  );
+  const leaving = selectTheme(b);
+  cancelPendingSelection();
+  await leaving;
+  assert.equal((await themes.catalog(ctx)).currentId, 'newer');
+});
+
+test('a wallpaper edit preserves another window’s color and refresh reads it back', async (t) => {
+  const { customWallpaper } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/catalog.js'
+  );
+  const { a, themes, ctx, current, personalize, edit, refreshThemes } = await desktopFixture(t);
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  await personalize(customWallpaper(current(), 'light', new Blob([gif], { type: 'image/gif' })));
+  await edit('#AABB29');
+  const read = async () =>
+    JSON.parse(
+      Buffer.from(
+        unzipSync(await themes.preferences(ctx, a.manifest.id, a.contentDigest))[
+          'preferences.json'
+        ],
+      ),
+    );
+  const other = await read();
+  other.colors.mainChatCardColor = '#777777';
+  other.light.opacity = 0.7;
+  other.colors.accent = 'green';
+  await themes.savePreferences(
+    ctx,
+    zipSync({ 'preferences.json': Buffer.from(JSON.stringify(other)) }),
+  );
+  const skin = current();
+  const chat = { ...skin.theme.light.backgrounds.chat, blur: 1 };
+  await personalize({ ...skin, theme: { ...skin.theme, light: { backgrounds: { chat } } } });
+  other.light.blur = 1;
+  assert.deepEqual(await read(), other);
+  await edit('#334455');
+  other.colors.mainChatCardColor = '#334455';
+  assert.deepEqual(await read(), other);
+  await refreshThemes();
+  assert.deepEqual(current().theme.appearance, other.colors);
+  assert.equal(current().theme.light.backgrounds.chat.opacity, 0.7);
+  await personalize(current().source);
+  assert.equal((await themes.preferences(ctx, a.manifest.id, a.contentDigest)).length, 0);
+});
+
+test('first slider edits merge on the original wallpaper and respect a later removal', async (t) => {
+  const { saveOverrides } = await import('../../apps/desktop/dist/renderer/app/themes/catalog.js');
+  const { withWallpaper } = await import('../../apps/desktop/dist/renderer/app/themes/theme.js');
+  const { themes, ctx, selectTheme, current, personalize, refreshThemes } = await desktopFixture(t);
+  const layer = { image: 'assets/wall.gif', opacity: 0.94 };
+  const theme = {
+    ...manifest,
+    id: 'wallpaper',
+    light: { backgrounds: { chat: layer } },
+    dark: { backgrounds: { window: layer } },
+  };
+  const bytes = zipSync({
+    'theme.json': Buffer.from(JSON.stringify(theme)),
+    [layer.image]: Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64'),
+  });
+  await selectTheme(await themes.importArchive(ctx, bytes, null));
+  for (const mode of ['light', 'dark']) {
+    const original = current();
+    const edit = (chat) => ({
+      ...original,
+      source: original.source ?? original,
+      theme: withWallpaper(original.theme, mode, chat),
+    });
+    await saveOverrides(edit({ ...layer, opacity: 0.93 }), 'local', original);
+    await personalize(edit({ ...layer, blur: 1 }));
+    await refreshThemes();
+    assert.deepEqual(current().theme[mode].backgrounds.chat, { ...layer, opacity: 0.93, blur: 1 });
+
+    const saved = current();
+    await saveOverrides(
+      { ...saved, theme: withWallpaper(saved.theme, mode, null) },
+      'local',
+      saved,
+    );
+    await personalize({
+      ...saved,
+      theme: withWallpaper(saved.theme, mode, { ...saved.theme[mode].backgrounds.chat, blur: 2 }),
+    });
+    await refreshThemes();
+    assert.equal(current().theme[mode].backgrounds.chat, null);
+  }
+});
+
+test('a stale blur edit uses the replacement wallpaper without uploading the old file', async (t) => {
+  const { customWallpaper, saveOverrides } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/catalog.js'
+  );
+  const { withWallpaper } = await import('../../apps/desktop/dist/renderer/app/themes/theme.js');
+  const { current, personalize, refreshThemes, writes } = await desktopFixture(t);
+  const png = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  await personalize(customWallpaper(current(), 'light', new Blob([png], { type: 'image/png' })));
+  const stale = current();
+  const replacement = customWallpaper(stale, 'light', new Blob([gif], { type: 'image/gif' }));
+  await saveOverrides(replacement, 'local', stale);
+  await personalize({
+    ...stale,
+    theme: withWallpaper(stale.theme, 'light', { ...stale.theme.light.backgrounds.chat, blur: 1 }),
+  });
+  assert.deepEqual(Object.keys(writes.at(-1)), ['preferences.json']);
+  await refreshThemes();
+  const chat = current().theme.light.backgrounds.chat;
+  assert.deepEqual(chat, { ...replacement.theme.light.backgrounds.chat, blur: 1 });
+  assert.deepEqual(Buffer.from(await current().files[chat.image].arrayBuffer()), gif);
+});
+
+test('selection checks the target before applying and reuses the decoded theme', async (t) => {
+  let reads = 0;
+  const { a, b, client, current, selectTheme } = await desktopFixture(t, (url) => {
+    if (url.endsWith('/alternate/preferences') && ++reads === 1)
+      return Response.json({ error: 'gateway_timeout' }, { status: 503 });
+  });
+  assert.equal((await client.themes(true)).items.length, 1);
+  assert.equal((await client.themes()).items.length, 2);
+  await assert.rejects(selectTheme(b), /gateway_timeout/);
+  assert.equal(current().theme.id, a.manifest.id);
+  assert.equal((await client.themes()).currentId, a.manifest.id);
+  await selectTheme(b);
+  assert.equal(reads, 2);
+  assert.equal(current().theme.id, b.manifest.id);
+  assert.equal((await client.themes()).currentId, b.manifest.id);
+});
+
+test('a switch back waits for edits made while another theme was loading', async (t) => {
+  const loading = Promise.withResolvers(),
+    loaded = Promise.withResolvers();
+  const writing = Promise.withResolvers(),
+    saved = Promise.withResolvers();
+  const order = [];
+  const { a, b, edit, apply, refreshThemes, selectTheme, current } = await desktopFixture(
+    t,
+    async (url) => {
+      if (url.endsWith('/alternate/preferences')) {
+        loading.resolve();
+        await loaded.promise;
+      } else if (url === '/hh-theme-archive/preferences') {
+        writing.resolve();
+        await saved.promise;
+      } else if (url.endsWith('/test-theme/preferences')) order.push('read');
+    },
+  );
+  order.length = 0;
+  await apply(b);
+  const switching = refreshThemes();
+  await loading.promise;
+  const pending = edit('#777777').then(() => order.push('saved'));
+  loaded.resolve();
+  await switching;
+  assert.equal(current().theme.id, b.manifest.id);
+  await writing.promise;
+  const back = selectTheme(a);
+  saved.resolve();
+  await Promise.all([pending, back]);
+  assert.deepEqual(order, ['saved', 'read']);
+  assert.equal(current().theme.appearance.mainChatCardColor, '#777777');
+});
+
+test('disconnect does not discard an accepted color edit', async (t) => {
+  const { a, edit, close, themes, ctx } = await desktopFixture(t);
+  const pending = edit('#123456');
+  close();
+  await pending;
+  const bytes = await themes.preferences(ctx, a.manifest.id, a.contentDigest);
+  assert.equal(
+    JSON.parse(Buffer.from(unzipSync(bytes)['preferences.json'])).colors.mainChatCardColor,
+    '#123456',
+  );
+});
+
+test('color changes reuse the previously saved wallpaper', async (t) => {
+  const { customWallpaper } = await import(
+    '../../apps/desktop/dist/renderer/app/themes/catalog.js'
+  );
+  const { personalize, current, writes, edit } = await desktopFixture(t);
+  const gif = Buffer.from('R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==', 'base64');
+  await personalize(customWallpaper(current(), 'light', new Blob([gif], { type: 'image/gif' })));
+  assert.equal(Object.keys(writes[0]).length, 2);
+  await edit('#555529');
+  assert.deepEqual(Object.keys(writes[1]), ['preferences.json']);
+  assert.equal(current().theme.appearance.mainChatCardColor, '#555529');
+});
+
+test('desktop sends the original truncated ZIP for validation without changing selection', async (t) => {
+  const { themes, ctx } = await desktopFixture(t);
+  const { installSkin } = await import('../../apps/desktop/dist/renderer/app/themes/catalog.js');
+  const { readPackage } = await import('../../apps/desktop/dist/renderer/app/themes/archive.js');
+  const broken = archive({ ...manifest, id: 'broken' }).slice(0, -22);
+  const file = new File([broken], 'broken.zip');
+  await assert.rejects(
+    async () => installSkin(file, await readPackage(file), 'local'),
+    /invalid_request/,
+  );
+  const catalog = await themes.catalog(ctx);
+  assert.equal(catalog.items.length, 2);
+  assert.equal(catalog.currentId, manifest.id);
 });

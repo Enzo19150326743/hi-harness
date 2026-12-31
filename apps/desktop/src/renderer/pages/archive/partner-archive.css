@@ -259,3 +259,18 @@ dialog.archive-editor-dialog {
 .archive-appearance .pet-hint {
   margin-block: 10px 0;
 }
+.archive-save-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--hh-control-radius);
+  background: var(--hh-settings-field-surface);
+}
+.archive-save-error p {
+  flex: 1 1 280px;
+}
+.archive-editor-dialog .settings-form-actions {
+  flex-wrap: wrap;
+}

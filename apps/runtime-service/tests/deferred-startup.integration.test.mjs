@@ -286,7 +286,10 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
     [
       "import { createServer } from 'node:http';",
       "import { writeFileSync } from 'node:fs';",
-      `writeFileSync(${JSON.stringify(configTrace)}, JSON.stringify([process.env.OPENCODE_CONFIG, process.env.OPENCODE_CONFIG_DIR]));`,
+      `writeFileSync(${JSON.stringify(configTrace)}, JSON.stringify({`,
+      '  file: process.env.OPENCODE_CONFIG, directory: process.env.OPENCODE_CONFIG_DIR,',
+      '  retries: process.env.npm_config_fetch_retries, timeout: process.env.npm_config_fetch_timeout,',
+      '}));',
       "const port = Number(process.argv[process.argv.indexOf('--port') + 1]);",
       'const server = createServer((req, res) => {',
       "  res.writeHead(200, { 'content-type': 'application/json' });",
@@ -324,7 +327,12 @@ test('createManagedHarnesses registerSaved gates waitUntilReady until startSaved
   await readyPromise;
   assert.equal(readyResolved, true);
   assert.equal(registered[0].isStarting(), false);
-  assert.deepEqual(JSON.parse(await readFile(configTrace, 'utf8')), [configFile, configDirectory]);
+  assert.deepEqual(JSON.parse(await readFile(configTrace, 'utf8')), {
+    file: configFile,
+    directory: configDirectory,
+    retries: '0',
+    timeout: '15000',
+  });
   const { directory, writeProviders } = registered[0].driver.options;
   await writeProviders({ 'hh-local': { name: 'Local' } });
   const overlay = JSON.parse(await readFile(join(directory, '..', 'opencode.json'), 'utf8'));

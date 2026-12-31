@@ -18,6 +18,7 @@ import { useLocale } from '../../i18n/locale';
 import { useChatCoordinator } from '../../session/chat-coordinator';
 import { AppBar, Button, IconButton, MobileIcon } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
+import { ChatImage } from '../chat/ChatImage';
 import { safeExportFilename } from './export-filename';
 
 export function ArtifactPreviewScreen({
@@ -44,6 +45,7 @@ export function ArtifactPreviewScreen({
       setLoading(false);
       return;
     }
+    setPreview(null);
     setLoading(true);
     setError(null);
     void client
@@ -62,6 +64,8 @@ export function ArtifactPreviewScreen({
     };
   }, [artifact.id, client, conversationId]);
 
+  const imageUri =
+    preview?.kind === 'image' ? `data:${preview.mimeType};base64,${preview.base64}` : '';
   const canShareFile =
     preview != null &&
     (preview.kind === 'markdown' ||
@@ -151,11 +155,19 @@ export function ArtifactPreviewScreen({
               </Text>
             </View>
           ) : preview.kind === 'image' ? (
-            <Image
-              source={{ uri: `data:${preview.mimeType};base64,${preview.base64}` }}
-              style={[styles.previewImage, { backgroundColor: theme.colors.surfaceSubtle }]}
-              resizeMode="contain"
-            />
+            <ChatImage
+              image={{
+                uri: imageUri,
+                label: artifact.title || t('chat.image'),
+                sourceKey: 'artifact:' + artifact.id,
+              }}
+            >
+              <Image
+                source={{ uri: imageUri }}
+                style={[styles.previewImage, { backgroundColor: theme.colors.surfaceSubtle }]}
+                resizeMode="contain"
+              />
+            </ChatImage>
           ) : preview.kind === 'audio' ? (
             <View
               style={[

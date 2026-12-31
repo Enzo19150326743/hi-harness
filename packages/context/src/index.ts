@@ -5,7 +5,8 @@ export {
   compileDecisionContext,
   compileMemoryDecisionContext,
 } from './decision.js';
-export { compileConversationContext, goalEventMaterial } from './conversation.js';
+export { goalEventMaterial, renderEventBatches } from './event-material.js';
+export { compileConversationContext } from './conversation.js';
 export {
   enterpriseContextFile,
   enterpriseContextMaxChars,
@@ -27,5 +28,6 @@ export {
 } from './memory.js';
 export { restoredHistory, restoredHistoryMaxChars, writeTranscript } from './transcript.js';
 
+export { isCurrentUserProfile } from './conversation.js';
 export { createSessionReferenceService } from './session-references.js';
 export { mainGoalDueLimit, taskTimeText } from './task-view.js';

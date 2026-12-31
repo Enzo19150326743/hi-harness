@@ -8,6 +8,17 @@ import type {
 
 export const referenceMenuLimit = 3;
 
+export function chatReferenceSources(
+  catalog: readonly SessionReferenceSource[],
+  profileId?: string,
+) {
+  const rank = (source: SessionReferenceSource) =>
+    !source.profileId ? 1 : source.profileId === profileId ? 0 : 2;
+  return catalog
+    .filter((source) => source.crossProfile || !source.profileId || source.profileId === profileId)
+    .sort((a, b) => rank(a) - rank(b));
+}
+
 export function isSearchableReferenceSource(source: SessionReferenceSource) {
   return source.searchable === true;
 }

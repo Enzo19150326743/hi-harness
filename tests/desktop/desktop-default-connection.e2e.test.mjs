@@ -1,9 +1,10 @@
 import { piInstallations } from '../fixtures/pi-cli.mjs';
 import assert from 'node:assert/strict';
 import { appendFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1002,4 +1003,135 @@ test('a hung tool catalog times out, reaps its child, and lets retry use a fresh
   assert.equal((await host.startDesktopDefault(owner, 'codex', true)).availability, 'ready');
   assert.equal(children, 2);
   assert.equal(reaped, 1);
+});
+
+test('remote Codex protects borrowed logins and refreshes custom CLI identity across reconnects', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'remote-codex-'));
+  const previous = new Map(
+    ['HOME', 'USERPROFILE', 'CODEX_HOME'].map((key) => [key, process.env[key]]),
+  );
+  const host = join(root, '.codex');
+  const snapshot = join(root, 'snapshot');
+  const storage = await openSqliteStorage({ dataRoot: root });
+  let runtime;
+  t.after(async () => {
+    await runtime?.close();
+    await storage.close();
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await rm(root, { recursive: true, force: true });
+  });
+  process.env.HOME = process.env.USERPROFILE = root;
+  process.env.CODEX_HOME = host;
+  await mkdir(host);
+  await mkdir(snapshot);
+  const alias = join(root, 'alias');
+  const hostAlias = join(root, 'hostAlias');
+  await symlink(snapshot, alias, 'junction');
+  await symlink(host, hostAlias, 'junction');
+  const payload = Buffer.from(
+    JSON.stringify({ exp: Math.floor(Date.now() / 1000) + 3600 }),
+  ).toString('base64url');
+  await writeFile(
+    join(host, 'auth.json'),
+    JSON.stringify({
+      auth_mode: 'chatgpt',
+      tokens: { account_id: 'A', access_token: 'fixture.' + payload + '.fixture' },
+    }),
+  );
+  const { prepareLocalCodexLogin } = await import('../../packages/credentials/dist/index.js');
+  const original = await readFile(join(host, 'auth.json'), 'utf8');
+  await prepareLocalCodexLogin(hostAlias, 'another-account');
+  await prepareLocalCodexLogin(hostAlias);
+  assert.equal(await readFile(join(host, 'auth.json'), 'utf8'), original);
+  const script = join(root, 'custom.cjs');
+  await writeFile(
+    script,
+    `
+    const fs=require('node:fs');
+    const auth=require('node:path').join(process.env.CODEX_HOME,'auth.json');
+    let account=fs.existsSync(auth)?JSON.parse(fs.readFileSync(auth)).tokens.account_id:'none';
+    require('node:readline').createInterface({input:process.stdin}).on('line', line=>{
+      const {id,method,params}=JSON.parse(line);
+      if(id===undefined)return;
+      if(method==='account/login/start')account=params.chatgptAccountId;
+      const result=method==='initialize'?{userAgent:'codex/0.171.0'}:
+        method==='thread/start'?{thread:{id:account,cwd:process.cwd(),status:{type:'idle'}}}:
+        method==='model/list'?{data:[{model:account,displayName:account,isDefault:true}]}:
+        method==='account/read'?{requiresOpenaiAuth:false}:{};
+      console.log(JSON.stringify({id,result}));
+    });
+  `,
+  );
+  const config = join(root, 'runtime.json');
+  const profile = { kind: 'codex', cwd: root, command: process.execPath, commandArgs: [script] };
+  const localCodexAccountKey = createHash('sha256').update('B').digest('hex');
+  for (const invalid of [
+    { reuseLocalCodexLogin: true, localCodexAccountKey },
+    { codexHome: snapshot, localCodexAccountKey },
+    { reuseLocalCodexLogin: true },
+  ]) {
+    await writeFile(
+      config,
+      JSON.stringify({ profiles: [{ ...profile, profileId: 'invalid', ...invalid }] }),
+    );
+    await assert.rejects(async () => {
+      const unexpected = await assembleRuntime(storage, owner, config, {
+        storage,
+        remoteGateway: true,
+        sharedProfiles: true,
+      });
+      await unexpected.close();
+    }, /invalid_runtime_configuration/);
+  }
+  assert.equal(await readFile(join(host, 'auth.json'), 'utf8'), original);
+  await writeFile(
+    config,
+    JSON.stringify({
+      profiles: [
+        { ...profile, profileId: 'borrowed', codexHome: snapshot, reuseLocalCodexLogin: true },
+        ...['A', 'B'].map((id) => ({
+          ...profile,
+          profileId: 'bound-' + id,
+          codexHome: hostAlias,
+          codexHistoryHome: host,
+          reuseLocalCodexLogin: true,
+          localCodexAccountKey: createHash('sha256').update(id).digest('hex'),
+        })),
+        { ...profile, profileId: 'alias', codexHome: alias },
+        { ...profile, profileId: 'host', codexHome: hostAlias },
+        { ...profile, profileId: 'independent', codexHome: root },
+      ],
+    }),
+  );
+  runtime = await assembleRuntime(storage, owner, config, {
+    storage,
+    remoteGateway: true,
+    sharedProfiles: true,
+  });
+  for (const id of ['borrowed', 'alias', 'host'])
+    assert.equal((await runtime.codexTarget(owner, id)).readOnly, true);
+  assert.equal((await runtime.codexTarget(owner, 'borrowed')).borrowedStatus, 'localChatgpt');
+  assert.equal((await runtime.codexTarget(owner, 'independent')).readOnly, false);
+  const account = async (id) => (await runtime.runtimes.models(owner, id))[0].id;
+  assert.equal(await account('borrowed'), 'A');
+  assert.equal((await runtime.codexTarget(owner, 'bound-B')).borrowedStatus, 'signedOut');
+  assert.equal(await account('bound-A'), 'A');
+  await assert.rejects(account('bound-B'), /Codex account/);
+  const sidechat = async (id) =>
+    (await runtime.runtimes.workspace(owner, id)).createThread({ projectId: null });
+  assert.equal((await sidechat('bound-A')).id, 'A');
+  await assert.rejects(sidechat('bound-B'), { code: 'unavailable' });
+  assert.equal(await readFile(join(host, 'auth.json'), 'utf8'), original);
+  assert.equal(await account('independent'), 'none');
+  const file = join(root, 'auth.json');
+  await writeFile(file, JSON.stringify({ tokens: { account_id: 'B' } }));
+  await runtime.runtimes.invalidateManagedCredentials('codex');
+  assert.equal(await account('independent'), 'B');
+  await rm(file);
+  await runtime.runtimes.invalidateManagedCredentials('codex');
+  assert.equal(await account('independent'), 'none');
+  assert.equal(await account('borrowed'), 'A');
 });

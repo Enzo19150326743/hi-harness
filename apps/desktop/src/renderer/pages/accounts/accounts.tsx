@@ -1,3 +1,4 @@
+import { GatewayRecovery } from '../settings/gateway-settings.js';
 import { useScreenView } from '../../host/analytics.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Input } from '@heroui/react/input';
@@ -113,7 +114,15 @@ function SignInPage() {
   const { options, error } = useAccountLoginOptions();
   const [busy, setBusy] = useState(false);
   useScreenView(options || error ? 'sign_in' : undefined);
-  if (!options && !error) return <p role="status">{t('settings.accounts.preparingSignIn')}</p>;
+  if (!options && !error)
+    return (
+      <main className="account-welcome">
+        <LanguageSettings login>
+          <GatewayRecovery />
+        </LanguageSettings>
+        <p role="status">{t('settings.accounts.preparingSignIn')}</p>
+      </main>
+    );
   const { items: providers = [], transferGuest } = options ?? {};
   const localFirstRun = !presentation && (desktopBridge() || installedWindows());
   const form = localFirstRun ? (
@@ -141,7 +150,11 @@ function SignInPage() {
       {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
     </AccountForm>
   );
-  const language = <LanguageSettings login disabled={busy} />;
+  const language = (
+    <LanguageSettings login disabled={busy}>
+      <GatewayRecovery />
+    </LanguageSettings>
+  );
   if (localFirstRun)
     return (
       <main className="onboarding setup-layout signed-out-welcome">
@@ -221,7 +234,8 @@ export function AccountGate({
           rememberLoginAccount(value.session?.account);
           setStatus(value);
           refreshSession = hasSetup(value.session?.account.providerId);
-          verifyProviderAfterInitial = Boolean(value.session?.account.providerId);
+          verifyProviderAfterInitial =
+            !value.providerVerified && Boolean(value.session?.account.providerId);
           if (refreshSession)
             timer = window.setInterval(() => void check(), presentation!.sessionRefreshMs);
         } else if (!value.session || value.revision !== identity) {
@@ -254,7 +268,8 @@ export function AccountGate({
       window.removeEventListener('focus', focus);
     };
   }, [retry]);
-  useLaunchContent(Boolean(error || (status && !status.session)));
+
+  useLaunchContent(Boolean(error || (status && !status.session)), Boolean(error));
   if (status?.session) {
     const identity = status.revision;
     return children(status.session, (session) => {
@@ -277,6 +292,7 @@ export function AccountGate({
       <LanguageSettings login />
       <div className="account-card">
         <Avatar />
+        <GatewayRecovery />
         {error ? (
           <>
             <FeedbackToast tone="danger">{error}</FeedbackToast>

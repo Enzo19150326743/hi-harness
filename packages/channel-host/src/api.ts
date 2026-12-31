@@ -37,6 +37,7 @@ export interface ChannelHost {
     context: RequestContext,
     query?: ChannelCatalogQuery,
   ): Promise<ChannelApplicationPage & { unavailable: readonly string[] }>;
+  applicationLogo(context: RequestContext, pluginId: string, key: string): Promise<string>;
   add(
     context: RequestContext,
     pluginId: string,

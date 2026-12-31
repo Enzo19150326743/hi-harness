@@ -27,7 +27,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         guard let credential = try? identity.current(), !credential.local else { return }
         _ = try? await request("/v1/auth/session/reopen", post: true, credential: credential)
     }
-    func perform(_ input: [String: Any]) async throws -> Any {
+    func perform(_ input: [String: Any], stagingGateway: Bool = false) async throws -> Any {
         guard let action = input["action"] as? String else { throw BridgeError(code: "invalid_request") }
         if action == "providers" { return try await request("/v1/auth/providers", credential: identity.local) }
         let current = try identity.current()
@@ -35,12 +35,17 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             guard let current else { return ["session": NSNull(), "revision": NSNull()] }
             // Default to verifyProvider=true for safety; only initial cold-start hydration opts out
             // (verifyProvider=false) to avoid blocking first paint on external provider verification.
-            let verifyProvider = (input["input"] as? [String: Any])?["verifyProvider"] as? Bool ?? true
+            // A staged window must not commit until the provider accepts the session.
+            let verifyProvider = stagingGateway || ((input["input"] as? [String: Any])?["verifyProvider"] as? Bool ?? true)
             let path = verifyProvider ? "/v1/auth/session?verifyProvider=1" : "/v1/auth/session"
             do {
                 let session = try await request(path, credential: current)
-                return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId]
+                return ["session": session, "revision": identity.revision, "serviceId": identity.serviceId, "providerVerified": verifyProvider]
             } catch let error as BridgeError where error.code == "unauthenticated" {
+                if stagingGateway {
+                    try identity.invalidateExpired(current)
+                    throw error
+                }
                 try identity.save(nil)
                 return ["session": NSNull(), "revision": NSNull()]
             }
@@ -126,7 +131,7 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         request.setValue(selected.agentId, forHTTPHeaderField: "X-Agent-Id")
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.timeoutInterval = 30
-        let (data, response) = try await transport.session.data(for: request)
+        let (data, response) = try await transport.session(for: request.url).data(for: request)
         guard expectedIdentity == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse, response.statusCode == 200,
               data.count <= maxBytes, let mime = response.value(forHTTPHeaderField: "Content-Type") else { throw BridgeError(code: "plugin_asset_unavailable") }
@@ -140,17 +145,21 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
 
     func requestData(_ path: String, post: Bool, body: Any? = nil, archive: Data? = nil, expectedDigest: String? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false, timeout: TimeInterval? = nil) async throws -> (Data, HTTPURLResponse) {
         let version = identity.revision
+        let startupRead = !post && (path == "/v1/status" || path == "/v1/auth/providers" || path.hasPrefix("/v1/auth/session"))
         var request = CollectorApp.request(config, path)
         let pluginPackageRequest = post && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")
         let deviceManagementRequest =
+            path == "/v1/devices/push/settings" ||
+            (post && path == "/v1/devices/push/settings/test") ||
             (!post && (path == "/v1/direct-access/status" || path == "/v1/devices")) ||
             (post && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil))
         var selected = anonymous ? nil : try (credential ?? identity.current())
+        let progressTimeout: TimeInterval? = !post && path == "/v1/harness-installations/progress" ? 3 : nil
         if let active = selected, !active.local, ownsManagementTarget(config),
            (pluginPackageRequest || path == "/v1/harness-installations" || path.hasPrefix("/v1/harness-installations/")),
            path != "/v1/harness-installations/opencode/setup", !path.hasSuffix("/connect") {
             // Verify that the signed-in account is still active before using the owned worker's device credential.
-            _ = try await self.request("/v1/auth/session", credential: active)
+            _ = try await self.request("/v1/auth/session", credential: active, timeout: progressTimeout)
             guard version == identity.revision, ownsManagementTarget(config) else { throw BridgeError(code: "identity_changed") }
             if pluginPackageRequest {
                 // The device authorizes installation. The signed-in account selects the Agent.
@@ -163,9 +172,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             let canAuthorizeHost: Bool
             #if HH_DESKTOP_DEV
             let host = URL(string: config.url)?.host
-            canAuthorizeHost = ownsManagementTarget(config) || host == "127.0.0.1" || host == "::1" || host == "localhost"
+            canAuthorizeHost = ownsManagementTarget(config) || active.local || host == "127.0.0.1" || host == "::1" || host == "localhost"
             #else
-            canAuthorizeHost = ownsManagementTarget(config)
+            canAuthorizeHost = ownsManagementTarget(config) || active.local
             #endif
             if canAuthorizeHost {
                 if !active.local {
@@ -178,8 +187,12 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
         request.setValue(selected.map { "Bearer " + $0.token }, forHTTPHeaderField: "Authorization")
         request.setValue(selected?.agentId, forHTTPHeaderField: "X-Agent-Id")
         let dshInstall = post && path == "/v1/harness-installations/dsh/install"
-        if let timeout {
+        if let timeout = timeout ?? progressTimeout {
             request.timeoutInterval = timeout
+        } else if startupRead {
+            request.timeoutInterval = 8
+        } else if !post && !pluginPackageRequest {
+            request.timeoutInterval = 30
         } else if pluginPackageRequest {
             request.timeoutInterval = 1900
         } else if dshInstall {
@@ -194,7 +207,9 @@ func allowedAuthorizationURL(_ url: URL) -> Bool {
             request.setValue("application/zip", forHTTPHeaderField: "Content-Type")
             request.setValue(expectedDigest, forHTTPHeaderField: path.hasPrefix("/v1/themes/") ? "X-HH-Asset-Expected-Digest" : "X-HH-Pet-Expected-Digest")
         }
-        let (data, response) = try await transport.session.data(for: request)
+        let (data, response) = try await (startupRead
+            ? transport.boundedData(request, limit: 1_048_576, includeErrorBody: true)
+            : transport.session(for: request.url).data(for: request))
         guard version == identity.revision else { throw BridgeError(code: "identity_changed") }
         guard let response = response as? HTTPURLResponse else { throw BridgeError(code: "service_unavailable") }
         guard (200..<300).contains(response.statusCode) else {

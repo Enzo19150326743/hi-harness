@@ -1,7 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { ChatMessage, ConversationRunSummary } from '@hi-harness/contracts';
-import { chatNavigationTurns, chatTimeline, sidechatDisplayMessages } from './chat-timeline.js';
+import { ChatSubmissions } from './chat-submissions.js';
+import {
+  assistantRepliesByRun,
+  chatNavigationTurns,
+  previousComposerInput,
+  unreadQuestion,
+  retainOpeningPage,
+  chatTimeline,
+  mergeSubmissions,
+  sidechatDisplayMessages,
+  sidechatRunPresentation,
+} from './chat-timeline.js';
 
 const at = '2026-11-10T20:04:00+08:00';
 const message = (id: string, fields: Partial<ChatMessage> = {}): ChatMessage => ({
@@ -24,6 +35,69 @@ const reply = (id: string) =>
   message(id, {
     source: { kind: 'speak', conversationId: 'main-chat', runId: mainRun.runId },
   });
+
+test('run previews use the last visible reply of the originating run', () => {
+  const messages = [
+    message('prompt', { role: 'user', runId: 'a' }),
+    message('working', { runId: 'a' }),
+    message('final', { runId: 'a' }),
+    message('internal', { runId: 'a', origin: 'platform' }),
+    message('question', { runId: 'a', userInputRequest: { runId: 'a', requestId: 'q' } }),
+    message('prompt only', { role: 'user', runId: 'b' }),
+    message('unlinked'),
+    { ...reply('spoken'), runId: 'delivery' },
+  ];
+  assert.deepEqual(
+    [...assistantRepliesByRun(messages.map((message) => ({ message })))],
+    [
+      ['a', 'final'],
+      [mainRun.runId, 'spoken'],
+    ],
+  );
+});
+
+test('recall skips non-user messages and removes attachment paths', () => {
+  const messages = [
+    message('first', { role: 'user' }),
+    message('second', {
+      role: 'user',
+      text: 'line one\nline two\n\n[report](</tmp/.hh-attachments/id/report>)',
+    }),
+    message('reply'),
+    message('background', { role: 'user', origin: 'event' }),
+  ];
+  assert.equal(previousComposerInput(messages)?.text, 'line one\nline two');
+  assert.equal(previousComposerInput([message('greeting')]), undefined);
+  assert.equal(
+    previousComposerInput([...messages, message('file', { role: 'user', text: '' })]),
+    undefined,
+  );
+});
+
+test('recall restores the saved quote even when the original is outside the loaded page', () => {
+  for (const mode of ['message', 'selection'] as const) {
+    const quote = {
+      mode,
+      messageId: 'original',
+      text: 'quoted text',
+      role: 'assistant' as const,
+      createdAt: at,
+    };
+    const previous = previousComposerInput([
+      message('reply', { role: 'user', text: 'follow up', quote }),
+    ]);
+    assert.deepEqual(previous, {
+      text: 'follow up',
+      quote: {
+        preview: quote,
+        input:
+          mode === 'message'
+            ? { mode, messageId: 'original' }
+            : { mode, messageId: 'original', text: 'quoted text' },
+      },
+    });
+  }
+});
 
 test('native history matches partially linked messages within the current question', () => {
   const question = (id: string, runId?: string) =>
@@ -126,5 +200,225 @@ test('sidechats hide native Codex and Archive context while preserving visible m
   assert.deepEqual(
     sidechatDisplayMessages([codex, archive, markup]).map(({ text }) => text),
     ['帮我检查代码', '总结这份文档', markup.text],
+  );
+});
+
+test('an event marker cannot hide tool failures when no summary renders', () => {
+  const run = { ...mainRun, status: 'running', failedToolCalls: 1 } as const;
+  const event = message('event', { origin: 'event', runId: run.runId });
+  const answer = message('answer', { runId: run.runId });
+  function present(messages: ChatMessage[]) {
+    const { rows } = chatTimeline(messages, [run], 'history');
+    assert.equal(rows[0]?.message, event);
+    return sidechatRunPresentation(rows, [run], run);
+  }
+  const markerOnly = present([event]);
+  assert.equal(markerOnly.sidechatRunRows.size, 0);
+  assert.equal(markerOnly.failedTools, 1);
+  const withAnswer = present([event, answer]);
+  assert.equal(withAnswer.sidechatRunRows.get(answer), run);
+  assert.equal(withAnswer.failedTools, 0);
+});
+
+test('anchor work after the triggering user even before a reply or a run ID arrives on the message', () => {
+  const run = { ...mainRun, trigger: { kind: 'human', messageId: 'q' } } as const;
+  const question = message('q', { role: 'user' });
+  const steer = message('follow-up', { role: 'user', runId: run.runId });
+  const answer = message('answer', { runId: run.runId });
+  for (const messages of [[question], [question, steer, answer]]) {
+    const { rows } = chatTimeline(messages, [run], 'history');
+    const { sidechatRunRows } = sidechatRunPresentation(rows, [run], run);
+    assert.deepEqual([...sidechatRunRows], [[question, run]]);
+  }
+});
+
+test('a submitted or queued second turn owns a pending feed until its run arrives', () => {
+  const old = { ...mainRun, trigger: { kind: 'human', messageId: 'first' } } as const;
+  const first = message('first', { role: 'user' });
+  const next = message('second', { role: 'user', clientMessageId: 'local' });
+  const { rows } = chatTimeline(
+    [first, message('reply', { runId: old.runId }), next],
+    [old],
+    'history',
+  );
+  for (const pending of [
+    { submittedId: 'local' },
+    { status: 'queued', turnMessageId: next.id },
+    { status: 'starting' },
+  ] as const) {
+    const result = sidechatRunPresentation(rows, [old], old, pending);
+    assert.equal(result.pendingMessage, next);
+    assert.deepEqual([...result.sidechatRunRows], [[first, old]]);
+    assert.equal(result.hasCurrentFeed, true);
+  }
+  assert.equal(sidechatRunPresentation(rows, [old], old).pendingMessage, undefined);
+  const run = {
+    ...old,
+    runId: 'new',
+    status: 'starting',
+    trigger: { kind: 'human', messageId: next.id },
+  } as const;
+  const ready = sidechatRunPresentation(rows, [old, run], run, { submittedId: 'local' });
+  assert.equal(ready.pendingMessage, undefined);
+  assert.equal(ready.sidechatRunRows.get(next), run);
+});
+
+test('unread sidechats open at the first new question, including a previously seen question with a new answer', () => {
+  const messages = [
+    message('q1', { role: 'user' }),
+    message('a1'),
+    message('q2', { role: 'user' }),
+    message('a2'),
+    message('q3', { role: 'user' }),
+    message('a3'),
+  ];
+  const chat = { messages, turnMessageId: 'q3', hasEarlier: true };
+  assert.equal(unreadQuestion(chat, messages[1]), 'q2');
+  assert.equal(unreadQuestion(chat, messages[2]), 'q2');
+  assert.equal(unreadQuestion(chat, messages[5]), undefined);
+  assert.equal(unreadQuestion(chat, undefined), 'q3');
+  assert.equal(unreadQuestion({ ...chat, messages: messages.slice(3) }, messages[1]), null);
+  assert.equal(unreadQuestion({ ...chat, turnMessageId: 'missing' }, undefined), null);
+  assert.equal(unreadQuestion({ ...chat, hasEarlier: false }, message('missing')), undefined);
+  assert.equal(unreadQuestion({ messages }, undefined), undefined);
+});
+
+test('a verified question replaces its native echo when only the answer is new', () => {
+  const question = message('local', { role: 'user', runId: 'r' });
+  const chat = { messages: [question, message('reply', { runId: 'r' })] };
+  assert.equal(unreadQuestion(chat, { ...question, id: 'native:q' }), 'local');
+});
+
+test('live updates retain a question from a short older page without duplicating the overlap', () => {
+  const opening = {
+    conversationId: 'side',
+    profileId: 'p',
+    kind: 'codex',
+    nativeSessionId: 's',
+    status: 'succeeded',
+    events: [],
+    canSend: true,
+    messages: [message('q', { role: 'user' }), message('a')],
+  } as const;
+  const next = {
+    ...opening,
+    events: [],
+    hasEarlier: true,
+    messages: [message('a', { text: 'updated' }), message('next')],
+  };
+  const result = retainOpeningPage(
+    { ...next, hasEarlier: false, messages: [...opening.messages] },
+    next,
+  );
+  assert.deepEqual(
+    result.messages.map((m) => m.text),
+    ['q', 'updated', 'next'],
+  );
+  assert.equal(result.hasEarlier, false);
+});
+
+test('failed and uncertain submissions stay at their original boundary across refreshes', () => {
+  const local = (
+    id: string,
+    status: 'desktop.chat.sendRateLimited' | 'desktop.chat.deliveryUnconfirmed',
+  ) => ({
+    conversationId: 'main',
+    clientMessageId: id,
+    afterId: 'previous',
+    message: message(id, { role: 'user', clientMessageId: id }),
+    status,
+  });
+  const failed = local('first', 'desktop.chat.sendRateLimited');
+  const uncertain = local('second', 'desktop.chat.deliveryUnconfirmed');
+  const other = { ...uncertain, conversationId: 'other' };
+  const submitted = [failed, uncertain, other];
+  const later = [message('question', { role: 'user' }), message('reply')];
+  const history = [message('previous'), ...later];
+  const result = mergeSubmissions(history, 'main', submitted);
+  assert.deepEqual(result.messages, [history[0], failed.message, uncertain.message, ...later]);
+  assert.equal(result.remaining, submitted);
+  const confirmed = message('server', { role: 'user', clientMessageId: 'second' });
+  const synced = mergeSubmissions([...history, confirmed], 'main', result.remaining);
+  assert.deepEqual(synced.messages, [history[0], failed.message, ...later, confirmed]);
+  assert.deepEqual(synced.remaining, [failed, other]);
+  assert.deepEqual(mergeSubmissions(later, 'main', synced.remaining).messages, [
+    failed.message,
+    ...later,
+  ]);
+});
+
+const pendingMessage = {
+  conversationId: 'a',
+  clientMessageId: 'local',
+  message: message('local', { role: 'user', clientMessageId: 'local' }),
+  pendingTurn: true,
+  status: 'desktop.chat.sending' as const,
+};
+
+test('a reopened side chat keeps its pending bubble and receives the confirmation once', () => {
+  const submissions = new ChatSubmissions();
+  const close = submissions.subscribe('a', () => {});
+  submissions.start(pendingMessage);
+  close();
+  assert.deepEqual(submissions.get('b'), { pending: false, messages: [] });
+  const settled: boolean[] = [];
+  const reopen = submissions.subscribe('a', (done) => settled.push(done));
+  assert.deepEqual(submissions.get('a'), { pending: true, messages: [pendingMessage] });
+  const confirmed = { ...pendingMessage.message, id: 'server' };
+  submissions.finish('a', 'local', { confirmed });
+  assert.deepEqual(settled, [true]);
+  const { messages, pending } = submissions.get('a');
+  assert.equal(pending, false);
+  assert.deepEqual(mergeSubmissions([], 'a', messages).messages, [confirmed]);
+  const merged = mergeSubmissions([confirmed], 'a', messages);
+  assert.deepEqual(merged.messages, [confirmed]);
+  submissions.reconcile('a', messages, merged.remaining);
+  assert.deepEqual(submissions.get('a').messages, []);
+  reopen();
+});
+
+test('background sends release the lock and preserve only unconfirmed messages in their chat', () => {
+  const submissions = new ChatSubmissions();
+  submissions.start(pendingMessage);
+  submissions.start({ ...pendingMessage, conversationId: 'b' });
+  submissions.finish('a', 'local', { failure: 'desktop.chat.deliveryUnconfirmed' });
+  assert.deepEqual(submissions.get('a'), {
+    pending: false,
+    messages: [
+      { ...pendingMessage, pendingTurn: false, status: 'desktop.chat.deliveryUnconfirmed' },
+    ],
+  });
+  assert.equal(submissions.get('b').pending, true);
+  submissions.finish('b', 'local', { confirmed: pendingMessage.message });
+  assert.deepEqual(submissions.get('b'), { pending: false, messages: [] });
+});
+
+test('a history update before the send response prevents a late error from restoring the bubble', () => {
+  const submissions = new ChatSubmissions();
+  submissions.start(pendingMessage);
+  const { messages } = submissions.get('a');
+  const merged = mergeSubmissions([pendingMessage.message], 'a', messages);
+  submissions.reconcile('a', messages, merged.remaining);
+  assert.deepEqual(submissions.get('a'), { pending: true, messages: [] });
+  submissions.finish('a', 'local', { failure: 'desktop.chat.deliveryUnconfirmed' });
+  assert.deepEqual(submissions.get('a'), { pending: false, messages: [] });
+});
+
+test('a synced plugin command retains progress until its operation completes', () => {
+  const command = message('stored', { role: 'user', clientMessageId: 'command' });
+  const entry = {
+    conversationId: 'main',
+    clientMessageId: 'command',
+    message: command,
+    status: { pluginProgress: 'plugins.installing' as const },
+  };
+  const progress = mergeSubmissions([command], 'main', [entry]);
+  assert.deepEqual(progress.messages, [command]);
+  assert.deepEqual(progress.remaining, [entry]);
+  const failed = { ...entry, status: { pluginError: 'desktop.chat.pluginCommandError' as const } };
+  assert.deepEqual(mergeSubmissions([command], 'main', [failed]).remaining, [failed]);
+  assert.deepEqual(
+    mergeSubmissions([command], 'main', [{ ...entry, status: undefined }]).remaining,
+    [],
   );
 });

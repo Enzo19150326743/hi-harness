@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <title>Qwen Code</title>
+  <rect width="24" height="24" rx="6" fill="url(#qwen-bg)"/>
+  <path d="M12 5.5a6.5 6.5 0 1 0 4.9 10.8l1.6 1.6 1.2-1.2-1.6-1.6A6.5 6.5 0 0 0 12 5.5zm0 2.4a4.1 4.1 0 1 1 0 8.2 4.1 4.1 0 0 1 0-8.2z" fill="#fff"/>
+  <defs>
+    <linearGradient id="qwen-bg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7B5CFF"/>
+      <stop offset="1" stop-color="#4B8BFF"/>
+    </linearGradient>
+  </defs>
+</svg>

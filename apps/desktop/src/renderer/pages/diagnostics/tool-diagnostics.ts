@@ -24,6 +24,7 @@ export function toolFailure(code?: string, output?: string) {
 
 export function runToolNotice(
   chat: Pick<ChatSnapshot, 'events' | 'runId' | 'status'>,
+  label: (name: string, input?: string) => string,
 ): string | undefined {
   if (!chat.runId || (chat.status !== 'failed' && chat.status !== 'unknown_outcome')) return;
   const events = chat.events.filter((row) => row.runId === chat.runId).map((row) => row.event);
@@ -33,14 +34,13 @@ export function runToolNotice(
   const call = events.find(
     (event) => event.type === 'tool_started' && event.callId === failure.callId,
   );
-  const skill = skillName(failure.name, call?.type === 'tool_started' ? call.input : undefined);
   const completedIds = new Set(completed.map((event) => event.callId));
   const unresolved = events.filter(
     (event) => event.type === 'tool_started' && !completedIds.has(event.callId),
   ).length;
   const suffix = unresolved ? t('desktop.toolDiagnostics.unresolved', { count: unresolved }) : '';
   return t('desktop.toolDiagnostics.summary', {
-    label: skill ? t('desktop.toolDiagnostics.readSkill', { name: skill }) : failure.name,
+    label: label(failure.name, call?.type === 'tool_started' ? call.input : undefined),
     error: toolFailure(failure.errorCode, failure.output),
     suffix,
   });

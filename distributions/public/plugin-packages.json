@@ -122,28 +122,8 @@
       "manifestExport": "./manifest"
     },
     {
-      "kind": "theme",
-      "module": "@hi-harness/theme-alpine",
-      "manifestExport": "./manifest"
-    },
-    {
       "kind": "pet",
       "module": "@hi-harness/pet-hi",
-      "manifestExport": "./manifest"
-    },
-    {
-      "kind": "pet",
-      "module": "@hi-harness/pet-blue-cat",
-      "manifestExport": "./manifest"
-    },
-    {
-      "kind": "pet",
-      "module": "@hi-harness/pet-classic",
-      "manifestExport": "./manifest"
-    },
-    {
-      "kind": "pet",
-      "module": "@hi-harness/pet-fox-homie",
       "manifestExport": "./manifest"
     },
     {

@@ -3,6 +3,7 @@ export { AppBottomSheet } from './AppBottomSheet';
 export { HaiAvatar, InitialAvatar } from './Avatar';
 export { Button, type ButtonSize, type ButtonVariant } from './Button';
 export { DateSeparator, Divider } from './Divider';
+export { FieldInput } from './FieldInput';
 export { MobileIcon, type MobileIconName } from './Icon';
 export { ListRow } from './ListRow';
 export { Screen } from './Screen';

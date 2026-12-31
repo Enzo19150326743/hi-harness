@@ -141,17 +141,11 @@ test('bundled plugins expose English product metadata and pets retain their Chin
   for (const { manifest } of plugins) {
     const english = localizePluginDisplay(manifest, 'en');
     assert.ok(english.name.trim(), manifest.id);
-    if (manifest.description?.trim()) assert.ok(english.description?.trim(), manifest.id);
+    if (manifest.kind === 'pet' || manifest.description?.trim())
+      assert.ok(english.description?.trim(), manifest.id);
     assert.doesNotMatch(english.name + (english.description ?? ''), /\p{Script=Han}/u, manifest.id);
-  }
-  const petIds = ['hi', 'pet-blue-cat', 'pet-classic', 'pet-fox-homie'];
-  for (const id of petIds) {
-    const { manifest } = plugins.find((entry) => entry.manifest.id === id);
-    const english = localizePluginDisplay(manifest, 'en');
-    assert.ok(english.name?.trim(), id);
-    assert.ok(english.description?.trim(), id);
-    assert.doesNotMatch(english.name + english.description, /\p{Script=Han}/u, id);
-    assert.equal(localizePluginDisplay(manifest, 'zh-CN').description, manifest.description);
+    if (manifest.kind === 'pet')
+      assert.equal(localizePluginDisplay(manifest, 'zh-CN').description, manifest.description);
   }
   const { manifest } = plugins.find((entry) => entry.manifest.id === 'feishu');
   assert.equal(localizePluginDisplay(manifest, 'en').name, 'Feishu');

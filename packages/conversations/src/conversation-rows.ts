@@ -12,6 +12,7 @@ import type {
 import type { StorageTransaction, StoredRecord, ConversationRowQuery } from '@hi-harness/storage';
 import { deleteWorkRequest } from './work-requests.js';
 import type { WorkRequestRef } from './work-requests.js';
+import type { SidechatHandoffRecord, sidechatHandoffCollection } from './sidechat-handoffs.js';
 import type { SidechatTitleInput } from './ports.js';
 
 export interface Control {
@@ -37,6 +38,7 @@ export type Delivery = {
     wake: 'now' | 'next';
     clientMessageId: string;
     trigger?: RunTrigger;
+    automationDepth?: number;
   };
 };
 export interface ActiveSteering {
@@ -51,9 +53,13 @@ export interface Work {
   origin: RequestContext;
   clientMessageId: string;
   enqueuedAt?: number;
+  /** Permission confirmed by Main for this worker turn only. */
+  dispatchPermission?: import('@hi-harness/contracts').RuntimePermission | null;
   phase: 'queued' | 'dispatching' | 'submitted' | 'blocked' | 'settled';
   /** Frozen request lives in `conversation-work-requests` until the turn settles. */
   requestRef?: WorkRequestRef;
+  /** Bound re-preparation when a background input changes repeatedly before admission. */
+  refreshedBackground?: true;
   forceFullHistory?: true;
   recoveringAfterRestart?: true;
   attemptId?: string;
@@ -64,10 +70,14 @@ export interface Work {
   background?: BackgroundRunPolicy;
   /** Isolated background receipts must not replace the conversation's live binding. */
   executionBinding?: ConversationBinding;
+  /** Consecutive automated wake-now hop depth without human intervention. */
+  automationDepth?: number;
   /** The dispatch may have taken effect. Never replay its trigger in a new request. */
   outcomeUnconfirmed?: true;
   /** Pre-merge native dispatch has no rehydratable process handle. Never re-submit it. */
   legacyUnresolved?: boolean;
+  /** The old event request supplies execution settings only, never the next prompt. */
+  eventRetryRef?: WorkRequestRef;
 }
 export type Values = {
   'conversation-messages': MessageView;
@@ -81,6 +91,7 @@ export type Values = {
   'conversation-steering': Steering;
   [activeSteeringCollection]: ActiveSteering;
   'conversation-run-index': string;
+  [sidechatHandoffCollection]: SidechatHandoffRecord;
 };
 export type KeyedCollection = Exclude<
   keyof Values,
@@ -234,7 +245,7 @@ export class ConversationRows {
       if (
         entry.unsettled &&
         (entry.value as Work).phase === 'settled' &&
-        (entry.value as Work).requestRef
+        ((entry.value as Work).requestRef || (entry.value as Work).eventRetryRef)
       )
         await deleteWorkRequest(this.tx, entry.id);
       this.changed = true;

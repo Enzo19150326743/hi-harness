@@ -16,21 +16,17 @@ export const standard = themeSchema.parse({
   contractVersion: 1,
 });
 
-export function withWallpaper(
-  theme: ThemePluginManifest,
-  mode: Mode,
-  chat: NonNullable<NonNullable<ThemePluginManifest[Mode]>['backgrounds']>['chat'],
-) {
-  const copy = structuredClone(theme);
-  if (!copy.light && !copy.dark) {
-    copy.light = {};
-    copy.dark = {};
-  }
-  const layers = ((copy[mode] ??= {}).backgrounds ??= {});
+type Backgrounds = NonNullable<NonNullable<ThemePluginManifest[Mode]>['backgrounds']>;
+export function withWallpaper(theme: ThemePluginManifest, mode: Mode, chat: Backgrounds['chat']) {
+  const layers: Backgrounds = { ...theme[mode]?.backgrounds };
   // null explicitly hides the window wallpaper. Missing chat inherits it.
   if (chat !== undefined) layers.chat = chat;
   else delete layers.chat;
-  return copy;
+  return {
+    ...theme,
+    ...(!theme.light && !theme.dark ? { light: {}, dark: {} } : {}),
+    [mode]: { ...theme[mode], backgrounds: layers },
+  };
 }
 
 export function chatWallpaper(theme: ThemePluginManifest, mode: Mode) {

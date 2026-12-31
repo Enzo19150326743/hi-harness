@@ -1,11 +1,12 @@
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useRef } from 'react';
+import { commitInput } from '../../ui/commit-input.js';
 import { Icon } from '../../ui/components.js';
 import { useDesktopColorMode } from '../desktop-color-mode.js';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import {
+  ThemeSizeError,
   themeColors,
   customWallpaper,
-  loadItem,
   installSkin,
   releaseImages,
   removeSkin,
@@ -13,11 +14,13 @@ import {
 } from './catalog.js';
 import {
   refreshThemes,
+  previewWallpaper,
   changeTheme,
+  selectTheme,
+  cancelPendingSelection,
   useThemeCatalog,
   current,
   personalize,
-  previewTheme,
   selected,
   useSelectedSkin,
 } from './desktop-theme.js';
@@ -25,7 +28,6 @@ import { updateAppearance, useAppearance } from './preferences.js';
 import { localizePluginDisplay } from '@hi-harness/plugin-sdk/browser';
 import { chatWallpaper, singleMode, withWallpaper } from './theme.js';
 
-import { client } from '../../host/chat-client.js';
 import { desktopIdentity } from '../../host/account-client.js';
 import { AppearanceSettings, AccentSettings } from '../../pages/settings/appearance-settings.js';
 import {
@@ -41,7 +43,6 @@ export function ThemePicker({
   const { items, failed } = useThemeCatalog();
   const preference = useAppearance();
   const skin = useSelectedSkin();
-  const controls = useRef<HTMLFieldSetElement>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmation, setConfirm] = useState<Skin['item']>();
@@ -72,36 +73,23 @@ export function ThemePicker({
   const hasWallpaper = layer && skin.files[layer.image];
   useEffect(() => {
     alive.current = true;
-    // React maps range onChange to every input. Native change fires at commit.
-    const field = controls.current;
-    const commit = (event: Event) => {
-      if (
-        event.target instanceof HTMLInputElement &&
-        event.target.type === 'range' &&
-        selected() !== current()
-      )
-        save(selected());
-    };
-    field?.addEventListener('change', commit);
     setError('');
     return () => {
       alive.current = false;
-      field?.removeEventListener('change', commit);
+      cancelPendingSelection();
       releaseImages([current(), selected()]);
     };
   }, [identity]);
-  async function choose(next: Skin) {
-    if (!alive.current || !next.item || desktopIdentity() !== identity) return;
-    const digest = next.item.contentDigest;
-    await changeTheme(() => client.applyTheme(next.theme.id, digest), next);
-  }
   async function run(action: () => Promise<void>) {
     setBusy(true);
     setError('');
     try {
       await action();
-    } catch {
-      setError(t('skin.error'));
+    } catch (error) {
+      if (error instanceof ThemeSizeError) setError(t('skin.tooLarge', { excess: error.excess }));
+      else if (error instanceof Error && error.message === 'invalid_request')
+        setError(t('skin.invalidArchive'));
+      else setError(t('skin.error'));
     } finally {
       setBusy(false);
     }
@@ -119,8 +107,8 @@ export function ThemePicker({
           return;
         }
         if (!alive.current) return;
-        const installed = await installSkin(skin, identity);
-        await choose(installed);
+        const installed = await installSkin(file, skin, identity);
+        if (alive.current) await selectTheme(installed.item, installed);
       }
     });
   }
@@ -136,7 +124,7 @@ export function ThemePicker({
     });
   }
   return (
-    <fieldset ref={controls} className="skin-picker" disabled={busy}>
+    <fieldset className="skin-picker" disabled={busy}>
       <div className="skin-actions skin-toolbar">
         <strong>{t('skin.title')}</strong>
         <button type="button" className="skin-create" onClick={onCreate}>
@@ -194,7 +182,7 @@ export function ThemePicker({
                     ) {
                       return;
                     }
-                    await choose(await loadItem(item, identity));
+                    await selectTheme(item);
                   })
                 }
               >
@@ -297,33 +285,17 @@ export function ThemePicker({
             )}
           </div>
           {hasWallpaper && layer && (
-            <div className="skin-sliders">
-              <label>
-                {t('skin.opacity')}
-                <input
-                  type="range"
-                  min="0"
-                  max="100"
-                  value={Math.round((layer.opacity ?? 0.35) * 100)}
-                  onChange={(e) =>
-                    previewTheme(wallpaper({ ...layer, opacity: Number(e.target.value) / 100 }))
-                  }
-                />
-                {Math.round((layer.opacity ?? 0.35) * 100)}%
-              </label>
-              <label>
-                {t('skin.blur')}
-                <input
-                  type="range"
-                  min="0"
-                  max="20"
-                  value={layer.blur ?? 0}
-                  onChange={(e) =>
-                    previewTheme(wallpaper({ ...layer, blur: Number(e.target.value) }))
-                  }
-                />
-                {layer.blur ?? 0}px
-              </label>
+            <div className="skin-sliders" key={JSON.stringify([theme.id, mode, layer.image])}>
+              <WallpaperSlider
+                property="opacity"
+                value={Math.round((layer.opacity ?? 0.35) * 100)}
+                commit={(opacity) => save(wallpaper({ ...layer, opacity: opacity / 100 }))}
+              />
+              <WallpaperSlider
+                property="blur"
+                value={layer.blur ?? 0}
+                commit={(blur) => save(wallpaper({ ...layer, blur }))}
+              />
             </div>
           )}
           <div className="skin-actions">
@@ -354,5 +326,50 @@ export function ThemePicker({
       )}
       {(error || failed) && <div role="alert">{error || t('skin.error')}</div>}
     </fieldset>
+  );
+}
+
+// Native change commits once. React onChange fires on every range input.
+function WallpaperSlider({
+  property,
+  value,
+  commit,
+}: {
+  property: 'opacity' | 'blur';
+  value: number;
+  commit: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState<number>();
+  const opacity = property === 'opacity';
+  const previewing = useRef<Skin | undefined>(undefined);
+  useLayoutEffect(
+    () => () => {
+      if (previewing.current === selected()) previewWallpaper(property, value);
+    },
+    [property, value],
+  );
+  return (
+    <label>
+      {opacity ? t('skin.opacity') : t('skin.blur')}
+      <input
+        ref={commitInput((field) => {
+          previewing.current = undefined;
+          setDraft(undefined);
+          commit(field.valueAsNumber);
+        })}
+        type="range"
+        min={0}
+        max={opacity ? 100 : 20}
+        value={draft ?? value}
+        onInput={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+          setDraft(next);
+          previewing.current = selected();
+          previewWallpaper(property, next);
+        }}
+      />
+      {draft ?? value}
+      {opacity ? '%' : 'px'}
+    </label>
   );
 }

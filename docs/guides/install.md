@@ -24,13 +24,13 @@ When hi harness asks what to call you, enter a nickname and click **Next** to tr
 
 ![First launch shows nickname and tone settings, with the email sign-in option above Next.](../assets/install/example.png)
 
-1. Choose an agent marked **Ready** or **Signed in** and click **Next**. If none are ready, follow the sign-in prompt or [set up a runtime and model](runtime-model.md).
+1. Under **Choose a chat runtime**, select a harness that shows a model name or **Available**, then click **Next**. If none are available, follow the sign-in prompt or [set up a runtime and model](runtime-model.md).
 2. You can skip **Permissions and connections** for your first chat. In **Model setup**, select a **Main Chat model** and click **Finish setup**.
 3. In **Main Chat**, ask “What can you help me track?” Once you get a reply, [try tracking a goal](first-goal.md). If you [get no reply](../troubleshooting/no-reply.md), check that the model is available.
 
 ## Android
 
-The app runs on ARM64 or ARMv7 devices with Android 7.0 or later.
+The APK supports Android 7.0 or later on ARM64, ARMv7, and x86_64 devices.
 
 1. [Download the Android APK](https://github.com/hi-harness/hi-harness/releases/latest/download/hi-harness-android.apk) and [check the download](#check-the-download).
 2. Open the APK on your phone. If prompted, allow the app opening the file to install it. Turn that permission off again afterward.
@@ -40,7 +40,10 @@ The app runs on ARM64 or ARMv7 devices with Android 7.0 or later.
 
 ## iOS
 
-There’s no public TestFlight invitation for iOS. A Relay Hub invitation only grants access to the relay service.
+1. Install TestFlight on your iPhone. [Join the hi harness beta](https://testflight.apple.com/join/NKF5XE3n) and install hi harness in TestFlight.
+2. On your computer, open **Settings → Multi-device** and [pair your iPhone](multi-device.md) over Direct or Relay Hub. Keep the computer online and awake while it runs your tasks.
+
+A Relay Hub invitation is only for relay access. You can pair over Direct without one.
 
 ## Web
 

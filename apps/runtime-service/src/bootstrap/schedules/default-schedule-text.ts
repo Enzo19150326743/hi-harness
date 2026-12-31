@@ -8,7 +8,7 @@ const templates = {
   welcome: ['schedule.welcome', '1.3.0'],
   communicationReview: ['schedule.communication-review', '1.1.0'],
   dataQuality: ['schedule.data-quality', '1.1.0'],
-  checkin: ['schedule.goal-checkin', '1.1.0'],
+  checkin: ['schedule.goal-checkin', '1.2.0'],
   legacyCheckin: ['schedule.goal-checkin', '1.0.0'],
   dailyReview: ['schedule.goal-review', '1.1.0'],
 } as const;
@@ -51,22 +51,48 @@ export async function defaultScheduleText(
   return text.trim();
 }
 
+function checkinTimezone(instruction: string) {
+  return /^(?:按计划时区 |Use the schedule's time zone \()([\w+./:-]+)(?:，|\)\.)/m.exec(
+    instruction,
+  )?.[1];
+}
+
+export async function retimeDefaultCheckin(
+  instruction: string,
+  conversationId: string,
+  goal: GoalScope,
+  timezone: string,
+) {
+  const original = checkinTimezone(instruction);
+  if (!original || original === timezone) return;
+  for (const kind of ['checkin', 'legacyCheckin'] as const)
+    for (const locale of ['zh-CN', 'en'] as const)
+      if (instruction === (await defaultScheduleText(kind, locale, conversationId, goal, original)))
+        return defaultScheduleText(kind, locale, conversationId, goal, timezone);
+}
+
 /** The time zone in a saved instruction can predate an edit to the schedule's time zone. */
 export async function isLegacyGoalCheckinInstruction(
   instruction: string,
   conversationId: string,
   goal: GoalScope,
 ) {
-  const timezone = /^(?:按计划时区 |Use the schedule's time zone \()([\w+./:-]+)(?:，|\)\.)/m.exec(
-    instruction,
-  )?.[1];
+  const timezone = checkinTimezone(instruction);
   if (!timezone) return false;
-  for (const locale of ['zh-CN', 'en'] as const)
-    if (
-      instruction ===
-      (await defaultScheduleText('legacyCheckin', locale, conversationId, goal, timezone))
-    )
-      return true;
+  for (const version of ['1.0.0', '1.1.0'] as const) {
+    for (const locale of ['zh-CN', 'en'] as const) {
+      const rendered = await prompts.render({
+        id: locale === 'zh-CN' ? 'schedule.goal-checkin' : 'schedule.goal-checkin.en',
+        version,
+        variables: {
+          conversationId,
+          ...goal,
+          timezone,
+        },
+      });
+      if (instruction === rendered.text.trim()) return true;
+    }
+  }
   return false;
 }
 
@@ -117,6 +143,11 @@ export async function localizeDefaultSchedule(
       !(
         kind === 'dataQuality' &&
         (await isDefaultDataQualityInstruction(plan.instruction, plan.source.conversationId, goal))
+      ) &&
+      !(
+        kind === 'checkin' &&
+        goal &&
+        (await isLegacyGoalCheckinInstruction(plan.instruction, plan.source.conversationId, goal))
       )
     )
       return;

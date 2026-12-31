@@ -62,13 +62,25 @@ export default {
 
 首次省略版本时取最新版本。安装成功后，重启会沿用已安装版本。首次激活失败时，Runtime 会清理本次安装目录。再次安装同一个包会复用已安装版本，并为当前助手启用它。要切换版本，可执行 `hh install @example/clock@1.2.3`，指定目标版本。Runtime 保留配置，等目标版本激活成功后再替换旧版。若对已停用插件切换版本时激活失败，原版本和停用状态都会保留，重启后仍然有效。插件 ID 冲突或插件私有数据结构版本降级时会拒绝切换。
 
-在**设置 → 插件**中选择**安装插件**或**更新**。如果包需要新增权限，弹窗会列出准确的包名、版本和权限。选择**授权并安装**或**授权并更新**只授权本次显示的版本。取消会保持原状。更新已停用的插件会保留停用状态。
+打开**设置 → 插件**，点击标题栏的**安装插件**（加号）安装 npm 包，或点击**试装本地插件**（文件夹）测试本地构建。滚动列表时，这两个入口始终可见。要更新已安装的插件，请点击对应行的**更新**。
+
+如果包需要新增权限，弹窗会列出准确的包名、版本和权限。选择**授权并安装**或**授权并更新**只授权本次显示的版本。取消会保持原状。更新已停用的插件会保留停用状态。
 
 在桌面端修改配置、启用或停用 npm 插件和本地试装时，操作只对选中的实例生效。若其他客户端换装了插件、撤销了权限或重启了 Runtime，请重新打开当前插件再操作。旧实例的草稿无法覆盖新实例的配置。
 
 ### 声明 Runtime 兼容范围
 
-`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.0.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.2.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+
+使用设备执行器的插件声明 Runtime API `^1.2.0`，并在包权限和清单能力中加入 `devices:invoke`。在插件激活期间，`context.devices?.list()` 仅返回当前账号和助手下、适配器名与插件 ID 一致的在线设备。将返回的临时 ID 传给 `context.devices.invoke(id, action, signal)`。重连后重新获取 ID。操作超时后先观察结果，避免重复执行。
+
+调用 `list({ includePaired: true })` 还可查看当前账号已配对、尚无匹配执行器连接的 Android 和 iOS 设备。这些条目的 `connected` 为 `false`，ID 仅用于展示。`online` 字段存在时表示手机是否连上 Runtime。向已连接的执行器发送只读的 `status` 请求不会占用设备。
+
+使用 `hi-cua` 1.4.0 和升级后的 Android 或 iOS 模拟器适配器时，发送 `{ type: 'observe' }` 查看当前屏幕，或发送 `{ type: 'windows' }` 只取窗口信息。观察结果或窗口条目会返回实际的 `appId`、`windowId`、`width` 和 `height`。输入操作带上这两个 ID。跨应用跳转后，先重新观察，再向新应用输入。定向观察仍需传入两个 ID，Mac 始终要求指定窗口。
+
+`open` 超时后先查看 `foregroundAppId` 和 `windows`。移动端可以直接发送 `{ type: 'key', key: 'home' }`，无需指定窗口。Android 还支持 `back` 和 `recents`。打开 `com.hiharness.mobile` 可以切回小嗨，禁止观察或操作小嗨内部界面。iOS 模拟器配置的应用白名单也适用于主屏幕。
+
+`hi-cua` 执行器支持在 `x`、`y` 处双击（`double_click`）和长按（`long_press`），也支持在已观察窗口内的两点间滑动（`swipe`）和拖拽（`drag`）。例如，`{ type: 'swipe', appId, windowId, fromX: 100, fromY: 300, toX: 100, toY: 80 }` 表示向上滑动，坐标以窗口左上角为原点，使用逻辑尺寸。在 Mac 上，这会让后台窗口向下滚动。插件按顺序逐个发送连续动作，每次确认结果后再发下一步。
 
 从 registry 安装或更新时，Runtime 在下载压缩包前检查版本元数据，并在导入 JavaScript 前复核包内声明。候选版本不兼容时，保留已装版本、配置和启停状态；首次安装则不会注册插件。`hh update --check` 返回 `incompatible_runtime`，附带要求的范围和当前宿主 API 版本。格式无效的范围也会被拒绝。
 
@@ -228,9 +240,33 @@ async function create(api) {
 
 执行 `hh install @example/news --allow=channel:register`，打开**设置 → 连接器 → 添加连接**并选择该来源。安装后仍要完成连接和必要的授权。停用插件会隐藏渠道并释放连接，重新启用或更新时恢复原本已连接的来源。主动断开的连接保持断开。完整渠道与升级示例见 `tests/plugins/npm-lifecycle.integration.test.mjs`。
 
+### 在连接器页面配置渠道
+
+只需 `create` 的渠道继续沿用原流程。使用 SDK 0.2.0 和 Runtime API `^1.1.0` 时，渠道可以改用 `setup({ config, signal, secrets, http })`。每个助手启用插件时调用一次，返回 `{ create, authorization? }`。注册资源跟随 setup 的取消信号，单次连接跟随适配器的取消信号。
+
+- 在 `hhPlugin.permissions` 保留 `channel:register`。需要 `http:register` 或 `secrets:manage` 时，同时在该数组和 `manifest.capabilities` 里声明所用权限。
+- 在 setup 中注册插件 HTTP 路由，在 POST 处理器中校验输入。用 `secrets.read/write/delete` 管理凭据。恢复连接时可以在启用过程中读取已存凭据，写入和删除要等插件启用完成。界面只读取非敏感配置和授权状态。
+- 设置 `presentation.setupBeforeConnect: true`，让用户在授权前先进入详情。通过 `hhPlugin.ui.contributions` 向自己的 manifest ID 追加标签页。负数排序可以把该页放到「详情」前面。插件 ID 为 `news` 时可使用以下声明。
+
+```json
+{
+  "id": "access",
+  "kind": "slot",
+  "target": "connections.detail.news",
+  "mode": "append",
+  "label": "Access",
+  "labels": { "zh-CN": "访问权限" },
+  "order": -1
+}
+```
+
+按下节说明声明桌面入口和文件摘要。入口的 `mount(element, context)` 返回含 `unmount()` 的对象。标签页用 `context.client.request('GET', '/profile')` 和 `context.client.request('POST', '/profile', changes)` 读取和保存配置。连接后仍可从同一处管理。连接和断开由宿主触发，插件实现 `authorization.revoke` 清除本地授权。需要轮询诊断时，声明 `syncGroups`，用适配器上下文的 `reportSyncStatus(status, 'poll')` 报告进度。
+
+启用 `setupBeforeConnect` 后，把表单放在插件的第一个标签页，在 `mount` 返回的对象中提供异步方法 `beforeSubmit()`。用户切换到**详情**时，桌面端会保留这份表单。用户点击**连接**时，桌面端会等这个方法完成后再开始授权。插件在方法内校验并保存表单。若校验或保存失败，请用 `context.showFeedback` 显示错误并抛出异常，表单会保持打开，供用户修改。未实现该方法的插件仍可单独保存配置。
+
 ### 添加桌面设置页
 
-仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。只允许以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 新增设置页。界面脚本在桌面 WebView 中运行，也必须可信。
+仓库中的 `tests/fixtures/clock` 是一份完整的本地测试包，未发布到 npm。在 `package.json` 的 `hhPlugin.ui` 中声明 `contractVersion: 1`、`entries.desktop`、`files` 和 `contributions`。入口是导出 `mount(element, context)` 的浏览器 JS 模块。每个文件列出相对包内 `ui/` 的 `path` 和内容的十六进制 `sha256`，修改资源后需更新摘要。新增独立设置页时，以 `kind: "page"`、`target: "app.navigation"` 和 `mode: "append"` 声明。界面脚本在桌面 WebView 中运行，也必须可信。
 
 本地测试包安装后，打开 **设置 → 测试时钟**。页面从插件的 `GET /status` 读取时间、账号和助手 ID，可切换本地时区与 UTC，也可手动同步。停用插件会移除页面并撤销旧资源地址。在仓库根目录运行 `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs`，可用临时本机 npm 仓库验证安装和资源读取。
 
@@ -252,7 +288,7 @@ async function create(api) {
 
 内置技能 `hh-theme-builder` 会生成纯配色的 JSON 文件，或包含 `theme.json` 和 `assets/` 本地图片的 ZIP 文件。在外观页点击**导入**即可应用。改造已有主题时请使用新的主题 ID。想切回原来的主题，重新选中它即可。
 
-也可以在主会话说「直接帮我导入并应用」「只安装，先不切换」「列出主题」或「切换到松间雾」。可以指定名称删除自定义主题，也可以说「删除这个主题」，删除当前自定义主题并恢复官方默认。内置主题无法删除。本机 Runtime 会保存当前选择，桌面端关闭时也可以切换，下次打开时生效。配色、壁纸和装饰设置按本机账号和主题分别保存。卸载自定义主题会清除它的个性化设置，保留原始导入文件。
+也可以在主会话说「直接帮我导入并应用」「只安装，先不切换」「列出主题」或「切换到官方默认」。可以指定名称删除自定义主题，也可以说「删除这个主题」，删除当前自定义主题并恢复官方默认。内置主题无法删除。本机 Runtime 会保存当前选择，桌面端关闭时也可以切换，下次打开时生效。配色、壁纸和装饰设置按本机账号和主题分别保存。卸载自定义主题会清除它的个性化设置，保留原始导入文件。
 
 ## 为宠物添加正前方姿势
 
@@ -265,6 +301,8 @@ async function create(api) {
 Composio 渠道在首次连接时安装 CLI，支持 Windows x64，以及 macOS 和 Linux 的 arm64/x64。
 
 公版通过 Composio 连接 Gmail。例如，调用 `GET /v1/channel-applications?search=gmail` 搜索 Gmail 时，返回的 Gmail 应用中，`pluginId` 为 `composio`，`applicationId` 为 `gmail`。
+
+要在远程图标加载前展示应用，可请求 `GET /v1/channel-applications?logos=deferred&search=gmail`。插件可返回已缓存的 `presentation.logo` 和由 64 位小写十六进制字符组成的 `logoKey`。图标缺失或无法显示时，客户端用该标识请求 `GET /v1/channel-applications/{pluginId}/logos/{key}`。插件的可选方法 `applicationLogo(context, key)` 提供应答中的 `logo` 字段，值为图片数据 URL，不可用时为空字符串。省略 `logos` 时沿用原有行为。
 
 Windows 安装版与本机 Runtime 配对后，会在首次设置中提供 **Windows 通知**。原生选择器按应用用户模型 ID（AUMID）合并 `shell:AppsFolder` 中的应用、已选应用和已获授权时通知中心可见的来源。用户可以在已注册的应用首次发送通知前选中它。保存非空选择时，若尚未授权，宿主会申请通知访问权限。应用列表保留在本机，只有所选应用的新通知预览会发送到该渠道。
 
@@ -330,6 +368,6 @@ export const mount = mediaModelForm({
 });
 ```
 
-OpenAI 兼容网关可以直接使用默认模型发现和传输。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`；回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
+默认模型发现逻辑读取 OpenAI 兼容网关的 `data[].id` 或 Codex 目录的 `models[].slug`。两种列表同时存在时，优先使用 `data`。选择器会优先显示 `display_name`，请求仍使用模型 ID。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`。回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
 
 私有语音协议可通过 `registerSpeechInput` 第三个参数注入 `sampleRate`、`supportsRealtime`、`openTranscription`、`transcribeFile`，通过 `registerSpeechOutput` 第三个参数的 `synthesizeSpeech` 适配 TTS 和设置内试听。适配器接收 `SpeechConnection` 与取消信号，流式实现返回 `TranscriptionStream`，必须响应取消。SDK 继续负责已认证路由、调用者隔离、分块限制和会话清理。图片生成保留在图片插件的 provider handler；Agent 工具也应复用同一套下游适配器。

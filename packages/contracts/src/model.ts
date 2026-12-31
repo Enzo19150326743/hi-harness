@@ -99,7 +99,15 @@ export interface SaveRuntimeModelConfiguration {
 }
 export type GptImportCredential = { apiKey: string } | { configurationId: string };
 export type ModelCatalogCredential = GptImportCredential | { apiKey: string; baseUrl: string };
+export type ModelCatalogEntry = Pick<RuntimeModel, 'id' | 'name'>;
 export interface RuntimeModelSettings {
+  discoverModelCatalog(
+    context: import('./common.js').RequestContext,
+    credential: ModelCatalogCredential,
+  ): Promise<ModelCatalogEntry[]>;
+  testResponses(
+    input: unknown,
+  ): Promise<{ ok: boolean; httpStatus?: number; reason?: 'network' | 'protocol' }>;
   discoverGptModels(
     context: import('./common.js').RequestContext,
     credential: ModelCatalogCredential,

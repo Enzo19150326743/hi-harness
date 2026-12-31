@@ -1,6 +1,9 @@
+import { WorkBuddySetup } from '../harnesses/workbuddy-setup.js';
+import { CodexRemoteAccount } from '../harnesses/codex-remote-account.js';
+import { remoteGateway } from '../../host/gateway-state.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Button } from '@heroui/react/button';
-import { useResultToast, FeedbackToast } from '../../ui/result-toast.js';
+import { FeedbackToast } from '../../ui/result-toast.js';
 import { prefetchOnboardingConnections } from '../connections/connections.js';
 import { transitionSetup } from './setup-transition.js';
 import { hasSetup } from '../../app/desktop-presentation.js';
@@ -12,16 +15,24 @@ import {
 import { localizeChannelPresentation } from '@hi-harness/plugin-sdk/browser';
 import { desktopAgentName, desktopLanguage, t } from '../../i18n/locale.js';
 import {
-  HarnessSetupProgress,
+  useInstallations,
+  cancelInstallation,
   setupHarness,
   setupLabel,
   useHarnessSetup,
 } from '../harnesses/harness-setup-progress.js';
-import { LoadingLabel } from '../../ui/loading.js';
+import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
+import { UiSearchField } from '../../ui/ui-search-field.js';
+import { SetupRuntimeChoice } from './setup-runtime-choice.js';
+import { modelKey } from '../models/model-catalog.js';
+import { useRuntimeCatalogs } from '../models/use-runtime-catalogs.js';
+import { RuntimeTransfer } from '../harnesses/install-progress.js';
+import { active as isInstalling } from '../harnesses/install-tasks.js';
 import { CodexAccountButtons } from '../harnesses/codex-account.js';
 import { CliCode } from '../../ui/cli-code.js';
 import {
   useCallback,
+  useLayoutEffect,
   useEffect,
   useRef,
   useState,
@@ -33,46 +44,40 @@ import {
   isInstallableHarnessKind,
   type AccountSessionView,
   type ChatProfile,
+  type InstallableHarnessKind,
   type RuntimeKind,
 } from '@hi-harness/contracts';
 import { LocalNameForm } from '../accounts/account-form.js';
 import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { accountRequest, desktopIdentity } from '../../host/account-client.js';
 import { client, runtimeConnection, runtimeRecoveryRevision } from '../../host/chat-client.js';
-import {
-  harnessLabels,
-  runtimeIcons,
-  type CodexCliProgress,
-} from '../harnesses/harness-settings.js';
+import { KimiSetupCard } from '../harnesses/kimi-setup-card.js';
+import { classifyKimiUnavailable } from '../harnesses/kimi-status.js';
+import type { CodexCliProgress } from '../harnesses/harness-settings.js';
+import { harnessLabels, runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
 import { useScreenView } from '../../host/analytics.js';
 import { SetupPage, SetupPrimaryLabel, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
 import { Icon, type IconName } from '../../ui/components.js';
 import { useLaunchContent } from '../../app/launch-content.js';
-import { onboardingKey, readOnboarding } from './onboarding-state.js';
+import { codexSetupState, onboardingKey, readOnboarding } from './onboarding-state.js';
 import { useSetupScrollFade } from './setup-scroll-fade.js';
 import './onboarding.css';
 import { FirstLogin, FirstConnectors } from '../../app/desktop-presentation.js';
 
 import { SetupAfterHarness } from './setup-after-harness.js';
 
-const codexInstallSelection = Symbol('codex-install-selection');
 const setupSteps = { welcome: 1, agent: 2, access: 3, models: 4 } as const;
 
-async function onboardingCodexStatus() {
-  const status = await client.codexInstallation(true);
-  const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
+async function onboardingCodexStatus(profileId?: string) {
+  const status = await client.codexInstallation(true, profileId);
   return {
-    state: !status.currentVersion
-      ? ('missing' as const)
-      : signedIn || !status.requiresLocalLogin
-        ? ('ready' as const)
-        : ('login' as const),
+    remoteStatus: status,
+    ...codexSetupState(status),
     canInstall: status.canRepair,
     detail: '',
     path: status.pendingPath ?? status.runningPath,
     version: status.currentVersion ?? '',
-    signedIn,
     accountManageable: status.accountManageable,
     ...(status.localAccountKey ? { localAccountKey: status.localAccountKey } : {}),
     usingLocalAccount: status.loginStatus === 'localChatgpt',
@@ -80,23 +85,34 @@ async function onboardingCodexStatus() {
   };
 }
 
+type CodexStatuses = Map<string, Awaited<ReturnType<typeof onboardingCodexStatus>>>;
 type AgentScan = {
   key: string;
   catalog: { kind: RuntimeKind; read: ReturnType<typeof client.profiles> }[];
   detection: ReturnType<typeof client.harnessInstallations>;
-  codex: Promise<Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined>;
+  defaultCodex: Promise<Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined>;
+  codex: Promise<CodexStatuses | undefined>;
   profiles: ChatProfile[];
   pendingKinds: RuntimeKind[];
   failedKinds: RuntimeKind[];
   installed?: Awaited<ReturnType<typeof client.harnessInstallations>>;
-  codexResult?: Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined;
+  codexResult?: CodexStatuses | undefined;
   detectionDone: boolean;
   codexDone: boolean;
 };
 // The selection catalog includes default profiles even when the CLI is missing.
 // Probe these profiles directly so a working custom command also remains selectable.
 function needsProfileProbe(kind: RuntimeKind) {
-  return kind === 'dsh' || kind === 'claude-code';
+  return (
+    kind === 'dsh' ||
+    kind === 'claude-code' ||
+    kind === 'gemini' ||
+    kind === 'antigravity' ||
+    kind === 'workbuddy' ||
+    kind === 'qwen-code' ||
+    kind === 'trae' ||
+    kind === 'kimi'
+  );
 }
 
 export function scanSelectionProfiles(
@@ -131,8 +147,28 @@ export function beginAgentScan(
   const readCodexStatus = deps.readCodexStatus ?? onboardingCodexStatus;
   const catalog = scanSelectionProfiles(readProfiles);
   const detection = readInstallations();
+  async function scanCodex(): Promise<CodexStatuses> {
+    if (remoteGateway()) {
+      const profiles = await catalog.find((item) => item.kind === 'codex')!.read;
+      if (profiles.length) {
+        const statuses: CodexStatuses = new Map();
+        await Promise.all(
+          profiles.map(async ({ profileId }) => {
+            try {
+              statuses.set(profileId, await readCodexStatus(profileId));
+            } catch {
+              /* A failed profile must not hide other working accounts. */
+            }
+          }),
+        );
+        if (!statuses.size) throw new Error('Codex status unavailable');
+        return statuses;
+      }
+    }
+    return new Map([['codex', await readCodexStatus()]]);
+  }
   const codex = native
-    ? readCodexStatus().catch(async (error) => {
+    ? scanCodex().catch(async (error) => {
         if (!(await detection).canManage) return undefined;
         throw error;
       })
@@ -141,6 +177,10 @@ export function beginAgentScan(
     key,
     catalog,
     detection,
+    defaultCodex: codex.then(
+      (items) => items?.get('codex'),
+      () => undefined,
+    ),
     codex,
     profiles: [],
     pendingKinds: [...runtimeKinds],
@@ -275,7 +315,7 @@ export function OnboardingGate({
           stage={stage}
           advance={advance}
           preferredKind={preferredKind}
-          codexStatus={scan.current?.codex}
+          codexStatus={scan.current?.defaultCodex}
           preferredProfile={preferredProfile}
           modelsBusy={modelsBusy}
           onModelBusyChange={setModelsBusy}
@@ -284,7 +324,7 @@ export function OnboardingGate({
     if (stage !== 'agent') return children;
     return (
       <AgentSelection
-        agentName={desktopAgentName(session.agent)}
+        draftKey={key + ':model:'}
         scan={scan}
         revision={revision}
         recheck={() => setRevision((value) => value + 1)}
@@ -292,9 +332,8 @@ export function OnboardingGate({
           setLastSelection(selection);
           advance('welcome');
         }}
-        initialProfile={
-          lastSelection || preferredProfile || localStorage.getItem(key + ':kind') || ''
-        }
+        initialProfile={lastSelection || preferredProfile}
+        initialKind={preferredKind}
         onEnter={(profileId, kind) => {
           setLastSelection(undefined);
           if (kind) localStorage.setItem(key + ':kind', kind);
@@ -408,16 +447,18 @@ export function maybePrewarmStep2Codex({
 }
 
 function AgentSelection({
-  agentName,
+  draftKey,
   initialProfile,
+  initialKind,
   scan,
   revision,
   recheck,
   onBack,
   onEnter,
 }: {
-  agentName: string;
+  draftKey: string;
   initialProfile: string;
+  initialKind: RuntimeKind | undefined;
   scan: React.RefObject<AgentScan | undefined>;
   revision: number;
   recheck(): void;
@@ -425,12 +466,8 @@ function AgentSelection({
   onEnter(profileId?: string, kind?: RuntimeKind): void;
 }) {
   const bridge = useRef(desktopCodexBridge()).current;
-  const { showToast, toast } = useResultToast('default', 5000, {
-    indicator: null,
-    placement: 'top',
-  });
   const list = useSetupScrollFade();
-  const { reconnecting } = useSyncExternalStore(
+  const { reconnecting, terminal } = useSyncExternalStore(
     runtimeConnection.subscribe,
     runtimeConnection.getSnapshot,
   );
@@ -442,23 +479,16 @@ function AgentSelection({
   const [installed, setInstalled] = useState<
     Partial<Awaited<ReturnType<typeof client.harnessInstallations>>>
   >(scan.current?.installed ?? {});
-  const [codex, setCodex] = useState<
-    | {
-        state: 'ready' | 'missing' | 'failed' | 'login';
-        detail: string;
-        canInstall: boolean;
-        path?: string;
-        version?: string;
-        signedIn?: boolean;
-        accountManageable: boolean;
-        localAccountKey?: string;
-        usingLocalAccount?: boolean;
-        preferLocalAccount?: boolean;
-      }
-    | undefined
-  >(scan.current?.codexResult);
-  const [codexOpen, setCodexOpen] = useState(false);
-  const [claudeOpen, setClaudeOpen] = useState(false);
+  const [statuses, setStatuses] = useState(scan.current?.codexResult);
+  const codex = statuses?.get('codex');
+  const remoteProfiles =
+    remoteGateway() && bridge ? profiles.filter((p) => p.kind === 'codex') : [];
+
+  const [drawer, setDrawer] = useState<string>();
+  const [more, setMore] = useState(false);
+  const [query, setQuery] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const toggle = useRef<HTMLButtonElement>(null);
   const [recheckingClaude, setRecheckingClaude] = useState(false);
   const [codexAction, setCodexAction] = useState<
     'install' | 'login' | 'choose' | 'local' | 'logout'
@@ -479,7 +509,7 @@ function AgentSelection({
     return () => window.removeEventListener(eventName, update);
   }, [bridge]);
   const [unverified, setUnverified] = useState<RuntimeKind[]>(scan.current?.failedKinds ?? []);
-  const [selection, setSelected] = useState<string | typeof codexInstallSelection>(initialProfile);
+  const [selection, setSelected] = useState(initialProfile);
   const [failedKinds, setFailedKinds] = useState<RuntimeKind[]>([]);
   const [pendingKinds, setPendingKinds] = useState<readonly RuntimeKind[]>(
     scan.current?.pendingKinds ?? runtimeKinds,
@@ -490,7 +520,14 @@ function AgentSelection({
   );
   const [codexPending, setCodexPending] = useState(!scan.current?.codexDone && Boolean(bridge));
   const setup = useHarnessSetup();
-  const busy = Object.keys(setup.active).length > 0;
+  const tasks = useInstallations({
+    enabled: !!installed.canManage && !reconnecting,
+    connectionRevision,
+    onSettled(kind) {
+      if (!setup.active[kind] && !(kind === 'codex' && codexActionPending.current)) recheck();
+    },
+  });
+  const busy = Object.keys(setup.active).length > 0 || Object.values(tasks).some(isInstalling);
   const actionPending = useRef(false);
   const [error, setError] = useState('');
   const loading = catalogPending || detectionPending || codexPending;
@@ -508,33 +545,52 @@ function AgentSelection({
   const ready = profiles.filter(
     (item) =>
       !checkingKind(item.kind) &&
-      (item.kind === 'antigravity' ||
-        item.kind === 'gemini' ||
-        needsProfileProbe(item.kind) ||
-        !isInstallableHarnessKind(item.kind) ||
-        (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
-        installed[item.kind] !== false) &&
-      (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
-      (item.kind !== 'codex' ||
-        !bridge ||
-        (!codexPending && !codex && !installed.canManage) ||
-        codex?.state === 'ready'),
+      !item.recovering &&
+      isInstallableHarnessKind(item.kind) &&
+      !isInstalling(tasks[item.kind]) &&
+      !setup.active[item.kind] &&
+      (item.kind === 'codex' && bridge && (statuses || installed.canManage)
+        ? statuses?.get(remoteGateway() ? item.profileId : 'codex')?.state === 'ready'
+        : (needsProfileProbe(item.kind) ||
+            (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
+            installed[item.kind] !== false) &&
+          item.availability === 'ready'),
   );
-  const selectable = [...ready];
-  if (bridge && !checkingKind('codex') && codex?.state === 'login') {
-    selectable.push(...profiles.filter((item) => item.kind === 'codex'));
-  }
-  const selected =
-    selectable.find((item) =>
-      selection === codexInstallSelection
-        ? codexAction !== 'install' && item.kind === 'codex'
-        : item.profileId === selection || item.kind === selection,
-    )?.profileId ?? '';
   const identity = desktopIdentity();
-  const hasDesktopBridge = Boolean(desktopCodexBridge());
-  const selectedProfile = selected
-    ? selectable.find((item) => item.profileId === selected)
-    : undefined;
+  const hasDesktopBridge = Boolean(bridge);
+  const { catalogs, ensureCatalog } = useRuntimeCatalogs(
+    client,
+    identity,
+    setup.revision,
+    revision,
+    connectionRevision,
+  );
+  useEffect(() => {
+    for (const item of ready) if (!catalogs.has(item.profileId)) void ensureCatalog(item.profileId);
+  }, [ready, catalogs, ensureCatalog]);
+  function runtimeModel(profile: ChatProfile) {
+    const models = catalogs
+      .get(profile.profileId)
+      ?.items.filter((model) => model.available !== false);
+    if (!models?.length) return;
+    const draft = localStorage.getItem(draftKey + encodeURIComponent(profile.profileId));
+    return (
+      models.find((model) => modelKey(model) === draft) ??
+      models.find((model) => model.isDefault) ??
+      models[0]
+    );
+  }
+  // Only pick a default once. Opening a drawer or installing a CLI must not change it.
+  // Resolve a legacy kind once. An explicit profile must never switch accounts on logout.
+  const firstReady = initialKind
+    ? ready.find((item) => item.kind === initialKind)?.profileId
+    : runtimeDisplayOrder.map((kind) => ready.find((item) => item.kind === kind)).find(Boolean)
+        ?.profileId;
+  useEffect(() => {
+    if (!loading && !selection && firstReady) setSelected(firstReady);
+  }, [firstReady, selection, loading]);
+  const selectedProfile = ready.find((item) => item.profileId === selection);
+  const selected = selectedProfile?.profileId ?? '';
   const selectedProfileId = selectedProfile?.profileId;
   const selectedProfileKind = selectedProfile?.kind;
   const hasReadyCodex = ready.some((item) => item.kind === 'codex' && item.profileId === 'codex');
@@ -559,7 +615,7 @@ function AgentSelection({
   ]);
   function goBack() {
     if (busy || codexAction) return;
-    onBack(selected || (typeof selection === 'string' ? selection : initialProfile));
+    onBack(selected || selection);
   }
 
   useEffect(() => {
@@ -576,7 +632,7 @@ function AgentSelection({
     setCodexPending(!snapshot.codexDone);
     setUnverified([]);
     if (snapshot.installed) setInstalled(snapshot.installed);
-    if (snapshot.codexResult) setCodex(snapshot.codexResult);
+    setStatuses(snapshot.codexResult);
     setProfiles(snapshot.profiles);
     void Promise.all(
       snapshot.catalog.map(async ({ kind, read }) => {
@@ -606,17 +662,7 @@ function AgentSelection({
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
-          setUnverified((previous) => [
-            ...previous,
-            'pi',
-            'codex',
-            'openclaw',
-            'opencode',
-            'antigravity',
-            'gemini',
-            'claude-code',
-            'dsh',
-          ]);
+          setUnverified((previous) => [...previous, ...runtimeDisplayOrder]);
         } finally {
           if (current()) setDetectionPending(false);
         }
@@ -625,7 +671,7 @@ function AgentSelection({
         void (async () => {
           try {
             const status = await snapshot.codex;
-            if (current()) setCodex(status);
+            if (current()) setStatuses(status);
           } catch {
             if (!current()) return;
             setUnverified((previous) => [...previous, 'codex']);
@@ -646,10 +692,10 @@ function AgentSelection({
     if (!bridge || !installed.canManage) return;
     const identity = desktopIdentity();
     scan.current = undefined;
+    if (remoteGateway()) return recheck();
     const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
-    setCodex(status);
-    setInstalled((current) => ({ ...current, codex: Boolean(status.version) }));
+    setStatuses(new Map([['codex', status]]));
     if (status.state === 'ready' || status.state === 'login') {
       const items = await client.profiles('codex', 'selection');
       if (desktopIdentity() === identity) {
@@ -660,7 +706,7 @@ function AgentSelection({
         ]);
       }
     }
-  }, [bridge, installed.canManage]);
+  }, [bridge, installed.canManage, recheck]);
 
   useEffect(() => {
     const refreshApplied = () => {
@@ -678,11 +724,12 @@ function AgentSelection({
     const wasInstalled = !!installed[kind];
     setError('');
     try {
-      const result = await setupHarness(kind, wasInstalled);
-      if (kind === 'opencode' && result && desktopIdentity() === identity)
-        setSelected(result.profileId);
-      if (kind === 'claude-code' && !wasInstalled && desktopIdentity() === identity) {
-        setClaudeOpen(true);
+      await setupHarness(kind, wasInstalled);
+      if (desktopIdentity() !== identity) return;
+      setMore(false);
+      setQuery('');
+      if ((kind === 'claude-code' || kind === 'workbuddy' || kind === 'kimi') && !wasInstalled) {
+        setDrawer(kind);
         setInstalled((current) => {
           if (current[kind] !== false) return current;
           const next = { ...current };
@@ -691,6 +738,7 @@ function AgentSelection({
         });
       }
     } catch (error) {
+      if (error instanceof Error && error.message === 'harness_install_cancelled') return;
       setError(
         t(
           error instanceof Error && error.message === 'harness_install_failed'
@@ -702,20 +750,20 @@ function AgentSelection({
       actionPending.current = false;
     }
   }
-  const windowsCliLogin = bridge === windowsCodexBridge && codex?.accountManageable === false;
+  const windowsCliLogin =
+    !remoteGateway() && bridge === windowsCodexBridge && codex?.accountManageable === false;
   async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
     if (!bridge || !installed.canManage || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
-    if (action === 'install') {
-      setCodexOpen(true);
-      if (codex?.state === 'missing') setSelected(codexInstallSelection);
-    }
     setCodexAction(action);
     setCodexProgress(null);
     setCodexError('');
     try {
       if (action === 'install') {
-        await client.installHarness('codex');
+        await setupHarness('codex', false);
+        setMore(false);
+        setQuery('');
+        setDrawer('codex');
       } else if (action === 'login' && windowsCliLogin) {
         await bridge.postMessage({ method: 'loginCodex', identity: desktopIdentity() });
       } else {
@@ -728,10 +776,9 @@ function AgentSelection({
         });
       }
       await refreshCodex();
-    } catch {
+    } catch (error) {
       if (action === 'login' && recheckingLogin.current) return;
-      if (action === 'install')
-        setSelected((current) => (current === codexInstallSelection ? '' : current));
+      if (error instanceof Error && error.message === 'harness_install_cancelled') return;
       setCodexError(
         t(
           action === 'login'
@@ -787,454 +834,446 @@ function AgentSelection({
     if (desktopIdentity() === currentIdentity) recheck();
   }
 
+  const rows = runtimeDisplayOrder.flatMap((kind) =>
+    kind === 'codex' && remoteProfiles.length
+      ? remoteProfiles.map((profile) => buildRow(kind, profile))
+      : [buildRow(kind)],
+  );
+  function buildRow(kind: InstallableHarnessKind, profile?: ChatProfile) {
+    const codex = statuses?.get(profile?.profileId ?? 'codex');
+    const entries = profile
+      ? ready.filter((item) => item === profile)
+      : ready.filter((item) => item.kind === kind);
+    const managed = isInstallableHarnessKind(kind);
+    const task = managed ? tasks[kind] : undefined;
+    const transfer = isInstalling(task) ? task : undefined;
+    const progress = managed ? setup.active[kind] : undefined;
+    const pending = !!progress || !!transfer || (kind === 'codex' && codexAction === 'install');
+    const checking = checkingKind(kind);
+    const nativeCodex = kind === 'codex' && !!bridge && (!!statuses || !!installed.canManage);
+    const failed =
+      failedKinds.includes(kind) ||
+      (managed && unverified.includes(kind) && installed[kind] === undefined);
+    const recovering = profile
+      ? !!profile.recovering
+      : profiles.some((item) => item.kind === kind && item.recovering);
+    const missing =
+      !entries.length &&
+      !pending &&
+      !recovering &&
+      !checking &&
+      !failed &&
+      managed &&
+      installed.canManage === true &&
+      (nativeCodex ? codex?.state === 'missing' && codex.canInstall : installed[kind] === false);
+    return {
+      kind,
+      entries,
+      profile,
+      transfer,
+      progress,
+      pending,
+      checking,
+      nativeCodex,
+      failed,
+      recovering,
+      missing,
+    };
+  }
+  const missing = rows.filter((item) => item.missing);
+  const detected = rows.filter((item) => !item.missing);
+  const { term, matches: matchesRuntime } = runtimeSearch(query);
+  function matches({ kind, entries, profile }: (typeof rows)[number]) {
+    return (
+      !term ||
+      matchesRuntime(
+        kind,
+        (profile ? [profile] : entries).flatMap((item) => [
+          item.profileId,
+          runtimeModel(item)?.name,
+        ]),
+      )
+    );
+  }
+  const visible = detected.filter(matches);
+  const others = term || more || !detected.length ? missing.filter(matches) : [];
+  const title = t('settings.onboarding.chooseMainRuntime');
+  const label = t('settings.onboarding.searchRuntimes');
+  const blocked = reconnecting || busy || !!codexAction;
+  const canRescan = !reconnecting && !busy && !loading && (!codexAction || codexAction === 'login');
+  useLayoutEffect(() => {
+    if (drawer)
+      list.current?.querySelector('[data-open=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [drawer, loading]);
+  useLayoutEffect(() => {
+    if (query && list.current) list.current.scrollTop = 0;
+    if (!more && !query)
+      list.current?.querySelector('[data-selected=true]')?.scrollIntoView({ block: 'nearest' });
+  }, [more, query]);
+  function collapse() {
+    setQuery('');
+    setMore(false);
+    setDrawer(undefined);
+    requestAnimationFrame(() => toggle.current?.focus({ preventScroll: true }));
+  }
+  function choose(profileId: string) {
+    setSelected(profileId);
+    setDrawer(undefined);
+    setMore(false);
+    setQuery('');
+  }
+
+  function renderRow({
+    kind,
+    entries,
+    profile,
+    transfer,
+    progress,
+    pending,
+    checking,
+    nativeCodex,
+    failed,
+    recovering,
+    missing,
+  }: (typeof rows)[number]) {
+    const incompatible =
+      kind === 'opencode' && installed[kind] === false ? installed.unsupportedOpenCode : undefined;
+    const canConnect = (kind === 'openclaw' || kind === 'opencode') && installed[kind] === true;
+
+    const kimiUnavailableKind =
+      kind === 'kimi'
+        ? classifyKimiUnavailable(
+            profiles.find((entry) => entry.kind === kind && entry.unavailableReason)
+              ?.unavailableReason,
+          )
+        : undefined;
+
+    const estimate = isInstallableHarnessKind(kind)
+      ? installed.installPlans?.[kind]?.estimatedBytes
+      : undefined;
+    return (entries.length ? entries : [undefined]).map((item, index) => {
+      const profileId = profile?.profileId;
+      const codex = statuses?.get(profileId ?? 'codex');
+
+      const drawerKey = profileId && remoteProfiles.length > 1 ? 'codex:' + profileId : kind;
+      const repair = nativeCodex && codex?.state === 'failed' && codex.canInstall;
+      const signIn = nativeCodex && codex?.state === 'login';
+      const model = item && runtimeModel(item);
+      const configurable =
+        index === 0 &&
+        !missing &&
+        !repair &&
+        ((kind === 'kimi' && !item && installed[kind] !== false) ||
+          (nativeCodex && !!codex && codex.state !== 'missing') ||
+          ((kind === 'claude-code' || kind === 'workbuddy') &&
+            installed[kind] === true &&
+            !!installed.canManage));
+      const expanded = configurable && drawer === drawerKey && !checking && !pending;
+      function statusText() {
+        if (progress) return setupLabel(progress);
+        if (checking) return t('settings.onboarding.checking');
+        if (item)
+          return model?.groupLabel || model?.name || t('settings.harnessSettings.available');
+        if (failed || (profile && !codex)) return t('settings.harnessSettings.unavailable');
+        if (recovering) return t('desktop.chat.reconnecting');
+        if (incompatible)
+          return t('settings.harnessSettings.opencodeVersionUnsupported', {
+            version: incompatible.version,
+          });
+        if (kimiUnavailableKind === 'auth') return t('settings.onboarding.needsSignIn');
+        if (signIn) return t('settings.codexAccount.signedOut');
+        if (kind === 'trae' && installed.traeLoginStatus === 'signed_out')
+          return t('settings.codexAccount.signedOut');
+        if (
+          kind === 'trae' &&
+          installed.traeLoginStatus === 'signed_in' &&
+          installed.traeModelStatus === 'unavailable'
+        )
+          return t('settings.harnessSettings.traeNoCliAccess');
+        if (missing && estimate) return Math.round(estimate / 1e6) + ' MB';
+        if (missing || (isInstallableHarnessKind(kind) && installed[kind] === false))
+          return t('settings.onboarding.notInstalled');
+        return canConnect
+          ? t('settings.harnessSettings.disconnected')
+          : t('settings.onboarding.needsConfiguration');
+      }
+      function actionText() {
+        if (expanded) return t('cap.less');
+        if (missing)
+          return incompatible
+            ? t('settings.harnessSettings.installVersion', { version: incompatible.managedVersion })
+            : t('settings.harnessSettings.installCli');
+        if (repair) return t('settings.harnessSettings.repairOrReinstallCodex');
+        if (signIn) return t('settings.accountForm.signIn');
+        if (configurable) return t('settings.onboarding.configure');
+        if (!item && canConnect) return t('settings.harnessSettings.connect');
+      }
+      const button = actionText();
+      function action() {
+        if (missing || repair) {
+          setDrawer(undefined);
+          if (!term) setMore(true);
+          if (nativeCodex) void configureCodex('install');
+          else void connect(kind);
+        } else if (signIn && windowsCliLogin) {
+          void configureCodex('login');
+        } else if (
+          configurable &&
+          (kind === 'kimi' || kind === 'claude-code' || kind === 'codex' || kind === 'workbuddy')
+        ) {
+          setDrawer(expanded ? undefined : drawerKey);
+        } else if (canConnect) void connect(kind);
+      }
+      const attemptId = transfer?.attemptId;
+      return (
+        <SetupRuntimeChoice
+          key={profileId ?? item?.profileId ?? kind}
+          kind={kind}
+          profileId={item?.profileId}
+          profileLabel={
+            profileId
+              ? remoteProfiles.length > 1
+                ? profileId
+                : undefined
+              : entries.length > 1
+                ? item?.profileId
+                : undefined
+          }
+          checked={!!item && selected === item.profileId}
+          disabled={reconnecting || !!codexAction}
+          missing={missing}
+          pending={checking || pending || recovering}
+          status={statusText()}
+          progress={transfer && <RuntimeTransfer progress={transfer} mini showSpeed />}
+          onSelect={choose}
+          action={
+            isInstallableHarnessKind(kind) && transfer?.cancellable && attemptId ? (
+              <Button
+                className="gd-action"
+                size="sm"
+                variant="ghost"
+                isDisabled={!!transfer.cancelling}
+                onPress={() =>
+                  void cancelInstallation(kind, attemptId).catch(() =>
+                    setError(t('settings.install.cancelFailed')),
+                  )
+                }
+              >
+                {t('settings.install.cancel')}
+              </Button>
+            ) : !pending && !checking && !recovering && !failed && button ? (
+              <Button
+                className="gd-action"
+                variant="ghost"
+                size="sm"
+                aria-label={button + ' ' + harnessLabels[kind]}
+                {...(configurable ? { 'aria-expanded': expanded } : {})}
+                isDisabled={blocked}
+                onPress={action}
+              >
+                {button}
+                {item && <Icon name="chevron" />}
+              </Button>
+            ) : null
+          }
+        >
+          {expanded && (
+            <div className="gd-tools">
+              {kind === 'kimi' ? (
+                <KimiSetupCard
+                  compact
+                  status={
+                    failed
+                      ? 'error'
+                      : profiles.some((entry) => entry.kind === kind)
+                        ? 'unavailable'
+                        : 'disconnected'
+                  }
+                  unavailableKind={kimiUnavailableKind}
+                  canManage={installed.canManage === true}
+                  loginCommand={installed.kimiLoginCommand}
+                  disabled={blocked}
+                  onRefreshed={recheck}
+                />
+              ) : kind === 'codex' && codex ? (
+                <>
+                  {codex.path && (
+                    <div className="gd-cli">
+                      <span>{t('settings.codexAccount.cliPath')}</span>
+                      <CliCode inline>{codex.path}</CliCode>
+                      {codex.version && <CliCode inline>{codex.version}</CliCode>}
+                    </div>
+                  )}
+                  {remoteGateway() ? (
+                    !installed.canManage ? (
+                      <p>
+                        {t(loading ? 'settings.gateways.loading' : 'settings.gateways.restricted')}
+                      </p>
+                    ) : codex.remoteStatus?.browserAuthSupported ? (
+                      <CodexRemoteAccount
+                        profileId={profileId}
+                        status={codex.remoteStatus}
+                        busy={blocked}
+                        checking={loading}
+                        refresh={recheck}
+                      />
+                    ) : (
+                      <p>{t('settings.gateways.networkHint')}</p>
+                    )
+                  ) : codexAction === 'login' ? (
+                    <div role="status" className="gd-wait">
+                      <LoadingSpinner />
+                      {t('settings.codexAccount.waitBrowser')}
+                      <Button variant="ghost" size="sm" onPress={() => void checkAgain()}>
+                        {t('settings.codexAccount.cancel')}
+                      </Button>
+                    </div>
+                  ) : (
+                    (codex.signedIn || signIn) &&
+                    !windowsCliLogin && (
+                      <CodexAccountButtons
+                        local={codex.usingLocalAccount === true}
+                        signedIn={codex.signedIn === true}
+                        localKey={codex.localAccountKey}
+                        disabled={blocked}
+                        onLocal={(key) => void configureCodex('local', key)}
+                        onBrowser={() => void configureCodex('login')}
+                        onLogout={() => void configureCodex('logout')}
+                      />
+                    )
+                  )}
+                  {codexAction === 'local' && (
+                    <p role="status">{t('settings.codexAccount.usingLocal')}</p>
+                  )}
+                  {codex.state === 'failed' && codex.detail && <p>{codex.detail}</p>}
+                </>
+              ) : kind === 'workbuddy' ? (
+                <WorkBuddySetup disabled={blocked} ready={!!item} onRefreshed={recheck} />
+              ) : (
+                <>
+                  <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
+                  <div className="gd-cli">
+                    <CliCode>{installed.claudeCodeLoginCommand ?? 'claude auth login'}</CliCode>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={!canRescan || recheckingClaude}
+                      onPress={() => void recheckClaudeCode()}
+                    >
+                      {recheckingClaude ? (
+                        <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
+                      ) : (
+                        t('settings.onboarding.checkAgain')
+                      )}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </SetupRuntimeChoice>
+      );
+    });
+  }
   return (
     <section
-      className="onboarding-panel setup-stage-panel"
-      aria-label={t('settings.onboarding.selectAnAgent')}
+      className="onboarding-panel setup-stage-panel gd-panel"
+      aria-label={title}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing || codexAction) return;
+        if (e.key === 'Escape') {
+          if (drawer) setDrawer(undefined);
+          else if (query) setQuery('');
+          else if (more) collapse();
+        }
+        if (
+          (e.key === '/' || ((e.metaKey || e.ctrlKey) && e.key === 'k')) &&
+          e.target !== input.current
+        ) {
+          e.preventDefault();
+          setDrawer(undefined);
+          input.current?.focus();
+          input.current?.select();
+        }
+      }}
     >
-      {toast}
       <SetupProgress step={2} back={goBack} />
-      <div className="setup-form harness-pick setup-step-body">
-        <div className="auth-title setup-enter-0">
-          <h2>
-            {agentName}
-            {t('settings.onboarding.chooseYourMainChatAgent')}
-          </h2>
-          <p role="status">
-            {reconnecting
-              ? t('desktop.chat.reconnecting')
-              : ready.length
-                ? t('settings.onboarding.foundReadyAgentsChooseOne', { length: ready.length })
-                : loading
-                  ? t('settings.onboarding.checkingAvailableAgents')
-                  : t('settings.onboarding.noAgentIsReadyYet')}
-          </p>
-        </div>
-        <div
-          ref={list}
-          className="harness-pick-list setup-enter-1"
-          role="radiogroup"
-          aria-label={t('settings.onboarding.mainChatAgent')}
-        >
-          {runtimeKinds.map((kind) => {
-            const nativeCodex = kind === 'codex' && !!bridge && (!!codex || !!installed.canManage);
-            const entries =
-              nativeCodex && codex?.state === 'login'
-                ? selectable.filter((item) => item.kind === 'codex').slice(0, 1)
-                : ready.filter((item) => item.kind === kind);
-            const progress = setup.active[kind];
-            const managed = kind === 'openclaw' || kind === 'opencode';
-            const supportsSetup = isInstallableHarnessKind(kind);
-            const installedCli = supportsSetup ? installed[kind] : undefined;
-            const incompatible =
-              kind === 'opencode' && installedCli === false
-                ? installed.unsupportedOpenCode
-                : undefined;
-            const checking = checkingKind(kind);
-            const statusUnverified =
-              failedKinds.includes(kind) ||
-              (unverified.includes(kind) && installedCli === undefined);
-            const unavailableLabel = checking
-              ? 'settings.onboarding.checking'
-              : statusUnverified
-                ? 'settings.onboarding.unverified'
-                : (nativeCodex && codex?.state === 'missing') ||
-                    ((managed || needsProfileProbe(kind)) && installedCli === false)
-                  ? 'settings.onboarding.notInstalled'
-                  : profiles.some((item) => item.kind === kind) ||
-                      (nativeCodex && codex?.state === 'failed')
-                    ? 'settings.onboarding.needsConfiguration'
-                    : 'settings.onboarding.disconnected';
-            const renderRow = (item?: ChatProfile, showCodexControls = nativeCodex) => {
-              const activeCodex = showCodexControls ? codex : undefined;
-              const showSetupAction =
-                !activeCodex &&
-                supportsSetup &&
-                !item &&
-                installedCli !== undefined &&
-                (installedCli || installed.canManage) &&
-                (!needsProfileProbe(kind) || !installedCli);
-              const showInstallActionOnly =
-                showSetupAction && installedCli === false && !checking && !statusUnverified;
-              const applyingLocal = activeCodex?.state === 'login' && codexAction === 'local';
-              const showSignedIn = activeCodex?.signedIn === true;
-              const showLogin = activeCodex?.state === 'login' && !showSignedIn && !applyingLocal;
-              const loginAccountKey =
-                showLogin && !windowsCliLogin ? activeCodex.localAccountKey : undefined;
-              const missingCli = activeCodex?.state === 'missing';
-              const repairCli = activeCodex?.state === 'failed' && activeCodex.canInstall;
-              const expanded = showCodexControls && codexOpen;
-              const showClaudeSignIn =
-                kind === 'claude-code' &&
-                !item &&
-                installedCli === true &&
-                installed.canManage === true &&
-                !checking &&
-                !statusUnverified &&
-                !progress;
-              const claudeExpanded = showClaudeSignIn && claudeOpen;
-              const installingSelectedCodex =
-                showCodexControls &&
-                codexAction === 'install' &&
-                selection === codexInstallSelection;
-              const requiresInstall =
-                !item &&
-                supportsSetup &&
-                !checking &&
-                !statusUnverified &&
-                !progress &&
-                !codexAction &&
-                (activeCodex ? missingCli : installedCli === false);
-              const canSelect = Boolean(item || installingSelectedCodex);
-              const hasHeaderAction =
-                canSelect || Boolean(activeCodex) || requiresInstall || showClaudeSignIn;
-              const checked =
-                (item && selected === item.profileId) ||
-                (showCodexControls && selection === codexInstallSelection);
-              const contents = (
-                <>
-                  {kind === 'codex' ? (
-                    <span className="harness-pick-codex-mark" aria-hidden="true">
-                      <img src={runtimeIcons[kind]} alt="" />
-                    </span>
-                  ) : (
-                    <img src={runtimeIcons[kind]} alt="" />
-                  )}
-                  <strong>
-                    {harnessLabels[kind]}
-                    {item && entries.length > 1 && <small>{item.profileId}</small>}
-                  </strong>
-                  {showSignedIn ? (
-                    <small className="ready">{t('settings.codexAccount.signedIn')}</small>
-                  ) : applyingLocal ? (
-                    <small role="status">{t('settings.onboarding.checking')}</small>
-                  ) : missingCli ? (
-                    <small>{t('settings.onboarding.downloadCodexHint')}</small>
-                  ) : item && !showLogin ? (
-                    <small className="ready">{t('settings.onboarding.ready')}</small>
-                  ) : incompatible && !progress ? (
-                    <small>
-                      {t('settings.harnessSettings.opencodeVersionUnsupported', incompatible)}
-                    </small>
-                  ) : !item && !showLogin && !progress && !showInstallActionOnly ? (
-                    <small>{t(unavailableLabel)}</small>
-                  ) : null}
-                  {(item || installingSelectedCodex) && (
-                    <span className="harness-pick-radio" aria-hidden="true" />
-                  )}
-                </>
-              );
-              if (item && !activeCodex)
-                return (
-                  <button
-                    key={item.profileId}
-                    type="button"
-                    role="radio"
-                    aria-checked={Boolean(checked)}
-                    disabled={!!busy}
-                    className="harness-pick-row"
-                    onClick={() => setSelected(item.profileId)}
-                  >
-                    {contents}
-                  </button>
-                );
-
-              return (
-                <div
-                  key={item?.profileId ?? kind}
-                  className={
-                    expanded || claudeExpanded || progress ? 'harness-pick-expanded' : undefined
-                  }
-                  onClickCapture={
-                    showCodexControls && !busy && !checking
-                      ? (event) => {
-                          if (
-                            missingCli &&
-                            !item &&
-                            event.target instanceof Element &&
-                            event.target.closest('.harness-pick-choice')
-                          )
-                            return;
-                          setSelected(item?.profileId ?? codexInstallSelection);
-                        }
-                      : undefined
-                  }
-                  data-selected={checked}
-                >
-                  <div
-                    className={`harness-pick-row${canSelect ? '' : ' off'}${hasHeaderAction ? ' with-configure' : ''}`}
-                  >
-                    {hasHeaderAction ? (
-                      <button
-                        type="button"
-                        role={canSelect ? 'radio' : undefined}
-                        className="harness-pick-choice"
-                        aria-checked={canSelect ? Boolean(checked) : undefined}
-                        aria-label={
-                          requiresInstall
-                            ? t('settings.onboarding.installFirst', { name: harnessLabels[kind] })
-                            : undefined
-                        }
-                        aria-expanded={
-                          canSelect || requiresInstall
-                            ? undefined
-                            : showClaudeSignIn
-                              ? claudeExpanded
-                              : expanded
-                        }
-                        aria-controls={
-                          canSelect || requiresInstall
-                            ? undefined
-                            : showClaudeSignIn
-                              ? 'onboarding-claude-code'
-                              : 'onboarding-codex'
-                        }
-                        disabled={
-                          !!busy || checking || applyingLocal || (canSelect && !item && !expanded)
-                        }
-                        onClick={() => {
-                          if (requiresInstall) {
-                            showToast(
-                              t('settings.onboarding.installFirst', { name: harnessLabels[kind] }),
-                            );
-                            return;
-                          }
-                          if (showClaudeSignIn) {
-                            setClaudeOpen((open) => !open);
-                            return;
-                          }
-                          if (expanded || !canSelect) setCodexOpen(!expanded);
-                        }}
-                      >
-                        {contents}
-                      </button>
-                    ) : (
-                      contents
-                    )}
-                    {showLogin && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="pill primary"
-                        isDisabled={reconnecting || !!busy || !!codexAction || codexPending}
-                        onPress={() =>
-                          loginAccountKey
-                            ? void configureCodex('local', loginAccountKey)
-                            : void configureCodex('login')
-                        }
-                      >
-                        {codexAction === 'login' || codexAction === 'local' ? (
-                          <LoadingLabel>{t('settings.accountForm.signIn')}</LoadingLabel>
-                        ) : (
-                          t('settings.accountForm.signIn')
-                        )}
-                      </Button>
-                    )}
-                    {repairCli && codexAction !== 'install' && (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        className="pill primary"
-                        isDisabled={reconnecting || !!busy || !!codexAction || codexPending}
-                        onPress={() => void configureCodex('install')}
-                      >
-                        {t('settings.installedSetup.repairOrReinstallCodex')}
-                      </Button>
-                    )}
-                    {activeCodex ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="harness-row-action"
-                        aria-expanded={expanded}
-                        aria-controls="onboarding-codex"
-                        isDisabled={!!busy}
-                        onPress={() => setCodexOpen((open) => !open)}
-                      >
-                        {t('settings.onboarding.configure')}
-                      </Button>
-                    ) : showClaudeSignIn ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="harness-row-action"
-                        aria-expanded={claudeExpanded}
-                        aria-controls="onboarding-claude-code"
-                        isDisabled={!!busy}
-                        onPress={() => setClaudeOpen((open) => !open)}
-                      >
-                        {t('settings.onboarding.configure')}
-                      </Button>
-                    ) : showSetupAction ? (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="harness-row-action"
-                        isDisabled={!!busy || reconnecting || detectionPending}
-                        onPress={() => void connect(kind)}
-                      >
-                        {progress ? (
-                          <LoadingLabel>{setupLabel(progress)}</LoadingLabel>
-                        ) : incompatible ? (
-                          t('settings.harnessSettings.installVersion', {
-                            version: incompatible.managedVersion,
-                          })
-                        ) : (
-                          t(
-                            installedCli
-                              ? kind === 'opencode'
-                                ? 'settings.harnessSettings.setRuntime'
-                                : 'settings.onboarding.connect'
-                              : 'settings.harnessSettings.installCli',
-                          )
-                        )}
-                      </Button>
-                    ) : null}
-                  </div>
-                  {progress && (
-                    <div className="harness-pick-drawer">
-                      <HarnessSetupProgress progress={progress} />
-                    </div>
-                  )}
-                  {claudeExpanded && (
-                    <div
-                      id="onboarding-claude-code"
-                      className="harness-pick-drawer harness-pick-sign-in"
-                    >
-                      <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
-                      <CliCode>{installed.claudeCodeLoginCommand ?? 'claude auth login'}</CliCode>
-                      <div className="harness-pick-account-actions">
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          isDisabled={
-                            reconnecting ||
-                            !!busy ||
-                            loading ||
-                            recheckingClaude ||
-                            (!!codexAction && codexAction !== 'login')
-                          }
-                          onPress={() => void recheckClaudeCode()}
-                        >
-                          {recheckingClaude ? (
-                            <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
-                          ) : (
-                            t('settings.onboarding.checkAgain')
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                  {expanded && (
-                    <div id="onboarding-codex" className="harness-pick-drawer">
-                      {codexAction === 'install' ? (
-                        codexProgress ? (
-                          <EnvironmentProgress progress={codexProgress} />
-                        ) : (
-                          <LoadingLabel>
-                            {t('settings.installedSetup.installingCodex')}
-                          </LoadingLabel>
-                        )
-                      ) : codexPending ? (
-                        <LoadingLabel>
-                          {t('settings.installedSetup.checkingTheCodexEnvironment')}
-                        </LoadingLabel>
-                      ) : (
-                        <>
-                          {activeCodex?.path && activeCodex.version && (
-                            <dl className="harness-pick-cli-details">
-                              <dt>{t('settings.codexAccount.cliPath')}</dt>
-                              <dd>
-                                <CliCode>{activeCodex.path}</CliCode>
-                              </dd>
-                              <dt>{t('settings.onboarding.codexCliVersion')}</dt>
-                              <dd>
-                                <CliCode inline>{activeCodex.version}</CliCode>
-                              </dd>
-                            </dl>
-                          )}
-                          {(showSignedIn || showLogin) && !windowsCliLogin && (
-                            <div className="onboarding-account-actions">
-                              <CodexAccountButtons
-                                local={activeCodex?.usingLocalAccount === true}
-                                signedIn={showSignedIn}
-                                localKey={activeCodex?.localAccountKey}
-                                disabled={reconnecting || !!busy || !!codexAction}
-                                onLocal={(key) => void configureCodex('local', key)}
-                                onBrowser={() => void configureCodex('login')}
-                                onLogout={() => void configureCodex('logout')}
-                              />
-                              {codexAction === 'login' && (
-                                <LoadingLabel>
-                                  {t('settings.codexAccount.waitBrowser')}
-                                </LoadingLabel>
-                              )}
-                            </div>
-                          )}
-                          {codexAction === 'local' && (
-                            <p role="status">{t('settings.codexAccount.usingLocal')}</p>
-                          )}
-                          {activeCodex?.state === 'failed' && activeCodex.detail && (
-                            <p>{activeCodex.detail}</p>
-                          )}
-                          {missingCli && (
-                            <div className="harness-pick-account-actions">
-                              {activeCodex.canInstall && (
-                                <Button
-                                  type="button"
-                                  variant="primary"
-                                  className="pill primary"
-                                  isDisabled={reconnecting || !!busy || !!codexAction}
-                                  onPress={() => void configureCodex('install')}
-                                >
-                                  {t('settings.version.downloadNow')}
-                                </Button>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-                      {codexError && <FeedbackToast tone="danger">{codexError}</FeedbackToast>}
-                    </div>
-                  )}
-                  {showCodexControls && !expanded && codexError && (
-                    <FeedbackToast tone="danger">{codexError}</FeedbackToast>
-                  )}
-                </div>
-              );
-            };
-            if (checking && !entries.length && !progress && !codexAction)
-              return (
-                <div key={kind} className="harness-pick-row off" aria-busy="true">
-                  <img src={runtimeIcons[kind]} alt="" />
-                  <strong>{harnessLabels[kind]}</strong>
-                  <small role="status">
-                    <LoadingLabel>{t('settings.onboarding.checking')}</LoadingLabel>
-                  </small>
-                </div>
-              );
-            return entries.length
-              ? entries.map((item, index) => renderRow(item, nativeCodex && index === 0))
-              : renderRow();
-          })}
-        </div>
-        <p className="harness-pick-note setup-enter-2">
-          {t('settings.onboarding.otherConnectedAgentsStayAvailable')}
+      <div className="setup-step-body">
+        <div className="auth-title gd-title setup-enter-0">
+          <h2>{title}</h2>
           <Button
-            type="button"
-            variant="ghost"
             size="sm"
-            className="account-link harness-pick-recheck"
-            isDisabled={!!busy || loading || (!!codexAction && codexAction !== 'login')}
-            onPress={() => void checkAgain()}
+            variant="ghost"
+            className="gd-rescan"
+            isDisabled={!terminal && !canRescan}
+            onPress={() => (terminal ? runtimeConnection.reconnect() : void checkAgain())}
           >
-            {t('settings.onboarding.checkAgain')}
+            {!terminal && (loading || reconnecting) ? <LoadingSpinner /> : <Icon name="refresh" />}
+            {terminal
+              ? t('desktop.chat.reconnect')
+              : reconnecting
+                ? t('desktop.chat.reconnecting')
+                : loading
+                  ? t('settings.onboarding.checking')
+                  : t('settings.onboarding.checkAgain')}
           </Button>
-        </p>
+        </div>
+        <div className="gd-find">
+          <UiSearchField
+            ref={input}
+            ariaLabel={label}
+            placeholder={label}
+            value={query}
+            isDisabled={!!codexAction && codexAction !== 'install'}
+            onChange={(value) => {
+              setQuery(value);
+              setDrawer(undefined);
+            }}
+          />
+        </div>
+        <div className="gd-list harness-pick-list" ref={list} role="radiogroup" aria-label={title}>
+          {term && visible.length > 0 && <h3 className="gd-more">{t('settings.runtime.added')}</h3>}
+          {visible.map(renderRow)}
+          {!term && detected.length > 0 && missing.length > 0 && (
+            <button
+              type="button"
+              className="gd-more"
+              ref={toggle}
+              disabled={!!codexAction && codexAction !== 'install'}
+              aria-expanded={more}
+              onClick={() => (more ? collapse() : setMore(true))}
+            >
+              <span>{t('settings.onboarding.addRuntime')}</span>
+              <span className="gd-count">
+                {t('settings.onboarding.installableCount', { count: missing.length })}
+              </span>
+              <Icon name="chevron" />
+            </button>
+          )}
+          {term && others.length > 0 && (
+            <h3 className="gd-more">{t('settings.onboarding.addRuntime')}</h3>
+          )}
+          {others.map(renderRow)}
+          {!visible.length && !others.length && (
+            <div className="gd-none" role="status">
+              <Icon name="search" />
+              <strong>{t('settings.onboarding.noMatchingRuntimes')}</strong>
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery('');
+                  input.current?.focus();
+                }}
+              >
+                {t('desktop.search.clear')}
+              </button>
+            </div>
+          )}
+        </div>
+        {codexAction === 'install' && codexProgress && !tasks.codex && (
+          <EnvironmentProgress progress={codexProgress} />
+        )}
+        {codexError && <FeedbackToast tone="danger">{codexError}</FeedbackToast>}
         {!reconnecting && unverified.length > 0 && (
           <FeedbackToast blocking>{t('settings.onboarding.someLocalAgentsCouldNot')}</FeedbackToast>
         )}
@@ -1243,7 +1282,7 @@ function AgentSelection({
             {error || t('settings.onboarding.couldNotVerifyAgentStatus')}
           </FeedbackToast>
         )}
-        <footer className="setup-nav-actions setup-enter-3">
+        <footer className="setup-nav-actions">
           <Button
             type="button"
             variant="ghost"
@@ -1257,10 +1296,8 @@ function AgentSelection({
             type="button"
             variant="primary"
             className="pill primary auth-submit"
-            isDisabled={reconnecting || !!busy || !selected}
-            onPress={() =>
-              onEnter(selected, selectable.find((entry) => entry.profileId === selected)?.kind)
-            }
+            isDisabled={blocked || !selected}
+            onPress={() => onEnter(selected, selectedProfileKind)}
           >
             <SetupPrimaryLabel>{t('settings.accountForm.next')}</SetupPrimaryLabel>
           </Button>
@@ -1268,7 +1305,7 @@ function AgentSelection({
             type="button"
             variant="ghost"
             className="account-link"
-            isDisabled={!!busy}
+            isDisabled={blocked}
             onPress={() => onEnter()}
           >
             {t('setup.skip')}

@@ -4,7 +4,9 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
 import { useEffect, useRef, useState } from 'react';
 import * as Popover from '@radix-ui/react-popover';
+import { ApplicationDirectory, type AccountDirectory } from './application-directory.js';
 import type {
+  ChannelConnectionView,
   ChannelApplication,
   ChannelApplicationPage,
   ChannelPresentation,
@@ -44,26 +46,120 @@ function Brand({
 }
 
 export function ApplicationPicker({
-  composioOnly = false,
+  directory,
   onClose,
   onChoose,
   resume,
   add,
 }: {
-  composioOnly?: boolean;
+  directory?: AccountDirectory | undefined;
   onClose(): void;
-  onChoose(app: ChannelApplication): boolean;
+  onChoose(app: ChannelApplication, record?: ChannelConnectionView): boolean;
   resume?: (() => void) | undefined;
   add(app: ChannelApplication): Promise<void>;
 }) {
+  const [selected, setSelected] = useState<ChannelApplication>();
+  const [connectError, setConnectError] = useState('');
+  const [busy, setBusy] = useState(false);
+  function select(app: ChannelApplication, record?: ChannelConnectionView) {
+    if (!onChoose(app, record)) {
+      setConnectError('');
+      setSelected(app);
+    }
+  }
+  const compactConnection = selected && usesConnectionFlowDialog(selected.pluginId);
+  const SelectedDialog = compactConnection ? ConnectionFlowDialog : Drawer;
+  return (
+    <>
+      {directory ? (
+        <ApplicationDirectory directory={directory} onSelect={select} />
+      ) : (
+        <OnboardingMarket onSelect={select} onClose={onClose} />
+      )}
+      <OverlayPresence>
+        {selected && (
+          <SelectedDialog
+            title={compactConnection ? selected.presentation.name : t('market.title')}
+            className={compactConnection ? '' : 'connector-market'}
+            onClose={() => setSelected(undefined)}
+          >
+            <ConnectionState
+              application={selected}
+              {...(busy
+                ? { tone: 'busy' as const }
+                : connectError
+                  ? { tone: 'error' as const }
+                  : {})}
+              title={
+                busy
+                  ? t('connection.preparing', { app: selected.presentation.name })
+                  : connectError
+                    ? t('connection.failed', { app: selected.presentation.name })
+                    : selected.presentation.name
+              }
+              description={
+                busy
+                  ? t('connection.preparingHelp')
+                  : connectError || selected.presentation.description
+              }
+            >
+              {resume ? (
+                <button
+                  className="pill"
+                  onClick={() => {
+                    setSelected(undefined);
+                    resume();
+                  }}
+                >
+                  {t('connection.resume')}
+                </button>
+              ) : (
+                !busy && (
+                  <button
+                    className="pill primary"
+                    onClick={async () => {
+                      setBusy(true);
+                      setConnectError('');
+                      try {
+                        await add(selected);
+                        setSelected(undefined);
+                      } catch {
+                        setConnectError(t('market.connectFailed'));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {t(
+                      connectError
+                        ? 'settings.connections.retryConnection'
+                        : selected.presentation.setupBeforeConnect
+                          ? 'plugins.configure'
+                          : 'settings.connections.connect',
+                    )}
+                  </button>
+                )
+              )}
+            </ConnectionState>
+          </SelectedDialog>
+        )}
+      </OverlayPresence>
+    </>
+  );
+}
+
+function OnboardingMarket({
+  onSelect,
+  onClose,
+}: {
+  onSelect(app: ChannelApplication): void;
+  onClose(): void;
+}) {
   const [search, setSearch] = useState(''),
-    [category, setCategory] = useState(''),
-    [selected, setSelected] = useState<ChannelApplication>();
+    [category, setCategory] = useState('');
   const [page, setPage] = useState<ChannelApplicationPage>(),
     [catalog, setCatalog] = useState<ChannelApplicationPage>(),
     [error, setError] = useState(''),
-    [connectError, setConnectError] = useState(''),
-    [busy, setBusy] = useState(false),
     [more, setMore] = useState(false),
     [loading, setLoading] = useState(true),
     [revision, setRevision] = useState(0);
@@ -144,7 +240,7 @@ export function ApplicationPicker({
     }
   }
   const visible = (app: ChannelApplication) =>
-    (!composioOnly || app.pluginId === 'composio') &&
+    app.pluginId === 'composio' &&
     (nativeDesktop || Boolean(windowsHost()) || !app.presentation.nativeOnly);
   const apps = page?.applications.filter(visible) ?? [];
   const featured = catalog?.applications.filter((app) => app.popular && visible(app)) ?? [];
@@ -168,13 +264,7 @@ export function ApplicationPicker({
       <button
         className={banner ? 'market-card featured' : 'market-card'}
         key={key(app)}
-        onClick={() => {
-          const localized = { ...app, presentation: p };
-          if (!onChoose(localized)) {
-            setConnectError('');
-            setSelected(localized);
-          }
-        }}
+        onClick={() => onSelect({ ...app, presentation: p })}
       >
         <Brand presentation={p} banner={banner} />
         <strong>{p.name}</strong>
@@ -182,251 +272,173 @@ export function ApplicationPicker({
       </button>
     );
   }
-  const compactConnection = selected && usesConnectionFlowDialog(selected.pluginId);
-  const SelectedDialog = compactConnection ? ConnectionFlowDialog : Drawer;
   return (
-    <>
-      <Drawer
-        title={composioOnly ? 'Composio' : t('settings.nav.connections')}
-        className={composioOnly ? 'connector-market setup-market' : 'connector-market'}
-        onClose={onClose}
-      >
-        <header className="market-heading">
-          {composioOnly ? (
-            <img className="setup-market-logo" src="./composio.svg" alt="" />
-          ) : (
-            <h2>{t('market.title')}</h2>
-          )}
-          <UiSearchField
-            className="market-search"
-            ariaLabel={t('settings.connections.searchApplications')}
-            placeholder={t('settings.connections.searchApplications')}
-            value={search}
-            onChange={setSearch}
-          />
-        </header>
-        <ContentFade changeKey={JSON.stringify([Boolean(page), error, offset, apps.map(key)])}>
-          {showFeatured && (
-            <section>
-              <div className="market-section-heading">
-                <h3>{t('market.popular')}</h3>
-                {featured.length > 3 && (
-                  <div className="market-arrows">
-                    <button
-                      aria-label={t('market.previous')}
-                      disabled={offset === 0}
-                      onClick={() => setOffset(Math.max(0, offset - 3))}
-                    >
-                      <Icon name="back" />
-                    </button>
-                    <button
-                      aria-label={t('market.next')}
-                      disabled={offset + 3 >= featured.length}
-                      onClick={() => setOffset(Math.min(featured.length - 3, offset + 3))}
-                    >
-                      <Icon name="back" />
-                    </button>
-                  </div>
-                )}
-              </div>
-              <div className="market-grid market-features">
-                {visibleFeatured.map((app) => card(app, true))}
-              </div>
-            </section>
-          )}
+    <Drawer title="Composio" className="connector-market setup-market" onClose={onClose}>
+      <header className="market-heading">
+        <img className="setup-market-logo" src="./composio.svg" alt="" />
+        <UiSearchField
+          className="market-search"
+          ariaLabel={t('settings.connections.searchApplications')}
+          placeholder={t('settings.connections.searchApplications')}
+          value={search}
+          onChange={setSearch}
+        />
+      </header>
+      <ContentFade changeKey={JSON.stringify([Boolean(page), error, offset, apps.map(key)])}>
+        {showFeatured && (
           <section>
             <div className="market-section-heading">
-              <h3>{t(search ? 'market.results' : 'market.apps')}</h3>
-            </div>
-            <div className="market-filters" aria-label={t('market.category')} role="group">
-              {['', ...shortcuts].map((c) => (
-                <button
-                  key={c}
-                  className="market-chip"
-                  aria-pressed={category === c}
-                  onClick={() => setCategory(c)}
-                >
-                  {c || t('market.allCategories')}
-                </button>
-              ))}
-              {categories.some((c) => !shortcuts.includes(c)) && (
-                <Popover.Root
-                  open={categoriesOpen}
-                  onOpenChange={(open) => {
-                    setCategoryQuery('');
-                    setCategoryBoundary(
-                      categoryTrigger.current?.closest<HTMLElement>('dialog, .settings-subpage') ??
-                        null,
-                    );
-                    setCategoriesOpen(open);
-                  }}
-                >
-                  <Popover.Trigger
-                    ref={categoryTrigger}
-                    className="market-chip"
-                    aria-pressed={!!category && !shortcuts.includes(category)}
+              <h3>{t('market.popular')}</h3>
+              {featured.length > 3 && (
+                <div className="market-arrows">
+                  <button
+                    aria-label={t('market.previous')}
+                    disabled={offset === 0}
+                    onClick={() => setOffset(Math.max(0, offset - 3))}
                   >
-                    {category && !shortcuts.includes(category)
-                      ? category
-                      : t('market.moreCategories')}{' '}
-                    <Icon name="chevron" />
-                  </Popover.Trigger>
-                  <Popover.Portal container={categoryBoundary}>
-                    <Popover.Content
-                      className="market-categories"
-                      sideOffset={5}
-                      collisionPadding={12}
-                      collisionBoundary={categoryBoundary}
-                      align="start"
-                      aria-label={t('market.category')}
-                      onEscapeKeyDown={(e) => {
-                        e.preventDefault();
-                        setCategoriesOpen(false);
-                      }}
-                    >
-                      <UiSearchField
-                        ariaLabel={t('market.findCategory')}
-                        placeholder={t('market.findCategory')}
-                        value={categoryQuery}
-                        onChange={setCategoryQuery}
-                      />
-                      <div className="market-category-list">
-                        {filteredCategories.map((c) => (
-                          <button
-                            key={c}
-                            aria-pressed={c === category}
-                            onClick={() => {
-                              setCategory(c);
-                              setCategoriesOpen(false);
-                            }}
-                          >
-                            {c}
-                          </button>
-                        ))}
-                        {!filteredCategories.length && <p>{t('market.noCategory')}</p>}
-                      </div>
-                    </Popover.Content>
-                  </Popover.Portal>
-                </Popover.Root>
+                    <Icon name="back" />
+                  </button>
+                  <button
+                    aria-label={t('market.next')}
+                    disabled={offset + 3 >= featured.length}
+                    onClick={() => setOffset(Math.min(featured.length - 3, offset + 3))}
+                  >
+                    <Icon name="back" />
+                  </button>
+                </div>
               )}
             </div>
-            <div className="market-grid">
-              {apps.filter((a) => !featuredKeys.has(key(a))).map((a) => card(a))}
+            <div className="market-grid market-features">
+              {visibleFeatured.map((app) => card(app, true))}
             </div>
-            {loading && !page && !error && (
-              <ConnectionState
-                compact
-                tone="busy"
-                icon="search"
-                title={t('settings.connections.findingApplications')}
-              />
-            )}
-            {!loading && page && !apps.length && !error && (
-              <ConnectionState
-                compact
-                icon="search"
-                title={t(
-                  search || category
-                    ? 'settings.connections.noMatchingApplications'
-                    : 'settings.connections.noAppsAreAvailableTo',
-                )}
-                {...(search || category ? { description: t('connection.noMatchHelp') } : {})}
+          </section>
+        )}
+        <section>
+          <div className="market-section-heading">
+            <h3>{t(search ? 'market.results' : 'market.apps')}</h3>
+          </div>
+          <div className="market-filters" aria-label={t('market.category')} role="group">
+            {['', ...shortcuts].map((c) => (
+              <button
+                key={c}
+                className="market-chip"
+                aria-pressed={category === c}
+                onClick={() => setCategory(c)}
               >
-                {(search || category) && (
-                  <button
-                    className="pill"
-                    onClick={() => {
-                      setSearch('');
-                      setCategory('');
+                {c || t('market.allCategories')}
+              </button>
+            ))}
+            {categories.some((c) => !shortcuts.includes(c)) && (
+              <Popover.Root
+                open={categoriesOpen}
+                onOpenChange={(open) => {
+                  setCategoryQuery('');
+                  setCategoryBoundary(
+                    categoryTrigger.current?.closest<HTMLElement>('dialog, .settings-subpage') ??
+                      null,
+                  );
+                  setCategoriesOpen(open);
+                }}
+              >
+                <Popover.Trigger
+                  ref={categoryTrigger}
+                  className="market-chip"
+                  aria-pressed={!!category && !shortcuts.includes(category)}
+                >
+                  {category && !shortcuts.includes(category)
+                    ? category
+                    : t('market.moreCategories')}{' '}
+                  <Icon name="chevron" />
+                </Popover.Trigger>
+                <Popover.Portal container={categoryBoundary}>
+                  <Popover.Content
+                    className="market-categories"
+                    sideOffset={5}
+                    collisionPadding={12}
+                    collisionBoundary={categoryBoundary}
+                    align="start"
+                    aria-label={t('market.category')}
+                    onEscapeKeyDown={(e) => {
+                      e.preventDefault();
+                      setCategoriesOpen(false);
                     }}
                   >
-                    {t('connection.clear')}
-                  </button>
-                )}
-              </ConnectionState>
+                    <UiSearchField
+                      ariaLabel={t('market.findCategory')}
+                      placeholder={t('market.findCategory')}
+                      value={categoryQuery}
+                      onChange={setCategoryQuery}
+                    />
+                    <div className="market-category-list">
+                      {filteredCategories.map((c) => (
+                        <button
+                          key={c}
+                          aria-pressed={c === category}
+                          onClick={() => {
+                            setCategory(c);
+                            setCategoriesOpen(false);
+                          }}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                      {!filteredCategories.length && <p>{t('market.noCategory')}</p>}
+                    </div>
+                  </Popover.Content>
+                </Popover.Portal>
+              </Popover.Root>
             )}
-            {error && (
-              <ConnectionState compact tone="error" title={error}>
-                <button className="pill" onClick={() => setRevision((n) => n + 1)}>
-                  {t('market.retry')}
-                </button>
-              </ConnectionState>
-            )}
-            {page?.nextCursor && (
-              <button className="pill market-more" disabled={more} onClick={() => void loadMore()}>
-                {more ? <LoadingLabel>{t('market.more')}</LoadingLabel> : t('market.more')}
-              </button>
-            )}
-          </section>
-        </ContentFade>
-      </Drawer>
-      <OverlayPresence>
-        {selected && (
-          <SelectedDialog
-            title={compactConnection ? selected.presentation.name : t('market.title')}
-            className={compactConnection ? '' : 'connector-market'}
-            onClose={() => setSelected(undefined)}
-          >
+          </div>
+          <div className="market-grid">
+            {apps.filter((a) => !featuredKeys.has(key(a))).map((a) => card(a))}
+          </div>
+          {loading && !page && !error && (
             <ConnectionState
-              app={selected.presentation}
-              {...(busy
-                ? { tone: 'busy' as const }
-                : connectError
-                  ? { tone: 'error' as const }
-                  : {})}
-              title={
-                busy
-                  ? t('connection.preparing', { app: selected.presentation.name })
-                  : connectError
-                    ? t('connection.failed', { app: selected.presentation.name })
-                    : selected.presentation.name
-              }
-              description={
-                busy
-                  ? t('connection.preparingHelp')
-                  : connectError || selected.presentation.description
-              }
+              compact
+              tone="busy"
+              icon="search"
+              title={t('settings.connections.findingApplications')}
+            />
+          )}
+          {!loading && page && !apps.length && !error && (
+            <ConnectionState
+              compact
+              icon="search"
+              title={t(
+                search || category
+                  ? 'settings.connections.noMatchingApplications'
+                  : 'settings.connections.noAppsAreAvailableTo',
+              )}
+              {...(search || category ? { description: t('connection.noMatchHelp') } : {})}
             >
-              {resume ? (
+              {(search || category) && (
                 <button
                   className="pill"
                   onClick={() => {
-                    setSelected(undefined);
-                    resume();
+                    setSearch('');
+                    setCategory('');
                   }}
                 >
-                  {t('connection.resume')}
+                  {t('connection.clear')}
                 </button>
-              ) : (
-                !busy && (
-                  <button
-                    className="pill primary"
-                    onClick={async () => {
-                      setBusy(true);
-                      setConnectError('');
-                      try {
-                        await add(selected);
-                        setSelected(undefined);
-                      } catch {
-                        setConnectError(t('market.connectFailed'));
-                      } finally {
-                        setBusy(false);
-                      }
-                    }}
-                  >
-                    {t(
-                      connectError
-                        ? 'settings.connections.retryConnection'
-                        : 'settings.connections.connect',
-                    )}
-                  </button>
-                )
               )}
             </ConnectionState>
-          </SelectedDialog>
-        )}
-      </OverlayPresence>
-    </>
+          )}
+          {error && (
+            <ConnectionState compact tone="error" title={error}>
+              <button className="pill" onClick={() => setRevision((n) => n + 1)}>
+                {t('market.retry')}
+              </button>
+            </ConnectionState>
+          )}
+          {page?.nextCursor && (
+            <button className="pill market-more" disabled={more} onClick={() => void loadMore()}>
+              {more ? <LoadingLabel>{t('market.more')}</LoadingLabel> : t('market.more')}
+            </button>
+          )}
+        </section>
+      </ContentFade>
+    </Drawer>
   );
 }
 

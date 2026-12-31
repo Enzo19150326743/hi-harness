@@ -12,6 +12,7 @@ export interface DesktopAccountStatus {
   session: AccountSessionView | null;
   revision: string | null;
   serviceId?: string;
+  providerVerified?: boolean;
   replyStyleUnconfirmed?: true;
 }
 let revision: string | null = null;

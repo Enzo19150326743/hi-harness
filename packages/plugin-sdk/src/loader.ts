@@ -20,6 +20,8 @@ import { z } from 'zod';
 import type { StorageFormatRegistration } from '@hi-harness/storage';
 import type {
   AgentDefineProviderPlugin,
+  ConfigurableChannel,
+  PackageChannel,
   DecisionProviderPlugin,
   PluginDefinition,
   PluginRegistration,
@@ -39,6 +41,7 @@ const assetPath = z
 const capability = z.enum([
   'hooks:listen',
   'tools:register',
+  'devices:invoke',
   'events:read',
   'channels:deliver',
   'channels:invoke',
@@ -616,9 +619,13 @@ const packageUi = ui.refine(
     Object.keys(entries).length === 1 &&
     contributions.length > 0 &&
     contributions.every(
-      (item) => item.kind === 'page' && item.target === 'app.navigation' && item.mode === 'append',
+      (item) =>
+        item.mode === 'append' &&
+        ((item.kind === 'page' && item.target === 'app.navigation') ||
+          (item.kind === 'slot' &&
+            /^connections\.detail\.[a-z][a-z0-9-]{0,63}$/.test(item.target))),
     ),
-  'An npm UI may only append desktop settings pages',
+  'An npm UI may only append settings pages or channel details',
 );
 const serverManifest = manifest.omit({ ui: true }).extend({
   kind: z.enum(['extension', 'channel']),
@@ -635,6 +642,7 @@ const serverManifest = manifest.omit({ ui: true }).extend({
         'channels:manage',
         'secrets:manage',
         'tools:register',
+        'devices:invoke',
         'http:register',
         'prompt:transform',
         'storage:read',
@@ -689,23 +697,41 @@ const channelPresentation = z.object({
       eventApp: z.string().optional(),
     }),
   ),
+  setupBeforeConnect: z.boolean().optional(),
   userCreated: z.literal(false).optional(),
   nativeOnly: z.literal(false).optional(),
 });
+function checkChannelPermissions(permissions: readonly string[], schemaVersion?: number) {
+  if (
+    !permissions.includes('channel:register') ||
+    schemaVersion ||
+    permissions.some(
+      (p) => p !== 'channel:register' && p !== 'http:register' && p !== 'secrets:manage',
+    )
+  )
+    throw new Error('Invalid channel permissions');
+}
 export function checkPermissions(
   source: Pick<ExtensionSource, 'permissions' | 'manifest' | 'schemaVersion'>,
 ) {
   const { permissions = [], manifest } = source;
+  for (const item of manifest.ui?.contributions ?? []) {
+    if (
+      item.kind === 'slot' &&
+      (manifest.kind !== 'channel' || item.target !== 'connections.detail.' + manifest.id)
+    )
+      throw new Error('A channel can only contribute to its own connection details');
+  }
   const collections = permissions
     .filter((p) => p.startsWith('storage:intercept:'))
     .map((p) => p.slice('storage:intercept:'.length));
   const elevated = (manifest.capabilities ?? []).filter((c) => !isBasicPluginPermission(c));
   if (manifest.kind === 'channel') {
+    checkChannelPermissions(permissions, source.schemaVersion);
+    const grants = manifest.capabilities ?? [];
     if (
-      permissions.length !== 1 ||
-      permissions[0] !== 'channel:register' ||
-      manifest.capabilities?.length ||
-      source.schemaVersion
+      grants.some((c) => !permissions.includes(c)) ||
+      permissions.some((p) => p !== 'channel:register' && !grants.some((c) => c === p))
     )
       throw new Error('Invalid channel permissions');
   } else if (
@@ -743,6 +769,9 @@ export async function inspectPluginPackage(
   const { entry, ui, kind, schemaVersion, exclusive } = metadata.hhPlugin;
   const permissions =
     metadata.hhPlugin.permissions ?? (kind === 'channel' ? ['channel:register'] : []);
+  if (kind === 'channel') checkChannelPermissions(permissions, schemaVersion);
+  if (ui?.contributions.some((item) => item.kind === 'slot') && kind !== 'channel')
+    throw new Error('Connection details require a channel plugin');
   if (expected) {
     const missing = permissions.filter((p) => !expected.allowed.includes(p));
     if (missing.length) throw new PluginPermissionError(missing, metadata.version);
@@ -798,6 +827,19 @@ export async function installedPackageInfo(root: string, source: ExtensionSource
   return packageInfo(JSON.parse(new TextDecoder().decode(bytes)));
 }
 
+function checkAuthorization(authorization: PackageChannel['authorization']) {
+  if (
+    authorization &&
+    (authorization.accountWide ||
+      ['begin', 'status', 'revoke'].some(
+        (key) => typeof Reflect.get(authorization, key) !== 'function',
+      ))
+  )
+    throw new Error('Invalid channel authorization');
+}
+
+type PackageExport = PluginDefinition | PackageChannel | ConfigurableChannel;
+
 async function packageDefinition(
   root: string,
   source: Pick<ExtensionSource, 'name' | 'directory'>,
@@ -811,22 +853,20 @@ async function packageDefinition(
   );
   const { entry, export: key, ui, kind } = metadata.hhPlugin;
   const namespace = await import(pathToFileURL(resolve(directory, entry)).href);
-  const definition = namespace[key] as PluginDefinition;
-  if (typeof definition?.create !== 'function') throw new Error('Missing extension factory');
+  const definition = namespace[key] as PackageExport;
+  if (!definition || typeof definition !== 'object') throw new Error('Missing plugin definition');
+  if ('create' in definition) {
+    if (typeof definition.create !== 'function') throw new Error('Missing plugin factory: create');
+  } else if (kind !== 'channel' || typeof definition.setup !== 'function') {
+    throw new Error('Missing plugin factory');
+  }
   const parsed = inspectServerManifest(definition.manifest, kind, metadata.version);
   if (kind === 'channel') {
-    const channel = definition as unknown as import('./api.js').PackageChannel;
+    const channel = definition as PackageChannel | ConfigurableChannel;
     channelPresentation.parse(channel.presentation);
     if (channel.toolExposure === 'direct')
       throw new Error('Dynamic channels must use tool discovery');
-    if (
-      channel.authorization &&
-      (channel.authorization.accountWide ||
-        ['begin', 'status', 'revoke'].some(
-          (key) => typeof Reflect.get(channel.authorization!, key) !== 'function',
-        ))
-    )
-      throw new Error('Invalid channel authorization');
+    if ('authorization' in channel) checkAuthorization(channel.authorization);
   }
   return {
     definition,
@@ -867,7 +907,7 @@ export async function prepareExtension(
 export function packageRegistration(
   root: string,
   saved: ExtensionSource,
-  loaded?: PluginDefinition,
+  loaded?: PackageExport,
 ): PluginRegistration {
   const source = sourceSchema.parse(saved);
   if (pluginPackageSpec(source.name + '@' + source.version)?.name !== source.name)
@@ -892,8 +932,13 @@ export function packageRegistration(
     toolExposure: 'discovery',
     storageCollections,
     ...(source.manifest.kind === 'channel' && {
-      async loadChannel() {
-        return (await load()) as unknown as import('./api.js').PackageChannel;
+      async loadChannel(context) {
+        const channel = (await load()) as PackageChannel | ConfigurableChannel;
+        if ('create' in channel) return channel;
+        const { create, authorization } = channel.setup(context);
+        if (typeof create !== 'function') throw new Error('Missing channel adapter factory');
+        checkAuthorization(authorization);
+        return { ...channel, create, ...(authorization && { authorization }) };
       },
     }),
     async migrate(value, from, to) {
@@ -914,7 +959,7 @@ export function packageRegistration(
     definition: {
       manifest: source.manifest as PluginManifest,
       async create(context) {
-        return (await load()).create(context);
+        return ((await load()) as PluginDefinition).create(context);
       },
     },
   };

@@ -1,0 +1,4 @@
+"PUSH_SPEAK_BODY" = "hi bot sent you a reminder.";
+"PUSH_PROGRESS_BODY" = "A goal you follow has a new update.";
+"PUSH_TODO_BODY" = "You have a new to-do.";
+"PUSH_CUSTOM_BODY" = "You have a new notification.";

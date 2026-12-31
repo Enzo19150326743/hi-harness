@@ -1,3 +1,4 @@
+import { managedCodexArgs } from './install/codex-entry.js';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -10,17 +11,18 @@ import {
 } from '@hi-harness/harness-adapter';
 import {
   createRuntimeHost as createHost,
-  acpReferences,
-  dshReferences,
   type RuntimeProfileConfiguration as HostProfile,
 } from '@hi-harness/runtime';
 import { startCodexNativeTiming, createLogger } from '@hi-harness/observability';
 import type { CodexStartupEvent } from '@hi-harness/harness-adapter/harness/codex';
-import { acpEntryIdentity } from './install/harness-tools.js';
+import { acpEntryIdentity, workBuddySource } from './install/harness-tools.js';
 import { geminiLaunch, readSavedGeminiApiKey } from './install/gemini-setup.js';
+import { workBuddyEnvironment } from './install/workbuddy-setup.js';
 import { localHarnessEnvironment } from './launch/environment.js';
 import { withPrivateTempDirectory } from '@hi-harness/fs';
+import { referenceSource } from './session-reference-sources.js';
 import { createCodexInferenceConnection } from './codex-inference.js';
+import { bindCodexMemoryGet } from './bootstrap/memory/memory-get-description.js';
 import { completeHarnessInference, createNativeInference } from './native-inference.js';
 import type {
   RuntimeHarnessOptions,
@@ -50,23 +52,7 @@ function nativeCodexOptions(
     commandArgs: args.includes('--no-daemon') ? args : [...args, '--no-daemon'],
   };
 }
-/** References use the configured read-only home, independently of sidechat execution. */
-function referenceCodexOptions(
-  driver: Extract<RuntimeProfileConfiguration['driver'], { kind: 'codex' }>,
-) {
-  const args = driver.options.commandArgs ?? [];
-  return {
-    ...(driver.options.command ? { command: driver.options.command } : {}),
-    cwd: driver.options.cwd,
-    ...(driver.historyHome
-      ? { env: { ...(driver.options.env ?? process.env), CODEX_HOME: driver.historyHome } }
-      : driver.options.env
-        ? { env: driver.options.env }
-        : {}),
-    commandArgs:
-      driver.historyHome && !args.includes('--no-daemon') ? [...args, '--no-daemon'] : args,
-  };
-}
+
 /** Compose a native implementation before giving its resource factory to Host. */
 function configureRuntimeProfile(
   profile: RuntimeProfileConfiguration,
@@ -93,16 +79,35 @@ function configureRuntimeProfile(
     configured.kind === 'opencode' && configured.options.transport === 'acp'
       ? configured.options
       : undefined;
-  const openCodeSource = {
-    id: 'opencode:' + profile.profileId,
-    profileId: profile.profileId,
-    label: 'OpenCode',
-    iconUrl: '/source-opencode.png',
-    searchable: true,
-  };
+  function piSessionDir(context: import('@hi-harness/contracts').RequestContext) {
+    if (configured.kind !== 'pi' || !configured.historyDirectory)
+      throw new Error('pi_history_directory_required');
+    const key = JSON.stringify([
+      dataScopeKey(context.scope),
+      context.principalId,
+      profile.profileId,
+    ]);
+    return join(
+      configured.historyDirectory,
+      createHash('sha256').update(key).digest('hex'),
+      'sessions',
+    );
+  }
+
   const geminiRoot = options.geminiDataRoot ?? options.harnessInstallations?.geminiDataRoot;
   async function entry(
-    kind: 'pi' | 'codex' | 'dsh' | 'antigravity' | 'claude-code' | 'opencode' | 'gemini',
+    kind:
+      | 'pi'
+      | 'codex'
+      | 'dsh'
+      | 'antigravity'
+      | 'claude-code'
+      | 'opencode'
+      | 'gemini'
+      | 'qwen-code'
+      | 'trae'
+      | 'workbuddy'
+      | 'kimi',
     native: { command?: string; commandArgs?: readonly string[]; env?: NodeJS.ProcessEnv },
     missingCliError = (): Error => new Error('harness_cli_missing'),
   ): Promise<{
@@ -111,15 +116,26 @@ function configureRuntimeProfile(
     commandArgs?: string[];
     entryIdentity?: string | null;
     useGeminiApiKey?: boolean;
+    cliVersion?: string;
+    cliSource?: string;
   }> {
-    const commandAlias = kind === 'antigravity' ? 'agy' : kind === 'claude-code' ? 'claude' : kind;
+    const commandAlias =
+      kind === 'antigravity'
+        ? 'agy'
+        : kind === 'claude-code'
+          ? 'claude'
+          : kind === 'qwen-code'
+            ? 'qwen'
+            : kind === 'trae'
+              ? 'traecli'
+              : kind;
     const installations =
       native.command && native.command !== kind && native.command !== commandAlias
         ? undefined
         : options.harnessInstallations;
     const googleCli = kind === 'gemini' || kind === 'antigravity';
     const [baseEnv, selected, savedGeminiKey] = await Promise.all([
-      localHarnessEnvironment(native.env),
+      localHarnessEnvironment(kind === 'workbuddy' ? workBuddyEnvironment(native.env) : native.env),
       kind === 'opencode'
         ? installations?.discover(kind, true, undefined, 'acp')
         : installations?.discover(kind),
@@ -131,22 +147,39 @@ function configureRuntimeProfile(
         : { env: baseEnv };
     if (!installations) return launch;
     if (!selected) throw missingCliError();
-    const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
-    if (
-      kind === 'codex' &&
-      selected.command.endsWith('/CodexCLI.app/Contents/MacOS/codex') &&
-      !commandArgs.includes('--no-daemon')
-    )
-      commandArgs.push('--no-daemon');
+    const commandArgs =
+      kind === 'codex'
+        ? managedCodexArgs(selected, native)
+        : [...selected.args, ...(native.commandArgs ?? [])];
     return {
       ...launch,
-      ...(kind === 'dsh' || kind === 'claude-code' || kind === 'opencode'
-        ? { entryIdentity: await acpEntryIdentity(selected) }
+      ...(kind === 'workbuddy' && {
+        cliVersion: selected.version,
+        cliSource: workBuddySource(selected),
+      }),
+      ...(kind === 'workbuddy' ||
+      kind === 'dsh' ||
+      kind === 'claude-code' ||
+      kind === 'opencode' ||
+      kind === 'qwen-code' ||
+      kind === 'trae' ||
+      kind === 'kimi'
+        ? { entryIdentity: await acpEntryIdentity(selected, { kind, env: baseEnv }) }
         : {}),
       command: selected.command,
       commandArgs,
     };
   }
+  const source =
+    configured.kind !== 'registered' &&
+    referenceSource(configured, {
+      profile,
+      nativeHistory,
+      geminiRoot,
+      piSessionDir,
+      entry,
+      installations: options.harnessInstallations,
+    });
   const protocols = configured.kind === 'registered' ? [] : harnessModelProtocols(configured.kind);
   const sidechatForks =
     configured.kind === 'registered' ? registeredForks : harnessSidechatForks(configured.kind);
@@ -154,7 +187,10 @@ function configureRuntimeProfile(
     ...base,
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
-      !!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini'),
+      configured.kind === 'codex' ||
+      configured.kind === 'workbuddy' ||
+      configured.kind === 'kimi' ||
+      (!!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini')),
     managedEntry:
       !!options.harnessInstallations &&
       (openCodeAcp
@@ -162,16 +198,31 @@ function configureRuntimeProfile(
         : (configured.kind === 'codex' ||
             configured.kind === 'antigravity' ||
             configured.kind === 'gemini' ||
+            configured.kind === 'workbuddy' ||
+            configured.kind === 'qwen-code' ||
+            configured.kind === 'trae' ||
             configured.kind === 'claude-code' ||
-            configured.kind === 'dsh') &&
+            configured.kind === 'dsh' ||
+            configured.kind === 'kimi') &&
           (!configured.options.command ||
             configured.options.command === configured.kind ||
             (configured.kind === 'antigravity' && configured.options.command === 'agy') ||
-            (configured.kind === 'claude-code' && configured.options.command === 'claude'))),
-    ...((configured.kind === 'dsh' || configured.kind === 'gemini' || openCodeAcp) && {
+            (configured.kind === 'claude-code' && configured.options.command === 'claude') ||
+            (configured.kind === 'qwen-code' && configured.options.command === 'qwen') ||
+            (configured.kind === 'trae' && configured.options.command === 'traecli'))),
+    ...((configured.kind === 'dsh' ||
+      configured.kind === 'gemini' ||
+      configured.kind === 'qwen-code' ||
+      configured.kind === 'trae' ||
+      configured.kind === 'workbuddy' ||
+      configured.kind === 'kimi' ||
+      openCodeAcp) && {
       deferSessionCreation: true,
     }),
-    ...(openCodeAcp && { permissionModes: ['ask', 'full'] as const, reportsChildSessions: true }),
+    ...((openCodeAcp || configured.kind === 'kimi' || configured.kind === 'trae') && {
+      permissionModes: ['ask', 'full'] as const,
+      ...(openCodeAcp && { reportsChildSessions: true }),
+    }),
     ...(openCodeAcp && nativeHistory && { useConversationTranscript: true }),
     modelProtocols: protocols,
     desktopDefaultConnection: requireConnection === true,
@@ -180,90 +231,28 @@ function configureRuntimeProfile(
       configured.kind === 'pi' ||
       configured.kind === 'antigravity' ||
       configured.kind === 'gemini' ||
+      configured.kind === 'workbuddy' ||
+      configured.kind === 'qwen-code' ||
+      configured.kind === 'trae' ||
       configured.kind === 'claude-code' ||
       configured.kind === 'dsh' ||
+      configured.kind === 'kimi' ||
       (configured.kind === 'opencode' && configured.options.transport === 'acp'),
-    ...(configured.kind === 'codex' || openCodeAcp
+    ...(configured.kind === 'codex' || configured.kind === 'workbuddy' || openCodeAcp
       ? { nativeSessionScope: 'thread' as const }
       : configured.kind === 'pi'
         ? { nativeSessionScope: 'conversation-model' as const }
         : {}),
-    ...(configured.kind === 'codex'
-      ? {
-          referenceSource: {
-            searchable: true,
-            id: 'codex:' + profile.profileId,
-            label: 'Codex',
-            iconUrl: '/source-codex.png',
-            open: async () => {
-              const native = referenceCodexOptions(configured);
-              const selected = await entry(
-                'codex',
-                native,
-                () =>
-                  new ApplicationError(
-                    'harness_cli_missing',
-                    'No usable Codex installation was found',
-                  ),
-              );
-              let reader: Harness | undefined;
-              try {
-                reader = createHarness('codex', {
-                  ...native,
-                  ...selected,
-                  preserveNativeSession: true,
-                  excludeHistory: isHhHistory,
-                });
-                if ((await reader.describe()).availability === 'ready') return reader;
-              } catch {
-                // Driver startup errors can contain private command lines and paths.
-              }
-              await reader?.dispose();
-              throw new ApplicationError(
-                'harness_startup_failed',
-                'Codex reference reader could not start',
-              );
-            },
-          },
-        }
-      : openCodeAcp && nativeHistory
-        ? {
-            referenceSource: {
-              ...openCodeSource,
-              open: async () =>
-                createHarness('opencode', {
-                  ...openCodeAcp,
-                  ...(await entry('opencode', openCodeAcp)),
-                }),
-              provider: (resource, readTranscript) =>
-                acpReferences(openCodeSource, resource, { readTranscript }),
-            },
-          }
-        : configured.kind === 'dsh' && nativeHistory
-          ? {
-              referenceSource: {
-                searchable: true,
-                id: 'dsh:' + profile.profileId,
-                profileId: profile.profileId,
-                label: 'DeepSeek Harness',
-                iconUrl: '/source-deepseek.svg',
-                open: async () => {
-                  const { entryIdentity: _identity, ...resolved } = await entry(
-                    'dsh',
-                    configured.options,
-                  );
-                  return createHarness('dsh', {
-                    ...configured.options,
-                    ...resolved,
-                  });
-                },
-                provider: (resource) => dshReferences(profile.profileId, resource),
-              },
-            }
-          : {}),
+    ...(source && { referenceSource: source }),
     ...(configured.kind === 'pi' || openCodeAcp ? { defaultPermission: 'ask' as const } : {}),
     ...(configured.kind === 'antigravity' ? { defaultPermission: 'ask' as const } : {}),
-    ...(configured.kind === 'gemini' ? { defaultPermission: 'ask' as const } : {}),
+    ...(configured.kind === 'gemini' ||
+    configured.kind === 'qwen-code' ||
+    configured.kind === 'trae' ||
+    configured.kind === 'workbuddy' ||
+    configured.kind === 'kimi'
+      ? { defaultPermission: 'ask' as const }
+      : {}),
     ...(configured.kind === 'codex' &&
     (configured.options.approvalPolicy === undefined ||
       configured.options.approvalPolicy === 'on-request')
@@ -360,7 +349,10 @@ function configureRuntimeProfile(
     }),
     ...(configured.kind === 'codex' ||
     configured.kind === 'dsh' ||
-    configured.kind === 'claude-code'
+    configured.kind === 'workbuddy' ||
+    configured.kind === 'claude-code' ||
+    configured.kind === 'qwen-code' ||
+    configured.kind === 'trae'
       ? { artifactRoot: configured.options.cwd }
       : configured.kind === 'opencode'
         ? { artifactRoot: configured.options.directory }
@@ -368,6 +360,7 @@ function configureRuntimeProfile(
     async create({
       context,
       nativeSession,
+      nativeSessionId,
       ephemeral,
       extension,
       model,
@@ -383,8 +376,12 @@ function configureRuntimeProfile(
           configured.kind === 'registered' ||
           configured.kind === 'antigravity' ||
           configured.kind === 'gemini' ||
+          configured.kind === 'workbuddy' ||
+          configured.kind === 'qwen-code' ||
+          configured.kind === 'trae' ||
           configured.kind === 'claude-code' ||
-          configured.kind === 'dsh'
+          configured.kind === 'dsh' ||
+          configured.kind === 'kimi'
         )
           throw new Error('runtime_custom_model_unsupported');
         connectionProfile = {
@@ -406,26 +403,9 @@ function configureRuntimeProfile(
       }
       if (nativeSession && connectionProfile.driver.kind === 'pi') {
         const driver = connectionProfile.driver;
-        if (!driver.historyDirectory) throw new Error('pi_history_directory_required');
-        // Stable actual account/Agent/principal/Profile scope; unrelated model routes share native history.
-        const scopeKey = JSON.stringify([
-          dataScopeKey(trusted.scope),
-          trusted.principalId,
-          profile.profileId,
-        ]);
         connectionProfile = {
           ...connectionProfile,
-          driver: {
-            ...driver,
-            options: {
-              ...driver.options,
-              sessionDir: join(
-                driver.historyDirectory,
-                createHash('sha256').update(scopeKey).digest('hex'),
-                'sessions',
-              ),
-            },
-          },
+          driver: { ...driver, options: { ...driver.options, sessionDir: piSessionDir(trusted) } },
         };
       }
       const config = connectionProfile.driver;
@@ -523,10 +503,52 @@ function configureRuntimeProfile(
                 }
               : {}),
           });
+        } else if (config.kind === 'workbuddy') {
+          if (options.useHostCredentials && !(await options.useHostCredentials(trusted.scope)))
+            throw new Error('harness_unavailable');
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
+          entryIdentity = identity;
+          harness = createHarness('workbuddy', {
+            ...config.options,
+            ...resolved,
+            ...(resolved.cliSource && {
+              findCliSource: async (source: string) => {
+                let previous;
+                try {
+                  previous = await options.harnessInstallations?.findWorkBuddySource?.(source);
+                } catch {
+                  return undefined;
+                }
+                if (!previous || workBuddySource(previous) !== source) return undefined;
+                return {
+                  ...previous,
+                  args: [...previous.args, ...(config.options.commandArgs ?? [])],
+                };
+              },
+            }),
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
         } else if (config.kind === 'dsh') {
           const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
           entryIdentity = identity;
           harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+          });
+        } else if (config.kind === 'kimi') {
+          const { entryIdentity: identity, ...resolved } = await entry(
+            'kimi',
+            config.options,
+            () =>
+              new ApplicationError(
+                'harness_cli_missing',
+                'No usable Kimi Code CLI installation was found',
+              ),
+          );
+          entryIdentity = identity;
+          harness = createHarness('kimi', {
             ...config.options,
             ...resolved,
           });
@@ -567,7 +589,17 @@ function configureRuntimeProfile(
               ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
               : {}),
           });
-        else if (config.kind === 'claude-code') {
+        else if (config.kind === 'qwen-code' || config.kind === 'trae') {
+          const { entryIdentity: identity, ...resolved } = await entry(config.kind, config.options);
+          entryIdentity = identity;
+          harness = createHarness(config.kind, {
+            ...config.options,
+            ...resolved,
+            ...(options.shellEnvironment
+              ? { shellEnvironment: options.shellEnvironment(structuredClone(trusted)) }
+              : {}),
+          });
+        } else if (config.kind === 'claude-code') {
           const { entryIdentity: identity, ...resolved } = await entry(
             'claude-code',
             config.options,
@@ -593,7 +625,13 @@ function configureRuntimeProfile(
         }
       };
       try {
-        if (extension) harness.mount(extension);
+        if (extension) {
+          const mounted =
+            config.kind === 'codex' && nativeSession && nativeSessionId
+              ? await bindCodexMemoryGet(harness, nativeSessionId, extension)
+              : extension;
+          harness.mount(mounted);
+        }
       } catch (error) {
         await close();
         throw error;

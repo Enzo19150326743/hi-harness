@@ -1,3 +1,4 @@
+import { useDetailBack } from '../../ui/NavigationPage';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { AttentionItem, AttentionSnapshot } from '@hi-harness/contracts';
@@ -174,6 +175,12 @@ export function NotificationsScreen({
     return item.title;
   };
 
+  const closeDetail = () => {
+    setSelected(null);
+    setMarkReadError(null);
+    void loadNotifications(true);
+  };
+  useDetailBack(selected ? closeDetail : null);
   if (selected) {
     const isGoal = Boolean(selected.goalId);
     const ctaLabel = selected.requiresAction
@@ -189,11 +196,7 @@ export function NotificationsScreen({
           left={
             <IconButton
               icon="chevron-left"
-              onPress={() => {
-                setSelected(null);
-                setMarkReadError(null);
-                void loadNotifications(true);
-              }}
+              onPress={closeDetail}
               accessibilityLabel={t('common.back')}
             />
           }

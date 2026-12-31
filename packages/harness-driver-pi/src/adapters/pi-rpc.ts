@@ -20,6 +20,10 @@ export class PiTransportError extends Error {
 }
 
 const maxFrameBytes = 16 * 1024 * 1024;
+// Pi echoes base64 user image blocks in message_start/message_end stdout events.
+export const maxStdoutFrameBytes = 64 * 1024 * 1024;
+// Reserve 4 MiB for JSON event envelope and metadata so accepted prompts never trip maxStdoutFrameBytes.
+export const maxPromptImagesEncodedBytes = maxStdoutFrameBytes - 4 * 1024 * 1024;
 
 export class PiRpc {
   private readonly pending = new Map<
@@ -52,7 +56,7 @@ export class PiRpc {
         const nl = chunk.indexOf(10);
         const part = nl < 0 ? chunk : chunk.subarray(0, nl);
         size += part.length;
-        if (size > maxFrameBytes) {
+        if (size > maxStdoutFrameBytes) {
           fail();
           return;
         }
@@ -184,9 +188,10 @@ export class PiRpc {
     let rpc: PiRpc | undefined;
     try {
       // The native HTTP client has a separate retry budget from Pi's agent-turn retry.
+      // Disable Pi's Photon-based auto-resize so validated inline images are not dropped when Photon WASM is absent.
       await writeFile(
         join(directory, 'settings.json'),
-        JSON.stringify({ retry: { provider: { maxRetries: 0 } } }),
+        JSON.stringify({ retry: { provider: { maxRetries: 0 } }, images: { autoResize: false } }),
         { mode: 0o600 },
       );
       server.listen(0, '127.0.0.1');

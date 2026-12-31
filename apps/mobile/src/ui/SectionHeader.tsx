@@ -19,11 +19,13 @@ export function SectionHeader({
 }) {
   const { theme } = useTheme();
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, collapsible && styles.drawerHeader]}>
       <Pressable
+        accessibilityRole={collapsible ? 'button' : 'header'}
+        accessibilityState={collapsible ? { expanded: !collapsed } : undefined}
         disabled={!collapsible || !onToggleCollapse}
         onPress={onToggleCollapse}
-        style={styles.labelButton}
+        style={[styles.labelButton, collapsible && { minHeight: 44 }]}
       >
         <Text style={[theme.typography.sectionLabel, { color: theme.colors.inkMuted }]}>
           {label}
@@ -39,7 +41,6 @@ export function SectionHeader({
           accessibilityRole="button"
           accessibilityLabel={addAccessibilityLabel ?? label}
           onPress={onAdd}
-          hitSlop={8}
           style={({ pressed }) => [styles.addButton, pressed && { opacity: 0.55 }]}
         >
           <MobileIcon name="plus" size={18} color={theme.colors.inkSecondary} />
@@ -58,6 +59,7 @@ const styles = StyleSheet.create({
     paddingTop: 18,
     paddingBottom: 6,
   },
+  drawerHeader: { paddingTop: 6, paddingBottom: 0, paddingLeft: 12, paddingRight: 0 },
   labelButton: {
     flex: 1,
     flexDirection: 'row',
@@ -69,8 +71,8 @@ const styles = StyleSheet.create({
     transform: [{ rotate: '-90deg' }],
   },
   addButton: {
-    width: 28,
-    height: 28,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

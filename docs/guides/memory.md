@@ -2,11 +2,11 @@
 
 When you return to a release, the right place to look depends on what you want to recover.
 
-| What you remember               | Where to look                            | Example                        |
-| ------------------------------- | ---------------------------------------- | ------------------------------ |
-| Something you said              | The conversation where you said it       | “Use the Friday build record.” |
-| A result the assistant recorded | The goal’s Activity or the Updates panel | “One release check remains.”   |
-| A reusable fact or preference   | The memory library                       | “List remaining checks first.” |
+| What you remember               | Where to look                      | Example                        |
+| ------------------------------- | ---------------------------------- | ------------------------------ |
+| Something you said              | The conversation where you said it | “Use the Friday build record.” |
+| A result the assistant recorded | **Progress** in the goal           | “One release check remains.”   |
+| A reusable fact or preference   | The memory library                 | “List remaining checks first.” |
 
 ## Find a saved preference
 
@@ -30,6 +30,8 @@ Open **Memory → Memory library** to see the result. Forgetting a saved entry r
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
 
+If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
+
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
 
 Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
@@ -37,6 +39,10 @@ Main checks a limited set of direct questions, saved checks and confirmed event 
 ## See which memories were recalled
 
 When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend. Memories already injected in the same conversation are deduplicated within a sliding window (recent 6 turns and 30 minutes) across restarts and session changes, and become eligible again once the window expires, the memory content changes, or the conversation context compacts.
+
+If you change a local memory from “paid accounts” to “all accounts” and then back to “paid accounts”, the earlier wording can appear again as soon as the correction is relevant. Saving the same wording again does not reset the window.
+
+If you edit or delete a local memory while the assistant is assessing its relevance, the assistant skips the outdated excerpt when it checks the version before adding it to the reply context. The updated memory can be recalled on a later turn. Earlier messages stay in the conversation.
 
 An arrow marks entries you can open in the memory library. If a detail fails to load, select **Retry** in the dialog to reload it.
 

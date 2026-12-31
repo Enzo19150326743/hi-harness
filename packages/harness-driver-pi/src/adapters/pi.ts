@@ -3,7 +3,7 @@ export type { PiOptions } from '@hi-harness/harness-driver-pi/contract';
 import { randomUUID } from 'node:crypto';
 import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
-import type { Usage } from '@earendil-works/pi-ai';
+import type { ImageContent, Usage } from '@earendil-works/pi-ai';
 import { PiHistoryReader } from './pi-history-reader.js';
 import type {
   ControlReceipt,
@@ -23,10 +23,46 @@ import type {
   TokenUsage,
 } from '@hi-harness/harness-adapter/driver';
 import { customCatalog, customModels } from '@hi-harness/harness-adapter/driver';
-import { optional, traceText } from '@hi-harness/harness-adapter/driver';
-import { PiRpc, PiTransportError, type HostCall } from './pi-rpc.js';
+import {
+  optional,
+  traceText,
+  referenceInput,
+  visibleReferenceMessages,
+} from '@hi-harness/harness-adapter/driver';
+import { maxPromptImagesEncodedBytes, PiRpc, PiTransportError, type HostCall } from './pi-rpc.js';
 
 const nativeTools = ['read', 'bash', 'edit', 'write'];
+type PromptInputBlocks = Parameters<DriverPort['run']>[5];
+
+function buildPromptPayload(
+  input: string,
+  inputBlocks?: PromptInputBlocks,
+): { message: string; images?: ImageContent[] } {
+  if (!inputBlocks?.length) return { message: input };
+  const textParts: string[] = [];
+  const images: ImageContent[] = [];
+  for (const block of inputBlocks) {
+    if (block.type === 'text') {
+      if (block.text) textParts.push(block.text);
+    } else if (block.type === 'image') {
+      images.push({ type: 'image', data: block.data, mimeType: block.mimeType });
+    } else if (block.type === 'resource_link') {
+      const label = block.title || block.name;
+      textParts.push(label ? `${label} (${block.uri})` : block.uri);
+    }
+  }
+  const message = textParts.length ? textParts.join('\n\n') : images.length ? '' : input;
+  return images.length ? { message, images } : { message };
+}
+
+function promptEncodedImageBytes(prompt: { message: string; images?: ImageContent[] }): number {
+  if (!prompt.images?.length) return 0;
+  let total = Buffer.byteLength(prompt.message, 'utf8');
+  for (const image of prompt.images) {
+    total += Buffer.byteLength(image.data, 'utf8') + Buffer.byteLength(image.mimeType, 'utf8') + 64;
+  }
+  return total;
+}
 function modelFailure(message = ''): RunFailureReason {
   // 两种协议的 SDK 分别使用「400 …」和「供应商 API error (400): …」。
   const status = Number(/^(?:[^\n]*? API error \()?(\d{3})\b/.exec(message)?.[1]);
@@ -142,7 +178,12 @@ export class PiDriver implements DriverPort {
         }[]
       >(),
     );
-    const all = rows.filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
+    const all = rows
+      .map((item) => ({
+        ...item,
+        title: referenceInput(item.title) || item.nativeSessionId,
+      }))
+      .filter((item) => !needle || item.title.toLocaleLowerCase().includes(needle));
     const offset = input.cursor ? Number(input.cursor) : 0;
     if (!Number.isInteger(offset) || offset < 0) throw new Error('invalid_history_cursor');
     const pageLimit = input.limit ?? all.length;
@@ -193,6 +234,15 @@ export class PiDriver implements DriverPort {
 
   sessionVersion(nativeId: string): string | undefined {
     return this.options.sessionDir ? nativeId : undefined;
+  }
+
+  async readHistoryReference(id: string) {
+    const { session, messages } = await this.readHistorySession(id);
+    return {
+      id,
+      title: referenceInput(session.title).slice(0, 200) || id,
+      messages: visibleReferenceMessages(messages),
+    };
   }
 
   expectSessionVersion(nativeId: string, version: string): void {
@@ -315,6 +365,7 @@ export class PiDriver implements DriverPort {
         steer: true,
         currentRunSteer: true,
         nativeApprovals: 'run',
+        imageInput: true,
       },
     };
   }
@@ -522,6 +573,7 @@ export class PiDriver implements DriverPort {
     callTool: Parameters<DriverPort['run']>[2],
     signal?: AbortSignal,
     execution?: DriverExecution,
+    inputBlocks?: PromptInputBlocks,
   ): Promise<RunResult> {
     const state = this.sessions.get(nativeId)!;
     const { rpc, model } = state;
@@ -660,6 +712,16 @@ export class PiDriver implements DriverPort {
     };
     signal?.addEventListener('abort', abort, { once: true });
     try {
+      const prompt = buildPromptPayload(input, inputBlocks);
+      if (promptEncodedImageBytes(prompt) > maxPromptImagesEncodedBytes) {
+        return {
+          nativeId: run.id,
+          status: 'failed',
+          text,
+          failureReason: 'image_input_unsupported',
+          failureDetails: `Combined image prompt payload exceeds the ${Math.floor(maxPromptImagesEncodedBytes / (1024 * 1024))} MiB Pi RPC limit.`,
+        };
+      }
       if (!signal?.aborted) {
         await rpc.request({ type: 'set_model', modelId: model.id, provider: model.provider });
       }
@@ -667,7 +729,7 @@ export class PiDriver implements DriverPort {
       if (!run.cancelled) {
         sent = true;
         run.activity();
-        const reply = await rpc.request({ type: 'prompt', message: input });
+        const reply = await rpc.request({ type: 'prompt', ...prompt });
         if (!run.admitted || reply.disposition !== 'started') {
           // Queued and handled are not terminal results of the requested inference.
           await rpc.stop();

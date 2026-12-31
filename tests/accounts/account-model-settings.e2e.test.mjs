@@ -37,7 +37,7 @@ test('a saved custom model reappears only in its owner’s settings after restar
   const id = randomUUID();
   const route = '/v1/model-configurations';
   const apiKey = 'synthetic-model-credential';
-  await client(accounts[0]).request('POST', route, {
+  await chat(accounts[0]).saveModelProvider({
     id,
     expectedRevision: null,
     name: 'Team assistant',

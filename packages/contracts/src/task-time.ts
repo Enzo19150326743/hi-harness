@@ -2,18 +2,18 @@ import { z } from 'zod';
 
 /** 模型侧时间入参：日期必填，时刻选填（缺省 15:00），时区缺省宿主时区。 */
 export const TaskTimeInputSchema = z.strictObject({
-  date: z.iso.date().describe('YYYY-MM-DD。'),
+  date: z.iso.date().describe('YYYY-MM-DD.'),
   time: z
     .string()
     .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
     .optional()
-    .describe('HH:mm（00:00–23:59），省略按 15:00。'),
+    .describe('HH:mm (00:00-23:59); defaults to 15:00 if omitted.'),
   timezone: z
     .string()
     .min(1)
     .max(100)
     .optional()
-    .describe('IANA 时区，例如 Asia/Shanghai；省略按宿主时区。'),
+    .describe('IANA time zone (e.g. Asia/Shanghai); defaults to host time zone if omitted.'),
 });
 export type TaskTimeInput = z.infer<typeof TaskTimeInputSchema>;
 

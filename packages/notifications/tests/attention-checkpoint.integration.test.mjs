@@ -110,6 +110,23 @@ test('a stable cursor reuses the stored checkpoint after restart', async (t) => 
   assert.doesNotMatch(JSON.stringify(stored), /Input one|runtimeRuns/);
 });
 
+test('cached summaries and side chat titles cut through emoji remain readable after restart', async (t) => {
+  const first = snapshot('stream:1', [side]);
+  addRun(first, 'one', { seq: 1, conversation: side });
+  const f = await fixture(t, first);
+  await f.read();
+  const stored = await f.checkpoint();
+  const prefix = 'a'.repeat(239);
+  stored.turns[0].result.summary = (prefix + '😀').slice(0, 240);
+  stored.conversations[0].title = 'Side\ud83d';
+  await writeFile(await f.checkpointPath(), JSON.stringify(stored));
+  const [item] = (await f.readerAfterRestart()).items;
+  assert.equal(item.summary, prefix);
+  assert.equal(item.presentation.conversationTitle, 'Side');
+  assert.equal(item.sourceLabel, '旁聊：Side');
+  assert.deepEqual(f.calls, ['baseline']);
+});
+
 test('a pruned legacy turn sharing a sequence rebuilds the original tie order', async (t) => {
   const first = snapshot('stream:1');
   addRun(first, 'older', { seq: 1, state: 'cancelled' });

@@ -1,7 +1,7 @@
 import { Icon } from '../../ui/components.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { transitionLanguage } from '../onboarding/setup-transition.js';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import {
   useDesktopLanguage,
   isDesktopLanguage,
@@ -16,7 +16,11 @@ const options = [
   { value: 'en', label: 'English', prefix: '🇺🇸' },
 ] as const;
 
-export function LanguageSettings({ login = false, disabled = false } = {}) {
+export function LanguageSettings({
+  login = false,
+  disabled = false,
+  children,
+}: { login?: boolean; disabled?: boolean; children?: ReactNode } = {}) {
   const label = t('settings.language.label');
   const preferred = useDesktopLanguage();
   const [busy, setBusy] = useState(false);
@@ -66,6 +70,7 @@ export function LanguageSettings({ login = false, disabled = false } = {}) {
 
   return login ? (
     <section className="language-settings login-language-settings" aria-label={label}>
+      {children}
       {action}
       {notices}
     </section>

@@ -363,3 +363,25 @@ test('an unavailable catalog keeps the draft for the first turn to resolve', asy
   assert.deepEqual(await createSidechatDraft(client, 'codex', 'client-id'), draft);
   assert.equal(calls.length, 1);
 });
+
+test('Kimi is offered as the only ready side chat runtime and alongside other runtimes', async () => {
+  const onlyKimi = await readySidechatSources(fake({ kimi: [profiles('kimi', 'ready')] }), [
+    source('kimi', 'kimi'),
+  ]);
+  const single = sidechatCreateSources(onlyKimi.sources, 'loaded');
+  assert.equal(single.profileId, 'kimi');
+  assert.equal(single.canCreateChat, true);
+
+  const mixed = await readySidechatSources(
+    fake({
+      pi: [profiles('pi', 'ready')],
+      kimi: [profiles('kimi', 'ready')],
+      codex: [profiles('codex', 'ready')],
+    }),
+    [source('pi', 'pi'), source('kimi', 'kimi'), source('codex', 'codex')],
+  );
+  assert.deepEqual(
+    sidechatCreateSources(mixed.sources, 'loaded').sources.map((item) => item.kind),
+    ['codex', 'kimi', 'pi'],
+  );
+});

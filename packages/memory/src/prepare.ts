@@ -16,7 +16,7 @@ import {
 } from './generation-request.js';
 
 import { operationsSchema } from './generation-operations.js';
-export const memoryOrganizerVersion = '1.23.0';
+export const memoryOrganizerVersion = '1.24.0';
 const maxSessionContextMessages = 16;
 const maxSessionContextChars = 8_000;
 export const fingerprint = (value: unknown) =>

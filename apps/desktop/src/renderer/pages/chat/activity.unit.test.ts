@@ -42,7 +42,7 @@ test('a receipt preserves wait; a do receipt confirms arrangement rather than ex
       { ...actionable, delivery: { status: 'pending', reason: 'receipt_unconfirmed' } },
       true,
     ),
-    '交接结果待核对',
+    '已请求助手处理',
   );
 });
 
@@ -57,7 +57,7 @@ test('an uncertain legacy receipt requires review without relabeling the success
     delivery: { status: 'pending', reason: 'legacy_receipt_unconfirmed' },
   };
   assert.equal(needsReceiptReview(legacy), true);
-  assert.equal(eventState(legacy, true), '之前的处理结果需要核对');
+  assert.equal(eventState(legacy, true), '未收到上次的处理结果');
   assert.equal(legacy.evaluation!.status, 'decided');
 });
 

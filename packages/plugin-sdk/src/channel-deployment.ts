@@ -89,6 +89,8 @@ export interface ChannelDeployment {
     context: RequestContext,
     query: ChannelCatalogQuery,
   ): Promise<ChannelApplicationPage>;
+  /** Resolve a key issued by this catalog to an image data URL or an empty string. */
+  applicationLogo?(context: RequestContext, key: string): Promise<string>;
   /** Bind without contacting the source so a saved connection can also be restored offline. */
   bind(context: RequestContext, applicationId: string, connectionId: string): ChannelRegistration;
   /** Preconfigured collectors have a stable address used by existing device and polling jobs. */

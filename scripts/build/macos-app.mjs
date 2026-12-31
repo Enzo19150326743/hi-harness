@@ -24,6 +24,7 @@ import { compactRuntime } from './compact-runtime.mjs';
 import { trimPackagedDependencies } from './trim-packaged-dependencies.mjs';
 import { installUniversalNode } from './macos-universal-node.mjs';
 import { signMacOSCode } from './macos-sign.mjs';
+import { installComputerUseDriver } from './macos-computer-use.mjs';
 import { analyticsInfoPlist, macOSAppIdentity, nativeBuild } from './macos-distribution.mjs';
 
 // A production dependency deployment, never a copy of the checkout or a user's data directory.
@@ -145,6 +146,9 @@ const resources = join(contents, 'Resources');
 run(process.execPath, ['scripts/build/desktop.mjs', app, '-', '--with-local-host'], {
   env: { ...process.env, HH_PACKAGED_DESKTOP_VERSION: displayVersion },
 });
+// The bundled product signs all Mach-O files together after assembling the Runtime.
+if (identity !== '-')
+  await installComputerUseDriver(contents, universal ? ['arm64', 'x86_64'] : ['arm64'], stage);
 const assembledRuntime = join(stage, 'runtime');
 run(process.execPath, ['scripts/build/runtime.mjs', assembledRuntime, releaseFile]);
 for (const name of await readdir(assembledRuntime))

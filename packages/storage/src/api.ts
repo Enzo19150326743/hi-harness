@@ -206,6 +206,7 @@ export type ConversationRowQuery =
       human?: boolean;
       latestHumanAt?: boolean;
       eventDecision?: boolean;
+      outputReview?: boolean;
       excludeTranscriptOnly?: boolean;
       cardResponses?: boolean;
       cardResponseRunIds?: readonly string[];
@@ -228,6 +229,7 @@ export type ConversationRowQuery =
       messageIds?: readonly string[];
       runIds?: readonly string[];
       clientMessageId?: string;
+      schedule?: { id: string; before?: string };
       /** Include matching message/run IDs, nonterminal turns and the conversation's latest turn. */
       windowMessageIds?: readonly string[];
       from?: string;
@@ -253,6 +255,8 @@ export type OutputIndexQuery =
   | { kind: 'children'; parent: string; after: string }
   | { kind: 'history'; item: string }
   | { kind: 'attention' }
+  | { kind: 'pendingText' }
+  | { kind: 'textByRun'; runIds: readonly string[] }
   | { kind: 'resume'; after: string };
 
 export interface StorageTransaction {
@@ -383,9 +387,16 @@ export interface CreateStoredGoalInput {
 export type { StringListEdit } from '@hi-harness/contracts';
 
 export interface UpdateStoredGoalInput {
+  /** Set by the agent tool, never by a model argument. */
+  requireCompletionEvidence?: true;
   goalId: string;
   expectedRevision: number;
-  patch: GoalPatch;
+  patch: Omit<GoalPatch, 'rules'> & {
+    /** A revision-checked form can replace the whole list in one transaction. */
+    rules?: NonNullable<GoalPatch['rules']> | { set: readonly string[] };
+  };
+  /** Latest report observed by the host before file verification. Null means no report. */
+  checkedReport?: string | null;
 }
 
 export type GoalUpdateResult =
@@ -393,7 +404,10 @@ export type GoalUpdateResult =
   | { status: 'not_found' }
   | { status: 'conflict' }
   /** 状态流转不允许，例如从终态改回 active。 */
-  | { status: 'invalid_transition' }
+  | {
+      status: 'invalid_transition';
+      reason?: 'unfinished_tasks' | 'update_required' | 'definition_changed';
+    }
   | InvalidItemNumber;
 
 export interface ListStoredGoalsQuery {
@@ -433,6 +447,51 @@ export interface GoalStore {
   getSession(scope: GoalStorageScope, goalId: string): Promise<GoalSession | null>;
 }
 
+export const HUMAN_TASK_NOTICES_COLLECTION = 'human-task-notices';
+export const HUMAN_TASK_NOTICES_PENDING_COLLECTION = 'human-task-notices-pending';
+export const HUMAN_TASK_CREATION_RECEIPTS_COLLECTION = 'human-task-creation-receipts';
+
+export interface PendingHumanTaskNoticeInput {
+  principalId: string;
+  conversationId: string;
+  text: string;
+}
+
+export interface HumanTaskNoticeRecord {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  messageKey: string;
+  sourceRef: string;
+  text: string;
+  status: 'pending' | 'delivered';
+  createdAt: string;
+  deliveredAt?: string;
+  messageId?: string;
+}
+
+export interface PendingHumanTaskNoticeMarker {
+  taskId: string;
+  principalId: string;
+  createdAt: string;
+}
+
+export interface HumanTaskCreationReceiptInput {
+  principalId: string;
+  conversationId: string;
+  runId: string;
+}
+
+export interface HumanTaskCreationReceipt {
+  taskId: string;
+  principalId: string;
+  conversationId: string;
+  runId: string;
+  createdAt: string;
+  noticeRequestId?: string;
+  claimedAt?: string;
+}
+
 export interface CreateStoredTaskInput {
   /** Trusted tool invocation identity. Omit for independent manual creates. */
   operationId?: string;
@@ -448,6 +507,10 @@ export interface CreateStoredTaskInput {
   checkAt?: string | null;
   /** ISO 8601 带偏移；省略或 null 表示没有硬死线。 */
   dueAt?: string | null;
+  /** Host-prepared Main notice intent persisted atomically with Goal background human task creation. */
+  pendingNotice?: PendingHumanTaskNoticeInput;
+  /** Host-verified creation receipt persisted atomically with Main human task creation. */
+  creationReceipt?: HumanTaskCreationReceiptInput;
 }
 export interface ListStoredTasksQuery extends PageQuery {
   needsMe?: boolean;
@@ -609,6 +672,8 @@ export interface ProgressRecordWithMeta {
   taskTitle?: string;
 }
 export interface FeedProgressV2Query {
+  /** Limit history and incremental updates to this goal in the caller's scope. */
+  goalId?: string;
   cursor?: string;
   /** Local IANA time zone. Invalid values fall back to UTC. */
   timezone?: string;
@@ -620,6 +685,8 @@ export interface FeedProgressV2Query {
   afterSeq?: number;
 }
 export interface FeedProgressV2Result {
+  /** All matching reports in the first goal-scoped history snapshot, before pagination. */
+  totalCount?: number;
   items: ProgressRecordWithMeta[];
   nextCursor?: string;
   latestSeq: number;

@@ -1,7 +1,7 @@
 import { desktopBridge, windowsHost, windowsRequest } from '../host/desktop-bridge.js';
 import { useEffect } from 'react';
 
-export function useLaunchContent(ready: boolean) {
+export function useLaunchContent(ready: boolean, failed = false) {
   useEffect(() => {
     if (!ready) return;
     if ('identityTransition' in document.documentElement.dataset) {
@@ -20,7 +20,9 @@ export function useLaunchContent(ready: boolean) {
     const bridge = desktopBridge();
     if (bridge) {
       // A transparent WebKit window can throttle frame callbacks.
-      void bridge.postMessage({ method: 'launchContentReady' }).catch(() => {});
+      void bridge
+        .postMessage({ method: failed ? 'launchContentFailed' : 'launchContentReady' })
+        .catch(() => {});
       return;
     }
     if (!windowsHost()) return;
@@ -41,5 +43,5 @@ export function useLaunchContent(ready: boolean) {
       void windowsRequest('launchContentReady').catch(() => {});
     }
     return cancel;
-  }, [ready]);
+  }, [ready, failed]);
 }

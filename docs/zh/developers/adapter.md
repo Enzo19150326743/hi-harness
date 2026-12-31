@@ -16,6 +16,12 @@
 
 调用 `await source.transferConversation(target, nativeId, { model })` 创建新会话，按时间顺序带入可见历史。驱动先返回最新一页，每页内的消息从早到晚排列。例如，用户在最新一页更正了前一页的要求，目标会话会先收到原要求，再收到更正。迁移本身不会调用模型。
 
+## 继续旧版 Codex 旁聊或创建分支
+
+Codex 在续聊和创建分支时会继承原线程的工具声明。如果旧线程保存的 `memory_get` 说明使用了 `M1` 和 `M3` 示例，且输入参数结构一致，Runtime 会为该线程绑定原说明。适配器仍会核对完整工具列表。新线程使用当前说明。
+
+直接在原旁聊中继续即可，无需改写历史。读取记忆时请使用本轮召回提供的标签或明确的记忆路径。已过期的标签仍然失效。
+
 ## OpenCode 2.x 和 DeepSeek Harness 的运行时指令
 
 这两个 ACP 驱动会将 `systemPrompt` 随原生用户消息发送。确认投递后，后续回合和 OpenCode 分支会沿用这份指令。检测到上下文压缩成功后，驱动会在下一轮请求中重新发送当前指令。
@@ -47,11 +53,25 @@ if (actions.forkConversation.available) {
 
 OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可以声明 `format: "uri"`，也可以通过 `allOf` 组合多条正则约束。本地引用可以指向 draft-07 的 `definitions` 或 `$defs`，也支持递归定义。工具宿主会按原始 schema 校验每次调用的参数。
 
-## DeepSeek Harness 附件与历史会话
+## 引用其他执行器的会话
 
-在使用 DeepSeek Harness 的主聊或旁聊中，打开「+」，点击 DeepSeek Harness 下的「更多会话」，即可按项目浏览当前配置的原生会话。选中会话后，Runtime 从主机上的 DSH 会话日志读取用户和助手的对话正文，将只读快照加入草稿。发给模型的消息包含正文前 3,000 个字符和完整快照路径。日志缺失或无法读取时，界面会提示引用失败。
+在聊天输入框打开「+」，或输入 `@` 和关键词。点击「更多会话」可以搜索、翻页，跨来源最多选择四条对话。即使当前聊天使用其他执行器，Runtime 仍会校验来源配置的访问权限。选中后，Runtime 保存正文的只读快照，不恢复原会话。发给模型的消息包含正文前 3,000 个字符和完整快照路径。
+
+来源列表会按执行器检查本机可执行文件或历史记录。Codex 保留原有的项目列表。Pi 需要在当前账号和配置对应的原生会话目录中有会话日志。DeepSeek Harness 需要本地会话存档，它和 OpenCode 2.x 都通过 ACP 列出会话。OpenCode 1.x 和 OpenClaw 使用已配置的服务地址。OpenCode 只读取已配置目录的历史。OpenClaw 需要具备读取所绑定 Agent 的会话列表和聊天记录的权限。
+
+在单一所有者的私有 Runtime 上，Claude Code、Antigravity CLI 和 Gemini CLI 可以直接读取主机上的本地日志，无需启动 CLI。机主保留原访客数据登录后，仍可在桌面和通过 Direct 或 Hub 配对的设备上引用这些记录。若原访客空间尚未被认领，独立注册的账号需有主机批准的有效配对，且所有已配对设备均属于该账号。仅用密码登录设备不会获得此权限。
+
+例如，用 `createHarness('claude-code', { cwd, historyOnly: true })` 创建只读实例，调用 `searchReferences({ query, cursor })` 和 `readReference(id)`，最后释放实例。Antigravity 需要完整的 JSONL 对话记录。日志缺失或无法读取时，无法插入引用。
+
+## DeepSeek Harness 附件
 
 DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后，若当前路由声明支持图片输入，HH 会发送内联图片。其他情况下，DSH 可使用原生图片读取工具打开工作区中经过校验的附件。
+
+## Antigravity 子 Agent 活动
+
+主聊和 Goal 使用 Runtime 自动分配的工作目录时，宿主会传入明确的 `cwd` 和 `managedWorkspace: true`。Antigravity 驱动在 `.agents/plugins` 下创建临时插件，最后一个客户端关闭时移除插件。项目和全局的原有 Hooks 保持不变。旁聊和用户指定的目录不会启用该插件。
+
+当 CLI 支持这些 Hooks 时，子 Agent 的 `PreInvocation` 和 `Stop` 事件会重置当前父任务的空闲计时器。执行结果仍由 ACP 确认。如果整个空闲时限内（默认 180 秒）都没有活动信号，任务仍可能超时。取消操作使用独立的时限。
 
 ## 解释执行结果
 
@@ -62,6 +82,8 @@ Codex 的 app-server 退出时，待审批的请求和待回答的问题立即�
 Claude Code 进程退出后，适配器仍可能读到最后一条回复。读到完整结果时，适配器立即结束回合。回合派发后，如果读完标准输出仍没有结果，适配器会返回 `unknown`，原因为 `runtime_connection_lost`，无需等待标准错误关闭。如果标准输出一直不关，也没有结果，空闲超时仍然生效（默认三分钟）。你也可以取消回合。
 
 连接中断时，工具可能已经产生外部效果。保留会话和执行标识；如果驱动支持状态核对，先查询结果。重复发送已经成功的指令可能导致操作执行两次。
+
+Gemini CLI 和 Antigravity 会话如果在两轮之间断开，适配器会在派发前拒绝下一问，调用方仍可关闭会话。如果派发后断线且未收到回执，运行结果仍为 `unknown`，适配器会阻止下一轮。
 
 ## 补读子任务结果
 

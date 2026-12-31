@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { bindCodexMemoryGet } from '../dist/bootstrap/memory/memory-get-description.js';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -17,6 +18,40 @@ const call = (path) => ({
   runId: 'r',
   input: { path, from: 2, lines: 1 },
 });
+test('only the known Codex memory_get wording can be inherited with the current schema and handler', async () => {
+  const tools = withMemoryRead({ list: async () => [] }, () => undefined);
+  const current = (await tools.list(ctx, 'native')).find((tool) => tool.name === 'memory_get');
+  const legacy = {
+    ...current,
+    description:
+      '读取召回记忆全文或核查原文证据。仅在相关记忆确实缺少确切答案或两条记忆给出明确互斥数字/事实时，用短标签数组 ids（如 ["M1","M3"]）及聚焦 query 批量获取逐字证据与关联原文片段；也可传 path（短标签 "M1"、local/<memoryId> 或 remote/memory/<file>.md）读取全文，from 从1起（可传 memory_search 返回的 fromLine），lines最多120。',
+  };
+  const execute = async () => 'current handler';
+  const extension = { id: 'tools', version: '1', tools: [{ ...current, execute }] };
+  const bind = (source, target = extension) =>
+    bindCodexMemoryGet(
+      { describeActions: async () => ({ inheritedTools: [source] }) },
+      'saved-thread',
+      target,
+    );
+
+  const restored = await bind(legacy);
+  assert.equal(restored.tools[0].description, legacy.description);
+  assert.equal(await restored.tools[0].execute(), 'current handler');
+  assert.equal(extension.tools[0].description, current.description);
+  assert.notEqual(current.description, legacy.description);
+  for (const source of [
+    current,
+    { ...legacy, description: legacy.description + '!' },
+    { ...legacy, inputSchema: { type: 'object' } },
+    { ...legacy, name: 'other' },
+  ]) {
+    assert.deepEqual(await bind(source), extension);
+  }
+  const disabled = { ...extension, tools: [] };
+  assert.deepEqual(await bind(legacy, disabled), disabled);
+});
+
 test('memory_get routes local and remote relative paths with current trusted identity', async () => {
   const remoteCalls = [],
     localCalls = [];
@@ -966,7 +1001,7 @@ test('memory_get resolves short tags in batch or single mode and scopes original
   const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
   const tags = createRecalledMemoryTags();
   const m1 = tags.register(ctx, 'main-conv', 'local/generated:coding', 'daily coding hours');
-  assert.equal(m1, 'M1');
+  assert.match(m1, /^M1-[a-f0-9]{16}$/);
 
   const recallCalls = [];
   const generatedRecord = {
@@ -1027,11 +1062,11 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-1',
     name: 'memory_get',
     origin,
-    input: { ids: ['M1'] },
+    input: { ids: [m1] },
   });
   assert.equal(batch.isError, false);
   assert.equal(batch.output.items.length, 1);
-  assert.equal(batch.output.items[0].id, 'M1');
+  assert.equal(batch.output.items[0].id, m1);
   assert.equal(batch.output.items[0].text, undefined);
   assert.equal(batch.output.items[0].evidence[0].quote, 'I use Pomodoro for coding.');
   assert.equal(batch.output.originalChunks.length, 1);
@@ -1048,10 +1083,10 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-1',
     name: 'memory_get',
     origin,
-    input: { path: 'M1', query: 'coding duration' },
+    input: { path: m1, query: 'coding duration' },
   });
   assert.equal(single.isError, false);
-  assert.equal(single.output.tag, 'M1');
+  assert.equal(single.output.tag, m1);
   assert.equal(single.output.evidence.length, 1);
   assert.equal(single.output.originalChunks.length, 1);
   assert.equal(recallCalls[1].query, 'coding duration');
@@ -1061,8 +1096,17 @@ test('memory_get resolves short tags in batch or single mode and scopes original
     runId: 'run-2',
     name: 'memory_get',
     origin: { conversationId: 'other-conv', trigger: { kind: 'human' } },
-    input: { path: 'M1' },
+    input: { path: m1 },
   });
   assert.equal(isolated.isError, false);
   assert.equal(isolated.output.status, 'not_found');
+
+  const newRegistry = createRecalledMemoryTags();
+  const unrelated = newRegistry.register(ctx, 'main-conv', 'local/generated:unrelated');
+  const current = newRegistry.register(ctx, 'main-conv', 'local/generated:coding');
+  assert.notEqual(unrelated, m1);
+  assert.notEqual(current, m1);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', m1), undefined);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', 'M1'), undefined);
+  assert.equal(newRegistry.resolve(ctx, 'main-conv', current)?.path, 'local/generated:coding');
 });

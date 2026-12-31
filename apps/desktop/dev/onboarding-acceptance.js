@@ -140,7 +140,7 @@ client.pluginUi = async () => ({ revision: 'fixture', items: [imagePlugin], idea
 let imageSettings = null;
 client.pluginRequest = async (plugin, method, path, body) => {
   if (plugin !== imagePlugin.pluginId) throw Error('fixture-plugin');
-  if (path === '/models') return ['demo-image'];
+  if (path === '/models') return body.includeNames ? { models: ['demo-image'] } : ['demo-image'];
   if (path === '/settings' && method === 'GET') return imageSettings;
   if (path === '/settings' && method === 'POST') {
     const { apiKey, expectedRevision, ...rest } = body;
@@ -156,6 +156,7 @@ client.pluginRequest = async (plugin, method, path, body) => {
 const customModels = [];
 client.modelConfigurations = async () => customModels;
 client.discoverGptModels = async () => ['demo-chat'];
+client.discoverModelCatalog = async () => [{ id: 'demo-chat', name: 'demo-chat' }];
 client.saveModelConfiguration = async ({ apiKey, ...row }) => {
   const item = { ...row, revision: 1, hasApiKey: Boolean(apiKey) };
   customModels.push(item);

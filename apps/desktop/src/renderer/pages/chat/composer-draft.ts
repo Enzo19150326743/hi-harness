@@ -43,7 +43,15 @@ export class ConversationDrafts {
     return this.entries.get(id) ?? emptyComposerDraft;
   }
 
-  hasDraftOutside(id: string) {
+  restoreUnsent(id: string, original: ComposerDraft) {
+    const current = this.get(id);
+    if (current === original) return true;
+    if (current !== emptyComposerDraft) return false;
+    this.set(id, original);
+    return true;
+  }
+
+  hasDraftOutside(id?: string) {
     for (const [key, draft] of this.entries) {
       if (key !== id && hasVisibleDraft(draft)) return true;
     }

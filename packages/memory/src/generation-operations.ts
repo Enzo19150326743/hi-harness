@@ -9,7 +9,11 @@ import {
 } from './generation-api.js';
 import {
   conflictDeletionThreshold,
+  globalPromotionMinConfidence,
   independentSources,
+  unseenMessages,
+  meetsGlobalPromotionThreshold,
+  isTrustedUserSource,
   initialConfidence,
   untrustedMaxConfidence,
 } from './confidence.js';
@@ -312,7 +316,8 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
     };
     return [candidate];
   });
-  return { memories, byKey, docs, suggested };
+  const visibleIds = suggested.size ? new Set(eligible.map((m) => m.memoryId)) : undefined;
+  return { memories, byKey, docs, suggested, visibleIds };
 }
 
 export function planOperation(
@@ -329,17 +334,17 @@ export function planOperation(
   const changes: MemoryDocument[] = [];
   const removals: { memoryId: string; confidence: number }[] = [];
   const targetDetails: MemoryGenerationC4bTargetTrace[] = [];
-  const trusted = sources.some(
-    (s) => s.role === 'user' && s.origin === 'session' && s.preferenceEligible,
-  );
+  const trusted = sources.some(isTrustedUserSource);
   const effectiveConfidence = trusted
     ? op.confidence
     : Math.min(op.confidence, untrustedMaxConfidence);
-  const effectiveGlobal = trusted
-    ? op.global
-    : op.memory_type === 'user' || op.memory_type === 'reflection'
-      ? false
-      : null;
+  function qualifiesForPromotion(evidence: MemorySource[], confidence: number) {
+    return trusted && op.global === true && meetsGlobalPromotionThreshold(evidence, confidence);
+  }
+  const effectiveGlobal =
+    op.global == null || (!trusted && op.memory_type === 'observation')
+      ? null
+      : qualifiesForPromotion(sources, effectiveConfidence);
   const effectiveCertainty =
     !trusted && candidate.certainty === 'confirmed'
       ? op.memory_type === 'user' || op.memory_type === 'reflection'
@@ -399,14 +404,35 @@ export function planOperation(
       skippedUntrustedTarget = true;
       continue;
     }
-    if (t.type === 'merge') appliedMerge = true;
+    const merge = t.type === 'merge';
+    if (merge) appliedMerge = true;
+    const edit = merge && t.memory_path === op.edit_target;
+    const latest = Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
     const fresh = independentSources(old, sources);
-    const isNewer =
-      fresh.length > 0 &&
-      Math.max(...fresh.map((s) => Date.parse(s.sourceTime))) >=
-        Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
+    // External timestamps cannot make a stale or replayed user citation current.
+    const hasCurrentSource = fresh.some(
+      (source) =>
+        (!trusted || isTrustedUserSource(source)) && Date.parse(source.sourceTime) >= latest,
+    );
+    let restored = false;
+    // A user can switch back to an earlier value verbatim. Record the new
+    // message for ordering, but do not count its text as independent support.
+    if (!hasCurrentSource && edit && old.type === 'user' && old.content !== candidate.content) {
+      const repeated = unseenMessages(old, sources).filter(
+        (s) =>
+          isTrustedUserSource(s) &&
+          Date.parse(s.sourceTime) > latest &&
+          !old.sources.some(
+            (prior) =>
+              Date.parse(prior.sourceTime) === latest && prior.text.trim() === s.text.trim(),
+          ),
+      );
+      restored = repeated.length > 0;
+      fresh.push(...repeated);
+    }
+    const isNewer = hasCurrentSource || restored;
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
-    if (!fresh.length || !isNewer) {
+    if (!isNewer) {
       if (t.type === 'conflict') obsolete = true;
       targetDetails.push({
         targetMemoryId: old.memoryId,
@@ -419,11 +445,22 @@ export function planOperation(
       });
       continue;
     }
-    const merge = t.type === 'merge';
-    const confidence = merge
-      ? prior + effectiveConfidence * (1 - prior)
-      : prior * (1 - effectiveConfidence);
+    const confidence = restored
+      ? prior
+      : merge
+        ? prior + effectiveConfidence * (1 - prior)
+        : prior * (1 - effectiveConfidence);
     if (!merge && confidence < conflictDeletionThreshold) {
+      // A direct correction replaces an existing profile entry without a second mention.
+      if (
+        op.global &&
+        trusted &&
+        effectiveConfidence >= globalPromotionMinConfidence &&
+        promoted.has(old.memoryId)
+      ) {
+        result.global = true;
+        if (result.type === 'user') result.preferenceScope = 'general';
+      }
       removals.push({ memoryId: old.memoryId, confidence });
       targetDetails.push({
         targetMemoryId: old.memoryId,
@@ -445,7 +482,6 @@ export function planOperation(
       isNewer: true,
       obsolete: false,
     });
-    const edit = merge && t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
       ...(edit
@@ -470,6 +506,12 @@ export function planOperation(
         ...candidate.evidence.filter((e) => fresh.some((s) => s.sourceId === e.sourceId)),
       ],
     };
+    if (edit && op.global == null) delete change.global;
+    if (edit && op.global) {
+      change.global = qualifiesForPromotion(change.sources, confidence);
+      if (change.type === 'user')
+        change.preferenceScope = change.global ? 'general' : 'situational';
+    }
     if (!merge && promoted.has(old.memoryId)) {
       change.global = false;
       if (change.type === 'user') change.preferenceScope = 'situational';

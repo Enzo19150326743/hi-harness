@@ -1,27 +1,43 @@
 import { createRemoteAccessManager, type RemoteAccessManager } from './remote-access.js';
+import { createPushRegistry } from './push-registry.js';
+import { createIosPush } from './ios-push.js';
 import { isLocalExecutableFile } from '@hi-harness/fs';
 import { homedir } from 'node:os';
 import {
   acpEntryIdentity,
   claudeCodeLoginCommand,
+  kimiLoginCommand,
   openCodeTransport,
+  qwenCodeSignInCommand,
+  traeLoginStatus,
+  traeModelStatus,
+  traeSignInCommand,
   harnessKinds,
   installPluginPackage,
   latestPluginRelease,
 } from '../install/harness-tools.js';
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
+import { createWorkBuddySetupManager } from '../install/workbuddy-setup.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
+import { createCodexRemoteLogin } from '../install/codex-remote-login.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
+import { createKimiSetupManager } from '../install/kimi-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
 import { createRuntimeFollowups } from './conversations/followups.js';
+import { createRuntimeVoiceCalls } from './conversations/voice-calls.js';
 import { modelSettingsRoutes } from './conversations/inference-model-catalog.js';
 import { runtimeEnvironmentTool } from './conversations/runtime-environment.js';
 import { currentModelUsageSource, withModelUsageSource } from '@hi-harness/model-usage';
 import { createGoalTaskService } from '@hi-harness/goals';
+import { goalScheduleEditor } from './schedules/goal-schedule-editor.js';
 import { createDesktopGoals } from './goals/desktop-goals.js';
 import { createGoalWorkspace, type GoalMutationHooks } from '@hi-harness/goals';
 import { runHarnessInference } from '@hi-harness/execution';
-import { createAttentionReader, createAttentionReadReceipts } from '@hi-harness/notifications';
+import {
+  createAttentionReader,
+  createAttentionReadReceipts,
+  createMobileReminders,
+} from '@hi-harness/notifications';
 import {
   createIssuedMemoryEvidence,
   withMemoryRead,
@@ -35,7 +51,9 @@ import {
   observeForConversation,
 } from '@hi-harness/model-usage';
 import {
+  previousRecallText,
   transformConversationPrompt,
+  type LocalMemoryRecall,
   type ResidentMemorySnapshot,
 } from './conversations/conversation-prompts.js';
 import {
@@ -139,6 +157,7 @@ import {
   writeMemory,
 } from '@hi-harness/context';
 import {
+  createDeviceExecutors,
   startGateway,
   type GatewayHandle,
   type GatewayMemory,
@@ -152,7 +171,6 @@ import {
   type BackgroundAdmission,
   type HarnessInstallationStatus,
   type DataScope,
-  type PromptMemoryRecall,
   type RequestContext,
   type AccountRequestContext,
   type AccountView,
@@ -162,6 +180,7 @@ import {
 } from '@hi-harness/contracts';
 import {
   createConversationService,
+  goalScheduleRuns,
   type ConversationContextPort,
   type ConversationExecutionPort,
   type ConversationService,
@@ -317,6 +336,17 @@ export async function startRuntimeService(
   config: RuntimeServiceConfig,
   dependencies: RuntimeServiceDependencies = {},
 ): Promise<RuntimeServiceHandle> {
+  const exposed = config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy';
+  if (
+    exposed &&
+    (dependencies.authenticate ||
+      config.ingestionConfigPath ||
+      !config.accounts.length ||
+      config.accounts.some(({ token }) => !/^[-A-Za-z0-9._~+/=]{32,}$/.test(token)))
+  )
+    throw new Error(
+      'Exposed Gateway requires explicit account tokens of at least 32 characters and standalone mode',
+    );
   const installed = dependencies.installedPlugins ?? (await installedPlugins(config.pluginCatalog));
   if (!dependencies.installedPlugins) startupPhase(dependencies, 'plugin_catalog');
   dependencies = { ...dependencies, installedPlugins: installed };
@@ -515,7 +545,30 @@ async function startWithProvider(
     return { ...account, accountId: await storage.accounts.currentGuestId(account.tenantId) };
   }
   const activeLocalAccounts = () => Promise.all(config.accounts.map(activeLocalAccount));
-  const goalTasks = createGoalTaskService(storage);
+  const tracePush = (stage: string, fields: Record<string, string | number>) =>
+    log.info('mobile_push.' + stage, fields);
+  const iosPush = createPushRegistry(config.iosPush && createIosPush(config.iosPush), tracePush);
+  const reminders = createMobileReminders({
+    storage,
+    pairedDevices: iosPush.pairedDevices,
+    registeredDevices: iosPush.registeredDevices,
+    onError: () => log.warn('mobile_reminder.unconfirmed', {}),
+    trace: tracePush,
+    ...(config.iosPush?.automatic
+      ? { prepare: iosPush.prepare, reportRead: iosPush.reportRead }
+      : {}),
+  });
+  // Both desktop and tool creation use the same service and the original request scope.
+  const tasks = createGoalTaskService(storage);
+  const goalTasks: typeof tasks = {
+    ...tasks,
+    async createTask(context, input) {
+      const result = await tasks.createTask(context, input);
+      if (result.status === 'created' && !result.replayed)
+        await reminders.events.onTaskCreated(context, result.task);
+      return result;
+    },
+  };
   startupPhase(dependencies, 'storage');
   const agents = createAgentDirectory(storage, provider, {
     // A WebView can change language without restarting the service. Only PA creation needs a fresh read.
@@ -645,6 +698,20 @@ async function startWithProvider(
   const privateGatewayLocal =
     !config.gateway.publicUrl &&
     ['localhost', '127.0.0.1', '::1'].includes(config.gateway.host ?? '127.0.0.1');
+  // Direct and Hub are separate listeners. Only a private, single-owner base Gateway
+  // can authorize use of the service host's files.
+  const hostOwner =
+    privateGatewayLocal &&
+    !dependencies.authenticate &&
+    config.accounts.length === 1 &&
+    config.accounts[0]?.manageHarnesses === true
+      ? config.accounts[0]
+      : undefined;
+  // Keep use of host credentials and history restricted to the configured local identity.
+  async function canUseHostHistory(scope: DataScope) {
+    if (!hostOwner || hostOwner.tenantId !== scope.tenantId) return false;
+    return (await activeLocalAccount(hostOwner)).accountId === scope.accountId;
+  }
   const canManageHost = async (credential: string): Promise<boolean> => {
     if (dependencies.authenticate) return false;
     return config.accounts.some(
@@ -653,12 +720,6 @@ async function startWithProvider(
           (privateGatewayLocal && account.manageHarnesses !== false)) &&
         sameToken(account.token, credential),
     );
-  };
-  const authenticateAccount = async (
-    token: string,
-  ): Promise<{ account: AccountRequestContext; providerId?: string }> => {
-    const { account, providerId } = await authenticateAccountDetailed(token);
-    return { account, ...(providerId ? { providerId } : {}) };
   };
   const defaultSkillSync = dependencies.syncDefaultSkills;
   const defaultSkillSyncReadyAfter = new Map<string, number>();
@@ -690,11 +751,23 @@ async function startWithProvider(
       })
       .finally(() => defaultSkillSyncReadyAfter.set(key, nextRefresh));
   }
+  // Keep the authenticated session kind on the request, never in the wire identity.
+  const historySession = Symbol('historySession');
+  async function resolveExecutor(
+    { account, device }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
+    agentId: string,
+  ) {
+    return { context: await agents.resolve(account, agentId), device };
+  }
   const authenticateResolved = async (
-    account: AccountRequestContext,
-    providerId: string | undefined,
+    {
+      account,
+      providerId,
+      authKind,
+      device,
+    }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
     agentId?: string,
-  ): Promise<RequestContext> => {
+  ) => {
     const context = await agents.resolve(account, agentId);
     if (defaultSkillSync && defaultSkillSync.providerId === providerId) {
       try {
@@ -711,22 +784,21 @@ async function startWithProvider(
     await publishNative(context);
     await resumeAgent(context);
     dependencies.monitoring?.identify(context);
-    return context;
+    return { ...context, [historySession]: device?.grantSource ?? authKind };
   };
   const authenticate = async (token: string, agentId?: string): Promise<RequestContext> => {
-    const { account, providerId } = await authenticateAccount(token);
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(await authenticateAccountDetailed(token), agentId);
   };
   // Direct-access Gateway accepts ONLY active device-bound sessions on both HTTP and WSS.
   const directAuthenticate = async (
     session: AuthenticatedSession,
     agentId?: string,
   ): Promise<RequestContext> => {
-    const { account, providerId, authKind } = await verifyAccountSession(session);
-    if (authKind !== 'device_session') {
+    const identity = await verifyAccountSession(session);
+    if (identity.authKind !== 'device_session') {
       throw new ApplicationError('unauthenticated', 'Device session required');
     }
-    return authenticateResolved(account, providerId, agentId);
+    return authenticateResolved(identity, agentId);
   };
   const authorizeLocal = async (context: RequestContext): Promise<void> => {
     if (
@@ -760,7 +832,15 @@ async function startWithProvider(
   const lookupVersion =
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginRelease);
+  const deviceExecutors = createDeviceExecutors(async (context) => {
+    const [grants, profiles] = await Promise.all([
+      accounts.listDevices(context),
+      remoteAccessManager?.management.profiles(context),
+    ]);
+    return grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) }));
+  });
   const plugins = createPluginHost({
+    devices: deviceExecutors.client,
     validateActivation({ id }) {
       if (id === 'hub-connector' || id === 'direct-lan-connector')
         throw new ApplicationError(
@@ -1027,7 +1107,7 @@ async function startWithProvider(
         input: ConversationCompileInput,
         eventQuery?: string,
       ) => Promise<
-        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
+        { recall: LocalMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
       >)
     | undefined;
   let scopedPreferenceRules:
@@ -1110,6 +1190,7 @@ async function startWithProvider(
                     {
                       ...pack,
                       agentDefinition,
+                      ...(followup?.eventChecks?.length && { eventChecks: followup.eventChecks }),
                     },
                     input.background
                       ? undefined
@@ -1135,7 +1216,7 @@ async function startWithProvider(
   let gateway: GatewayHandle | undefined;
   let remoteAccessManager: RemoteAccessManager | undefined;
   let directAccessManager: DirectAccessManager | undefined;
-  const attentionReads = createAttentionReadReceipts(storage);
+  const attentionReads = createAttentionReadReceipts(storage, reminders.markConversation);
   const browserConnection = browser?.open(config.storage.dataRoot, {
     storage,
     secrets: pluginSecrets,
@@ -1257,6 +1338,10 @@ async function startWithProvider(
       }
     },
   };
+  const voiceCallSecrets = createRuntimeSecretStore(
+    join(config.storage.dataRoot, 'auth', 'voice-calls.json'),
+  );
+  let standaloneVoiceCalls: ReturnType<typeof createRuntimeVoiceCalls> | undefined;
   if (config.runtimeConfigPath && !dependencies.execution && !dependencies.createExecution) {
     try {
       nativeRuntime = await assembleRuntime(
@@ -1277,16 +1362,20 @@ async function startWithProvider(
           ...(compiler ? { context: compiler } : {}),
           goalTasks,
           ...goalHooks,
+          reminderEvents: reminders.events,
           readOutputReplies: (context, event, id, signal) =>
             ingestion!.channels.readOutputReplies(context, event, id, signal),
           outputChannels: (context) => plugins.outputs(context),
           scheduler: () => processing?.scheduler,
+          voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          remoteGateway: !privateGatewayLocal,
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
           geminiDataRoot: config.storage.dataRoot,
+          useHostCredentials: canUseHostHistory,
           backgroundSubagentRecovery:
             dependencies.backgroundSubagentRecovery === true ||
             dependencies.deferBackgroundStartup === true,
@@ -1532,6 +1621,7 @@ async function startWithProvider(
         plugin.manifest.capabilities?.includes('storage:intercept'),
     );
     if (!blocked) {
+      await reminders.resume(context);
       await ingestion?.resume(context);
       await initializeDefaultSchedules?.(
         context,
@@ -1547,6 +1637,7 @@ async function startWithProvider(
       );
       memoryProcessing?.resume(context);
       await conversations.resume(context);
+      await standaloneVoiceCalls?.resume(context);
       await taskNudge?.resume(context);
       await resumeTaskConfirmations?.(context);
       await goalDefaultSchedules?.resume(context);
@@ -2545,12 +2636,21 @@ async function startWithProvider(
       async read(context, file) {
         const agent = await agents.getDefinition(context);
         const document = await readMemory(agent, file);
-        if (file !== 'agent' || !agent.soulPath) return document;
+        if (file === 'user') {
+          const profileEntries = await memoryWikiReader.profileEntries(context, document.text);
+          return { ...document, profileEntries };
+        }
+        if (!agent.soulPath) return document;
         const configuredSoul = await readLocalConfigText(agent.soulPath, { maxBytes: 65_536 });
         return configuredSoul ? { ...document, configuredSoul } : document;
       },
-      write: async (context, file, text, expectedText) =>
-        writeMemory(await agents.getDefinition(context), file, text, expectedText),
+      async write(context, file, text, expectedText) {
+        const agent = await agents.getDefinition(context);
+        const write = () => writeMemory(agent, file, text, expectedText);
+        if (file === 'user')
+          return (await memoryWikiService(context)).saveUserProfile(context, write);
+        await write();
+      },
     };
     const memoryWikiPort: GatewayMemoryWiki = {
       get: (context, id) => memoryWikiReader.get(context, id),
@@ -2600,10 +2700,11 @@ async function startWithProvider(
       const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
-        const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
-        const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+        const recent = previousRecallText(input);
         const residentMemory = await projection?.residentMemorySnapshot(context);
-        const residentCount = residentMemory?.ids.length ?? 0;
+        const residentCount = residentMemory
+          ? residentMemory.ids.length + residentMemory.customizedIds.length
+          : 0;
         const recallLimit = Math.min(50, 5 + residentCount);
         const maxContentChars = Math.min(20_000, 4_000 + residentCount * 400);
         const result = await publishedMemoryStore.recall(context, {
@@ -2634,6 +2735,21 @@ async function startWithProvider(
             source: 'pa',
             partial: result.partial,
             ...(reason ? { reason } : {}),
+            async activeRevisions(ids) {
+              // A Wiki edit can precede publication to the search index.
+              const generated = items.filter(
+                (item) => ids.includes(item.memoryId) && item.memoryId.startsWith('generated:'),
+              );
+              const visible =
+                projection && generated.length
+                  ? await projection.filterForConversation(context, generated, input.conversation)
+                  : generated;
+              const allowed = ids.filter(
+                (id) =>
+                  !id.startsWith('generated:') || visible.some((item) => item.memoryId === id),
+              );
+              return memoryStorage.memory.activeRevisions(context.scope, allowed);
+            },
             items: items.map((item) => {
               const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
               return {
@@ -2641,6 +2757,9 @@ async function startWithProvider(
                 content: item.content,
                 ...(item.confidence === undefined ? {} : { confidence: item.confidence }),
                 memoryId: item.memoryId,
+                revision: item.revision,
+                headingPath: item.headingPath,
+                sourceSpan: item.sourceSpan,
                 ...(occurredAt ? { occurredAt: occurredAt.slice(0, 10) } : {}),
               };
             }),
@@ -2774,20 +2893,26 @@ async function startWithProvider(
       },
     });
     let stopping: Promise<void> | undefined;
-    // Only the local desktop owner may use the OS user's OpenCode credentials and history.
-    // Re-evaluate the owner on restore so changing the Gateway configuration cannot grant access.
-    async function useHostOpenCode(scope: DataScope) {
-      if (!privateGatewayLocal || dependencies.authenticate || config.accounts.length !== 1)
+    async function canReferenceHostFiles(request: RequestContext) {
+      const { scope, principalId } = request;
+      if (!hostOwner || principalId !== scope.accountId || request.delegationRef) return false;
+      const session = historySession in request ? request[historySession] : undefined;
+      if (session === 'local_static') return canUseHostHistory(scope);
+      if (session !== 'account_session' && session !== 'pairing') return false;
+      // A credential-backed guest transfer keeps the original ID and rotates the next guest.
+      if (scope.tenantId === hostOwner.tenantId && scope.accountId === hostOwner.accountId)
+        return true;
+      // Independent sign-up alone is not proof of ownership. Require a pairing approved
+      // on this host, and never supersede a guest space already claimed by another account.
+      if (
+        !configuredGuest ||
+        (await storage.accounts.currentGuestId(hostOwner.tenantId)) !== hostOwner.accountId
+      )
         return false;
-      const account = await activeLocalAccount(config.accounts[0]!);
-      return (
-        account.manageHarnesses === true &&
-        account.tenantId === scope.tenantId &&
-        account.accountId === scope.accountId
-      );
+      return (await remoteAccessManager?.isPairedOwner(request)) ?? false;
     }
     const localRuntimes: RuntimeServiceHandle['localRuntimes'] = nativeRuntime && {
-      useHostOpenCode,
+      useHostOpenCode: canUseHostHistory,
       async connection(scope: DataScope) {
         const context = await agents.resolve(
           { scope, principalId: scope.accountId, requestId: randomUUID(), traceId: randomUUID() },
@@ -2816,6 +2941,25 @@ async function startWithProvider(
       config.gateway.host === '127.0.0.1' ||
       config.gateway.host === 'localhost' ||
       config.gateway.host === '::1';
+    const workBuddySetup =
+      installs &&
+      createWorkBuddySetupManager({
+        discover: () => installs.discover('workbuddy'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('workbuddy');
+        },
+      });
+    const kimiSetup =
+      installs &&
+      createKimiSetupManager({
+        discover: () => installs.discover('kimi'),
+        localRuntime: !!hostOwner,
+        invalidate: async () => {
+          await nativeRuntime?.runtimes.invalidateManagedCredentials('kimi');
+        },
+      });
+    const localRuntimeMode = privateGatewayLocal;
     const dshSetup =
       installs &&
       createDshSetupManager({
@@ -2826,28 +2970,83 @@ async function startWithProvider(
       installs &&
       createGeminiSetupManager({
         kind,
+        ...(kind === 'antigravity' ? { antigravityHome: homedir() } : {}),
         directory: config.storage.dataRoot,
         discover: (target) => installs.discover(target),
-        localRuntime: localGatewayHost,
+        localRuntime: localRuntimeMode,
         invalidate: async () => {
           await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
+    const codexTarget = async (context: RequestContext, profileId?: string) => {
+      if (profileId && !nativeRuntime)
+        throw new ApplicationError('forbidden', 'No visible Codex profile');
+      return (
+        (await nativeRuntime?.codexTarget(context, profileId)) ?? {
+          profileId: 'codex',
+          readOnly: false,
+          borrowedStatus: undefined,
+          cli: {},
+          home: installs?.codexHome(),
+        }
+      );
+    };
+    const remoteLogin = localRuntimeMode
+      ? undefined
+      : installs &&
+        createCodexRemoteLogin({
+          discover: () => installs.discover('codex'),
+          invalidate: async () => {
+            await nativeRuntime?.runtimes.invalidateManagedCredentials('codex');
+          },
+        });
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
-        async codexStatus(context, selectedOnly) {
-          const status = await installs.codexStatus(selectedOnly);
-          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
-          return active && active !== status.runningPath
-            ? { ...status, pendingPath: status.runningPath, runningPath: active }
-            : status;
+        progress: installs.progress,
+        cancelInstall: installs.cancelInstall,
+        async codexStatus(context, selectedOnly, profileId) {
+          const target = localRuntimeMode ? undefined : await codexTarget(context, profileId);
+          const status = await installs.codexStatus(selectedOnly, target?.home, target?.cli);
+          const active = !target && nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          const resolved =
+            active && active !== status.runningPath
+              ? { ...status, pendingPath: status.runningPath, runningPath: active }
+              : status;
+          return {
+            ...resolved,
+            loginStatus: target?.borrowedStatus ?? resolved.loginStatus,
+            browserAuthSupported: Boolean(remoteLogin && !target?.readOnly),
+          };
         },
-        async configureCodex(action, value) {
+        ...(remoteLogin
+          ? {
+              async codexOAuth(
+                input: import('@hi-harness/contracts').CodexOAuthRequest,
+                owner: string,
+                context: RequestContext,
+                profileId?: string,
+              ) {
+                // Cancellation releases an existing process; never resolve a newly selected home.
+                if (input.action === 'cancel') return remoteLogin.oauth(input, owner);
+                const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
+                return remoteLogin.oauth(input, owner, target.home, target.profileId, target.cli);
+              },
+              async logoutCodex(context: RequestContext, profileId?: string) {
+                const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
+                return remoteLogin.logout(target.home, target.cli);
+              },
+            }
+          : {}),
+        async configureCodex(action, value, pickerToken) {
           const changed =
             action === 'select'
-              ? await installs.selectCodex(value)
+              ? await installs.selectCodex(value, pickerToken)
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
@@ -2856,22 +3055,48 @@ async function startWithProvider(
             ? harnessKinds.filter((kind) => kind === requestedKind)
             : harnessKinds;
           const status: HarnessInstallationStatus = {};
+          if (canManage && !requestedKind && installs.installPlans)
+            status.installPlans = installs.installPlans();
           await Promise.all(
             kinds.map(async (kind) => {
-              const entry = await installs.discover(kind, true);
+              let entry;
+              try {
+                entry = await installs.discover(kind, true);
+              } catch (error) {
+                if (!requestedKind && kind === 'workbuddy' && error instanceof ApplicationError) {
+                  status[kind] = false;
+                  return;
+                }
+                throw error;
+              }
               if (
-                requestedKind &&
-                (kind === 'dsh' || kind === 'claude-code' || kind === 'opencode')
+                kind === 'dsh' ||
+                kind === 'claude-code' ||
+                kind === 'opencode' ||
+                kind === 'qwen-code' ||
+                kind === 'trae' ||
+                kind === 'workbuddy' ||
+                kind === 'kimi'
               )
                 await nativeRuntime?.runtimes.invalidateManagedEntry(
                   kind,
-                  await acpEntryIdentity(entry),
+                  await acpEntryIdentity(entry, { kind }),
                 );
               else if (requestedKind && (!entry || entry.unsupportedOpenCode))
                 await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
               status[kind] = Boolean(entry && !entry.unsupportedOpenCode);
               if (kind === 'claude-code' && entry && canManage)
                 status.claudeCodeLoginCommand = claudeCodeLoginCommand(entry);
+              if (kind === 'qwen-code' && entry && canManage)
+                status.qwenCodeSignInCommand = qwenCodeSignInCommand(entry);
+              if (kind === 'trae' && entry && canManage) {
+                status.traeSignInCommand = traeSignInCommand(entry);
+                status.traeLoginStatus = await traeLoginStatus(entry);
+                status.traeModelStatus =
+                  status.traeLoginStatus === 'signed_in' ? await traeModelStatus(entry) : 'unknown';
+              }
+              if (kind === 'kimi' && entry && canManage)
+                status.kimiLoginCommand = kimiLoginCommand(entry);
               if (kind === 'opencode' && entry?.version && !entry.unsupportedOpenCode) {
                 status.openCodeVersion = entry.version;
                 if (openCodeTransport(entry.version) === 'acp')
@@ -2886,15 +3111,21 @@ async function startWithProvider(
         async install(kind) {
           const before = kind === 'codex' ? await installs.discover(kind) : undefined;
           const entry = await installs.install(kind);
-          if (kind === 'claude-code')
+          if (kind === 'claude-code' || kind === 'workbuddy' || kind === 'kimi')
             await nativeRuntime?.runtimes.invalidateManagedEntry(
               kind,
-              await acpEntryIdentity(entry),
+              await acpEntryIdentity(entry, { kind }),
+            );
+          else if (kind === 'trae')
+            await nativeRuntime?.runtimes.invalidateManagedEntry(
+              kind,
+              await acpEntryIdentity(entry, { kind }),
             );
           else if (
             kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'dsh' ||
+            kind === 'qwen-code' ||
             (kind === 'codex' && before?.command !== entry.command)
           )
             await nativeRuntime?.runtimes.invalidateManagedEntry(kind);
@@ -2919,20 +3150,61 @@ async function startWithProvider(
                 'forbidden',
                 'Only the account owner can inspect its native login',
               );
-            return dependencies.openCodeSetup!(context.scope, await useHostOpenCode(context.scope));
+            return dependencies.openCodeSetup!(
+              context.scope,
+              await canUseHostHistory(context.scope),
+            );
           },
         }),
         setupStatus: (kind, canManage) =>
-          kind === 'dsh'
-            ? dshSetup!.status(kind, canManage)
-            : keySetups[kind]!.status(kind, canManage),
-        startConfigure: () => dshSetup!.startDshConfigure(true),
-        cancelConfigure: () => dshSetup!.cancelDshConfigure(true),
+          kind === 'workbuddy'
+            ? workBuddySetup!.status()
+            : kind === 'kimi'
+              ? kimiSetup!.status(canManage)
+              : kind === 'dsh'
+                ? dshSetup!.status(kind, canManage)
+                : keySetups[kind]!.status(kind, canManage),
+        startConfigure: (kind, configureOptions) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.start()
+            : kind === 'kimi'
+              ? kimiSetup!.start(true, configureOptions?.region)
+              : dshSetup!.startDshConfigure(true),
+        cancelConfigure: (kind) =>
+          kind === 'workbuddy'
+            ? workBuddySetup!.cancel()
+            : kind === 'kimi'
+              ? kimiSetup!.cancel(true)
+              : dshSetup!.cancelDshConfigure(true),
+        antigravityLogin: (input, owner) => keySetups.antigravity!.login.run(input, owner),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
       nativeRuntime ?? modelSettingsRoutes(storage, modelSettings);
+    standaloneVoiceCalls = nativeRuntime
+      ? undefined
+      : createRuntimeVoiceCalls({
+          storage,
+          secrets: voiceCallSecrets,
+          conversations,
+          scheduler: () => processing?.scheduler,
+        });
+    const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
+    const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(!dependencies.authenticate && {
+        deviceExecutors,
+        authenticateExecutor: async (token: string, agentId: string) =>
+          resolveExecutor(await authenticateAccountDetailed(token), agentId),
+      }),
+      ...(config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy'
+        ? {
+            acceptsAccountToken: (token: string) =>
+              config.accounts.some((a) => sameToken(token, a.token)),
+          }
+        : {}),
+      ...(config.gateway.tls ? { iosPush } : {}),
+      testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
         ? {
             hostStorage: {
@@ -2943,6 +3215,8 @@ async function startWithProvider(
         : {}),
       conversations,
       attentionReads,
+      mobileReminders: reminders,
+      voiceCalls,
       ...(nativeRuntime ? { outputs: nativeRuntime.outputs } : {}),
       // A registered read hook can change what the companion may display without a conversation change.
       ...(!registrations.some(
@@ -2992,13 +3266,17 @@ async function startWithProvider(
                 ? {
                     conversations: nativeRuntime.conversations,
                     chatInlineImages: nativeRuntime.chatInlineImages,
+                    previewMessageFile: nativeRuntime.chatInlineImages.previewMessageFile,
                     tools: nativeRuntime.tools,
                     updates: nativeRuntime.updates,
                     runtimes: nativeRuntime.runtimes,
                     sessionReferences: createSessionReferenceService({
                       root: join(config.storage.dataRoot, 'session-references'),
                       providers: async (request) => [
-                        ...nativeRuntime!.referenceProviders(request),
+                        ...nativeRuntime!.referenceProviders(
+                          request,
+                          await canReferenceHostFiles(request),
+                        ),
                         ...((await dependencies.referenceSources?.(request, ingestion?.channels)) ??
                           []),
                       ],
@@ -3060,6 +3338,21 @@ async function startWithProvider(
                 : {}),
               events: processing.events,
               scheduler: processing.scheduler,
+              ...(scheduleService && {
+                scheduleRuns: async (context, id, cursor) =>
+                  goalScheduleRuns(
+                    storage,
+                    context,
+                    await scheduleService.get(context, id),
+                    cursor,
+                  ),
+              }),
+              editGoalSchedule: goalScheduleEditor(
+                storage,
+                conversations,
+                processing.scheduler,
+                goalWorkspace,
+              ),
               ...(ingestion
                 ? { channels: ingestion.channels, authorization: ingestion.authorization }
                 : {}),
@@ -3139,6 +3432,10 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
+                if (revoked) {
+                  deviceExecutors.revoke(owner.scope, id);
+                  await iosPush.forgetDevice(id);
+                }
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
@@ -3196,6 +3493,11 @@ async function startWithProvider(
           : execution && compiler
             ? 'external'
             : 'unconfigured',
+        runtimeMode: localRuntimeMode ? 'local' : 'remote',
+        capabilities: {
+          codexBrowserAuth: Boolean(remoteLogin),
+          modelProviders: true,
+        },
       },
     };
     if (!dependencies.authenticate) {
@@ -3203,11 +3505,13 @@ async function startWithProvider(
         verifiedKeySession?: (token: string) => Promise<AuthenticatedSession>,
       ) => {
         const {
+          testDevicePush: _testDevicePush,
           hostStorage: _hostStorage,
           themes: _themes,
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,
+          acceptsAccountToken: _acceptsAccountToken,
           canManageHost: _canManageHost,
           authorizePluginManagement: _authorizePluginManagement,
           localGuestForToken: _localGuestForToken,
@@ -3216,6 +3520,13 @@ async function startWithProvider(
         } = baseGatewayDeps;
         return {
           ...directDeps,
+          iosPush,
+          async authenticateExecutor(token: string, agentId: string) {
+            const session = await (verifiedKeySession
+              ? verifiedKeySession(token)
+              : accounts.authenticateSession(token));
+            return resolveExecutor(await verifyAccountSession(session), agentId);
+          },
           async authenticate(token: string, agentId?: string) {
             const session = await (verifiedKeySession
               ? verifiedKeySession(token)
@@ -3259,6 +3570,7 @@ async function startWithProvider(
         ...(hubConfig ? { config: hubConfig } : {}),
         ...(config.gateway.syncIntervalMs ? { syncIntervalMs: config.gateway.syncIntervalMs } : {}),
         accounts,
+        pushRegistry: iosPush,
         checkDeviceSession: verifyAccountSession,
         createDirectGatewayDependencies,
       });
@@ -3389,8 +3701,13 @@ async function startWithProvider(
           backgroundLocalStop.abort();
           const failures: unknown[] = [];
           for (const [stage, close] of [
+            ['mobile_reminders', () => reminders.close()],
             ['external_login', () => externalLogin?.close()],
+            ['workbuddy_setup', () => workBuddySetup?.dispose()],
+            ['kimi_setup', () => kimiSetup?.dispose()],
+            ['antigravity_login', () => keySetups.antigravity?.login.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
+            ['codex_remote_login', () => remoteLogin?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],
@@ -3404,6 +3721,7 @@ async function startWithProvider(
             ['task_nudge', () => taskNudge?.close()],
             ['memory_processing', () => memoryProcessing?.close()],
             ['conversations', () => conversations.close()],
+            ['voice_calls', () => standaloneVoiceCalls?.close()],
             ['runtime', () => nativeRuntime?.close()],
             ['models', () => modelSettings.close()],
             ['enterprise_context_refresh', () => enterpriseContextRefresh?.stop()],

@@ -108,7 +108,10 @@ export const channelPlugin: ChannelPluginFactory = {
       manifest,
       async close() {},
       applications(context, query) {
-        return catalog(directoryFor(context), query);
+        return catalog.page(directoryFor(context), query);
+      },
+      applicationLogo(context, key) {
+        return catalog.logo(directoryFor(context), key);
       },
       bind(context, id, connectionId) {
         if (!slug.safeParse(id).success) throw new ChannelError('invalid_input');

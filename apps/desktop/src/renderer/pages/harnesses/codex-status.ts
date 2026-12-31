@@ -17,6 +17,10 @@ const loginLabels = {
   unknown: 'settings.codex.loginUnknown',
 } as const satisfies Record<CodexLoginStatus, MessageKey>;
 
+export function isCodexSignedIn(status?: CodexLoginStatus): boolean {
+  return !!status && status !== 'signedOut' && status !== 'unknown';
+}
+
 export function codexLoginLabel(status: CodexLoginStatus): string {
   return t(loginLabels[status]);
 }

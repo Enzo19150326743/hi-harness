@@ -69,6 +69,7 @@ const promptTransformResult = z.strictObject({
 const capabilities: readonly PluginCapability[] = [
   'hooks:listen',
   'tools:register',
+  'devices:invoke',
   'events:read',
   'channels:deliver',
   'channels:invoke',
@@ -295,8 +296,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
     }
     const manifest = entry.registration.definition.manifest;
     const dataId = entry.settings.dataId ?? manifest.id;
-    function secrets() {
-      granted('secrets:manage');
+    function secrets(readOnly = false) {
+      // A channel can restore an existing connection while it is still mounting.
+      granted(
+        'secrets:manage',
+        readOnly && manifest.kind === 'channel' && entry.state === 'enabling',
+      );
       const context = caller(entry);
       if (entry.trial) return entry.trial.secrets(context.principalId);
       if (!deps.secrets)
@@ -311,7 +316,24 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         ? entry.trial.transaction(operation)
         : host.wrapStorage(deps.storage).transaction(context, operation);
     }
+    const openDevices = deps.devices;
+    let client: import('./api.js').PluginDeviceClient | undefined;
+    function devices() {
+      granted('devices:invoke');
+      const context = caller(entry);
+      if (context.delegationRef !== undefined || context.principalId !== context.scope.accountId)
+        throw new ApplicationError('forbidden', 'Device calls require the account owner');
+      return (client ??= openDevices!(context, manifest.id, generation.signal));
+    }
     const api: PluginHostContext = {
+      ...(openDevices &&
+        manifest.capabilities?.includes('devices:invoke') && {
+          devices: {
+            list: (options) => tracked(entry, () => devices().list(options)),
+            invoke: (id, action, signal) =>
+              tracked(entry, () => devices().invoke(id, action, signal)),
+          },
+        }),
       resources: activationResources(
         entry.cleanups,
         generation.signal,
@@ -330,7 +352,7 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         },
       },
       secrets: {
-        read: (ref) => tracked(entry, () => secrets().read(ref)),
+        read: (ref) => tracked(entry, () => secrets(true).read(ref)),
         write: (ref, value) => tracked(entry, () => secrets().write(ref, value)),
         delete: (ref) => tracked(entry, () => secrets().delete(ref)),
       },
@@ -541,7 +563,12 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         throw new ApplicationError('not_implemented', 'Channel host unavailable');
       let lifecycle: PluginLifecycle | void;
       if (channel) {
-        const plugin = await channel();
+        const plugin = await channel({
+          config: api.config,
+          signal: api.signal,
+          secrets: api.secrets,
+          http: api.http,
+        });
         lifecycle = await deps.mountChannel!(
           entry.context,
           {
@@ -1038,6 +1065,8 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
             throw new ApplicationError('invalid_request', 'Invalid idea preparation');
           const result = parsed.data;
           if ('draft' in result) return { draft: result.draft };
+          if (input.data.previewOnly)
+            throw new ApplicationError('invalid_request', 'This idea requires a selector');
           const saved = await bindings(pluginId, ideaId).start(
             context,
             input.data.requestId,

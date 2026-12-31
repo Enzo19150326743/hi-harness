@@ -238,3 +238,68 @@ test('transferArchive extracts Gateway ApiErrorFilter codes and dispatches sessi
     }
   }
 });
+
+test('export includes ZIP overhead and reports the exact excess before reading large images', async () => {
+  const { themeZipMaxBytes } = await import('@hi-harness/contracts');
+  const { ThemeSizeError } = await import('./catalog.js');
+  const image = 'assets/wall.webp';
+  const theme = withWallpaper(standard, 'light', { image });
+  const pack = (blob: Blob) => packSkin({ theme, files: { [image]: blob } });
+  const small = await pack(new Blob(['a']));
+  const overhead = small.length - 1;
+  const oversized = new Blob([new Uint8Array(themeZipMaxBytes - overhead + 1)]);
+  oversized.arrayBuffer = async () => assert.fail('oversized file should not be read');
+  await assert.rejects(
+    pack(oversized),
+    (error) => error instanceof ThemeSizeError && error.excess === 1,
+  );
+});
+
+test('range and color inputs preview locally and commit only the final value', async (t) => {
+  const { commitInput } = await import('../../ui/commit-input.js');
+  const { previewWallpaper } = await import('./desktop-theme.js');
+  const doc = new EventTarget();
+  const css: string[][] = [];
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: Object.assign(doc, {
+      documentElement: { style: { setProperty: (...args: string[]) => css.push(args) } },
+    }),
+  });
+  t.after(() => {
+    if (old) Object.defineProperty(globalThis, 'document', old);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  doc.addEventListener('hh-theme-change', () => assert.fail('unexpected global theme change'));
+  const field = Object.assign(new EventTarget(), { value: '' }) as HTMLInputElement;
+  const saved: string[] = [];
+  const detach = commitInput((input) => saved.push(input.value))(field);
+  field.addEventListener('input', () => previewWallpaper('opacity', Number(field.value)));
+  for (let i = 0; i < 20; i++) {
+    field.value = String(i);
+    field.dispatchEvent(new Event('input'));
+  }
+  assert.equal(css.length, 20);
+  assert.deepEqual(css.at(-1), ['--skin-chat-opacity', '0.19']);
+  assert.deepEqual(saved, []);
+  field.dispatchEvent(new Event('change'));
+  detach?.();
+  field.dispatchEvent(new Event('change'));
+  assert.deepEqual(saved, ['19']);
+  previewWallpaper('blur', 3);
+  assert.deepEqual(css.at(-1), ['--skin-chat-filter', 'blur(3px)']);
+});
+
+test('changing wallpaper leaves the other mode and appearance intact', () => {
+  const base = themeSchema.parse({
+    ...standard,
+    appearance: { accent: 'red', mainChatCardColor: 'default' },
+    light: {},
+    dark: {},
+  });
+  const changed = withWallpaper(base, 'light', { image: 'assets/light.webp' });
+  assert.equal(changed.dark, base.dark);
+  assert.equal(changed.appearance, base.appearance);
+  assert.equal(base.light?.backgrounds, undefined);
+});

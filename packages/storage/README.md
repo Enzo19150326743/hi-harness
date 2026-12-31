@@ -4,6 +4,8 @@
 
 业务 transaction 采用 `tenantId/accountId/agentId` 三层隔离，records 主键为 `(tenant,account,agent,collection,id)`。get/list/delete/put、revision CAS 与 appendOutbox 共用事务；accountTransaction 单独用于账号目录，保留内部空 Agent 分区，不能作为业务默认分区。principalId 用于授权和审计，不替代数据归属。
 
+通知服务通过 `pendingText` 从待处理索引中读取最近 100 条已确认写入会话且未合并的文本请求。SQLite 在限量前按当前分区、请求 ID 和会话回执筛选，尚未写入的排队请求不占名额。通知服务可用 `outputIds` 的 `textByRun` 查询按当前主体和一组运行 ID 查找未合并的文本输出。查询涵盖全部状态，供通知服务核对会话消息的归属，不受近期已写入输出数量限制。
+
 Wiki 管理列表按账号与 Agent 的创建时间、类型索引读取。读取页与计数共享事务，排除旧版未评分事实和已替代条目。对记忆文档启用读取拦截器时保留拦截后的查询语义。
 
 `channelGroupIds` 仅供渠道清理当前身份和连接的 `channel_checkpoints` 与 `channel_sync` 分组。它在当前事务内按键前缀分页，只返回记录 ID，不经过 `afterRead`。记录的读取和删除仍分别经过原有的读写策略。

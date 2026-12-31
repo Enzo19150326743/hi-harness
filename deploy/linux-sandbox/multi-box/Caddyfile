@@ -1,0 +1,6 @@
+box-a.example.com {
+  reverse_proxy a:8080
+}
+box-b.example.com {
+  reverse_proxy b:8080
+}

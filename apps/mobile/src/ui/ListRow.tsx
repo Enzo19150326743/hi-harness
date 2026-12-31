@@ -13,6 +13,7 @@ export function ListRow({
   showChevron = false,
   selected = false,
   active = false,
+  expanded,
   destructive = false,
   showDivider = false,
   compact = false,
@@ -27,6 +28,7 @@ export function ListRow({
   showChevron?: boolean;
   selected?: boolean;
   active?: boolean;
+  expanded?: boolean;
   destructive?: boolean;
   showDivider?: boolean;
   compact?: boolean;
@@ -38,61 +40,78 @@ export function ListRow({
 
   return (
     <View>
-      <Pressable
-        accessibilityRole={onPress ? 'button' : undefined}
-        disabled={!onPress}
-        onPress={onPress}
-        style={({ pressed }) => [
+      <View
+        style={[
           styles.row,
-          {
-            minHeight: compact ? 42 : theme.metrics.rowMinHeight,
-            paddingVertical: compact ? 8 : 12,
-            paddingHorizontal: active ? 12 : 4,
-            borderRadius: active ? theme.radius.md : 0,
-            backgroundColor: active ? theme.colors.drawerActive : 'transparent',
-          },
-          pressed && onPress && { opacity: 0.65 },
+          active && { borderRadius: theme.radius.md, backgroundColor: theme.colors.drawerActive },
         ]}
       >
-        {(leading || icon) && (
-          <View style={styles.leading}>
-            {leading ?? (icon ? <MobileIcon name={icon} size={18} color={iconColor} /> : null)}
-          </View>
-        )}
-        <View style={styles.copy}>
-          <Text
-            numberOfLines={1}
-            style={[
-              active ? theme.typography.bodyStrong : theme.typography.body,
-              { color: titleColor },
-            ]}
-          >
-            {title}
-          </Text>
-          {subtitle ? (
+        <Pressable
+          accessibilityState={{
+            ...(active || selected ? { selected: true } : {}),
+            ...(expanded !== undefined ? { expanded } : {}),
+          }}
+          accessibilityRole={onPress ? 'button' : undefined}
+          disabled={!onPress}
+          onPress={onPress}
+          style={({ pressed }) => [
+            styles.row,
+            {
+              flex: 1,
+              minHeight: compact ? 44 : theme.metrics.rowMinHeight,
+              paddingVertical: compact ? 8 : 12,
+              paddingHorizontal: compact ? 12 : 4,
+            },
+            pressed && onPress && { opacity: 0.65 },
+          ]}
+        >
+          {(leading || icon) && (
+            <View style={styles.leading}>
+              {leading ?? (icon ? <MobileIcon name={icon} size={18} color={iconColor} /> : null)}
+            </View>
+          )}
+          <View style={styles.copy}>
             <Text
-              numberOfLines={2}
-              style={[theme.typography.meta, styles.subtitle, { color: theme.colors.inkMuted }]}
+              numberOfLines={1}
+              style={[
+                active ? theme.typography.bodyStrong : theme.typography.body,
+                { color: titleColor },
+              ]}
             >
-              {subtitle}
+              {title}
             </Text>
-          ) : null}
-        </View>
-        <View style={styles.trailing}>
-          {trailingText ? (
-            <Text style={[theme.typography.subtext, { color: theme.colors.inkMuted }]}>
-              {trailingText}
-            </Text>
-          ) : null}
-          {selected ? (
-            <MobileIcon name="check" size={16} color={theme.colors.inkSecondary} />
-          ) : null}
-          {showChevron ? (
-            <MobileIcon name="chevron-right" size={16} color={theme.colors.inkFaint} />
-          ) : null}
-          {trailing}
-        </View>
-      </Pressable>
+            {subtitle ? (
+              <Text
+                numberOfLines={compact ? 1 : 2}
+                style={[theme.typography.meta, styles.subtitle, { color: theme.colors.inkMuted }]}
+              >
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+          <View style={styles.trailing}>
+            {trailingText ? (
+              <Text
+                numberOfLines={1}
+                style={[theme.typography.subtext, { color: theme.colors.inkMuted, flexShrink: 1 }]}
+              >
+                {trailingText}
+              </Text>
+            ) : null}
+            {selected ? (
+              <MobileIcon name="check" size={16} color={theme.colors.inkSecondary} />
+            ) : null}
+            {showChevron || expanded !== undefined ? (
+              <MobileIcon
+                name={expanded ? 'chevron-down' : 'chevron-right'}
+                size={16}
+                color={theme.colors.inkFaint}
+              />
+            ) : null}
+          </View>
+        </Pressable>
+        {trailing ? <View style={styles.action}>{trailing}</View> : null}
+      </View>
       {showDivider ? (
         <View
           style={{
@@ -110,6 +129,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
+  action: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   leading: {
     width: 28,
     alignItems: 'flex-start',
@@ -124,6 +144,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   trailing: {
+    maxWidth: '56%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,

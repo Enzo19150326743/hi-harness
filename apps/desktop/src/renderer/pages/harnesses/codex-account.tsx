@@ -1,5 +1,6 @@
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useState, useRef, useEffect } from 'react';
+import { Disclosure } from '@heroui/react/disclosure';
 import { Button } from '@heroui/react/button';
 import { desktopIdentity } from '../../host/account-client.js';
 import { t } from '../../i18n/locale.js';
@@ -11,6 +12,7 @@ import '../onboarding/setup-cli.css';
 export function CodexAccountButtons({
   local,
   signedIn,
+  showSource = true,
   localKey,
   disabled,
   onLocal,
@@ -19,6 +21,7 @@ export function CodexAccountButtons({
 }: {
   local: boolean;
   signedIn: boolean;
+  showSource?: boolean;
   localKey: string | undefined;
   disabled: boolean;
   onLocal(key: string): void;
@@ -27,7 +30,7 @@ export function CodexAccountButtons({
 }) {
   return (
     <div className="cr-actions cr-login-actions">
-      {signedIn && (
+      {signedIn && showSource && (
         <span className="cr-account-source">
           {t(
             local
@@ -51,7 +54,7 @@ export function CodexAccountButtons({
       )}
       {(!signedIn || local) && (
         <Button type="button" variant="outline" size="sm" isDisabled={disabled} onPress={onBrowser}>
-          {t('settings.onboarding.signInOtherAccount')}
+          {t(signedIn ? 'settings.codexAccount.switch' : 'settings.onboarding.signInOtherAccount')}
         </Button>
       )}
       {signedIn && onLogout && (
@@ -86,6 +89,7 @@ export function CodexAccount({
   manualRestart?: boolean;
 }) {
   const [step, setStep] = useState<'idle' | 'logout' | 'browser' | 'saving'>('idle');
+  const [accountOpen, setAccountOpen] = useState(false);
   const [error, setError] = useState(false);
   const cancelled = useRef(false);
   const local = status.loginStatus === 'localChatgpt';
@@ -135,6 +139,68 @@ export function CodexAccount({
       refresh();
     }
   }
+  const refreshButton = (
+    <div className="cr-row-actions">
+      <Button
+        type="button"
+        isIconOnly={!signedIn || !idle}
+        variant="ghost"
+        size="sm"
+        className="cr-recheck"
+        aria-label={t('settings.codexAccount.recheck')}
+        data-ui-tooltip={signedIn && idle ? undefined : t('settings.codexAccount.recheck')}
+        isDisabled={checking || busy}
+        onPress={refresh}
+      >
+        <Icon name="refresh" />
+        {signedIn && idle && t('settings.codexAccount.recheck')}
+      </Button>
+    </div>
+  );
+  const accountButtons = (
+    <CodexAccountButtons
+      local={local}
+      signedIn={signedIn}
+      showSource={false}
+      localKey={status.localAccountKey}
+      disabled={locked}
+      onLocal={() => void change('local')}
+      onBrowser={() => void change('browser')}
+      onLogout={() => {
+        setError(false);
+        setStep('logout');
+      }}
+    />
+  );
+  if (signedIn && idle) {
+    return (
+      <Disclosure className="cr-signed" isExpanded={accountOpen} onExpandedChange={setAccountOpen}>
+        <Disclosure.Heading>
+          <Disclosure.Trigger className="cr-navigation">
+            <span className="cr-account-label">
+              <span>{t('settings.codexAccount.account')}</span>
+              <small>
+                {t(
+                  local
+                    ? 'settings.onboarding.usingLocalAccount'
+                    : 'settings.onboarding.otherAccountSignedIn',
+                )}
+              </small>
+            </span>
+            <span className="rt-value">{t('settings.models.manage')}</span>
+            <Disclosure.Indicator />
+          </Disclosure.Trigger>
+        </Disclosure.Heading>
+        <Disclosure.Content>
+          <Disclosure.Body className="cr-section cr-account-tools">
+            {refreshButton}
+            {accountButtons}
+          </Disclosure.Body>
+        </Disclosure.Content>
+        {error && <FeedbackToast tone="danger">{t('settings.codexAccount.failed')}</FeedbackToast>}
+      </Disclosure>
+    );
+  }
   return (
     <section className="cr-section" aria-labelledby="codex-account-heading">
       <div className="cr-row">
@@ -164,23 +230,7 @@ export function CodexAccount({
             )}
           </p>
         </div>
-        {idle && (
-          <div className="cr-row-actions">
-            <Button
-              type="button"
-              isIconOnly
-              variant="ghost"
-              size="sm"
-              className="cr-recheck"
-              aria-label={t('settings.codexAccount.recheck')}
-              data-ui-tooltip={t('settings.codexAccount.recheck')}
-              isDisabled={checking || busy}
-              onPress={refresh}
-            >
-              <Icon name="refresh" />
-            </Button>
-          </div>
-        )}
+        {idle && refreshButton}
       </div>
       {status.accountChangePending || step === 'saving' ? (
         <p role="status">
@@ -242,18 +292,7 @@ export function CodexAccount({
           </div>
         </div>
       ) : (
-        <CodexAccountButtons
-          local={local}
-          signedIn={signedIn}
-          localKey={status.localAccountKey}
-          disabled={locked}
-          onLocal={() => void change('local')}
-          onBrowser={() => void change('browser')}
-          onLogout={() => {
-            setError(false);
-            setStep('logout');
-          }}
-        />
+        accountButtons
       )}
       {error && <FeedbackToast tone="danger">{t('settings.codexAccount.failed')}</FeedbackToast>}
     </section>

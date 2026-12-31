@@ -10,7 +10,7 @@ If DingTalk shows **Sign in again**, open its connector details and choose **Rea
 
 ## Check event decisions
 
-If the event arrived, check whether the decision service is enabled and configured. A received event can be evaluated without producing a goal update.
+If the event appears in **Settings → Activity**, open **Settings → Models → Event handling**. **Collect events only** saves the event without starting a follow-up. For either model option, check that the selected model is available. With the default Main Chat settings, allow five minutes for the next review. A reviewed event may not need a goal update.
 
 ## Inspect the goal
 

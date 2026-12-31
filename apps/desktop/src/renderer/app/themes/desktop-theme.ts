@@ -3,6 +3,7 @@ import type { ThemeCatalogItem } from '@hi-harness/contracts';
 import { useSyncExternalStore } from 'react';
 import {
   saveOverrides,
+  withOverrides,
   releaseImages,
   assetUrl,
   initialSkin,
@@ -18,7 +19,6 @@ export function selectedMode() {
   const skin = selected();
   return singleMode((skin.source ?? skin).theme) ?? appearance().mode;
 }
-let revision = 0;
 export function current() {
   return active;
 }
@@ -32,31 +32,41 @@ function subscribeSelection(listener: () => void) {
 export function useSelectedSkin() {
   return useSyncExternalStore(subscribeSelection, selected);
 }
+export function useMainChatColor() {
+  return useSyncExternalStore(
+    subscribeSelection,
+    () => selected().theme.appearance?.mainChatCardColor ?? 'default',
+  );
+}
 export function previewTheme(skin?: Skin) {
   preview = skin;
   document.dispatchEvent(new Event('hh-theme-change'));
 }
-// Commit rapid edits in order. A failed write reveals the last successful
-// snapshot without undoing a newer edit or switching back to an old theme.
+// Persist committed edits in order, even if the user leaves the theme mid-save.
 let writes = Promise.resolve();
 export function personalize(skin: Skin) {
-  const ticket = revision;
   const identity = desktopIdentity();
-  if (preview !== skin) previewTheme(skin);
-  const write = writes.then(() => saveOverrides(skin, identity));
-  writes = write.then(
-    () => {},
-    () => {},
-  );
-  return write
-    .then((saved) => {
-      if (ticket === revision) active = saved;
+  const owner = session;
+  previewTheme(skin);
+  const write = writes
+    .then(async () => {
+      const saved = await saveOverrides(skin, identity, active);
+      if (owner === session && active.item === skin.item) active = saved;
     })
     .finally(() => {
+      if (owner !== session) return;
       if (preview === skin) previewTheme();
       releaseImages([active, selected()]);
     });
+  writes = write.catch(() => {});
+  return write;
 }
+
+async function readTheme(item: ThemeCatalogItem, identity: string | null) {
+  await writes;
+  return loadItem(item, identity);
+}
+
 type CatalogView = { items: ThemeCatalogItem[]; failed: boolean };
 const empty: CatalogView = { items: [], failed: false };
 let view = empty;
@@ -64,6 +74,7 @@ let view = empty;
 const listeners = new Set<() => void>();
 function subscribeCatalog(listener: () => void) {
   listeners.add(listener);
+  if (listeners.size === 1) void refreshThemes();
   return () => {
     listeners.delete(listener);
   };
@@ -77,16 +88,33 @@ export function useThemeCatalog() {
   return useSyncExternalStore(subscribeCatalog, () => view);
 }
 type ThemeSession = {
-  reload: () => Promise<void>;
+  apply: (id: string, digest: string) => Promise<unknown>;
+  reload: (prepared?: Skin, refresh?: boolean) => Promise<void>;
   change: (action: () => Promise<unknown>, prepared?: Skin) => Promise<void>;
 };
 let session: ThemeSession | undefined;
-export async function changeTheme(action: () => Promise<unknown>, prepared?: Skin) {
+let selectionRevision = 0;
+export function cancelPendingSelection() {
+  selectionRevision++;
+}
+export async function selectTheme(item: ThemeCatalogItem, prepared?: Skin) {
+  const owner = session;
+  const identity = desktopIdentity();
+  if (!owner) throw new Error('theme_unavailable');
+  const ticket = ++selectionRevision;
+  // Validate and decode before changing the persisted selection.
+  const next = prepared ?? (await readTheme(item, identity));
+  if (ticket !== selectionRevision) return;
+  if (owner !== session || identity !== desktopIdentity()) throw new Error('identity_changed');
+  await owner.change(() => owner.apply(item.manifest.id, item.contentDigest), next);
+}
+export async function changeTheme(action: () => Promise<unknown>) {
   if (!session) throw new Error('theme_unavailable');
-  await session.change(action, prepared);
+  cancelPendingSelection();
+  await session.change(action);
 }
 export async function refreshThemes() {
-  await session?.reload();
+  await session?.reload(undefined, true);
 }
 
 export function connectThemes({
@@ -100,23 +128,33 @@ export function connectThemes({
   let catalogRevision = 0;
   let changing = false;
   // Every notification supersedes pending reads, including a startup read.
-  async function reload(prepared?: Skin) {
+  async function reload(prepared?: Skin, refresh = false) {
     const ticket = ++catalogRevision;
     const identity = desktopIdentity();
     const valid = () => ticket === catalogRevision && identity === desktopIdentity();
     try {
-      const { items, currentId } = await client.themes();
+      const { items, currentId } = await client.themes(listeners.size === 0);
       if (!valid()) return;
       showCatalog({ items, failed: false });
       const item = items.find((entry) => !entry.invalid && entry.manifest.id === currentId);
       if (!item) throw new Error('theme_unavailable');
-      if (active.item?.contentDigest === item.contentDigest) return;
+      if (active.item?.contentDigest === item.contentDigest) {
+        if (!refresh) return;
+        await writes;
+        const pending = writes;
+        const updated = await withOverrides(active.source ?? active, identity);
+        if (!valid() || pending !== writes || preview) return;
+        active = updated;
+        previewTheme();
+        releaseImages([active]);
+        return;
+      }
       let next: Skin;
       try {
         next =
           prepared?.item?.contentDigest === item.contentDigest
             ? prepared
-            : await loadItem(item, identity);
+            : await readTheme(item, identity);
       } catch (error) {
         if (!valid()) return;
         const fallback = items.find((entry) => entry.manifest.id === defaultThemeId);
@@ -155,7 +193,6 @@ export function connectThemes({
           }
         }
       }
-      revision++;
       active = next;
       previewTheme();
       releaseImages([next]);
@@ -165,6 +202,7 @@ export function connectThemes({
     }
   }
   session = {
+    apply: client.applyTheme,
     reload,
     async change(action, prepared) {
       // Coalesce the local write and its notification, reusing the decoded package.
@@ -189,7 +227,6 @@ export function connectThemes({
     stop();
     reconnect();
     session = undefined;
-    revision++;
     active = initialSkin;
     showCatalog(empty);
     previewTheme();
@@ -197,6 +234,11 @@ export function connectThemes({
   };
 }
 
+export function previewWallpaper(property: 'opacity' | 'blur', value: number) {
+  const style = document.documentElement.style;
+  if (property === 'opacity') style.setProperty('--skin-chat-opacity', String(value / 100));
+  else style.setProperty('--skin-chat-filter', value ? 'blur(' + value + 'px)' : 'none');
+}
 export function applyThemeAssets(mode: Mode, skin: Skin, target: Document) {
   const { theme } = skin;
   const root = target.documentElement;
@@ -210,7 +252,7 @@ export function applyThemeAssets(mode: Mode, skin: Skin, target: Document) {
     if (!url) continue;
     values[area + '-image'] = 'url("' + url + '")';
     values[area + '-opacity'] = String(item.opacity ?? 0.35);
-    if (item.blur) values[area + '-filter'] = 'blur(' + item.blur + 'px)';
+    values[area + '-filter'] = item.blur ? 'blur(' + item.blur + 'px)' : 'none';
     values[area + '-position'] = item.position ?? 'center';
     values[area + '-fit'] = item.fit ?? 'cover';
   }

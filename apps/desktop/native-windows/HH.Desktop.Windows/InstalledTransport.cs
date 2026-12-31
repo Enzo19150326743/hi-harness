@@ -170,6 +170,10 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 : request.Method == HttpMethod.Post && path is
                     "/hh-api/v1/harness-installations/antigravity/install" or
                     "/hh-api/v1/harness-installations/gemini/install" or
+                    "/hh-api/v1/harness-installations/workbuddy/install" or
+                    "/hh-api/v1/harness-installations/qwen-code/install" or
+                    "/hh-api/v1/harness-installations/trae/install" or
+                    "/hh-api/v1/harness-installations/kimi/install" or
                     "/hh-api/v1/harness-installations/claude-code/install"
                     ? runtime.CreateHttpClient(TimeSpan.FromMinutes(20))
                 : null;
@@ -177,7 +181,7 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
             if (isAccount) runtime.AcceptCookies(response);
             if (response.IsSuccessStatusCode && path is "/hh-api/v1/connections/windows-local/start" or
                 "/hh-api/v1/connections/windows-local/disconnect" or "/hh-api/v1/connections/windows-local/revoke")
-                runtime.EndInterval(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
+                owner.NotificationConnectionChanged(disconnected: !path.EndsWith("/start", StringComparison.Ordinal));
             var body = await response.Content.ReadAsByteArrayAsync(lifetime.Token);
             // Open only an authorization URL issued by the authenticated local service.
             if (response.IsSuccessStatusCode && request.Method == HttpMethod.Post &&

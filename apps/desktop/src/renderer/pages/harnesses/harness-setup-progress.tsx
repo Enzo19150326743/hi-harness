@@ -1,13 +1,48 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useEffectEvent, useSyncExternalStore } from 'react';
 import type { RuntimeKind } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 
+import { createInstallTasks, type InstallTask } from './install-tasks.js';
+
 type LocalHarness = Parameters<typeof client.installHarness>[0];
 type Phase = 'download' | 'connect';
 type Progress = { phase: Phase; steps: readonly Phase[] };
 
+const installations = createInstallTasks(client);
+export const installHarness = installations.install;
+export const clearInstallFailure = installations.clearFailure;
+
+export function useInstallations({
+  enabled,
+  connectionRevision,
+  onSettled,
+}: {
+  enabled: boolean;
+  connectionRevision: number;
+  onSettled(kind: LocalHarness, result: InstallTask | undefined): void;
+}) {
+  const identity = desktopIdentity();
+  const settled = useEffectEvent(onSettled);
+  useEffect(() => {
+    if (!enabled) return;
+    let stop: (() => void) | undefined;
+    const visibility = () => {
+      stop?.();
+      stop = document.hidden ? undefined : installations.watch(settled);
+    };
+    visibility();
+    document.addEventListener('visibilitychange', visibility);
+    return () => {
+      document.removeEventListener('visibilitychange', visibility);
+      stop?.();
+    };
+  }, [enabled, connectionRevision, identity]);
+  return useSyncExternalStore(installations.subscribe, installations.getSnapshot);
+}
+
+export const cancelInstallation = installations.cancel;
 const listeners = new Set<() => void>();
 let snapshot: { active: Partial<Record<RuntimeKind, Progress>>; revision: number } = {
   active: {},
@@ -17,6 +52,7 @@ function notify() {
   for (const listener of listeners) listener();
 }
 window.addEventListener('hh-identity-changed', () => {
+  installations.reset();
   snapshot = { active: {}, revision: snapshot.revision + 1 };
   notify();
 });
@@ -45,8 +81,16 @@ export async function setupHarness(kind: LocalHarness, installed: boolean) {
     if (!installed) {
       report('download');
       try {
-        await client.installHarness(kind);
+        await installHarness(kind);
+        if (installations.getSnapshot()[kind]?.phase !== 'succeeded')
+          throw new Error('harness_install_unconfirmed');
       } catch (cause) {
+        if (
+          cause instanceof Error &&
+          (cause.message === 'harness_install_cancelled' ||
+            cause.message === 'harness_install_unconfirmed')
+        )
+          throw cause;
         throw new Error('harness_install_failed', { cause });
       }
     }

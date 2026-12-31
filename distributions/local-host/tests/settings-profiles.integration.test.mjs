@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { readConfig, startRuntimeService } from '../../../apps/runtime-service/dist/index.js';
+import { prepareLocalLaunch } from '../dist/launch.js';
 import { writeLaunchConfiguration } from '../dist/settings.js';
 
 async function setupResources(t) {
@@ -29,6 +30,30 @@ async function setupResources(t) {
   );
   return { dir, resources };
 }
+
+test('installed desktop forwards push settings to the Runtime launch input', async (t) => {
+  const { dir, resources } = await setupResources(t);
+  const origin = 'https://push.example.org';
+  const env = {
+    HH_PUSH_SERVICE_URL: origin,
+    HH_PUSH_AUTO_DELIVERY: '1',
+    HH_PUSH_SERVICE_TOKEN: 'not-forwarded',
+  };
+  for (const [name, value] of Object.entries(env)) {
+    const previous = process.env[name];
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+    process.env[name] = value;
+  }
+  const { input } = await prepareLocalLaunch(dir, resources, 'test', false, undefined);
+  assert.equal(input.env.HH_PUSH_SERVICE_TOKEN, undefined);
+  assert.deepEqual(readConfig(input.env, input.file, { cwd: dir }).iosPush, {
+    origin,
+    automatic: true,
+  });
+});
 
 test('writeLaunchConfiguration registers default Antigravity profile in a clean installed directory and exposes it via Runtime profiles API', async (t) => {
   const { dir, resources } = await setupResources(t);

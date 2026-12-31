@@ -1159,6 +1159,11 @@ h2 {
   width: 100%;
   height: auto;
 }
+#runtime .enlarge img {
+  aspect-ratio: 1200 / 696;
+  object-fit: contain;
+  background: #f1f3f7;
+}
 .feature h3 {
   letter-spacing: -0.043em;
   font-size: var(--body);

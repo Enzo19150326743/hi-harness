@@ -25,6 +25,7 @@ import { SessionReferenceLibrary } from './session-reference-library.js';
 import { client } from '../../../host/chat-client.js';
 import { desktopIdentity } from '../../../host/account-client.js';
 import {
+  chatReferenceSources,
   createReferenceSessionReader,
   isSearchableReferenceSource,
   loadReferencePages,
@@ -58,13 +59,7 @@ export function useSessionReferences(
   openHarnessSettings: () => void,
 ) {
   const [catalog, setSources] = useState<SessionReferenceSource[]>([]);
-  const sources = useMemo(
-    () =>
-      catalog
-        .filter((source) => !source.profileId || source.profileId === profileId)
-        .sort((a, b) => Number(Boolean(b.profileId)) - Number(Boolean(a.profileId))),
-    [catalog, profileId],
-  );
+  const sources = useMemo(() => chatReferenceSources(catalog, profileId), [catalog, profileId]);
   const hasSearchableSources = sources.some(isSearchableReferenceSource);
   const [preview, setPreview] = useState<MessageReference>();
   const references = orderedReferences(draft, storedReferences);
@@ -74,9 +69,19 @@ export function useSessionReferences(
   const menuElement = useRef<HTMLElement>(null);
   const [library, setLibrary] = useState<{ label: string; position: Mention; draft: string }>();
   const [pages, setPages] = useState<ReferencePage[]>([]);
-  const groups = referenceGroups(pages);
-  const [selected, setSelected] = useState<string>();
   const [pendingSources, setPendingSources] = useState<string[]>([]);
+  const groups = referenceGroups(
+    pages.filter(
+      ({ source, items, failure, nextCursor }) =>
+        !source.crossProfile ||
+        source.profileId === profileId ||
+        items.length ||
+        nextCursor ||
+        pendingSources.includes(source.id) ||
+        (failure ? failure !== 'harness_cli_missing' : hasQuery),
+    ),
+  );
+  const [selected, setSelected] = useState<string>();
   const loading = pendingSources.length > 0;
   const [preparing, setPreparing] = useState(false);
   const canChooseFiles = !disabled && !preparing;
@@ -170,8 +175,8 @@ export function useSessionReferences(
     input.current?.setSelectionRange(pending.caret, pending.caret);
     pendingCaret.current = undefined;
   }, [draft, preparing]);
-  function loadSources() {
-    if (sourceResult.current) return Promise.resolve(sourceResult.current);
+  function loadSources(refresh = false) {
+    if (!refresh && sourceResult.current) return Promise.resolve(sourceResult.current);
     if (sourceRequest.current) return sourceRequest.current;
     const identity = desktopIdentity();
     setSourceLoading(true);
@@ -181,7 +186,9 @@ export function useSessionReferences(
       .then((value) => {
         if (!live.current || desktopIdentity() !== identity) return [];
         sourceResult.current = value;
-        setSources(value);
+        setSources((current) =>
+          JSON.stringify(current) === JSON.stringify(value) ? current : value,
+        );
         return value;
       })
       .catch((error) => {
@@ -210,6 +217,10 @@ export function useSessionReferences(
       preparation.current++;
     };
   }, [conversationId, profileId]);
+  useEffect(() => {
+    // Managed profiles can be connected after this composer first received focus.
+    if (menuOpen) void loadSources(true);
+  }, [menuOpen]);
   useEffect(() => {
     const version = ++generation.current;
     const query = menu?.query.trim() ?? '';

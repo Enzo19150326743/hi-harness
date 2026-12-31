@@ -1,3 +1,4 @@
+import { GatewayRecovery } from '../settings/gateway-settings.js';
 import {
   Fragment,
   createContext,
@@ -33,7 +34,9 @@ export function SetupPage({
     <SetupShellContext value={true}>
       <main className={`${className} setup-layout setup-fixed-shell`}>
         <WelcomeStory agentName={agentName} step={step} intro={step === 1} />
-        <LanguageSettings login disabled={busy} />
+        <LanguageSettings login disabled={busy}>
+          <GatewayRecovery />
+        </LanguageSettings>
         {children}
       </main>
     </SetupShellContext>

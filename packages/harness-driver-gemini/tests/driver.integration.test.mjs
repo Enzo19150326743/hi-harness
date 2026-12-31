@@ -151,19 +151,21 @@ test('Gemini driver quarantines session when cancellation times out', async (t) 
 });
 
 test('Gemini driver tolerates missing session/set_model when --model is passed on startup', async (t) => {
-  const harness = createScriptedHarness({
-    env: { ...process.env, MOCK_ACP_NO_SET_MODEL: '1' },
-  });
-  t.after(() => harness.dispose());
+  for (const noModelInfo of ['', '1']) {
+    const harness = createScriptedHarness({
+      env: { ...process.env, MOCK_ACP_NO_SET_MODEL: '1', MOCK_ACP_NO_MODEL_INFO: noModelInfo },
+    });
+    t.after(() => harness.dispose());
 
-  const session = await harness.createConversation({
-    model: { id: 'gemini-2.5-flash' },
-    permission: 'full',
-  });
-  const res = await harness.run(session.id, 'HI');
-  assert.equal(res.status, 'completed');
-  assert.match(res.text, /model=gemini-2\.5-flash/);
-  await harness.closeSession(session.id);
+    const session = await harness.createConversation({
+      model: { id: 'gemini-2.5-flash' },
+      permission: 'full',
+    });
+    const res = await harness.run(session.id, 'HI');
+    assert.equal(res.status, 'completed');
+    assert.match(res.text, /model=gemini-2\.5-flash/);
+    await harness.closeSession(session.id);
+  }
 });
 
 test('Gemini driver rejects HTTP MCP tools when peer does not advertise http capability', async (t) => {

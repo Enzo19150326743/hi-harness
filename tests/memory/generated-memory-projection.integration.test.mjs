@@ -1,6 +1,6 @@
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -199,7 +199,10 @@ test('untrusted scopes cannot let project preferences into recall, even with mis
   });
   const after = await recall('先列风险');
   assert.equal(after.items.length, 1);
-  assert.equal(after.items[0].content, quote);
+  assert.equal(
+    after.items[0].content,
+    '场景偏好（当前明确要求优先）：仅在本次任务符合这条偏好的条件时采用。\n' + quote,
+  );
 });
 
 test('one inferred preference is searchable without promotion, support updates it once, and direct forgetting clears both stores', async (t) => {
@@ -346,7 +349,7 @@ test('resident USER.md memories are reported and excluded when deduplicating con
             occur_date: null,
             valid_to: null,
             update_time: '2025-11-09 16:30:00',
-            evidence: [{ sourceId: first.sourceId, quote: first.text }],
+            evidence: request.sessions.map(({ sourceId, text }) => ({ sourceId, quote: text })),
           },
           {
             type: 'add',
@@ -379,6 +382,17 @@ test('resident USER.md memories are reported and excluded when deduplicating con
       {
         conversationId: 'main',
         messages: [
+          {
+            sourceId: 'msg-style-previous',
+            conversationId: 'main',
+            sourceTime: timestamp,
+            receivedAt: timestamp,
+            timezone: 'UTC',
+            role: 'user',
+            origin: 'session',
+            preferenceEligible: true,
+            text: '写汇报请用短句，先说重点。',
+          },
           {
             sourceId: 'msg-style',
             conversationId: 'main',
@@ -427,4 +441,28 @@ test('resident USER.md memories are reported and excluded when deduplicating con
   assert.equal(deduped.length, 1);
   assert.notEqual(deduped[0].memoryId, resident[0]);
   assert.match(deduped[0].content, /灰度集群/);
+
+  const profile = await readFile(userFile, 'utf8');
+  const entries = await service.profileEntries(context, profile);
+  assert.equal(entries.length, 1);
+  const [entry] = entries;
+  assert.equal('generated:' + entry.memoryId, resident.ids[0]);
+  assert.equal(entry.title, '汇报风格');
+  assert.equal(entry.summary, '写汇报时重点前置，短句干脆');
+  assert.deepEqual(
+    await service.profileEntries(context, profile.replace('汇报风格', 'changed')),
+    [],
+  );
+  const record = await service.get(context, entry.memoryId);
+  const updated = await service.update(context, entry.memoryId, record.revision, {
+    title: 'Report format',
+    content: 'Start with the timeline.',
+  });
+  await service.flushProfileProjections(context);
+  const revised = await readFile(userFile, 'utf8');
+  assert.match(revised, /Start with the timeline/);
+  assert.doesNotMatch(revised, /汇报风格/);
+  assert.deepEqual(await service.profileEntries(context, profile), []);
+  await service.remove(context, entry.memoryId, updated.revision);
+  assert.doesNotMatch(await readFile(userFile, 'utf8'), /Start with the timeline/);
 });

@@ -207,7 +207,7 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
   }).catch(gatewayError);
 
   function forAgent(agentId?: string) {
-    const { chat } = secure.forAgent(agentId);
+    const { chat, openExecutor } = secure.forAgent(agentId);
     async function raw(
       input: RawRequest,
       options?: { signal?: AbortSignal | null; timeoutMs?: number },
@@ -280,7 +280,7 @@ export async function createEncryptedTransport(config: EncryptedConnection) {
     };
     const request: ChatTransport['request'] = (path, method, body) =>
       chat.request(path, method, body).catch(gatewayError);
-    return { gateway, fetch: encryptedFetch, request, connect, raw };
+    return { gateway, openExecutor, fetch: encryptedFetch, request, connect, raw };
   }
   return {
     ...forAgent(agentId),

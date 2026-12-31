@@ -119,11 +119,11 @@ private struct PetPreference: Codable { let desiredPetId: String }
             guard let item = available ?? latest.items.first(where: { $0.id == latest.defaultPetId && $0.status == "available" }) else { throw PetError.unavailable }
             let loaded = try await load(item, identity: current)
             guard current == accounts?.identity.revision, operation == generation, selection == revision else { return }
+            // An upgrade can fall back to the already loaded bundle on the first successful catalog.
+            let changed = resource?.item.key != loaded.item.key
+            if catalog == nil || changed { cacheStartupAnimation(loaded) }
             catalog = latest
-            if resource?.item.key != loaded.item.key {
-                resource = loaded; revision = UUID().uuidString
-                cacheStartupAnimation(loaded)
-            }
+            if changed { resource = loaded; revision = UUID().uuidString }
             decoded = [loaded.item.key: loaded]
             notice = available == nil ? DesktopLanguage.text("所选宠物已不可用，暂时使用默认宠物；原偏好已保留。", "Your selected pet is unavailable. The default pet is active and your preference is saved.") : ""
         } catch {

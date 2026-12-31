@@ -407,6 +407,7 @@ export interface HhConfigFile {
   };
 }
 export interface RuntimeServiceConfig {
+  iosPush?: { origin: string; automatic?: boolean };
   memory?: import('@hi-harness/memory').MemoryConfiguration;
   eventMaxAgeSeconds: number;
   gateway: GatewayOptions & {

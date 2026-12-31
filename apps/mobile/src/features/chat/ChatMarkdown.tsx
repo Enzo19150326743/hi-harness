@@ -1,20 +1,11 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { readChatInlineImage, splitChatInlineImages } from '@hi-harness/client-sdk';
 import { useLocale } from '../../i18n/locale';
 import { useConnection, type ActiveSessionContext } from '../../session/connection-manager';
 import { useTheme } from '../../theme/theme';
-import { AppBar, IconButton, Screen } from '../../ui';
+import { ChatImage } from './ChatImage';
+import { MobileIcon } from '../../ui';
 import { MarkdownView } from '../../ui/MarkdownView';
 import { cacheImage, cachedImage } from './image-preview-cache';
 import type { ChatImageScope } from './image-viewport';
@@ -22,35 +13,63 @@ import type { ChatImageScope } from './image-viewport';
 export function ChatMarkdown({
   content,
   source,
+  onLongPress,
+  onFile,
 }: {
   content: string;
+  onLongPress?: (() => void) | undefined;
+  onFile?: ((path: string) => boolean) | undefined;
   source?: (ChatImageScope & { messageId: string }) | undefined;
 }) {
   const { t } = useLocale();
+  const { theme } = useTheme();
+  const { conversationId, messageId, viewport } = source ?? {};
+  const renderImages = useCallback(
+    (text: string, renderText: (text: string) => ReactNode) => {
+      const parts = splitChatInlineImages(
+        text,
+        conversationId && messageId ? { conversationId, messageId } : undefined,
+      );
+      return parts.map((part, index) => {
+        // Adjacent native views already start on a new line.
+        if (part.kind === 'text') {
+          const value = part.text.replace(/^\n|\n$/g, '');
+          return value ? <Fragment key={index}>{renderText(value)}</Fragment> : null;
+        }
+        const label = part.alt || t('chat.image');
+        return viewport && part.path ? (
+          <InlineImage
+            key={`${index}:${part.path}`}
+            path={part.path}
+            label={label}
+            viewport={viewport}
+          />
+        ) : (
+          <View
+            key={index}
+            accessible
+            accessibilityRole="image"
+            accessibilityLabel={label}
+            style={styles.imageLabel}
+          >
+            <MobileIcon name="photo" size={16} color={theme.colors.inkMuted} />
+            <Text
+              style={[theme.typography.subtext, { color: theme.colors.inkMuted, flexShrink: 1 }]}
+            >
+              {label}
+            </Text>
+          </View>
+        );
+      });
+    },
+    [conversationId, messageId, viewport, t, theme],
+  );
   return (
     <MarkdownView
       content={content}
-      renderImages={(text, renderText) => {
-        const parts = splitChatInlineImages(text, source);
-        return parts.map((part, index) => {
-          // Adjacent native views already start on a new line.
-          if (part.kind === 'text') {
-            const value = part.text.replace(/^\n|\n$/g, '');
-            return value ? <Fragment key={index}>{renderText(value)}</Fragment> : null;
-          }
-          const label = part.alt || t('chat.image');
-          return source && part.path ? (
-            <InlineImage
-              key={`${index}:${part.path}`}
-              path={part.path}
-              label={label}
-              viewport={source.viewport}
-            />
-          ) : (
-            <Fragment key={index}>{renderText(label)}</Fragment>
-          );
-        });
-      }}
+      renderImages={renderImages}
+      onLongPress={onLongPress}
+      onFile={onFile}
     />
   );
 }
@@ -102,7 +121,6 @@ function ImagePreview({
   const { theme } = useTheme();
   const { t } = useLocale();
   const [uri, setUri] = useState<string | null>();
-  const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
@@ -152,63 +170,24 @@ function ImagePreview({
   }
   if (!uri) return <ActivityIndicator color={theme.colors.calloutBar} />;
 
-  const close = () => setOpen(false);
   return (
-    <>
-      <Pressable
-        style={styles.fill}
-        accessibilityRole="imagebutton"
+    <ChatImage image={{ uri, label, sourceKey: path }} style={styles.fill}>
+      <Image
+        source={{ uri }}
         accessibilityLabel={label}
-        onPress={() => setOpen(true)}
-      >
-        <Image
-          source={{ uri }}
-          style={styles.fill}
-          resizeMode="contain"
-          onLoad={() => cacheImage(transport, path, uri)}
-          onError={() => setUri(null)}
-        />
-      </Pressable>
-      {open ? (
-        <Modal animationType="fade" onRequestClose={close}>
-          <SafeAreaProvider>
-            <Screen
-              header={
-                <AppBar
-                  title={label}
-                  right={
-                    <IconButton
-                      icon="close"
-                      accessibilityLabel={t('common.close')}
-                      onPress={close}
-                    />
-                  }
-                />
-              }
-            >
-              <ScrollView
-                contentContainerStyle={styles.fill}
-                maximumZoomScale={5}
-                minimumZoomScale={1}
-              >
-                <Image
-                  source={{ uri }}
-                  style={styles.fill}
-                  resizeMode="contain"
-                  accessibilityLabel={label}
-                />
-              </ScrollView>
-            </Screen>
-          </SafeAreaProvider>
-        </Modal>
-      ) : null}
-    </>
+        style={styles.fill}
+        resizeMode="contain"
+        onLoad={() => cacheImage(transport, path, uri)}
+        onError={() => setUri(null)}
+      />
+    </ChatImage>
   );
 }
 
 const styles = StyleSheet.create({
+  imageLabel: { flexDirection: 'row', gap: 5, alignItems: 'center', marginVertical: 4 },
   frame: {
-    minWidth: 144,
+    width: '100%',
     height: 208,
     justifyContent: 'center',
     borderRadius: 12,

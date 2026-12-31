@@ -1,39 +1,63 @@
+import { chatPreviewPolicy } from './preview-policy.js';
 import { desktopBridge, installedWindows, windowsRequest } from './desktop-bridge.js';
 import { desktopIdentity } from './account-client.js';
 import { readAppliedDesktopColorMode } from '../app/desktop-color-mode.js';
 
 export const nativeDesktop = Boolean(desktopBridge());
+export type FileScope = { conversationId: string } & (
+  | { messageId: string }
+  | { artifactId: string }
+  | { runId: string }
+);
+export type ChatFileSource = FileScope | { attachmentId: string };
 export async function activateFileReference(
   path: string,
-  conversationId?: string | undefined,
+  scope?: ChatFileSource,
 ): Promise<'revealed' | 'copied'> {
   const native = desktopBridge();
   if (native) {
     await native.postMessage({
-      method: conversationId ? 'revealAuthorizedFile' : 'revealLocalFile',
+      method: scope && 'conversationId' in scope ? 'revealAuthorizedFile' : 'revealLocalFile',
       identity: desktopIdentity(),
       path,
-      ...(conversationId ? { conversationId } : {}),
+      ...scope,
     });
     return 'revealed';
   }
   if (installedWindows()) {
     const { attachmentRequest } = await import('../pages/chat/attachments.js');
-    await attachmentRequest('revealLocalFile', { path, conversationId });
+    await attachmentRequest('revealLocalFile', { path, ...scope });
     return 'revealed';
   }
   await navigator.clipboard.writeText(path);
   return 'copied';
 }
-export async function downloadAuthorizedFile(conversationId: string, path: string): Promise<void> {
+export async function routeChatFile(path: string, scope: FileScope, preview: () => void) {
+  const policy = chatPreviewPolicy(path);
   const native = desktopBridge();
-  if (!native) throw new Error('unavailable');
-  await native.postMessage({
-    method: 'downloadFile',
-    identity: desktopIdentity(),
-    conversationId,
-    path,
-  });
+  const identity = desktopIdentity();
+  if (policy) {
+    // The runtime checks ownership of generated images against their native thread.
+    if (
+      (!native && !installedWindows()) ||
+      (policy.kind === 'image' && /(?:^|[\\/])generated_images[\\/]/i.test(path))
+    )
+      return preview();
+    const input = {
+      method: 'inspectChatFile',
+      path,
+      ...scope,
+      identity,
+      maxBytes: policy.maxBytes,
+    };
+    const action = native
+      ? await native.postMessage(input)
+      : await windowsRequest('windowsFile', JSON.stringify(input));
+    if (identity !== desktopIdentity()) return;
+    if (action === 'preview') return preview();
+    if (action !== 'reveal') throw new Error('file_unavailable');
+  }
+  return activateFileReference(path, scope);
 }
 
 export type DesktopStatus = {

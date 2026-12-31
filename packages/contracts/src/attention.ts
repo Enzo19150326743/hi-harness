@@ -4,6 +4,8 @@ export interface AttentionItem {
   /** Unified output delivery; absence denotes a legacy/business notification. */
   outputRequestId?: string;
   outputChannels?: string[];
+  /** Changes only when a desktop offer is withdrawn for later delivery. Read state stays keyed by key. */
+  outputOffer?: number;
   kind: 'approval' | 'result' | 'failed' | 'unknown';
   conversationId: string;
   /** Present for imported native side chats, which have their own read state. */

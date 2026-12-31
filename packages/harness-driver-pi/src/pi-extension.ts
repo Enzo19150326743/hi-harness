@@ -51,7 +51,10 @@ export function nativeHistoryPages(cwd: string, canonical: string, directory: st
     const stamp = await version(file);
     const manager = SessionManager.open(file, directory);
     if (manager.getSessionId() !== id) throw new Error('Pi native session identity changed');
-    previous = { id, file, version: stamp, read: transcript(manager, id) };
+    // The history header must agree with the directory configured by the host.
+    const recorded = manager.getHeader()?.cwd;
+    const root = recorded === cwd || recorded === canonical ? recorded : undefined;
+    previous = { id, file, version: stamp, read: transcript(manager, id, root) };
     return previous.read(cursor, limit);
   };
 }
@@ -178,7 +181,7 @@ export default async function extension(pi: ExtensionAPI) {
           id: model.id,
           name: model.name ?? model.id,
           reasoning: model.reasoning ?? false,
-          input: ['text'],
+          input: ['text', 'image'],
           ...(Object.keys(compat).length > 0 ? { compat } : {}),
           cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
           contextWindow: model.contextWindow ?? 131072,

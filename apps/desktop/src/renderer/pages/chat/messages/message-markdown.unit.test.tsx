@@ -1,8 +1,21 @@
+import { attachmentImage } from '../chat-image.js';
 import { attachmentMarkdown } from '../attachments.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MessageMarkdown, UserMessage } from './message-markdown.js';
+import { MessageMarkdown } from './message-markdown.js';
+import { UserMessage } from './message-reference-chips.js';
+import type { ChatAttachmentView } from '@hi-harness/contracts';
+
+function renderUser(text: string, attachments: ChatAttachmentView[] = []) {
+  return renderToStaticMarkup(
+    <UserMessage
+      message={{ id: 'm', role: 'user', text, createdAt: '', attachments }}
+      sources={[]}
+      onPreview={() => assert.fail('Unexpected reference preview')}
+    />,
+  );
+}
 
 test('assistant Markdown renders readable structure with inert source HTML and web-only links', () => {
   const text = [
@@ -29,6 +42,10 @@ test('assistant Markdown renders readable structure with inert source HTML and w
     '  keep_indentation',
     '```',
     '',
+    '```',
+    'plain block',
+    '```',
+    '',
     '| 事项 | 时间 |',
     '| --- | --- |',
     '| 整理 | 周五 |',
@@ -49,10 +66,17 @@ test('assistant Markdown renders readable structure with inert source HTML and w
   assert.match(html, /本地文件.*命令/);
   assert.match(html, /行程示意/);
   assert.doesNotMatch(html, /<img|target=|javascript:|route\.png/);
-  assert.match(
-    html,
-    /<pre><code class="language-sh">printf &quot;&lt;计划&gt;&quot;\n  keep_indentation\n<\/code><\/pre>/,
-  );
+  // Fenced blocks render a header with the language label and a copy action,
+  // and highlighted spans for a registered language.
+  assert.match(html, /<span class="code-block-language">sh<\/span>/);
+  assert.match(html, /<span class="code-block-language">text<\/span>/);
+  assert.match(html, /class="code-block-copy"/);
+  assert.match(html, /复制代码/);
+  assert.match(html, /class="hljs language-sh"/);
+  assert.match(html, /<span class="hljs-built_in">printf<\/span>/);
+  assert.match(html, /keep_indentation/);
+  assert.match(html, /plain block/);
+  assert.doesNotMatch(html, /class="hljs language-plain"/);
   assert.match(html, /class="markdown-table"><table>/);
   assert.match(html, /<td>周五<\/td>/);
   assert.match(html, /&lt;script&gt;/);
@@ -76,10 +100,10 @@ test('relative, protocol-relative, control-character and file-scheme links canno
 });
 
 test('local attachment paths survive spaces and Markdown delimiters without formatting user text', () => {
-  const path = '/workspace/.hh-attachments/one/图片 [x](y)#?%.gif';
+  const path = '/workspace/.hh-attachments/688EB6B5-B5FE-4DA7-B8F8-059093E78E32/图片 [x](y)#?%.gif';
   const text =
     '**literal**\n\n' + attachmentMarkdown({ path, name: '图片 [x](y)#?%.gif', kind: 'image' });
-  const html = renderToStaticMarkup(<UserMessage text={text} />);
+  const html = renderUser(text);
   assert.match(html, /\*\*literal\*\*/);
   assert.doesNotMatch(html, /<strong>/);
   assert.ok(html.includes('data-image-path="' + path.replaceAll('&', '&amp;') + '"'));
@@ -88,10 +112,86 @@ test('local attachment paths survive spaces and Markdown delimiters without form
     <MessageMarkdown text={attachmentMarkdown({ path, name: '结果', kind: 'image' })} />,
   );
   assert.match(assistant, /data-image-path=/);
+  const invalid = renderUser('![example](</workspace/.hh-attachments/not-an-id/p.png>)');
+  assert.doesNotMatch(invalid, /class="chat-image"|data-image-path=/);
   const untrusted = renderToStaticMarkup(
     <MessageMarkdown text="![bad](file:///etc/password) ![remote](https://example.com/a.png)" />,
   );
   assert.doesNotMatch(untrusted, /data-image-path=|<img/);
+});
+
+test('a phone image renders once with either a local attachment line or just the uploaded ID', () => {
+  const attachmentId = '45cd39a1-ef17-40ae-82c7-b5c8da4ea097';
+  const image = { attachmentId, name: 'camera.png', kind: 'image' as const };
+  const path = '/Application Support/agent/.hh-attachments/' + attachmentId + '/camera.png';
+  const render = (text: string) => renderUser(text, [image]);
+  const local = render('See below\n' + attachmentMarkdown({ ...image, path }));
+  assert.equal(local.match(/class="chat-image"/g)?.length, 1);
+  assert.ok(local.includes('data-image-path="' + path + '"'));
+  const route = '/v1/chat/attachments/' + attachmentId + '/content';
+  assert.equal(attachmentImage({ path })?.route, route);
+  assert.equal(attachmentImage(image)?.route, route);
+  const projected = render('');
+  assert.equal(projected.match(/class="chat-image"/g)?.length, 1);
+  assert.match(projected, /camera\.png/);
+  assert.doesNotMatch(projected, /data-image-path=/);
+  assert.equal(render('Literal path: ' + path).match(/class="chat-image"/g)?.length, 1);
+  assert.doesNotMatch(
+    renderUser('', [{ ...image, attachmentId: 'not-an-id' }]),
+    /class="chat-image"/,
+  );
+  for (const bad of ['//share' + path, path + '/../other.png', path + '%00']) {
+    assert.doesNotMatch(renderUser('![bad](<' + bad + '>)'), /class="chat-image"|data-image-path=/);
+  }
+});
+
+test('assistant file images use only the mapped reply resource and never a native file action', () => {
+  const target = 'file:///work/图%20A.png';
+  const text = [
+    '![Diagram](' + target + ')',
+    '[Location](' + target + ')',
+    '![Unmapped](file:///outside/other.png)',
+    '![Injected](/v1/chat/conversations/other/messages/m/inline-images/0)',
+    '\x60![Example](' + target + ')\x60',
+  ].join('\n\n');
+  const imageSource = {
+    conversationId: 'c',
+    messageId: 'm',
+    images: [{ url: new URL(target).href, index: 1 }],
+  };
+  const html = renderToStaticMarkup(
+    <MessageMarkdown text={text} assistantMessage imageSource={imageSource} />,
+  );
+  assert.equal(html.match(/class="chat-image"/g)?.length, 1);
+  assert.match(html, /Location/);
+  assert.match(html, /Unmapped/);
+  assert.match(html, /Injected/);
+  assert.match(html, /<code>!\[Example\]/);
+  assert.doesNotMatch(html, /data-image-path=|markdown-file-link|href=|src="file:/);
+  for (const message of [
+    <MessageMarkdown key="unmapped" text={text} assistantMessage />,
+    <MessageMarkdown key="non-assistant" text={text} imageSource={imageSource} />,
+  ]) {
+    assert.doesNotMatch(renderToStaticMarkup(message), /class="chat-image"|data-image-path=/);
+  }
+});
+
+test('an absolute path in an assistant reply requires a matching Gateway entry', () => {
+  const text = '![Diagram](</work/图 A.png>) ![Unknown](/outside/file.png)';
+  const source = {
+    conversationId: 'c',
+    messageId: 'm',
+    images: [{ url: '/work/图 A.png', index: 2 }],
+  };
+  const html = renderToStaticMarkup(
+    <MessageMarkdown text={text} assistantMessage imageSource={source} />,
+  );
+  assert.equal(html.match(/class="chat-image"/g)?.length, 1);
+  assert.match(html, /Unknown/);
+  assert.doesNotMatch(
+    renderToStaticMarkup(<MessageMarkdown text={text} assistantMessage />),
+    /class="chat-image"/,
+  );
 });
 
 test('CJK punctuation supports emphasis without changing code or link destinations', () => {
@@ -118,7 +218,9 @@ test('inline and display math coexist with prices, literal code and footnotes', 
   assert.equal((html.match(/class="katex-display"/g) ?? []).length, 2);
   assert.ok(html.includes('$5 and $10'));
   assert.ok(html.includes('<code>$x$</code>'));
-  assert.ok(html.includes('const cost = &quot;$5 and $10&quot;'));
+  // Highlighting wraps tokens in spans, so compare the code text without markup.
+  const code = html.slice(html.indexOf('<pre>'), html.indexOf('</pre>')).replace(/<[^>]+>/g, '');
+  assert.ok(code.includes('const cost = &quot;$5 and $10&quot;'));
   assert.ok(html.includes('data-footnote-ref'));
 });
 
@@ -195,4 +297,87 @@ test('a price before wrapped math preserves Markdown emphasis and parentheses', 
   assert.match(html, /<p>\$5 and \(<strong><span class="katex">/);
   assert.match(html, /<annotation encoding="application\/x-tex">x\^2<\/annotation>/);
   assert.match(html, /<\/strong>\)<\/p>/);
+});
+
+test('chat preserves prose line breaks, list numbering and GFM formatting without changing code', () => {
+  const text = [
+    '###### Details',
+    '',
+    '~~_old_~~',
+    'next  ',
+    'last',
+    '',
+    '3. start',
+    '   - nested',
+    '4. [x] done',
+    '5. finish',
+    '',
+    '> quoted',
+    '> line',
+    '',
+    '---',
+    '',
+    '| A | B |',
+    '|:--|--:|',
+    '| 1 | 2 |',
+    '',
+    '```',
+    'one',
+    '**two**',
+    '```',
+  ].join('\n');
+  const html = renderToStaticMarkup(<MessageMarkdown text={text} assistantMessage />);
+  assert.match(html, /<h6>Details<\/h6>/);
+  assert.match(html, /<del><em>old<\/em><\/del><br\/>\s*next<br\/>\s*last/);
+  assert.match(html, /<ol start="3" class="contains-task-list">\s*<li>start\s*<ul>/);
+  assert.match(html, /<li>finish<\/li>/);
+  assert.match(html, /<blockquote>\s*<p>quoted<br\/>\s*line<\/p>\s*<\/blockquote>\s*<hr\/>/);
+  assert.match(html, /<td style="text-align:right">2<\/td>/);
+  assert.match(html, /<pre><code>one\n\*\*two\*\*/);
+  assert.doesNotMatch(renderToStaticMarkup(<MessageMarkdown text={'ordinary\ndocument'} />), /<br/);
+});
+
+test('assistant preview links support local Markdown targets and reject unsafe destinations', () => {
+  const html = renderToStaticMarkup(
+    <MessageMarkdown
+      assistantMessage
+      messageId="reply"
+      onPreview={() => assert.fail()}
+      text={[
+        '[Absolute](/work/report.md#title)',
+        '[Windows](C:\\docs\\weekly%20report.md#title)',
+        '[Encoded](D:%5Cdocs%5Ca.md)',
+        '[UNC](%5C%5Cserver%5Cshare.md)',
+        '[Relative drive](C:report.md)',
+        '[Relative](docs/weekly%20report.md)',
+        '[URL](file:///work/detail.csv)',
+        '[Web](https://example.com/)',
+        '[Network](file://server/remote.md)',
+        '[Credential](https://someone:secret@example.com/)',
+        '[Unsafe](javascript:alert%281%29)',
+        '`[Code](docs/code.md)`',
+      ].join(' ')}
+    />,
+  );
+  assert.equal(html.match(/class="markdown-file-link"/g)?.length, 5);
+  assert.match(html, /data-file-path="C:\/docs\/weekly report.md"/);
+  assert.match(html, /data-file-path="D:\/docs\/a.md"/);
+  assert.match(html, /data-file-path="\/work\/report.md"/);
+  assert.match(html, /docs\/weekly report.md/);
+  assert.match(html, /data-file-path="\/work\/detail.csv"/);
+  assert.match(html, /href="https:\/\/example.com\/"/);
+  assert.doesNotMatch(html, /secret|javascript:|file:|remote.md/);
+});
+
+test('only closed Mermaid fences opt into diagram rendering', () => {
+  const html = (text: string) => renderToStaticMarkup(<MessageMarkdown text={text} />);
+  const source = '~~~~mermaid\nflowchart LR\n A --> B\n';
+  assert.doesNotMatch(html(source), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source + '    ~~~~'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.trimEnd()), /mermaid-diagram/);
+  assert.match(html('> ~~~mermaid\r\n> graph LR\r\n> A --> B\r\n> ~~~'), /mermaid-diagram/);
+  assert.match(html(source + '~~~~'), /mermaid-diagram/);
+  assert.match(html('```Mermaid\nsequenceDiagram\n A->>B: hello\n```'), /mermaid-diagram/);
+  assert.doesNotMatch(html(source.replace('mermaid', 'text') + '~~~~'), /mermaid-diagram/);
 });

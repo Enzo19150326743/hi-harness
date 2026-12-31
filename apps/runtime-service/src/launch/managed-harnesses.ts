@@ -1,6 +1,7 @@
 import { selectedHarnesses } from '@hi-harness/harness-adapter';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { openCodeEnvironment, openCodeLoginStatus } from '../install/opencode-setup.js';
+import { npmMetadataTimeoutMs } from '../install/environment.js';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { createServer, type AddressInfo } from 'node:net';
 import { delimiter, dirname, join } from 'node:path';
@@ -265,7 +266,10 @@ export function createManagedHarnesses(
           },
         },
       };
-      // OpenCode installs plugin dependencies here during the first tool catalogue read.
+      // OpenCode 1.x waits for npm in each config directory before loading even local plugins.
+      // Bound each request in this child only. Readiness still requires the full tool list.
+      env.npm_config_fetch_retries = '0';
+      env.npm_config_fetch_timeout = String(npmMetadataTimeoutMs);
       // Keep npm's advisory request off that startup path, scoped to the managed plugin directory.
       const npmConfig = join(
         env.OPENCODE_CONFIG_DIR === root ? root : join(root, 'config', 'opencode'),

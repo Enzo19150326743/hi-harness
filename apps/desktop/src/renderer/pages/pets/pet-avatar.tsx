@@ -4,7 +4,7 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from '
 import type { PetAction, PetCatalogItem } from '@hi-harness/contracts';
 import { desktopIdentity } from '../../host/account-client.js';
 import { petAssetURL, readPetState } from './pet-client.js';
-import { PetSprite } from './pet-sprite.js';
+import { PetFrame, PetSprite } from './pet-sprite.js';
 
 interface Appearance {
   item: PetCatalogItem;
@@ -94,6 +94,7 @@ export function PetProvider({ children }: { children: ReactNode }) {
 
 export function PetAvatar({
   className = '',
+  still = false,
   action = 'idle',
   greeting = 0,
   eventKey,
@@ -101,6 +102,7 @@ export function PetAvatar({
   onReadyChange,
 }: {
   className?: string;
+  still?: boolean;
   action?: PetAction;
   greeting?: number;
   eventKey?: string | undefined;
@@ -136,28 +138,39 @@ export function PetAvatar({
   return (
     <span className="pet-portrait">
       <span className={`avatar pet-avatar ${className}`}>
-        {layers.map((appearance) => (
-          <span
-            key={appearance.source}
-            hidden={appearance.source !== visible?.source}
-            style={appearance.source === visible?.source ? { display: 'contents' } : undefined}
-          >
-            <PetSprite
-              item={appearance.item}
-              source={appearance.source}
-              eventKey={eventKey}
-              continuityKey={continuityKey}
-              action={action}
-              greeting={greeting}
-              onLoad={() => {
-                if (appearance.source === candidate?.source) setDisplayed({ identity, appearance });
-              }}
-              onError={() => {
-                if (appearance.source === preferred?.source) setFailed(appearance.source);
-              }}
-            />
-          </span>
-        ))}
+        {layers.map((appearance) => {
+          const image = {
+            item: appearance.item,
+            source: appearance.source,
+            onLoad: () => {
+              if (appearance.source === candidate?.source) setDisplayed({ identity, appearance });
+            },
+            onError: () => {
+              if (appearance.source === preferred?.source) setFailed(appearance.source);
+            },
+          };
+          return (
+            <span
+              key={appearance.source}
+              hidden={appearance.source !== visible?.source}
+              style={appearance.source === visible?.source ? { display: 'contents' } : undefined}
+            >
+              {still ? (
+                <span className="pet-sprite">
+                  <PetFrame {...image} frame={appearance.item.definition!.posterFrame} />
+                </span>
+              ) : (
+                <PetSprite
+                  {...image}
+                  eventKey={eventKey}
+                  continuityKey={continuityKey}
+                  action={action}
+                  greeting={greeting}
+                />
+              )}
+            </span>
+          );
+        })}
         {!visible && (
           <span
             className="pet-placeholder"
