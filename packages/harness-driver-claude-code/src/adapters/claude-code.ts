@@ -993,6 +993,26 @@ export class ClaudeCodeDriver implements DriverPort {
     else delete session.snapshot.model;
   }
 
+  private sessionForRun(nativeId: string): ClaudeCodeSession {
+    const session = this.sessions.get(nativeId);
+    if (!session) throw new Error('Native session not bound');
+    if (session.quarantined) throw new Error('Claude Code session retired after cancellation');
+    if (session.run) throw new Error('Claude Code session busy');
+    if (!session.client.alive) throw new ClaudeTransportError('runtime_connection_lost');
+    return session;
+  }
+
+  private reopenForEffort(session: ClaudeCodeSession): Promise<void> | undefined {
+    if (session.snapshot.model?.reasoningEffort !== session.activeEffort) {
+      return this.resume(session.nativeId, session.snapshot);
+    }
+  }
+
+  async prepareRun(nativeId: string): Promise<void> {
+    // --effort requires a new CLI. A failed handshake must precede the Adapter's dispatch boundary.
+    await this.reopenForEffort(this.sessionForRun(nativeId));
+  }
+
   async run(
     nativeId: string,
     input: string,
@@ -1001,26 +1021,13 @@ export class ClaudeCodeDriver implements DriverPort {
     execution?: DriverExecution,
     inputBlocks?: PromptInputBlocks,
   ): Promise<RunResult> {
-    let session = this.sessions.get(nativeId);
-    if (!session) throw new Error('Native session not bound');
-    if (session.quarantined) throw new Error('Claude Code session retired after cancellation');
-    if (session.run) throw new Error('Claude Code session busy');
-    if (!session.client.alive) throw new ClaudeTransportError('runtime_connection_lost');
+    const session = this.sessionForRun(nativeId);
     signal?.throwIfAborted();
 
-    const targetEffort = session.snapshot.model?.reasoningEffort;
-    if (targetEffort !== session.activeEffort) {
-      const persisted = session.persisted;
-      const allowedKinds = new Set(session.allowedKinds);
-      const snapshot = session.snapshot;
-      await this.close(nativeId);
-      await this.track(this.open(persisted ? 'resume' : 'create', nativeId, snapshot));
-      session = this.sessions.get(nativeId);
-      if (!session) throw new Error('Native session not bound');
-      for (const kind of allowedKinds) session.allowedKinds.add(kind);
-    }
-
-    const activeSession = session;
+    // Direct driver callers may run without prepareRun.
+    const reopening = this.reopenForEffort(session);
+    if (reopening) await reopening;
+    const activeSession = reopening ? this.sessionForRun(nativeId) : session;
     const idleTimeoutMs = this.options.timeoutMs ?? defaultIdleTimeoutMs;
     const cancelTimeoutMs = Math.min(
       this.options.timeoutMs ?? maxCancelTimeoutMs,

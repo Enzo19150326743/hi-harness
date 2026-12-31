@@ -163,7 +163,8 @@ export function ChatMessages({
         const previewLeft = hasSpace ? 48 : 32;
         const room =
           window.innerWidth - rail.current.getBoundingClientRect().left - previewLeft - 8;
-        container.style.setProperty(
+        // Only the rail's preview needs this width. Keep it out of the message subtree.
+        rail.current.style.setProperty(
           '--chat-turn-preview-width',
           `${Math.max(0, Math.min(300, room))}px`,
         );

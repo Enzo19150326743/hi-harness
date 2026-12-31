@@ -408,6 +408,11 @@ rl.on('line', async (line) => {
             },
           },
         });
+        if (text === 'TRUNCATED_REPLY') {
+          // Keep reading stdin after the final response is cut short.
+          process.stdout.end(`{"jsonrpc":"2.0","id":${msg.id},"result":`);
+          return;
+        }
         send({
           jsonrpc: '2.0',
           id: msg.id,

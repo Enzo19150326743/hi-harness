@@ -159,14 +159,17 @@ async function mainReminder(t, state) {
   f.at(Date.parse('2026-11-01T00:00:00Z'));
   const goal = (await f.create()).output;
   const source = await f.conversations.goal(context, { goalId: goal.goalId, title: goal.title });
-  const plan = await f.scheduler.create(context, {
-    operationId: 'main-reminder',
+  const reminder = {
     source: { conversationId: source.conversationId, goalId: goal.goalId },
-    target: { type: 'main_session', id: goal.homeConversationId },
     rule: { kind: 'interval', seconds: 10 },
     timezone: 'UTC',
     instruction: 'Review delivery progress',
     missedFirePolicy: 'once',
+  };
+  const plan = await f.scheduler.create(context, {
+    ...reminder,
+    operationId: 'main-reminder',
+    target: { type: 'main_session', id: goal.homeConversationId },
   });
   const edit = await f.updateGoal({
     goalId: goal.goalId,
@@ -176,10 +179,23 @@ async function mainReminder(t, state) {
   assert.equal(edit.isError, false);
   assert.equal(edit.output.state, state);
   const target = { type: 'goal_session', id: goal.goalSessionId };
-  return { f, plan, goal: edit.output, target };
+  return { f, plan, goal: edit.output, target, reminder };
 }
 
 for (const state of ['achieved', 'cancelled']) {
+  test(`a new reminder cannot default to its source goal when it is ${state}`, async (t) => {
+    const { f, reminder } = await mainReminder(t, state);
+    for (const input of [
+      { ...reminder, operationId: 'omitted' },
+      { ...reminder, operationId: 'null', target: null },
+    ]) {
+      await t.test(`target ${input.operationId}`, async () => {
+        await assert.rejects(f.scheduler.create(context, input), { code: 'invalid_request' });
+        assert.equal(await f.scheduler.findByOperationId(context, input.operationId), undefined);
+      });
+    }
+  });
+
   test(`a reminder stays in Main when the requested goal is ${state}`, async (t) => {
     const { f, plan, target } = await mainReminder(t, state);
     // A null target restores the goal that originally scheduled the reminder.
@@ -201,6 +217,21 @@ for (const state of ['achieved', 'cancelled']) {
     assert.equal(after.lastFiredAt, plan.nextFireAt);
   });
 }
+
+test('a reminder can default to a paused goal and replay its creation after cancellation', async (t) => {
+  const { f, goal, target, reminder } = await mainReminder(t, 'paused');
+  const input = { ...reminder, operationId: 'paused-reminder' };
+  const plan = await f.scheduler.create(context, input);
+  assert.deepEqual(plan.target, target);
+
+  const edit = await f.updateGoal({
+    goalId: goal.goalId,
+    expectedRevision: goal.revision,
+    patch: { state: 'cancelled' },
+  });
+  assert.equal(edit.output.state, 'cancelled');
+  assert.deepEqual(await f.scheduler.create(context, input), plan);
+});
 
 test('a reminder moved to a paused goal waits for it to resume', async (t) => {
   const { f, plan, goal, target } = await mainReminder(t, 'paused');

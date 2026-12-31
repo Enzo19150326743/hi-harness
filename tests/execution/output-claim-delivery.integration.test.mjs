@@ -1868,6 +1868,65 @@ test('unbound updates from a burst are reviewed separately even with identical w
   assert.equal(f.state.reviews, 7);
 });
 
+test('host reply fallback delivers a long assistant answer once without raising external limits', async (t) => {
+  const { createUnifiedOutput } = await import(
+    '../../apps/runtime-service/dist/bootstrap/conversations/unified-output.js'
+  );
+  const { createConversationService } = await import('../../packages/conversations/dist/index.js');
+  const { storage } = await fixture(t);
+  const conversations = createConversationService({
+    storage,
+    runtimeProfileId: 'test',
+    authorizeDispatch: async () => {},
+  });
+  const outputs = createUnifiedOutput({ storage, conversations, scheduler: () => undefined });
+  try {
+    const { conversationId } = await conversations.main(context);
+    const call = {
+      callId: 'host-reply-fallback',
+      origin: {
+        conversationId,
+        runId: 'answer',
+        replyToRunId: 'answer',
+        trigger: { kind: 'human', messageId: 'question' },
+      },
+    };
+    const overLimit = 'a'.repeat(31_999) + '😀';
+    const text = overLimit.padEnd(200_000, 'b');
+    const send = () => outputs.request(context, { content: { type: 'text', text } }, call);
+    const result = await send();
+    assert.equal(result.status, 'written');
+    const messageId = result.deliveries[0].messageId;
+    assert.ok(messageId);
+    assert.equal((await send()).deliveries[0].messageId, messageId);
+    const { messages } = await conversations.snapshot(context, conversationId);
+    const replies = messages.filter((message) => message.displayText !== '');
+    assert.equal(replies.length, 1);
+    assert.equal(replies[0].messageId, messageId);
+    assert.equal(replies[0].text, text);
+
+    const sourceRef = `speak:${conversationId}:answer`;
+    for (const input of [
+      { sourceRef: 'plugin:example', text: overLimit },
+      { sourceRef, text: overLimit },
+      { sourceRef: 'plugin:example', text: overLimit, replyFallback: true },
+      { sourceRef, text: text + 'x', replyFallback: true },
+    ]) {
+      await assert.rejects(
+        conversations.appendExternalMessage(context, {
+          conversationId,
+          messageKey: 'external',
+          ...input,
+        }),
+        { code: 'invalid_request' },
+      );
+    }
+  } finally {
+    await outputs.close();
+    await conversations.close();
+  }
+});
+
 test('reconcile a real conversation write by its stable key', async (t) => {
   const { createConversationService } = await import('../../packages/conversations/dist/index.js');
   const f = await fixture(t);

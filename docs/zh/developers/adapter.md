@@ -67,6 +67,10 @@ OpenCode 根据已注册的 JSON Schema 发布工具参数。字符串字段可�
 
 DSH 可通过 ACP 资源链接读取文件。在输入框添加或拖入 PNG 后，若当前路由声明支持图片输入，HH 会发送内联图片。其他情况下，DSH 可使用原生图片读取工具打开工作区中经过校验的附件。
 
+## ACP 会话中的宿主工具活动
+
+在 Antigravity、Gemini CLI 和 Qwen Code 中，宿主 MCP 工具开始执行和结束执行时，驱动都会重置当前回合的空闲计时器。即使 CLI 没有发送 ACP 工具更新，这一机制也会生效。请求被拒绝或直接返回缓存结果时，计时器保持不变。工具在整个空闲时限内没有新的活动信号，回合仍可能超时。取消操作使用独立的时限。
+
 ## Antigravity 子 Agent 活动
 
 主聊和 Goal 使用 Runtime 自动分配的工作目录时，宿主会传入明确的 `cwd` 和 `managedWorkspace: true`。Antigravity 驱动在 `.agents/plugins` 下创建临时插件，最后一个客户端关闭时移除插件。项目和全局的原有 Hooks 保持不变。旁聊和用户指定的目录不会启用该插件。

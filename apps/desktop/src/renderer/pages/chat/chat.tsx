@@ -2838,8 +2838,11 @@ export function ChatView({
     const header = chatHeader.current!;
     const footer = chatFooter.current!;
     const measure = () => {
-      section.style.setProperty('--chat-header-height', header.offsetHeight + 'px');
-      section.style.setProperty('--chat-footer-height', footer.offsetHeight + 'px');
+      // Read both sizes before invalidating inherited styles across the conversation.
+      const headerHeight = header.offsetHeight;
+      const footerHeight = footer.offsetHeight;
+      section.style.setProperty('--chat-header-height', headerHeight + 'px');
+      section.style.setProperty('--chat-footer-height', footerHeight + 'px');
     };
     measure();
     const observer = new ResizeObserver(measure);
