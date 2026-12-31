@@ -578,8 +578,14 @@ export const MessageMarkdown = memo(function MessageMarkdown({
     assistantMessage && typeof window !== 'undefined' && window.__hhChatPetImport === true;
   const plugins: NonNullable<Options['remarkPlugins']> = [remarkGfm, remarkCjkFriendly];
   if (assistantMessage && text.includes('\n')) plugins.push(remarkBreaks);
-  const hasMath = text.includes('$');
-  if (hasMath) plugins.push([normalizeMath, text]);
+  const rehypePlugins: NonNullable<Options['rehypePlugins']> = [];
+  if (text.includes('$')) {
+    plugins.push([normalizeMath, text]);
+    rehypePlugins.push([rehypeKatex, { strict: false, trust: false, maxSize: 20 }]);
+  }
+  // Only fenced code can specify a language. Installing the highlighter registers
+  // all its grammars even for messages with no code.
+  if (text.includes('```') || text.includes('~~~')) rehypePlugins.push(rehypeHighlight);
   if (text.includes('[^')) plugins.push(numberFootnoteIdentifiers);
   const footnotePrefix = useId() + '-';
   const images = assistantMessage ? new Map<string, ImageSource>() : undefined;
@@ -626,11 +632,7 @@ export const MessageMarkdown = memo(function MessageMarkdown({
       <div className="message-markdown">
         <Markdown
           remarkPlugins={plugins}
-          rehypePlugins={
-            hasMath
-              ? [[rehypeKatex, { strict: false, trust: false, maxSize: 20 }], rehypeHighlight]
-              : [rehypeHighlight]
-          }
+          rehypePlugins={rehypePlugins}
           remarkRehypeOptions={{
             ...messageOptions,
             clobberPrefix: footnotePrefix,

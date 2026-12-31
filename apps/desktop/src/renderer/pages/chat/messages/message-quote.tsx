@@ -4,7 +4,7 @@ import { SpeechOutput } from '../speech-output.js';
 import { FeedbackToast } from '../../../ui/result-toast.js';
 import { OverlayPresence } from '../../../ui/overlay-presence.js';
 import { desktopBridge, installedWindows, windowsHost } from '../../../host/desktop-bridge.js';
-import { desktopLanguage, t } from '../../../i18n/locale.js';
+import { t } from '../../../i18n/locale.js';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { ChatMessage, MessageQuote, MessageQuoteInput } from '@hi-harness/contracts';
 import { Icon } from '../../../ui/components.js';
@@ -12,7 +12,7 @@ import { desktopIdentity } from '../../../host/account-client.js';
 import { attachmentRequest, attachmentSummary } from '../attachments.js';
 import { imageActions } from '../chat-image.js';
 import { messageClipboardText } from './message-references.js';
-import { messageTime } from './message-time.js';
+import { useMessageTime } from './message-time.js';
 import { EventReference } from '../event-reference.js';
 import { UiTooltip } from '../../../ui/ui-tooltip.js';
 import './message-quote.css';
@@ -121,6 +121,15 @@ export function QuoteBlock({
         )}
       </div>
     </div>
+  );
+}
+
+function MessageTimestamp({ iso }: { iso: string }) {
+  const { label, tooltip } = useMessageTime(iso);
+  return (
+    <time className="message-action-time" dateTime={iso} data-ui-tooltip={tooltip}>
+      {label}
+    </time>
   );
 }
 
@@ -333,15 +342,7 @@ export function QuotableMessage({
               getText={() => body.current?.innerText || message.text}
             />
           )}
-          <time
-            className="message-action-time"
-            dateTime={message.createdAt}
-            data-ui-tooltip={new Date(message.createdAt).toLocaleString(desktopLanguage(), {
-              hourCycle: 'h23',
-            })}
-          >
-            {messageTime(message.createdAt)}
-          </time>
+          <MessageTimestamp iso={message.createdAt} />
           <button
             type="button"
             className="quote-icon-button"
