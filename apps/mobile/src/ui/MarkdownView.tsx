@@ -1,4 +1,13 @@
-import { Fragment, memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  memo,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { codeColors, codeRuns } from '@hi-harness/client-sdk/code';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import * as Clipboard from 'expo-clipboard';
 import { useTheme } from '../theme/theme';
@@ -50,9 +59,12 @@ function HorizontalContent({ children }: { children: ReactNode }) {
 }
 
 function CodeBlock({ language, code }: { language: string; code: string }) {
-  const { theme, monoFamily } = useTheme();
+  const { theme, mode, monoFamily } = useTheme();
   const { t } = useLocale();
   const [copied, setCopied] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const deferred = useDeferredValue(code);
+  const runs = useMemo(() => codeRuns(language, deferred), [language, deferred]);
 
   useEffect(() => {
     if (!copied) return;
@@ -66,6 +78,22 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
       () => Alert.alert(t('chat.copyFailed')),
     );
   };
+
+  const body = (
+    <Text selectable style={[styles.codeText, { color: theme.colors.ink, fontFamily: monoFamily }]}>
+      {deferred === code && runs
+        ? runs.map((run, index) =>
+            run.tone ? (
+              <Text key={index} style={{ color: codeColors[mode][run.tone] }}>
+                {run.text}
+              </Text>
+            ) : (
+              run.text
+            ),
+          )
+        : code}
+    </Text>
+  );
 
   return (
     <View
@@ -85,6 +113,25 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
           {language || 'code'}
         </Text>
         <Pressable
+          onPress={() => setWrap((value) => !value)}
+          style={styles.copyCodeBtn}
+          accessibilityRole="button"
+          accessibilityLabel={t('chat.wrapCode')}
+          accessibilityState={{ selected: wrap }}
+        >
+          <Text
+            style={[
+              styles.wrapLabel,
+              {
+                color: wrap ? theme.colors.inkStrong : theme.colors.inkSecondary,
+                backgroundColor: wrap ? theme.colors.border : 'transparent',
+              },
+            ]}
+          >
+            {t('chat.wrapCode')}
+          </Text>
+        </Pressable>
+        <Pressable
           onPress={handleCopy}
           style={styles.copyCodeBtn}
           accessibilityRole="button"
@@ -102,14 +149,7 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
           ) : null}
         </Pressable>
       </View>
-      <HorizontalContent>
-        <Text
-          selectable
-          style={[styles.codeText, { color: theme.colors.ink, fontFamily: monoFamily }]}
-        >
-          {code}
-        </Text>
-      </HorizontalContent>
+      {wrap ? body : <HorizontalContent>{body}</HorizontalContent>}
     </View>
   );
 }
@@ -440,6 +480,14 @@ const styles = StyleSheet.create({
   codeLang: {
     fontSize: 12,
     flexShrink: 1,
+    flexGrow: 1,
+  },
+  wrapLabel: {
+    fontSize: 12,
+    fontWeight: '500',
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    borderRadius: 6,
   },
   copyCodeBtn: {
     flexDirection: 'row',

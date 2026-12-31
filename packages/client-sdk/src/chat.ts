@@ -477,6 +477,18 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       request<import('@hi-harness/contracts').RuntimeModelConfiguration[]>(
         '/v1/model-configurations',
       ),
+    testResponses: (input: { baseUrl: string; apiKey: string; model: string }) =>
+      request<{ ok: boolean; httpStatus?: number; reason?: string }>(
+        '/v1/model-providers/test',
+        'POST',
+        input,
+      ),
+    saveModelProvider: (input: import('@hi-harness/contracts').SaveRuntimeModelConfiguration) =>
+      request<import('@hi-harness/contracts').RuntimeModelConfiguration>(
+        '/v1/model-providers',
+        'POST',
+        input,
+      ),
     saveModelConfiguration: (
       input: import('@hi-harness/contracts').SaveRuntimeModelConfiguration,
     ) =>
@@ -548,9 +560,13 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
       const suffix = query.toString();
       return request<ChatProfile[]>('/v1/runtime-profiles' + (suffix ? '?' + suffix : ''));
     },
-    codexInstallation: (selectedOnly = false) =>
+    codexInstallation: (selectedOnly = false, profileId?: string) =>
       request<import('@hi-harness/contracts').CodexInstallationStatus>(
-        '/v1/harness-installations/codex' + (selectedOnly ? '?view=selected' : ''),
+        '/v1/harness-installations/codex' +
+          (selectedOnly ? '?view=selected' : '') +
+          (profileId
+            ? (selectedOnly ? '&' : '?') + 'profileId=' + encodeURIComponent(profileId)
+            : ''),
       ),
     selectCodexEntry: (path: string) =>
       request<void>('/v1/harness-installations/codex/select', 'POST', { value: path }),
@@ -578,6 +594,19 @@ export function createChatClient(transport: ChatTransport, options?: { includeEv
     harnessSetupStatus: (kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity') =>
       request<import('@hi-harness/contracts').NativeCliSetupStatus>(
         '/v1/harness-installations/' + kind + '/setup',
+      ),
+    codexOAuth: (input: import('@hi-harness/contracts').CodexOAuthRequest, profileId?: string) =>
+      request<import('@hi-harness/contracts').CodexOAuthResult>(
+        '/v1/harness-installations/codex/oauth' +
+          (profileId ? '?profileId=' + encodeURIComponent(profileId) : ''),
+        'POST',
+        input,
+      ),
+    antigravityLogin: (input: import('@hi-harness/contracts').AntigravityLoginRequest) =>
+      request<import('@hi-harness/contracts').AntigravityLoginResult>(
+        '/v1/harness-installations/antigravity/configure',
+        'POST',
+        input,
       ),
     configureGemini: (
       input: { apiKey?: string; clear?: boolean },

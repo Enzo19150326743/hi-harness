@@ -130,3 +130,4 @@ export {
   type VerifyAndCleanupPrivateFileOptions,
   type PrivateDirectoryCleanupResult,
 } from './private-cleanup.js';
+export { removeMatchingLocalFile } from './open-regular.js';

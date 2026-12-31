@@ -225,7 +225,7 @@ enum InstalledError: LocalizedError {
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: command)
-        let (body, response) = try await storageTransport.session.data(for: request)
+        let (body, response) = try await storageTransport.session(for: request.url).data(for: request)
         guard stillCurrent() else { throw BridgeError(code: "identity_changed") }
         switch (response as? HTTPURLResponse)?.statusCode {
         case 200:
@@ -271,7 +271,7 @@ enum InstalledError: LocalizedError {
         var request = CollectorApp.request(config, "/v1/harness-installations/codex" + action)
         request.timeoutInterval = post ? 1200 : 60
         if post { request.httpMethod = "POST"; request.httpBody = Data("{}".utf8); request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await storageTransport.session(for: request.url).data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw HarnessSetupError(code: "harness_unavailable") }
         return data
     }

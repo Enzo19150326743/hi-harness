@@ -143,6 +143,7 @@ export interface PlannedMemoryStore {
     limit: number,
   ): Promise<readonly BackendMemoryFactHit[]>;
   get(scope: DataScope, memoryId: string): Promise<BackendMemoryDocument | null>;
+  activeRevisions: NonNullable<MemoryBackendReader['activeDocumentRevisions']>;
   chunks(scope: DataScope, memoryId: string): Promise<readonly BackendMemoryChunk[]>;
   keywordSearch(
     scope: DataScope,
@@ -583,6 +584,18 @@ export function createMemoryPlanners(deps: MemoryPlannerDeps): PlannedMemoryStor
     get(scope, memoryId) {
       assertDataScope(scope);
       return readGateway.reader.memory.getDocument(scope, memoryId);
+    },
+
+    async activeRevisions(scope, ids) {
+      assertDataScope(scope);
+      const reader = readGateway.reader.memory;
+      if (reader.activeDocumentRevisions) return reader.activeDocumentRevisions(scope, ids);
+      const docs = await Promise.all(ids.map((id) => reader.getDocument(scope, id)));
+      return new Map(
+        docs.flatMap((doc) =>
+          doc?.status === 'active' ? [[doc.memoryId, doc.revision] as const] : [],
+        ),
+      );
     },
 
     chunks(scope, memoryId) {

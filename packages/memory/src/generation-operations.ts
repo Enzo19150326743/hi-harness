@@ -11,6 +11,7 @@ import {
   conflictDeletionThreshold,
   globalPromotionMinConfidence,
   independentSources,
+  unseenMessages,
   meetsGlobalPromotionThreshold,
   isTrustedUserSource,
   initialConfidence,
@@ -403,14 +404,33 @@ export function planOperation(
       skippedUntrustedTarget = true;
       continue;
     }
-    if (t.type === 'merge') appliedMerge = true;
+    const merge = t.type === 'merge';
+    if (merge) appliedMerge = true;
+    const edit = merge && t.memory_path === op.edit_target;
+    const latest = Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
     const fresh = independentSources(old, sources);
     // External timestamps cannot make a stale or replayed user citation current.
-    const latest = Math.max(...old.sources.map((s) => Date.parse(s.sourceTime)));
-    const isNewer = fresh.some(
+    const hasCurrentSource = fresh.some(
       (source) =>
         (!trusted || isTrustedUserSource(source)) && Date.parse(source.sourceTime) >= latest,
     );
+    let restored = false;
+    // A user can switch back to an earlier value verbatim. Record the new
+    // message for ordering, but do not count its text as independent support.
+    if (!hasCurrentSource && edit && old.type === 'user' && old.content !== candidate.content) {
+      const repeated = unseenMessages(old, sources).filter(
+        (s) =>
+          isTrustedUserSource(s) &&
+          Date.parse(s.sourceTime) > latest &&
+          !old.sources.some(
+            (prior) =>
+              Date.parse(prior.sourceTime) === latest && prior.text.trim() === s.text.trim(),
+          ),
+      );
+      restored = repeated.length > 0;
+      fresh.push(...repeated);
+    }
+    const isNewer = hasCurrentSource || restored;
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
     if (!isNewer) {
       if (t.type === 'conflict') obsolete = true;
@@ -425,10 +445,11 @@ export function planOperation(
       });
       continue;
     }
-    const merge = t.type === 'merge';
-    const confidence = merge
-      ? prior + effectiveConfidence * (1 - prior)
-      : prior * (1 - effectiveConfidence);
+    const confidence = restored
+      ? prior
+      : merge
+        ? prior + effectiveConfidence * (1 - prior)
+        : prior * (1 - effectiveConfidence);
     if (!merge && confidence < conflictDeletionThreshold) {
       // A direct correction replaces an existing profile entry without a second mention.
       if (
@@ -461,7 +482,6 @@ export function planOperation(
       isNewer: true,
       obsolete: false,
     });
-    const edit = merge && t.memory_path === op.edit_target;
     const change: MemoryDocument = {
       ...old,
       ...(edit

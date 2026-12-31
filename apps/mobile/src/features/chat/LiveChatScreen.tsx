@@ -32,6 +32,7 @@ import { SwitchLoginButton } from '../connection/SwitchLoginButton';
 import { RemoteStatusDot } from '../connection/RemoteStatusDot';
 import { ImageVisibilityContext } from './ChatImage';
 import { Composer, type PendingAttachmentChip } from './Composer';
+import { ComputerUseWindow } from './ComputerUseWindow';
 import { MessageList, type MessageListHandle } from './MessageList';
 import { PermissionPickerSheet } from './PermissionPickerSheet';
 import { RunStepsBottomSheet } from './RunStepsTimeline';
@@ -507,6 +508,7 @@ export function LiveChatScreen({
               onRetryFailedSend={(id) => void retryFailedSend(id)}
               onDismissFailedSend={dismissFailedSend}
             />
+            <ComputerUseWindow runId={snapshot?.runId} running={isRunning} onStop={handleStop} />
           </View>
         </GestureDetector>
       </ImageVisibilityContext.Provider>

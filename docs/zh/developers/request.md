@@ -220,3 +220,23 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 切换会保留会话 ID 和已保存的消息。如果最近的原生会话使用了其他配置或驱动，下一轮会新建原生会话，并附上最近最多 36,000 个字符的聊天记录。记录更长时，Runtime 还会在其数据目录下提供只读快照，最多保留最近 1,000,000 个字符。在其他配置上运行一轮后再切回，也会新建原生会话。
 
 当会话跨越多个 Runtime 时，单个原生会话无法核对完整记录，因此无法使用原生复制和分支操作。
+
+## 管理独立的 Linux Runtime
+
+本机使用时保留默认回环监听。独立部署时，可信私网可设置 `HH_GATEWAY_EXPOSURE=lan`，HTTPS 反向代理后可用 `trusted-proxy`。用 `HH_PUBLIC_URL` 指定完整源地址，并提供至少 32 个字符的随机管理员密钥。详见 [Linux 部署指南](https://github.com/hi-harness/hi-harness/tree/main/deploy/linux-sandbox)。
+
+如需出站代理，在启动 Compose 前设置以下变量。多实例示例同样适用，未配置时默认直连。
+
+```sh
+export HTTP_PROXY=http://proxy.example.com:3128
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=api.example.com
+```
+
+也支持小写变量，代理地址优先取大写。只设置一个地址时，HTTP 和 HTTPS 共用该地址。也可用 `HH_OUTBOUND_PROXY` 指定默认代理，设为 `off` 或 `none` 可关闭代理。启动脚本合并大小写两份绕过列表，始终让健康检查和登录回调直连回环地址。配置代理后，Runtime 的 fetch 会启用 Node 环境变量代理。修改后请重建容器。工具能读取这些变量，请勿在共享配置中写入凭据。
+
+从 `GET /v1/status` 读取 `codexBrowserAuth` 能力。管理员向 `POST /v1/harness-installations/codex/oauth` 提交 `start`，在浏览器授权后用同一 flowId 和授权码或完整回调地址提交 `complete`，或用 `cancel` 取消。设备会话和 Direct 连接不能管理主机。
+
+显示登录或注销入口前，请检查所选配置的 `browserAuthSupported`。复用宿主登录时，远端不能修改宿主账号或其快照目录中的账号。远端 Codex 历史默认使用当前配置的主目录，可通过 `codexHistoryHome` 单独指定。
+
+复用宿主登录必须显式指定 `codexHome`。只有开启 `reuseLocalCodexLogin: true` 时才能设置 `localCodexAccountKey`。宿主账号与绑定账号不匹配时，连接会被拒绝。

@@ -21,6 +21,7 @@ export const settingsNavigation = [
   ['about', 'settings.nav.general', 'gear'],
   ['appearance', 'settings.nav.appearance', 'moon'],
   ['devices', 'settings.nav.devices', 'link'],
+  ['gateways', 'settings.nav.gateways', 'storage'],
   ['output-rules', 'settings.output.title', 'file-check'],
   ['connections', 'settings.nav.connections', 'plug-connection'],
   ['runtime', 'settings.nav.runtime', 'terminal'],

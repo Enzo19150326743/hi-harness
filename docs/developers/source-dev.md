@@ -126,6 +126,8 @@ Open a goal with unread messages. Check that the goal row and the **Conversation
 
 In a side chat, delay the send request and switch to another chat. The pending message should appear only in the original chat when you return. After confirmation, check that the message appears once and the sending indicator clears. Repeat with a failed request and check that the original chat shows the error.
 
+In a desktop chat, send a multiline message. Press ↑ in the empty composer to restore the last user message as editable text with the cursor at the end. Try both a whole-message quote and a text selection. Verify that ↑ restores the original quote alongside the text without resending the message or reattaching files. Switch chats and check that ↑ only recalls text from the current chat. It should leave an existing draft alone.
+
 ### Desktop pet
 
 On a fresh public install, **Settings → Pets** should list only hi. Import another pet and select it. In the session list, hover over the Main Chat portrait and click it. The portrait stays still while the floating pet and the chat header can animate.
@@ -195,6 +197,8 @@ Vite development runs and distributions without `hhDesktopAnalytics` skip analyt
 Run `pnpm build:desktop` on the target platform. On macOS, the result is `.runtime/products/hi harness Desktop.app`. The standalone client runs without a system Node.js installation. On Windows x64, install the .NET 10 SDK for the WPF build. The command writes a portable desktop client to `.runtime/products/windows-desktop/`, including Node.js for the WebView transport and desktop companion. Launch `HH.Desktop.Windows.exe` and select a connection file, or pass `--connection <file>`. See [Configuration and data](../reference/config.md) for the connection fields.
 
 The Windows installer starts its own Runtime Service. On first launch, enter a display name to continue with a local account. A desktop account sign-in is optional.
+
+The Windows Runtime looks for the native `codex.exe` in global npm installations, including the platform package under `@openai/codex/node_modules`. It never runs `codex.cmd`. To test manual selection, open **Settings → Runtime → Codex → Choose Codex CLI file** in the installed app with management access. The button remains available with no detected CLI. The Runtime checks the version, companion tools and app server before saving the path. A failed check leaves the current CLI in place. Start a new conversation to use the selected executable while existing tasks finish on the previous one. A client connected to an external Runtime cannot browse local executables.
 
 ## Build and start the Runtime Service
 

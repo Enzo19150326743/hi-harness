@@ -10,6 +10,7 @@ import { ScheduleRuns } from '../src/renderer/pages/schedules/schedule-runs.js';
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { client, runtimeConnection } from '../src/renderer/host/chat-client.js';
+import { rememberIdentity } from '../src/renderer/host/account-client.js';
 import { saveDesktopLanguage, useDesktopLanguage } from '../src/renderer/i18n/locale.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { ItemsPage } from '../src/renderer/pages/goals/items-page.js';
@@ -330,6 +331,53 @@ if (mode === 'workbuddy') {
   };
 }
 const screen = new URLSearchParams(location.search).get('screen') ?? 'tasks';
+const windowsCodex = mode.startsWith('windows-codex-');
+let pickerCalls = 0;
+let cancelPicker;
+if (windowsCodex) {
+  const webview = new EventTarget();
+  window.chrome.webview = webview;
+  window.__hhWindowsHost = true;
+  window.__hhInstalledWindows = true;
+  if (mode === 'windows-codex-local') window.__hhWindowsCodex = true;
+  webview.postMessage = ({ action, id, value }) => {
+    const reply = (result) =>
+      webview.dispatchEvent(new MessageEvent('message', { data: { id, ...result } }));
+    if (action === 'petIdentity' || action === 'setDesktopLanguage') return reply({ value: null });
+    const input = JSON.parse(value);
+    assert(
+      action === 'windowsCodex' &&
+        input.method === 'chooseCodexCli' &&
+        input.identity === 'fixture' &&
+        !('path' in input),
+      'Unexpected picker request',
+    );
+    pickerCalls++;
+    if (pickerCalls === 1) {
+      cancelPicker = () => reply({ value: null });
+      return;
+    }
+    if (pickerCalls === 2) return reply({ error: 'codex_failed' });
+    cliInstalled.codex = true;
+    reply({ value: 'true' });
+  };
+  rememberIdentity({ revision: 'fixture' });
+  cliInstalled.codex = false;
+  client.harnessInstallations = async () => ({ canManage: true, pi: true, codex: false });
+  const profiles = client.profiles;
+  client.profiles = async (kind) =>
+    kind === 'codex'
+      ? [profile(kind, cliInstalled.codex ? 'ready' : 'unavailable')]
+      : profiles(kind);
+  client.codexInstallation = async () => ({
+    cliAvailability: cliInstalled.codex ? 'available' : 'unavailable',
+    candidates: cliInstalled.codex ? ['C:\\Tools\\codex.exe'] : [],
+    runningPath: cliInstalled.codex ? 'C:\\Tools\\codex.exe' : '',
+    currentVersion: cliInstalled.codex ? '1.2.3' : null,
+    canRepair: !cliInstalled.codex,
+    helperFailures: [],
+  });
+}
 const onboardingSession = {
   account: { tenantId: 'fixture', accountId: 'fixture', providerId: 'fixture' },
   agent: { agentId: 'fixture', name: 'Nova' },
@@ -729,6 +777,31 @@ async function verifyOpenCode() {
 
 async function verifyRuntime() {
   assert(!installRequests.length, 'Detection triggered an installation');
+  if (windowsCodex) {
+    await openRuntime('codex');
+    await waitFor(() => detail()?.querySelector('.cr-release') && action());
+    const picker = (label) => item('.runtime-inspector button', label);
+    const local = mode === 'windows-codex-local';
+    assert(!!picker('选择 Codex CLI 文件') === local, 'Incorrect Chinese picker visibility');
+    await changeLanguage('en');
+    const button = () => picker('Choose Codex CLI file');
+    assert(!!button() === local, 'Incorrect English picker visibility');
+    if (!local) return;
+    button().click();
+    await waitFor(() => cancelPicker && button().disabled);
+    cancelPicker();
+    await waitFor(() => pickerCalls === 1 && !button().disabled);
+    assert(!text().includes('Could not use'), 'Cancellation showed an error');
+    button().click();
+    await waitFor(() => text().includes('Could not use the selected Codex CLI'));
+    button().click();
+    await waitFor(() => detail()?.textContent.includes('1.2.3') && !action());
+    assert(
+      scanRequests.includes('installation/codex') && !installRequests.length,
+      'Missing scoped recheck',
+    );
+    return;
+  }
   if (openCodeSelection || openCodeInstall) return verifyOpenCode();
   if (acpSetupMode) return verifyDshSetup();
   if (mode === 'acp-profiles' || mode === 'acp-member') return verifyDshProfiles();
@@ -1107,7 +1180,8 @@ async function verify() {
     assert(ready.checked && row().dataset.state === 'ready', 'Lost the selected profile');
     return;
   }
-  if (mode === 'antigravity') return verifyAntigravity(screen, waitFor, changeLanguage);
+  if (mode === 'antigravity')
+    return verifyAntigravity(screen, waitFor, changeLanguage, scanRequests);
   if (screen === 'opencode-chat') return verifyOpenCodeModelPicker(waitFor, changeLanguage);
   if (screen === 'references') return verifyDshReferences(waitFor, changeLanguage, mode);
   await waitFor(() =>

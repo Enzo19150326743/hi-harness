@@ -86,6 +86,14 @@ private struct InstalledSetupSave: Decodable {
     }
     func windowWillClose(_ notification: Notification) { accounts.cancelLogin(); runtime.cancelLogin() }
     func close() { web.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page); if !transferredWindow { window.close() } }
+    func detachForGateway() {
+        transferredWindow = true
+        inspection?.cancel()
+        accounts.cancelLogin()
+        close()
+        web.navigationDelegate = nil
+        web = nil
+    }
     func hide() { if !transferredWindow { window.orderOut(nil) } }
     func notifyLanguageRestartFailed() {
         web.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
@@ -163,6 +171,25 @@ private struct InstalledSetupSave: Decodable {
                 replyHandler(NSNull(), nil)
                 Task { await installed.restartForLanguage() }
             } catch { replyHandler(nil, "restart_failed") }
+            return
+        }
+        if !settingsOnly, let method = body["method"] as? String, DesktopGateways.methods.contains(method) {
+            Task {
+                let transport = LocalTransport()
+                defer { transport.invalidateAndCancel() }
+                do {
+                    guard !busy, let installed = CollectorApp.installed else { throw BridgeError(code: "conflict") }
+                    let changing = DesktopGateways.isSwitch(method, body)
+                    if changing { busy = true }
+                    defer { if changing { busy = false } }
+                    let result = try await DesktopGateways.perform(method, body, directory: runtime.directory,
+                        config: config, transport: transport, hasLocalRuntime: true, connectionOverride: false) { target, commit in
+                        guard target != nil else { throw BridgeError(code: "conflict") }
+                        try await installed.switchGateway(target, from: nil, window: self.window, commit: commit)
+                    }
+                    replyHandler(result, nil)
+                } catch { replyHandler(nil, (error as? BridgeError)?.code ?? "unavailable") }
+            }
             return
         }
         guard body["method"] as? String == "installedSetup", let action = body["action"] as? String else {
@@ -370,6 +397,28 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         Task { [weak self] in
             guard let self else { return }
             do {
+                if let remote = DesktopGateways.activeRemoteConfig(in: runtime.directory) {
+                    guard !quitting else { return }
+                    let window = DesktopWindow(
+                        config: remote.config,
+                        location: try DesktopLocation(arguments: []),
+                        initialPage: "chat",
+                        requiresLogin: false,
+                        collectNotifications: false,
+                        updates: updates
+                    )
+                    window.gatewayDirectory = runtime.directory
+                    window.hasLocalRuntime = true
+                    window.connectionOverride = false
+                    desktop = window
+                    updates.canNotify = { [weak window] in window?.isUpdateWindowActive == true }
+                    if startupPanel != nil {
+                        window.onLaunchContentReady = { [weak self] in self?.revealStartupWindow($0) }
+                    }
+                    window.show()
+                    updates.start()
+                    return
+                }
                 let settings = try runtime.launchSettings()
                 if settings == nil || settings?.firstRunSetupPending == true {
                     updateStartupStatus(DesktopLanguage.startupPreparingSetup, progress: .indeterminate)
@@ -661,6 +710,97 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         catch { throw BridgeError(code: "codex_isolation_restart_failed") }
         showCodexRestoreResult(restore)
     }
+    // config belongs only to the bundled worker and survives visits to remote services.
+    func switchGateway(_ target: CollectorConfig?, from source: DesktopWindow?, window: NSWindow,
+                       commit: () throws -> Void) async throws {
+        guard !quitting, !switchingIsolation, desktop === source,
+              source != nil || setup?.window === window else { throw BridgeError(code: "conflict") }
+        let next: DesktopWindow
+        if let target {
+            next = DesktopWindow(config: target, location: try DesktopLocation(arguments: []), initialPage: "chat",
+                                 collectNotifications: false, updates: updates)
+            next.gatewayDirectory = runtime.directory
+            next.hasLocalRuntime = true
+        } else {
+            if runtime.isStopped { config = try await runtime.start() }
+            guard let config else { throw BridgeError(code: "unavailable") }
+            let transport = LocalTransport()
+            defer { transport.invalidateAndCancel() }
+            try await DesktopGateways.verify(config, in: runtime.directory, transport: transport)
+            next = try localWindow(config, initialPage: "chat", startupWarnings: [])
+        }
+        guard !quitting, !switchingIsolation, desktop === source, !DesktopRelaunch.pending else {
+            throw BridgeError(code: "conflict")
+        }
+        try await next.presentGateway(in: window) {
+            guard !quitting, !switchingIsolation, desktop === source else { throw BridgeError(code: "conflict") }
+            try commit()
+        }
+        source?.retireGateway()
+        if let setup {
+            if setup.window === window {
+                setup.detachForGateway()
+                window.contentMaxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+                window.contentMinSize = NSSize(width: 580, height: 540)
+                window.styleMask.insert(.resizable)
+                window.collectionBehavior.remove(.fullScreenNone)
+                window.standardWindowButton(.zoomButton)?.isEnabled = true
+            } else { setup.close() }
+            self.setup = nil
+        }
+        if target == nil {
+            bindLocalCallbacks(next)
+        } else {
+            runtime.onCodexCliProgress = nil
+            runtime.onCodexCliApplied = nil
+            runtime.onStorageDesktopRestart = nil
+            runtime.onUnexpectedExit = nil
+        }
+        desktop = next
+        updates.canNotify = { [weak next] in next?.isUpdateWindowActive == true }
+        updates.windowOpened()
+    }
+
+    private func localWindow(_ config: CollectorConfig, initialPage: String, startupWarnings: [String]) throws -> DesktopWindow {
+        let resolvedSettings = try runtime.readSettings()
+        // Rebuild the native transport when the owned service restarts; it retains server history.
+        let window = DesktopWindow(config: config, location: try DesktopLocation(arguments: []), initialPage: initialPage, requiresLogin: true, startupWarnings: runtime.warnings.filter { $0 != "codex_missing" } + startupWarnings, updates: updates)
+        window.ownsManagementTarget = { [runtime] target in runtime.ownsManagementTarget(target) }
+        window.codexCliProgress = runtime.codexCliProgress
+        window.onFinishOnboarding = { [runtime] in try await runtime.finishOnboarding() }
+        window.onMonitoring = { [runtime] incident in runtime.reportIncident(incident) }
+        window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
+        window.onSettings = { [weak self] in Task { await self?.openSettings() } }
+        window.storageDirectory = runtime.directory
+        window.gatewayDirectory = runtime.directory
+        window.hasLocalRuntime = true
+        window.usesBundledRuntime = true
+        window.connectionOverride = false
+        window.onStorageInstances = { [runtime] command, current in
+            try await runtime.storageInstances(command, stillCurrent: current)
+        }
+        window.codexIsolation = resolvedSettings.isolatedCodexHome
+        window.onApplyEmbeddingSettings = { [weak self] in
+            guard let self, !self.switchingIsolation, !self.quitting else { throw BridgeError(code: "conflict") }
+            self.switchingIsolation = true
+            defer { self.switchingIsolation = false }
+            try await self.startDesktop(initialPage: "memory-store")
+        }
+        window.onSetCodexIsolation = { [weak self] enabled in
+            guard let self else { throw BridgeError(code: "unavailable") }
+            try await self.setCodexIsolation(enabled)
+        }
+        window.onPreviewCodexArchive = { [runtime] in try await runtime.previewOldCodexThreads() }
+        window.onConfirmCodexArchive = { [runtime] ids in try await runtime.archiveOldCodexThreads(ids) }
+        window.onCodexAccountChange = { [runtime] mode, key, waitForActivation, current in
+            try await runtime.changeCodexAccount(mode, key: key, waitForActivation: waitForActivation, stillCurrent: current)
+        }
+        window.onCancelCodexLogin = { [runtime] in runtime.cancelLogin() }
+        window.checkCodexConnection = runtime.usesManagedCodex
+        window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
+        return window
+    }
+
     private func startDesktop(initialPage: String = "chat", fromSetup: Bool = false) async throws {
         desktop?.onFirstDesktopPaint = nil
         await desktop?.stopCollector()
@@ -685,43 +825,7 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         }
         guard !quitting else { return }
         self.config = config
-        let resolvedSettings = try runtime.readSettings()
-        // Rebuild the native transport when the owned service restarts; it retains server history.
-        let window = DesktopWindow(config: config, location: try DesktopLocation(arguments: []), initialPage: initialPage, requiresLogin: true, startupWarnings: runtime.warnings.filter { $0 != "codex_missing" } + startupWarnings, updates: updates)
-        window.ownsManagementTarget = { [runtime] target in runtime.ownsManagementTarget(target) }
-        window.codexCliProgress = runtime.codexCliProgress
-        window.onFinishOnboarding = { [runtime] in try await runtime.finishOnboarding() }
-        window.onMonitoring = { [runtime] incident in runtime.reportIncident(incident) }
-        window.onDiagnosticSessionChanged = { [runtime] credential in runtime.updateDiagnosticSession(url: config.url, credential: credential) }
-        window.onSettings = { [weak self] in Task { await self?.openSettings() } }
-        window.storageDirectory = runtime.directory
-        window.onStorageInstances = { [runtime] command, current in
-            try await runtime.storageInstances(command, stillCurrent: current)
-        }
-        window.codexIsolation = resolvedSettings.isolatedCodexHome
-        window.onApplyEmbeddingSettings = { [weak self] in
-            guard let self, !self.switchingIsolation, !self.quitting else { throw BridgeError(code: "conflict") }
-            self.switchingIsolation = true
-            defer { self.switchingIsolation = false }
-            try await self.startDesktop(initialPage: "memory-store")
-        }
-        window.onSetCodexIsolation = { [weak self] enabled in
-            guard let self else { throw BridgeError(code: "unavailable") }
-            try await self.setCodexIsolation(enabled)
-        }
-        window.onPreviewCodexArchive = { [runtime] in try await runtime.previewOldCodexThreads() }
-        window.onConfirmCodexArchive = { [runtime] ids in try await runtime.archiveOldCodexThreads(ids) }
-        window.onCodexAccountChange = { [runtime] mode, key, waitForActivation, current in
-            try await runtime.changeCodexAccount(mode, key: key, waitForActivation: waitForActivation, stillCurrent: current)
-        }
-        window.onCancelCodexLogin = { [runtime] in runtime.cancelLogin() }
-        window.checkCodexConnection = runtime.usesManagedCodex
-        window.onCheckCodexHealth = { [runtime] in try await runtime.runningCodexHealth() }
-        runtime.onCodexCliProgress = { [weak window] in window?.codexCliProgress = $0 }
-        runtime.onCodexCliApplied = { [weak window] warning in
-            window?.codexWarning = warning
-            window?.publishCodexCliApplied()
-        }
+        let window = try localWindow(config, initialPage: initialPage, startupWarnings: startupWarnings)
         let previous = desktop
         desktop = window
         updates.canNotify = { [weak window] in window?.isUpdateWindowActive == true }
@@ -741,6 +845,15 @@ private func installedRuntimeMessage(_ error: Error) -> String {
         } else { window.show() }
         previous?.close()
         updates.windowOpened()
+        bindLocalCallbacks(window)
+    }
+
+    private func bindLocalCallbacks(_ window: DesktopWindow) {
+        runtime.onCodexCliProgress = { [weak window] in window?.codexCliProgress = $0 }
+        runtime.onCodexCliApplied = { [weak window] warning in
+            window?.codexWarning = warning
+            window?.publishCodexCliApplied()
+        }
         runtime.onStorageDesktopRestart = { [weak self] in
             Task { await self?.restartDesktop(forLanguage: false) }
         }

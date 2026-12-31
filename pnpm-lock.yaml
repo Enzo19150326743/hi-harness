@@ -668,6 +668,9 @@ importers:
       '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      highlight.js:
+        specifier: 11.11.2
+        version: 11.11.2
     devDependencies:
       '@types/node':
         specifier: 22.20.5

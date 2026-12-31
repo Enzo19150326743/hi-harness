@@ -78,6 +78,8 @@ const routes: Record<string, readonly string[]> = {
   POST: [
     '/v1/message-sources',
     '/v1/harness-installations/:kind/install/cancel',
+    '/v1/harness-installations/codex/oauth',
+    '/v1/harness-installations/codex/logout',
     '/v1/runtime-profiles/codex/default-connection',
     '/v1/browser/pairing',
     '/v1/browser/revoke',
@@ -116,6 +118,8 @@ const routes: Record<string, readonly string[]> = {
     '/v1/diagnostics/export',
     '/v1/goals',
     '/v1/model-configurations',
+    '/v1/model-providers',
+    '/v1/model-providers/test',
     '/v1/model-configurations/discover-gpt',
     '/v1/model-configurations/import-gpt',
     '/v1/model-configurations/:configurationId/delete',

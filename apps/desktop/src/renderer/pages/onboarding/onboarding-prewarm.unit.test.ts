@@ -263,3 +263,41 @@ test('resolveSetupProfile and prewarmSetupCodex follow selection precedence and 
     { didPrewarm: false, events: [] },
   );
 });
+
+test('remote onboarding keeps independent Codex profiles selectable when a sibling needs login', async () => {
+  window.__hhRemoteGateway = true;
+  try {
+    for (const ids of [
+      ['A', 'B'],
+      ['B', 'A'],
+    ]) {
+      const scan = beginAgentScan('remote', true, {
+        readProfiles: async (kind) => (kind ? [] : ids.map((id) => profile(id, 'codex'))),
+        readInstallations: installations,
+        readCodexStatus: async (profileId) => {
+          const signedIn = profileId === 'A';
+          return {
+            state: signedIn ? 'ready' : 'login',
+            signedIn,
+            detail: '',
+            version: '',
+            path: 'custom',
+            canInstall: false,
+            accountManageable: true,
+            usingLocalAccount: signedIn,
+            preferLocalAccount: false,
+            remoteStatus: {
+              cliAvailability: 'available',
+              loginStatus: signedIn ? 'localChatgpt' : 'signedOut',
+            } as import('@hi-harness/contracts').CodexInstallationStatus,
+          };
+        },
+      });
+      const statuses = await scan.codex;
+      assert.equal(statuses?.get('A')?.state, 'ready');
+      assert.equal(statuses?.get('B')?.state, 'login');
+    }
+  } finally {
+    delete window.__hhRemoteGateway;
+  }
+});

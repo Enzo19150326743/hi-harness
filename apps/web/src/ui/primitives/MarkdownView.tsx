@@ -12,6 +12,7 @@ import {
 import { View } from '../rn.js';
 import { useCopy, useTheme } from '../theme/index.js';
 import { Label } from './base.js';
+import { ChatPre } from './ChatCode.js';
 
 export function CodeBlock({ text }: { text: string }) {
   const { colors: c } = useTheme();
@@ -33,6 +34,7 @@ export interface InlineImageSource {
 const Images = createContext<InlineImageSource | undefined>(undefined);
 function componentsFor(prefix: string): Components {
   return {
+    pre: ChatPre,
     h2: ({ node: _node, id, ...props }) => (
       <h2 {...props} id={id === 'footnote-label' ? prefix + 'label' : id} />
     ),

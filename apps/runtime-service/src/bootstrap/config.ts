@@ -133,6 +133,7 @@ function parseFile(input: unknown): HhConfigFile {
         'host',
         'port',
         'publicUrl',
+        'exposure',
         'tls',
         'allowedOrigins',
         'syncIntervalMs',
@@ -195,6 +196,11 @@ function parseFile(input: unknown): HhConfigFile {
         text(tls.keyFile, 'gateway.directAccess.tls.keyFile');
       }
     }
+    if (
+      gateway['exposure'] !== undefined &&
+      !['loopback', 'trusted-proxy', 'lan'].includes(text(gateway['exposure'], 'gateway.exposure'))
+    )
+      invalid('gateway.exposure', 'invalid mode');
     if (gateway['host'] !== undefined) text(gateway['host'], 'gateway.host');
     if (gateway['publicUrl'] !== undefined) text(gateway['publicUrl'], 'gateway.publicUrl');
     if (gateway['tls'] !== undefined) {
@@ -372,7 +378,12 @@ export function readConfig(
 ): RuntimeServiceConfig {
   const file = input === undefined ? { version: 1 as const } : parseFile(input);
   const host = env['HH_HOST'] ?? file.gateway?.host ?? '127.0.0.1';
-  validateGatewayAddress({ ...file.gateway, host });
+  const exposure = env['HH_GATEWAY_EXPOSURE'] ?? file.gateway?.exposure ?? 'loopback';
+  if (exposure !== 'loopback' && exposure !== 'trusted-proxy' && exposure !== 'lan')
+    throw new Error('Invalid HH_GATEWAY_EXPOSURE');
+  const publicUrl = env['HH_PUBLIC_URL'] ?? file.gateway?.publicUrl;
+  const address = { ...file.gateway, host, ...(publicUrl !== undefined ? { publicUrl } : {}) };
+  validateGatewayAddress({ ...address, exposure });
   const port = env['HH_PORT'] ?? String(file.gateway?.port ?? 4317);
   if (!/^(0|[1-9][0-9]*)$/.test(port) || Number(port) > 65535)
     throw new Error('HH_PORT must be an integer between 0 and 65535');
@@ -391,7 +402,14 @@ export function readConfig(
     }
     accounts = parseAccounts(value, 'HH_ACCOUNTS_JSON');
   } else if (token !== undefined)
-    accounts = [{ accountId: 'local-developer', tenantId: 'local', token }];
+    accounts = [
+      {
+        accountId: 'local-developer',
+        tenantId: 'local',
+        token,
+        ...(exposure !== 'loopback' ? { manageHarnesses: true } : {}),
+      },
+    ];
   const hub = file.gateway?.hubAccess;
   const relayUrl = env['HH_HUB_RELAY_URL'] ?? hub?.relayUrl;
   const relayToken = env['HH_HUB_RELAY_TOKEN'] ?? hub?.relayToken;
@@ -430,7 +448,7 @@ export function readConfig(
     env['HH_ALLOWED_ORIGINS'] !== undefined
       ? env['HH_ALLOWED_ORIGINS'].split(',').filter(Boolean)
       : (file.gateway?.allowedOrigins ??
-        (file.gateway?.publicUrl ? [] : ['http://127.0.0.1:4318', 'http://localhost:4318']));
+        (publicUrl ? [] : ['http://127.0.0.1:4318', 'http://localhost:4318']));
   for (const origin of allowedOrigins) originUrl(origin);
   const providers: Record<string, ModelProviderConfig> = {};
   for (const [name, provider] of Object.entries(file.models?.providers ?? {})) {
@@ -477,7 +495,8 @@ export function readConfig(
     ...(file.ingestionScope ? { ingestionScope: file.ingestionScope } : {}),
     ...(decision === undefined ? {} : { decision }),
     gateway: {
-      ...file.gateway,
+      ...address,
+      ...(exposure !== 'loopback' || file.gateway?.exposure ? { exposure } : {}),
       ...(hub || relayUrl || flag !== undefined
         ? {
             hubAccess: {

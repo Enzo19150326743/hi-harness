@@ -56,7 +56,7 @@ export function createNpmBootstrap(
     } finally {
       await file.close();
     }
-    await exec(systemTool('tar'), ['-xf', filename, '-C', scratch], {
+    await exec(await systemTool('tar'), ['-xf', filename, '-C', scratch], {
       env: installEnvironment(scratch),
       windowsHide: true,
     });

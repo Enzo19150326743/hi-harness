@@ -196,6 +196,10 @@ function queryConversationRows(
         add('(' + decision + " OR json_extract(value,'$.sourceRef') GLOB 'output-digest:*')");
       } else if (query.eventDecision) {
         add(decision);
+        // Count delivered replies, not a hidden native final behind the same turn.
+        add(
+          "(json_extract(value,'$.role')<>'assistant' OR json_extract(value,'$.displayText') IS NOT '')",
+        );
         if (query.conversationId && query.latest) {
           index = hasTaskCreatedDecisionIndex(db)
             ? 'records_chat_message_decision'

@@ -405,6 +405,18 @@ export function createSqliteMemoryReader(
       return row ? documentFromRow(row) : null;
     },
 
+    async activeDocumentRevisions(scope, ids) {
+      const db = source.getDb(scope);
+      if (!db || !ids.length) return new Map();
+      const rows = prepareCached(
+        db,
+        `SELECT id, revision FROM memory_documents
+         WHERE tenant=? AND account=? AND agent=? AND status='active'
+           AND id IN (SELECT value FROM json_each(?))`,
+      ).all(...scopeValues(scope), JSON.stringify(ids));
+      return new Map(rows.map((row) => [String(row['id']), Number(row['revision'])]));
+    },
+
     async originalNeighbors(scope, memoryId, revision) {
       const db = source.getDb(scope);
       if (!db) return [];

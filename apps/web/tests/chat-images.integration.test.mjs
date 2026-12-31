@@ -96,6 +96,24 @@ test('assistant bubbles render GFM while user input and code remain literal', ()
   assert.doesNotMatch(user, /<table|<strong>|<a |<h6>/);
 });
 
+test('code controls belong to assistant blocks and preserve literal code', () => {
+  const block = '~~~ts\n  const tag = "<script>&";  \n\n\t// end\n\n~~~';
+  const text = [block, '~~~unknown\nreturn 2\n~~~', '`inline`'].join('\n\n');
+  const render = (role) => renderToStaticMarkup(createElement(MessageBubble, { role, text }));
+  const html = render('assistant');
+  assert.equal(html.match(/class="chat-code-tools"/g)?.length, 2);
+  assert.match(html, /aria-pressed="false"/);
+  assert.match(html, /<code class="language-ts">  <span [^>]*>const<\/span>/);
+  const plain = html.replace(/<\/?span[^>]*>/g, '');
+  assert.ok(
+    plain.includes('  const tag = &quot;&lt;script&gt;&amp;&quot;;  \n\n\t// end\n</code>'),
+  );
+  assert.match(html, /<code class="language-unknown">return 2<\/code>/);
+  assert.match(html, /<code>inline<\/code>/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.doesNotMatch(render('user'), /<pre>|class="chat-code"/);
+});
+
 test('standalone breaks stay visible before prose without enabling arbitrary HTML', () => {
   const text = '<br>\n<BR />\nnext\n\n<br class="ignored">\n\n`<br>`';
   const html = renderToStaticMarkup(createElement(MessageBubble, { role: 'assistant', text }));

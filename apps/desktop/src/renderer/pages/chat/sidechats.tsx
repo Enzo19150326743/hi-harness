@@ -230,6 +230,21 @@ export function Sidechats({
       console.warn('Could not save settled side chats', error);
     }
   }
+  function markResultsRead(conversationId: string) {
+    void Promise.resolve()
+      .then(() => client.get(conversationId, 40))
+      .then((chat) => {
+        const ids = [
+          ...new Set(
+            chat.messages
+              .filter((message) => message.role !== 'user' && message.text.trim())
+              .map((message) => message.id),
+          ),
+        ].slice(-100);
+        if (ids.length) return client.markNotificationsRead(conversationId, ids);
+      })
+      .catch(() => {});
+  }
 
   function isSessionSettled(session: SidechatSummary): boolean {
     if (session.archived || session.status === 'running' || session.status === 'attention')
@@ -1068,12 +1083,17 @@ export function Sidechats({
                   className="icon-button sidechat-row-settle"
                   aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
                   data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
-                  onClick={() =>
+                  onClick={() => {
+                    const nextSettled = !settled;
                     saveSettledOverrides({
                       ...settledOverrides,
-                      [session.conversationId]: !settled,
-                    })
-                  }
+                      [session.conversationId]: nextSettled,
+                    });
+                    if (nextSettled) {
+                      markSeen(session.conversationId);
+                      markResultsRead(session.conversationId);
+                    }
+                  }}
                 >
                   <Icon name={settled ? 'reset' : 'check'} />
                 </button>

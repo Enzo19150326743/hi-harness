@@ -16,13 +16,22 @@ import {
   verifyProgressMedia,
 } from './artifacts.js';
 import { createComputerUseAccess } from '@hi-harness/policy';
-import { createRuntimeSecretStore, prepareLocalCodexLogin } from '@hi-harness/credentials';
+import {
+  createRuntimeSecretStore,
+  prepareLocalCodexLogin,
+  readLocalCodexLogin,
+} from '@hi-harness/credentials';
 import { randomBytes, generateKeyPairSync, createHash, randomUUID } from 'node:crypto';
 import { delimiter, join, dirname, resolve } from 'node:path';
 import { openCodePaths } from '../install/opencode-setup.js';
 import { homedir } from 'node:os';
 import { z } from 'zod';
-import { prepareAgentWorkspace, readTextFile, writePrivateTextFile } from '@hi-harness/fs';
+import {
+  prepareAgentWorkspace,
+  resolveCanonicalPath,
+  readTextFile,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 import { cleanLegacySkillCopies, withEnabledSkillSnapshot } from '@hi-harness/skills';
 import { createLogger } from '@hi-harness/observability';
 import { createRuntimeHost, type RuntimeProfileConfiguration } from '../harnesses.js';
@@ -169,30 +178,39 @@ const schema = z.strictObject({
         command: z.string().optional(),
         commandArgs: z.array(z.string()).optional(),
       }),
-      z.strictObject({
-        profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
-        kind: z.literal('codex'),
-        requireConnection: z.boolean().optional(),
-        scope: scope.optional(),
-        cwd: filePath,
-        codexHome: filePath.optional(),
-        codexHistoryHome: filePath.optional(),
-        reuseLocalCodexLogin: z.literal(true).optional(),
-        localCodexAccountKey: z
-          .string()
-          .regex(/^[a-f0-9]{64}$/)
-          .optional(),
-        model: z.string().optional(),
-        command: z.string().optional(),
-        commandArgs: z.array(z.string()).optional(),
-        sandbox: z.enum(['read-only', 'workspace-write']).optional(),
-        permissionsProfile: z
-          .string()
-          .regex(/^[a-zA-Z0-9_-]{1,100}$/)
-          .optional(),
-        networkAccess: z.boolean().optional(),
-        approvalPolicy: z.enum(['never', 'on-request']).optional(),
-      }),
+      z
+        .strictObject({
+          profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
+          kind: z.literal('codex'),
+          requireConnection: z.boolean().optional(),
+          scope: scope.optional(),
+          cwd: filePath,
+          codexHome: filePath.optional(),
+          codexHistoryHome: filePath.optional(),
+          reuseLocalCodexLogin: z.literal(true).optional(),
+          localCodexAccountKey: z
+            .string()
+            .regex(/^[a-f0-9]{64}$/)
+            .optional(),
+          model: z.string().optional(),
+          command: z.string().optional(),
+          commandArgs: z.array(z.string()).optional(),
+          sandbox: z.enum(['read-only', 'workspace-write']).optional(),
+          permissionsProfile: z
+            .string()
+            .regex(/^[a-zA-Z0-9_-]{1,100}$/)
+            .optional(),
+          networkAccess: z.boolean().optional(),
+          approvalPolicy: z.enum(['never', 'on-request']).optional(),
+        })
+        .refine((p) => !p.reuseLocalCodexLogin || !!p.codexHome, {
+          path: ['codexHome'],
+          message: 'Host login reuse requires a Codex home',
+        })
+        .refine((p) => !p.localCodexAccountKey || !!p.reuseLocalCodexLogin, {
+          path: ['localCodexAccountKey'],
+          message: 'Account binding requires host login reuse',
+        }),
       z.strictObject({
         profileId: z.string().regex(/^[a-zA-Z0-9_-]{1,100}$/),
         kind: z.literal('opencode'),
@@ -261,6 +279,7 @@ export async function assembleRuntime(
     onTaskChanged?: NonNullable<import('@hi-harness/goals').GoalMutationHooks['onTaskChanged']>;
     memoryEvidence?: import('./memory/memory-read.js').IssuedMemoryEvidence;
     sharedProfiles?: boolean;
+    remoteGateway?: boolean;
     harnessInstallations?: import('../api.js').RuntimeServiceDependencies['harnessInstallations'];
     geminiDataRoot?: string;
     useHostCredentials?: (scope: RequestContext['scope']) => Promise<boolean>;
@@ -295,6 +314,10 @@ export async function assembleRuntime(
     registry?: import('@hi-harness/plugin-sdk').PluginRegistry;
   },
 ) {
+  async function homeKey(home: string) {
+    const canonical = await resolveCanonicalPath(home);
+    return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
+  }
   let config: z.infer<typeof schema>;
   let migrateProfile:
     | ReturnType<
@@ -345,8 +368,15 @@ export async function assembleRuntime(
         profile.cwd = resolveConfigPath(profile.cwd, base);
         if (profile.codexHome !== undefined)
           profile.codexHome = resolveConfigPath(profile.codexHome, base);
-        if (profile.codexHistoryHome !== undefined)
-          profile.codexHistoryHome = resolveConfigPath(profile.codexHistoryHome, base);
+        if (profile.codexHistoryHome !== undefined) {
+          const history = resolveConfigPath(profile.codexHistoryHome, base);
+          // Native history writers must retain the profile login when both paths name one home.
+          profile.codexHistoryHome =
+            profile.codexHome && (await homeKey(history)) === (await homeKey(profile.codexHome))
+              ? profile.codexHome
+              : history;
+        } else if (integration?.remoteGateway && profile.codexHome)
+          profile.codexHistoryHome = profile.codexHome;
         if (profile.command !== undefined) profile.command = resolveCommand(profile.command, base);
       } else if (profile.kind === 'dsh' || profile.kind === 'kimi') {
         profile.cwd = resolveConfigPath(profile.cwd, base);
@@ -450,8 +480,16 @@ export async function assembleRuntime(
             config: { project_doc_max_bytes: 0 },
             ...(profile.codexHome && profile.reuseLocalCodexLogin
               ? {
-                  readChatgptLogin: () =>
-                    prepareLocalCodexLogin(profile.codexHome!, profile.localCodexAccountKey),
+                  readChatgptLogin: async () => {
+                    const login = await prepareLocalCodexLogin(
+                      profile.codexHome!,
+                      profile.localCodexAccountKey,
+                    );
+                    // An explicitly bound profile cannot fall back to a different native login.
+                    if (profile.localCodexAccountKey && !login)
+                      throw new ApplicationError('forbidden', 'Bound Codex account unavailable');
+                    return login;
+                  },
                 }
               : {}),
             ...(profile.model ? { model: profile.model } : {}),
@@ -1041,7 +1079,7 @@ export async function assembleRuntime(
       const goal = await storage.goals.get(request.scope, goalId);
       if (!goal || goal.ownerPrincipalId !== request.principalId)
         throw new ApplicationError('not_found', 'Goal not found');
-      return goal.state;
+      return { state: goal.state, revision: goal.revision };
     },
     async prepareSessionInstructions(request, input, pack, delivery) {
       const runtime = (pack.runtime ??= {});
@@ -1381,7 +1419,56 @@ export async function assembleRuntime(
   );
   const conversations = bundle.chat;
   const hostFiles = new Set(profiles.filter(usesHostHistory).map(({ profileId }) => profileId));
+  // A borrowed snapshot and its source must not be overwritten through another profile.
+  const borrowedHomes = new Set<string>();
+  for (const profile of config.profiles) {
+    if (profile.kind === 'codex' && profile.codexHome && profile.reuseLocalCodexLogin) {
+      borrowedHomes.add(await homeKey(profile.codexHome));
+      borrowedHomes.add(await homeKey(join(homedir(), '.codex')));
+    }
+  }
+  const codexProfiles = profiles.filter((profile) => profile.kind === 'codex');
   return {
+    async codexTarget(request: RequestContext, requested?: string) {
+      if (!codexProfiles.length && !requested) return undefined;
+      const visible = runtimes.list(request).filter((p) => p.kind === 'codex');
+      if (!visible.length || (requested && !visible.some((p) => p.profileId === requested)))
+        throw new ApplicationError('forbidden', 'No visible Codex profile');
+      const selected =
+        requested ??
+        (visible.length > 1
+          ? (await bundle.conversations.main(request)).runtimeProfileId
+          : undefined);
+      const target =
+        visible.find((p) => p.profileId === selected) ??
+        visible.find((p) => p.profileId === 'codex') ??
+        visible[0]!;
+      const profile = codexProfiles.find((p) => p.profileId === target.profileId);
+      if (profile?.driver.kind !== 'codex')
+        throw new ApplicationError('not_found', 'Codex profile not found');
+      const { command, commandArgs, env, cwd, readChatgptLogin } = profile.driver.options;
+      const home = env?.CODEX_HOME ?? join(homedir(), '.codex');
+      const source = config.profiles.find((p) => p.profileId === target.profileId);
+      const local = readChatgptLogin ? await readLocalCodexLogin() : undefined;
+      return {
+        profileId: profile.profileId,
+        cli: {
+          ...(cwd ? { cwd } : {}),
+          ...(command ? { command } : {}),
+          ...(commandArgs ? { commandArgs } : {}),
+          ...(env?.PATH !== undefined ? { searchPath: env.PATH } : {}),
+        },
+        home,
+        readOnly: borrowedHomes.size > 0 && borrowedHomes.has(await homeKey(home)),
+        borrowedStatus:
+          readChatgptLogin && source?.kind === 'codex'
+            ? local &&
+              (!source.localCodexAccountKey || source.localCodexAccountKey === local.accountKey)
+              ? ('localChatgpt' as const)
+              : ('signedOut' as const)
+            : undefined,
+      };
+    },
     previewRuntimeFile,
     chatInlineImages,
     desktopGoals: createDesktopGoals(

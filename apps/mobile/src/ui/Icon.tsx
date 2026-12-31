@@ -36,6 +36,8 @@ export type MobileIconName =
   | 'spinner'
   | 'workbench'
   | 'scan'
+  | 'accessibility'
+  | 'wifi'
   | 'wifi-off'
   | 'eye'
   | 'eye-off'
@@ -338,6 +340,20 @@ export function MobileIcon({
           <Path d="M20 16v2a2 2 0 0 1-2 2h-2" {...stroke} />
           <Path d="M8 20H6a2 2 0 0 1-2-2v-2" {...stroke} />
           <Line x1="5" y1="12" x2="19" y2="12" {...stroke} />
+        </Svg>
+      );
+    case 'accessibility':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx="12" cy="4" r="2" {...stroke} />
+          <Path d="M3 8L12 9L21 8M12 9V14L7.5 22M12 14L16.5 22" {...stroke} />
+        </Svg>
+      );
+    case 'wifi':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M2 8Q12 0 22 8M5.5 12Q12 6.5 18.5 12M9 15.5Q12 13 15 15.5" {...stroke} />
+          <Circle cx="12" cy="19" r="1" fill={color} />
         </Svg>
       );
     case 'wifi-off':

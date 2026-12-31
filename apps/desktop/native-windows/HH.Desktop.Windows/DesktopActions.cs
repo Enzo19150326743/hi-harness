@@ -79,6 +79,24 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
         if (!current()) throw new OperationCanceledException();
     }
 
+    private async Task<bool> ChooseCodexCli(string identity, string pickerToken,
+        System.Threading.CancellationToken token, Func<bool> current)
+    {
+        if (runtime?.OwnsLocalRuntime != true || !current()) throw new OperationCanceledException();
+        token.ThrowIfCancellationRequested();
+        var picker = new OpenFileDialog { Filter = "Codex CLI (*.exe)|*.exe", FileName = "codex.exe" };
+        if (picker.ShowDialog(owner) != true) return false;
+        var path = picker.FileName;
+        if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        await runtime.RequireIdentity(identity, token);
+        if (!current()) throw new OperationCanceledException();
+        // Only the native dialog supplies the path. Keep the launch credential out of WebView.
+        await runtime.Request("/hh-api/v1/harness-installations/codex/select", identity,
+            new { value = path, pickerToken }, token);
+        return true;
+    }
+
     private async Task<string> ExportDiagnostics(string value, Func<bool> current)
     {
         using var input = JsonDocument.Parse(value);
@@ -283,7 +301,9 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
             case "windowsCodex" when owner.Codex is { } codex && value != null:
                 try { result = await codex.Handle(value, p => {
                     if (generation == documentGeneration && owner.IsLoaded) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { codexProgress = p }));
-                }); }
+                }, runtime?.OwnsLocalRuntime == true
+                    ? (identity, pickerToken, token) => ChooseCodexCli(identity, pickerToken, token, Current)
+                    : null); }
                 catch (OperationCanceledException) { error = "identity_changed"; }
                 catch (InvalidOperationException ex) when (ex.Message == "conflict") { error = "conflict"; }
                 catch (Exception ex) { Console.Error.WriteLine("windows_codex: " + ex.GetType().Name); error = "codex_failed"; }

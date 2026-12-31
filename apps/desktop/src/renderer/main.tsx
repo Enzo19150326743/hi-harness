@@ -7,6 +7,7 @@ import { initializeDesktopColorMode, isWorkbenchPagePreview } from './app/deskto
 import { applyWorkbenchMode, readWorkbenchMode } from '../workbench/style-workbench-mode.js';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { DisconnectedDesktop } from './pages/settings/gateway-settings.js';
 import { App } from './app/App.js';
 import { DeveloperToolsWindow } from './pages/diagnostics/developer-tools.js';
 import { InstalledSetupView } from './pages/onboarding/installed-setup.js';
@@ -61,6 +62,14 @@ if (import.meta.env.DEV && location.hash === '#ui-workbench') {
       </StrictMode>,
     );
   });
+} else if (location.hash === '#disconnected' && window.webkit?.messageHandlers?.hh) {
+  desktopRoot.render(
+    <>
+      <DisconnectedDesktop />
+      <DesktopToastLayer />
+      <UiTooltipLayer />
+    </>,
+  );
 } else if (location.hash === '#developer-tools' && window.webkit?.messageHandlers?.hh) {
   desktopRoot.render(
     <StrictMode>

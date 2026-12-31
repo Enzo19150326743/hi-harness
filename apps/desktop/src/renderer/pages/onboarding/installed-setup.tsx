@@ -1,3 +1,4 @@
+import { GatewayRecovery } from '../settings/gateway-settings.js';
 import { useScreenView } from '../../host/analytics.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import type { ReplyVoice } from '@hi-harness/contracts';
@@ -361,7 +362,11 @@ export function InstalledSetupView() {
       return (
         <FirstLogin
           name={agentName}
-          tools={<LanguageSettings login disabled={signingIn || Boolean(busy)} />}
+          tools={
+            <LanguageSettings login disabled={signingIn || Boolean(busy)}>
+              <GatewayRecovery />
+            </LanguageSettings>
+          }
         >
           <AccountForm
             transferGuest={transferGuest}
@@ -411,7 +416,11 @@ export function InstalledSetupView() {
         step={step === 'account' ? 1 : 2}
         intro={step === 'account'}
       />
-      {!settingsOnly && <LanguageSettings login disabled={signingIn || Boolean(busy)} />}
+      {!settingsOnly && (
+        <LanguageSettings login disabled={signingIn || Boolean(busy)}>
+          <GatewayRecovery />
+        </LanguageSettings>
+      )}
       <section
         className="onboarding-panel setup-stage-panel"
         aria-label={

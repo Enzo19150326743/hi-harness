@@ -89,3 +89,43 @@ test(
     ]);
   },
 );
+
+test(
+  'Gateway edits retain agent binding, isolate same-host profiles and roll back failed switches',
+  { skip: process.platform !== 'darwin', timeout: 60000 },
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), 'hh-native-gateways-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const run = promisify(execFile);
+    const binary = join(directory, 'gateway-check');
+    await run(
+      'xcrun',
+      [
+        'swiftc',
+        'apps/desktop/native/DesktopIdentity.swift',
+        'apps/desktop/native/DesktopSync.swift',
+        'apps/desktop/native/DesktopGateways.swift',
+        'tests/desktop/native-gateways.swift',
+        '-o',
+        binary,
+      ],
+      { signal: t.signal },
+    );
+    // A streaming peer can keep an idle timeout alive without completing its response.
+    const server = createServer((_, response) => {
+      response.write(Buffer.alloc(65537, 32));
+      const interval = setInterval(() => response.write(' '), 250);
+      response.on('close', () => clearInterval(interval));
+    });
+    t.after(() => {
+      server.closeAllConnections();
+      server.close();
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    await run(binary, [directory, 'http://127.0.0.1:' + server.address().port], {
+      signal: t.signal,
+      timeout: 5000,
+    });
+  },
+);

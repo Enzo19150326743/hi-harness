@@ -9,6 +9,8 @@ import type {
 } from '@hi-harness/contracts';
 
 export interface SubmitRunInput {
+  /** Assigned by the host from the trigger. Omitted callers use the background lane. */
+  priority?: 'interactive' | 'background';
   owner: RunOwner;
   idempotencyKey: string;
   context: ContextPack;
@@ -45,6 +47,8 @@ export interface ExecutionService {
   close(): Promise<void>;
 }
 export interface ExecutionServiceOptions {
+  /** Defaults to four across the service. Above one, reserve one place for interactive runs. */
+  maxConcurrentRuns?: number;
   storage: import('@hi-harness/storage').StorageService;
   runtimes: import('@hi-harness/runtime').ConfiguredRuntimeHost;
   onEvent(

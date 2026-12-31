@@ -150,6 +150,14 @@ rl.on('line', async (line) => {
         });
         break;
       case 'session/new': {
+        if (process.argv.includes('--signed-out')) {
+          send({
+            jsonrpc: '2.0',
+            id: msg.id,
+            error: { code: -32000, message: 'Authentication required' },
+          });
+          break;
+        }
         const sid = 'mock-session-' + (sessions.size + 1);
         sessions.set(sid, {
           cwd: msg.params?.cwd,

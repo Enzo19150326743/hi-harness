@@ -8,7 +8,7 @@ import './setup-runtime-choice.css';
 export function SetupRuntimeChoice({
   kind,
   profileId,
-  showProfile,
+  profileLabel,
   checked,
   disabled,
   missing,
@@ -21,7 +21,7 @@ export function SetupRuntimeChoice({
 }: {
   kind: InstallableHarnessKind;
   profileId?: string | undefined;
-  showProfile?: boolean;
+  profileLabel?: string | undefined;
   checked?: boolean;
   disabled?: boolean;
   missing?: boolean;
@@ -32,7 +32,7 @@ export function SetupRuntimeChoice({
   action?: ReactNode;
   children?: ReactNode;
 }) {
-  const title = showProfile ? harnessLabels[kind] + ' · ' + profileId : harnessLabels[kind];
+  const title = profileLabel ? harnessLabels[kind] + ' · ' + profileLabel : harnessLabels[kind];
   return (
     <div
       className="gd-item"

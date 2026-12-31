@@ -7,7 +7,6 @@ import {
   createSyncConnection,
   webSocketTransport,
   type ChatTransport,
-  type SyncConnection,
   type SyncOptions,
   type SyncState,
 } from '@hi-harness/client-sdk';
@@ -60,19 +59,26 @@ function openSync(options: SyncOptions) {
 // The native bridge has one socket per window. Observe chat's socket when present,
 // and use the same transport without a conversation while a settings view needs it.
 const observers = new Set<() => void>();
-let connectionState = { reconnecting: false, revision: 0 };
+let connectionState = { reconnecting: false, terminal: false, revision: 0 };
 let recoveryRevision = 0;
 export const runtimeRecoveryRevision = () => recoveryRevision;
-let chatSync: SyncConnection | undefined;
-let idleSync: SyncConnection | undefined;
+let chatSync: ReturnType<typeof openSync> | undefined;
+let idleSync: ReturnType<typeof openSync> | undefined;
 let connected = false;
 function observeState(state: SyncState) {
   connected = state === 'connected';
   if (state === 'connecting') return;
-  const reconnecting = state === 'reconnecting';
-  if (state !== 'connected' && reconnecting === connectionState.reconnecting) return;
+  const reconnecting = state === 'reconnecting' || state === 'disconnected';
+  const terminal = state === 'disconnected';
+  if (
+    state !== 'connected' &&
+    reconnecting === connectionState.reconnecting &&
+    terminal === connectionState.terminal
+  )
+    return;
   if (state === 'connected' && connectionState.reconnecting) recoveryRevision++;
   connectionState = {
+    terminal,
     reconnecting,
     revision: connectionState.revision + Number(state === 'connected'),
   };
@@ -87,6 +93,10 @@ function syncWhenIdle() {
   }
 }
 export const runtimeConnection = {
+  ping: () => {
+    if (connected) (chatSync ?? idleSync)?.ping();
+  },
+  reconnect: () => (chatSync ?? idleSync)?.reconnectNow(),
   isConnected: () => connected && Boolean(chatSync || idleSync),
   getSnapshot: () => connectionState,
   subscribe(observer: () => void) {
@@ -233,6 +243,7 @@ export async function readChatImage(image: ImageSource, identity: string | null)
   return source;
 }
 
+export const gatewayRequest = transport.request;
 export const client = createChatClient(transport);
 export const deviceClient = createDeviceClient(transport);
 export const ingestionClient = createIngestionClient(transport);

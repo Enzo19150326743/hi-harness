@@ -24,6 +24,12 @@ Keep **Friday release** active and make a relevant edit. After the next review, 
 
 To use Gemini, select **Use a dedicated model** under **Event handling** in Settings or during setup. Choose **Gemini Decisions** and enter a [Gemini API key](https://aistudio.google.com/apikey). This key is separate from the one used for chat. Keep the default model and endpoint unless you use a trusted proxy. **Test connection** sends a sample and uses a small amount of API quota. After you save, the service can send event context to that endpoint for routing and memory decisions.
 
+## If the service restarts during a follow-up
+
+If the service prepared a follow-up but had not submitted it, it checks the original goal and reads the current rules and eligible memories again. For example, a supplier’s message can still quote last year’s 82% threshold after you change your goal to 75%. The message keeps the quote and the goal supplies the updated rule.
+
+A paused goal waits until it resumes. A completed or canceled goal skips the pending follow-up. If the service has a record of submission, it checks the existing run to avoid sending the same event twice.
+
 ## Stop following
 
 Remove a single document to narrow collection. Disconnect the connector to stop collection for this assistant. To remove the account authorization as well, use the separate revoke action. Other assistants sharing that authorization may need to reconnect.

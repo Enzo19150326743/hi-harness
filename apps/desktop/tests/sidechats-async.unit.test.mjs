@@ -1065,3 +1065,42 @@ test('opening a review row fetches only the missing question page and clears the
   assert.deepEqual(opened, [[['question', 'reply'], 'question']]);
   assert.doesNotMatch(ui.text(), /desktop.sidechats.done/);
 });
+
+test('manually settling a sidechat marks its assistant results read while undo does not', async (t) => {
+  const reads = [];
+  const marked = [];
+  const ui = sidebar(t, {
+    sidechats: async () => workspace('Example'),
+    get: async (conversationId, limit) => {
+      reads.push({ conversationId, limit });
+      return {
+        conversationId,
+        messages: [
+          { id: 'u1', role: 'user', text: 'Run check' },
+          { id: 'a1', role: 'assistant', text: 'First result' },
+          { id: 'a-blank', role: 'assistant', text: '   ' },
+          { id: 'a1', role: 'assistant', text: 'First result' },
+          { id: 'a2', role: 'assistant', text: 'Second result' },
+        ],
+      };
+    },
+    markNotificationsRead: async (conversationId, messageIds) => {
+      marked.push({ conversationId, messageIds });
+      return { ok: true };
+    },
+  });
+  ui.render();
+  await tick();
+  ui.render();
+  ui.action('settle').onClick();
+  await tick();
+  ui.render();
+  assert.deepEqual(reads, [{ conversationId: 'existing', limit: 40 }]);
+  assert.deepEqual(marked, [{ conversationId: 'existing', messageIds: ['a1', 'a2'] }]);
+
+  ui.action('undo').onClick();
+  await tick();
+  ui.render();
+  assert.equal(reads.length, 1);
+  assert.equal(marked.length, 1);
+});

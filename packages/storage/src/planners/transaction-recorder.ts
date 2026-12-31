@@ -232,6 +232,8 @@ function matchesConversationRowPredicate(
         obj['transcriptOnly'] === true
       )
         return false;
+      if (query.eventDecision && obj['role'] === 'assistant' && obj['displayText'] === '')
+        return false;
       if (query.eventDecision || query.outputReview) {
         const sourceRef = typeof obj['sourceRef'] === 'string' ? obj['sourceRef'] : '';
         const allowed =

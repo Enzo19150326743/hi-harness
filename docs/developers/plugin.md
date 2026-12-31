@@ -70,7 +70,17 @@ When you edit settings or enable or disable an npm plugin or a local trial, the 
 
 ### Runtime compatibility
 
-`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.1.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.2.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+
+Plugins that call device executors require Runtime API `^1.2.0` and `devices:invoke` in both package permissions and manifest capabilities. During activation, `context.devices?.list()` lists online devices for this account and agent whose adapter matches the plugin ID. Pass the returned ID to `context.devices.invoke(id, action, signal)`. Rediscover IDs after reconnecting. Observe the outcome after a timeout before repeating an action.
+
+Use `list({ includePaired: true })` to also show the owner's paired Android and iOS devices without a matching connection. These entries have `connected: false` and a display-only ID. When available, `online` reports the phone's connection to the Runtime. A connected executor can answer a read-only `status` request without reserving the device.
+
+With `hi-cua` 1.4.0 and updated Android or iOS Simulator adapters, send `{ type: 'observe' }` to read the current screen or `{ type: 'windows' }` for metadata only. The frame or window entry supplies the actual `appId`, `windowId`, `width` and `height`. Use those IDs for input. After a handoff, read the screen again before sending input to the new app. For a targeted observation, include both IDs as before. Mac requires a window target.
+
+If `open` times out, inspect `foregroundAppId` and `windows`. Send `{ type: 'key', key: 'home' }` without a window target on mobile. Android also accepts `back` and `recents`. Opening `com.hiharness.mobile` can return the user to hi harness. Its UI cannot be observed or controlled. The iOS Simulator enforces its configured app allowlist, including for the Home Screen.
+
+The `hi-cua` adapters accept `double_click` and `long_press` at `x`, `y`, and `swipe` and `drag` between two points in the observed window. For example, an upward swipe uses `{ type: 'swipe', appId, windowId, fromX: 100, fromY: 300, toX: 100, toY: 80 }`. Use logical coordinates from the top left. On Mac this scrolls down in the background. The plugin sends each action in a sequence separately and checks the result before continuing.
 
 For registry installs and updates the Runtime checks the release metadata before downloading the archive, then checks the installed package before importing its JavaScript. An incompatible candidate leaves the installed version, configuration and enablement in place. An incompatible first install leaves the plugin uninstalled. `hh update --check` reports `incompatible_runtime` with the required range and the host API version. An invalid range is rejected.
 

@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { readLocalConfigText, removePrivateFile, writePrivateTextFile } from '@hi-harness/fs';
+import { join, relative } from 'node:path';
+import {
+  readLocalConfigText,
+  resolveCanonicalPath,
+  removePrivateFile,
+  writePrivateTextFile,
+} from '@hi-harness/fs';
 
 /** Borrow only a current access token. The original Codex remains responsible for renewal. */
 export async function readLocalCodexLogin() {
@@ -41,7 +46,12 @@ export async function readLocalCodexLogin() {
 /** Share a current access token with child CLIs in the host-owned isolated home. */
 export async function prepareLocalCodexLogin(codexHome: string, accountKey?: string) {
   const login = await readLocalCodexLogin();
-  const isolated = resolve(codexHome) !== join(homedir(), '.codex');
+  // A directory alias of the host must never receive or lose a snapshot.
+  const [home, host] = await Promise.all([
+    resolveCanonicalPath(codexHome),
+    resolveCanonicalPath(join(homedir(), '.codex')),
+  ]);
+  const isolated = relative(host, home) !== '';
   if (accountKey && login?.accountKey !== accountKey) {
     // This private home belongs to the opted-in account. Drop its expired snapshot.
     if (isolated) await removePrivateFile(join(codexHome, 'auth.json'));

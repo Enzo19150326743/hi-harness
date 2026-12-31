@@ -12,7 +12,8 @@ import {
 import { createOutputService, builtinOutputDeclarations } from '@hi-harness/notifications';
 import { deliverCard, presentArtifactsInput } from '@hi-harness/tools';
 import { createPromptService } from '@hi-harness/prompts';
-import type { ConversationService } from '@hi-harness/conversations';
+import { readRunEventChecks, type ConversationService } from '@hi-harness/conversations';
+import { changedEventCheck } from '@hi-harness/memory/generation';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
@@ -164,6 +165,8 @@ export function createUnifiedOutput(options: {
       options.readOutputReplies!(context, candidates[0]!, input.recheck?.messageId, signal);
     return { read, eventAt: candidates[0]!.timestamp };
   }
+  const onOutputError = () =>
+    console.warn('Output processing failed; persisted request retained for reconciliation');
   const outputs = createOutputService({
     digest: {
       main: async (context) => (await conversations.main(context)).conversationId,
@@ -215,6 +218,35 @@ export function createUnifiedOutput(options: {
           origin.replyToRunId,
         );
         direct ||= original?.trigger.kind === 'human';
+      }
+      // A Main event check cites its source message first. The citation alone
+      // is not proof: the host must have offered the check to this very run.
+      const ref = input.evidenceRefs?.[0];
+      const trigger = origin.trigger;
+      if (
+        !direct &&
+        ref &&
+        trigger?.kind === 'event' &&
+        (conversation.purpose ?? 'main') === 'main' &&
+        input.reason === 'update' &&
+        input.content.type === 'text' &&
+        !input.actions &&
+        (!input.itemRef || input.itemRef.type === 'event')
+      ) {
+        const stale = await storage.transaction(context, async (tx) => {
+          const checks = await readRunEventChecks(tx, context, origin.runId);
+          const matches = checks?.filter(
+            (check) =>
+              check.deliveryId === trigger.sourceId &&
+              check.messageId === ref &&
+              (!input.itemRef || check.eventId === input.itemRef.id) &&
+              (!input.recheck?.eventId || input.recheck.eventId === check.eventId),
+          );
+          if (matches?.length !== 1) return false;
+          const { memoryId, version } = matches[0]!;
+          return changedEventCheck(tx, memoryId, version, options.now?.().getTime() ?? Date.now());
+        });
+        if (stale) return { direct, valid: false, reason: 'item_changed', evidence: null };
       }
       let goalId = conversation.goalId;
       let deadline: string | undefined;
@@ -546,16 +578,19 @@ export function createUnifiedOutput(options: {
     },
     changed: (context, origin) =>
       conversations.notifyRunUpdated(context, origin.conversationId, origin.runId),
+    // The shared 8-slot SchedulerClock wakes due outputs; release its slot as soon as the timer
+    // fires so background output reviews only contend on OutputService's own fair review slots.
     schedule(context, key, at, callback) {
       const scheduler = options.scheduler();
       if (!scheduler) throw new ApplicationError('unavailable', 'Output scheduling unavailable');
-      scheduler.clock.schedule(context, key, Date.parse(at), callback);
+      scheduler.clock.schedule(context, key, Date.parse(at), async () => {
+        void callback().catch(onOutputError);
+      });
     },
     cancel(context, key) {
       options.scheduler()?.clock.cancel(context, key);
     },
-    onError: () =>
-      console.warn('Output processing failed; persisted request retained for reconciliation'),
+    onError: onOutputError,
   });
   for (const declaration of builtinOutputDeclarations)
     outputs.register({

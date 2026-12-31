@@ -13,6 +13,7 @@ import {
   isBackgroundPauseReason,
   modelUsageSourceForTrigger,
   allowsFreshBackgroundTool,
+  backgroundPauseFor,
   RuntimeRecoveringError,
   canQuoteMessage,
   MessageQuoteInputSchema,
@@ -38,7 +39,7 @@ import {
 } from '@hi-harness/contracts';
 import { conversationMessageKey, type StorageTransaction } from '@hi-harness/storage';
 import { createExecutionService, executionRunId } from '@hi-harness/execution';
-import { compileConversationContext } from '@hi-harness/context';
+import { compileConversationContext, isCurrentUserProfile } from '@hi-harness/context';
 import type { RuntimeConversationOptions, ChatService } from './chat-api.js';
 import type {
   ConversationContextPort,
@@ -47,6 +48,7 @@ import type {
   ConversationRunUpdate,
 } from './ports.js';
 import {
+  BackgroundRecheck,
   ContinuationUnavailable,
   ConversationPreparationError,
   createManagedConversationService,
@@ -69,6 +71,7 @@ import {
   type TranscriptBinding,
 } from './session-transcript.js';
 import { createNativeImagePages } from './native-image-pages.js';
+import { goalTaskRevision } from './work-requests.js';
 import type { Work } from './conversation-rows.js';
 
 /** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
@@ -82,14 +85,17 @@ interface NativeRecord {
   /** Native text item → recorded message id, so replace/append updates one message. */
   items: Record<string, string>;
   followupDraftIds?: readonly string[];
+  eventChecks?: ContextPack['eventChecks'];
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
   memoryContext?: MemoryContextWindow;
+  isolatedBackground?: true;
   compactionCount?: number;
 }
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
   runId: string;
+  reuseBackground?: true;
   continuationKey?: string;
   compactionGeneration?: number;
   goal?: GoalContextSnapshot;
@@ -115,6 +121,8 @@ interface LiveSession {
   configurationWithoutSystemPrompt: string;
   pendingHandoff?: true;
   hasSuccessfulRun?: true;
+  /** Only the latest scheduled inputs seen by this process on this exact binding. */
+  residentBackgroundRunIds?: readonly string[];
   promptUpdateUnconfirmed?: true;
   unconfirmedRunId?: string;
   /** Session context last sent in full to this native session. */
@@ -157,6 +165,16 @@ function rejectedBeforeStart({ events }: ConversationRunDetail) {
     last.failureReason === 'runtime_rejected' &&
     !events.some((event) => event.nativeRunId)
   );
+}
+
+/** Read the bounded evidence stored with the run, even after its frozen request is retired. */
+export async function readRunEventChecks(
+  tx: StorageTransaction,
+  context: RequestContext,
+  runId: string,
+) {
+  const record = await tx.get<NativeRecord>(records, runId);
+  return record?.value.principalId === context.principalId ? record.value.eventChecks : undefined;
 }
 
 async function readRun(tx: StorageTransaction, context: RequestContext, runId: string) {
@@ -351,25 +369,31 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             input.binding?.bindingId === current.view.sessionId
           ? current.contextSnapshot
           : undefined;
-      const persisted = await options.storage.transaction(context, async (tx) => {
-        const [budget, memory] = await Promise.all([
-          input.background?.sessionPolicy === 'fresh'
-            ? undefined
-            : tx.get<{ stage: NonNullable<ContextPack['backgroundBudgetStage']> }>(
+      const isFreshBackground = input.background?.sessionPolicy === 'fresh';
+      const persisted = isFreshBackground
+        ? { budgetStage: undefined, memoryWindow: undefined }
+        : await options.storage.transaction(context, async (tx) => {
+            const [budget, memory] = await Promise.all([
+              tx.get<{ stage: NonNullable<ContextPack['backgroundBudgetStage']> }>(
                 budgetFeedback,
                 input.conversation.conversationId,
               ),
-          tx.get<MemoryContextWindow>(memoryContextCollection, input.conversation.conversationId),
-        ]);
-        return { budgetStage: budget?.value.stage, memoryWindow: memory?.value };
-      });
-      const previousMemoryContextWindow = steering
-        ? (current.pendingContext?.memory ?? persisted.memoryWindow)
-        : (persisted.memoryWindow ??
-          (current?.principalId === context.principalId &&
-          input.binding?.bindingId === current.view.sessionId
-            ? current.memoryContext
-            : undefined));
+              tx.get<MemoryContextWindow>(
+                memoryContextCollection,
+                input.conversation.conversationId,
+              ),
+            ]);
+            return { budgetStage: budget?.value.stage, memoryWindow: memory?.value };
+          });
+      const previousMemoryContextWindow = isFreshBackground
+        ? undefined
+        : steering
+          ? (current.pendingContext?.memory ?? persisted.memoryWindow)
+          : (persisted.memoryWindow ??
+            (current?.principalId === context.principalId &&
+            input.binding?.bindingId === current.view.sessionId
+              ? current.memoryContext
+              : undefined));
       const previousMemoryContext = previousMemoryContextWindow?.entries.map((entry) => entry.hash);
       const previousBudgetStage = persisted.budgetStage;
       const profileId =
@@ -387,6 +411,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           ? schema.properties
           : undefined;
       const eventPaging =
+        input.eventPaging !== false &&
         selectedProfile?.hostTools !== false &&
         !(input.background?.sessionPolicy === 'fresh' && eventReader?.interactiveOnly) &&
         properties &&
@@ -909,6 +934,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
   }
   const execution = createExecutionService({
+    ...(options.maxConcurrentRuns !== undefined && {
+      maxConcurrentRuns: options.maxConcurrentRuns,
+    }),
     storage: options.storage,
     runtimes: options.runtimes,
     async onEvent(context, owner, runId, event) {
@@ -1032,10 +1060,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         if (event.type === 'context_compacted') {
           ledger.compactionCount = (ledger.compactionCount ?? 0) + 1;
           delete ledger.memoryContext;
-          const storedMemory = await tx.get(memoryContextCollection, detail.run.conversationId);
-          if (storedMemory) await tx.delete(memoryContextCollection, detail.run.conversationId);
+          if (!ledger.isolatedBackground) {
+            const storedMemory = await tx.get(memoryContextCollection, detail.run.conversationId);
+            if (storedMemory) await tx.delete(memoryContextCollection, detail.run.conversationId);
+          }
         }
-        if (event.type === 'terminal' && event.state === 'succeeded' && ledger.memoryContext) {
+        if (
+          event.type === 'terminal' &&
+          event.state === 'succeeded' &&
+          ledger.memoryContext &&
+          !ledger.isolatedBackground
+        ) {
           const storedMemory = await tx.get<MemoryContextWindow>(
             memoryContextCollection,
             detail.run.conversationId,
@@ -1144,6 +1179,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ) {
           delete current.goalContextSnapshot;
           current.contextSnapshot = null;
+          delete current.residentBackgroundRunIds;
           delete current.memoryContext;
           current.pendingContext = {
             runId,
@@ -1162,6 +1198,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           current.view.sessionId === recorded.sessionId &&
           current.pendingContext?.runId === runId
         ) {
+          // A scheduled turn may open Main before the first ordinary turn. Keep
+          // only the five loops the restore summary would otherwise replay in full.
+          if (event.state === 'succeeded' && current.pendingContext.reuseBackground)
+            current.residentBackgroundRunIds = [
+              ...(current.residentBackgroundRunIds ?? []),
+              runId,
+            ].slice(-5);
+          else delete current.residentBackgroundRunIds;
           if (event.state === 'unknown_outcome') current.unconfirmedRunId = runId;
           else if (current.unconfirmedRunId === runId) delete current.unconfirmedRunId;
           if (event.state === 'succeeded') {
@@ -1251,6 +1295,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           : [],
     };
   }
+  async function checkBackground(context: RequestContext, request: ConversationRunRequest) {
+    await options.authorizeDispatch?.(context);
+    if (
+      options.canStartBackground &&
+      modelUsageSourceForTrigger(request.trigger) === 'background'
+    ) {
+      // The queue owns pause reasons and retries when the budget store is unavailable.
+      const admission = await options.canStartBackground(context).catch(() => false);
+      if (backgroundPauseFor(admission)) throw new BackgroundRecheck('paused');
+    }
+    const goal = request.context.goalContextSnapshot;
+    if (goal && options.goalState && !request.context.replyToRunId) {
+      const current = await options.goalState(context, goal.goalId);
+      const state = typeof current === 'string' ? current : current.state;
+      if (state !== 'active')
+        throw new BackgroundRecheck(state === 'paused' ? 'paused' : 'cancelled');
+      if (typeof current !== 'string' && current.revision !== goal.revision)
+        throw new BackgroundRecheck('changed');
+    }
+    if (!(await isCurrentUserProfile(request.context))) throw new BackgroundRecheck('changed');
+  }
   const port = traceServiceObject<ConversationExecutionPort>('conversation.execution', {
     async submit(context, request) {
       if (dataScopeKey(context.scope) !== dataScopeKey(request.context.scope))
@@ -1272,7 +1337,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       )
         throw new ConversationPreparationError(new Error(backgroundExpired));
       const fresh = request.background?.sessionPolicy === 'fresh';
+      // A plugin can delay compilation. Opening or updating a live session can also yield.
+      if (request.background)
+        await checkBackground(context, request).catch((error: unknown) => {
+          if (error instanceof BackgroundRecheck) throw error;
+          throw new ConversationPreparationError(error);
+        });
       const incremental = request.historyMode === 'continuation';
+      const resident = request.residentBackgroundRunIds;
       const matchingContinuation = (requireSnapshot: boolean) => {
         if (fresh || request.historyMode === 'restore' || !request.context.continuation)
           return undefined;
@@ -1288,15 +1360,19 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           candidate.configuration !== runtimeSessionConfigurationKey(request.context.runtime)
         )
           return undefined;
+        if (resident)
+          return resident.every((id) => candidate.residentBackgroundRunIds?.includes(id))
+            ? candidate
+            : undefined;
         if (!requireSnapshot && request.background) return candidate;
         return request.context.continuationKey !== undefined &&
           candidate.continuationKey === request.context.continuationKey
           ? candidate
           : undefined;
       };
-      const retained = incremental ? matchingContinuation(true) : undefined;
-      // An incremental compilation omitted history. Only rebuild before creating a dispatch ledger.
-      if (incremental && !retained) throw new ContinuationUnavailable();
+      const retained = incremental || resident ? matchingContinuation(true) : undefined;
+      // Rebuild a request with omitted history only before creating a dispatch ledger.
+      if ((incremental || resident) && !retained) throw new ContinuationUnavailable();
       // Keep the frozen request and its idempotency hash independent of the native handoff.
       const dispatchContext = { ...request.context };
       const session =
@@ -1314,16 +1390,21 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const sessionKey = fresh
         ? backgroundKey(context, id)
         : identity(context, request.owner.conversationId);
-      if (
-        request.background?.latestStartAt !== undefined &&
-        Date.now() >= request.background.latestStartAt
-      ) {
+      try {
+        if (request.background) await checkBackground(context, request);
+        if (
+          request.background?.latestStartAt !== undefined &&
+          Date.now() >= request.background.latestStartAt
+        )
+          throw new Error(backgroundExpired);
+      } catch (error) {
         const current = live.get(sessionKey);
-        if (fresh && current) {
+        if (fresh && current && current.view === session) {
           await current.adapter.closeSession(current.session);
           live.delete(sessionKey);
         }
-        throw new ConversationPreparationError(new Error(backgroundExpired));
+        if (error instanceof BackgroundRecheck) throw error;
+        throw new ConversationPreparationError(error);
       }
       const introducedDrafts =
         (request.background
@@ -1348,20 +1429,27 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       );
       const entry = live.get(sessionKey);
       // Reading session history above can yield to a session replacement or configuration change.
+      if (resident && matchingContinuation(true) !== retained) throw new ContinuationUnavailable();
+      // The first ordinary turn still needs its full persona, history and initial memories.
       const continued =
-        !!entry && entry.view === session && matchingContinuation(incremental) === entry;
+        !resident &&
+        !!entry &&
+        entry.view === session &&
+        matchingContinuation(incremental) === entry;
       if (incremental && !continued) throw new ContinuationUnavailable();
-      const memoryWindow = extractMemoryWindow(request.context, continued);
+      const memoryWindow = fresh ? undefined : extractMemoryWindow(request.context, continued);
       const ledger: NativeRecord = {
         principalId: context.principalId,
         ...(request.context.artifactRoot && { artifactRoot: request.context.artifactRoot }),
         requestHash: hash(request),
+        ...(fresh ? { isolatedBackground: true as const } : {}),
         ...(!fresh && request.context.backgroundBudgetStage
           ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
           : {}),
         ...(memoryWindow ? { memoryContext: memoryWindow } : {}),
         binding,
         items: {},
+        ...(request.context.eventChecks?.length && { eventChecks: request.context.eventChecks }),
         ...(followupDrafts.length
           ? { followupDraftIds: followupDrafts.map((draft) => draft.draftId) }
           : {}),
@@ -1439,6 +1527,17 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
                 await indexTranscriptMessage(tx, row.value, { binding: entry.transcript });
             }
           }
+          if (request.background) {
+            const work = await tx.get<Work>('conversation-work', request.requestKey);
+            if (work?.value.cancelRequested) throw new BackgroundRecheck('cancelled');
+            const goal = request.context.goalContextSnapshot;
+            if (
+              goal &&
+              request.goalTaskRevision !== undefined &&
+              (await goalTaskRevision(tx, goal.goalId)) !== request.goalTaskRevision
+            )
+              throw new BackgroundRecheck('changed');
+          }
           await tx.put(records, { id, expectedRevision: null, value: ledger });
           await putRunDetail(tx, record);
         })
@@ -1448,6 +1547,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
             await current.adapter.closeSession(current.session);
             live.delete(sessionKey);
           }
+          if (error instanceof BackgroundRecheck) throw error;
           throw new ConversationPreparationError(error);
         });
       // A live native session already holds the session context and history.
@@ -1455,6 +1555,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         continuation,
         continuationKey,
         followupDrafts: _drafts,
+        eventChecks: _eventChecks,
         freshBackground: _compilerFresh,
         backgroundTask: _compilerTask,
         recalledMemories: _recalledMemories,
@@ -1485,6 +1586,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         entry.pendingContext = {
           runId: id,
           ...(continuationKey !== undefined && !request.background && { continuationKey }),
+          ...(request.background?.sessionPolicy === 'reuse' && { reuseBackground: true as const }),
           compactionGeneration: 0,
           ...(request.context.backgroundBudgetStage
             ? { backgroundBudgetStage: request.context.backgroundBudgetStage }
@@ -1508,6 +1610,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ].join('\n\n');
       const submittedAt = new Date().toISOString();
       await execution.submit(context, {
+        priority: !request.background && runTrigger.kind === 'human' ? 'interactive' : 'background',
         owner: request.owner,
         idempotencyKey: request.requestKey,
         runtimeProfileId: request.runtimeProfileId,
@@ -1687,6 +1790,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       storage: options.storage,
       execution: port,
       context: compiler,
+      residentBackgroundRuns(context, conversation, binding) {
+        if (!sourceCompiler.supportsIncrementalHistory) return;
+        return liveContinuationSession(
+          context,
+          conversation.conversationId,
+          conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default',
+          binding.bindingId,
+          true,
+        )?.residentBackgroundRunIds;
+      },
       canContinue(context, conversation, binding) {
         return (
           sourceCompiler.supportsIncrementalHistory === true &&
@@ -1735,7 +1848,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         reportError(context, runtime ?? '', scene, error);
       },
       runtimeProfileId: options.runtimeProfileId ?? 'default',
-      ...(options.goalState ? { goalState: options.goalState } : {}),
+      ...(options.goalState
+        ? {
+            goalState: async (context: RequestContext, id: string) => {
+              const goal = await options.goalState!(context, id);
+              return typeof goal === 'string' ? goal : goal.state;
+            },
+          }
+        : {}),
       authorizeDispatch:
         options.authorizeDispatch ??
         (async (context) => {
@@ -1745,6 +1865,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       ...(options.preparationTimeoutMs === undefined
         ? {}
         : { preparationTimeoutMs: options.preparationTimeoutMs }),
+      ...(options.maxWakeContinueAttempts === undefined
+        ? {}
+        : { maxWakeContinueAttempts: options.maxWakeContinueAttempts }),
+      ...(options.maxAutomationHops === undefined
+        ? {}
+        : { maxAutomationHops: options.maxAutomationHops }),
       onPreparationAborted: async (context, conversationId) => {
         const current = live.get(identity(context, conversationId));
         if (current?.principalId !== context.principalId) return;
@@ -1755,6 +1881,11 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       },
     },
     {
+      async hasRunRecord(tx, work) {
+        const { conversationId, turnId } = work.view;
+        const id = executionRunId(work.origin, { kind: 'conversation', conversationId }, turnId);
+        return !!(await tx.get(records, id));
+      },
       sidechatRuntimeIds,
       permissionModes: (context, profileId) =>
         permissionModes(
@@ -1843,25 +1974,40 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (!conversation) return null;
     const details = (state.runtimeRuns ?? []).filter((d) => d.run.conversationId === id);
     const turns = state.turns.filter((t) => t.conversationId === id);
-    const pausedTurn = turns.find(
-      (turn) => turn.state === 'queued' && isBackgroundPauseReason(turn.reason),
-    );
+    const mainTurns = turns.filter((t) => !t.isolatedBackground);
+    const isPausedTurn = (turn: (typeof turns)[number]) =>
+      turn.state === 'queued' && isBackgroundPauseReason(turn.reason);
+    const pausedTurn = mainTurns.find(isPausedTurn) ?? turns.find(isPausedTurn);
     const pauseReason = pausedTurn?.reason;
     const backgroundPause =
       pausedTurn?.backgroundPause ??
       (isBackgroundPauseReason(pauseReason) ? { reason: pauseReason } : undefined);
-    const lastExecuted = turns.filter((turn) => turn.state !== 'queued').at(-1);
-    const unconfirmed =
-      lastExecuted?.state === 'failed' &&
-      (lastExecuted.reason === unconfirmedExecution ||
-        details.some(
-          ({ run }) => run.runId === lastExecuted.runId && run.status === 'unknown_outcome',
-        ));
-    const latest =
-      turns.find((t) => !['queued', 'succeeded', 'failed', 'cancelled'].includes(t.state)) ??
-      (unconfirmed ? lastExecuted : undefined) ??
-      turns.find((t) => t.state === 'queued') ??
-      lastExecuted;
+    const isActiveTurn = (turn: (typeof turns)[number]) =>
+      !['queued', 'succeeded', 'failed', 'cancelled'].includes(turn.state);
+    const isUnconfirmedTurn = (turn: (typeof turns)[number] | undefined) =>
+      Boolean(
+        turn?.state === 'failed' &&
+          (turn.reason === unconfirmedExecution ||
+            details.some(
+              ({ run }) => run.runId === turn.runId && run.status === 'unknown_outcome',
+            )),
+      );
+    const latestExecutedTurn = (candidates: typeof turns) =>
+      candidates.filter((turn) => turn.state !== 'queued').at(-1);
+    const lastMainExecuted = latestExecutedTurn(mainTurns);
+    const mainPriority =
+      mainTurns.find(isActiveTurn) ??
+      (isUnconfirmedTurn(lastMainExecuted) ? lastMainExecuted : undefined) ??
+      mainTurns.find((t) => t.state === 'queued');
+    const isolateFreshProjection = (conversation.purpose ?? 'main') === 'main';
+    const lastAllExecuted = isolateFreshProjection ? lastMainExecuted : latestExecutedTurn(turns);
+    const latest = isolateFreshProjection
+      ? (mainPriority ?? lastMainExecuted)
+      : (mainPriority ??
+        turns.find(isActiveTurn) ??
+        (isUnconfirmedTurn(lastAllExecuted) ? lastAllExecuted : undefined) ??
+        turns.find((t) => t.state === 'queued') ??
+        lastAllExecuted);
     const sessions = await sessionHistory(context, id);
     const session = sessions.at(-1);
     const profileId =
@@ -2645,9 +2791,14 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     }
     if (previous.purpose === 'history') return (await snapshot(context, id))!;
     if (previous.purpose !== 'goal') reportRuntimeSelection(context, profileId);
-    // A local account can open Main before an API is saved. Starting Codex or Pi
+    // A profile can be selected before sign-in. Starting a native session
     // without a model fails the session, so wait until one is selected.
-    if ((selectedProfile.kind === 'pi' || selectedProfile.kind === 'codex') && !effectiveModel)
+    if (
+      (selectedProfile.kind === 'pi' ||
+        selectedProfile.kind === 'codex' ||
+        selectedProfile.kind === 'antigravity') &&
+      !effectiveModel
+    )
       return (await snapshot(context, id))!;
     await conversations.resume(context);
     const selected = await conversations.get(context, id);
@@ -2661,7 +2812,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     if (sameSelection || selectedProfile.deferSessionCreation)
       return (await snapshot(context, id))!;
     const state = await conversations.runtimeState(context, id);
-    if (!state.turns.length) {
+    if (!state.turns.some((turn) => !turn.isolatedBackground)) {
       const conversation = state.conversations[0]!;
       try {
         // Session initialization only needs runtime settings (model, permission, system prompt,
@@ -3425,7 +3576,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       conversations.getRecordedRun(context, conversationId, runId),
     async interrupt(context, id) {
       const { turns } = await conversations.runtimeState(context, id);
-      for (const turn of turns) await conversations.cancelTurn(context, id, turn.turnId);
+      const mainTurns = turns.filter((turn) => !turn.isolatedBackground);
+      const targets = mainTurns.length ? mainTurns : turns;
+      for (const turn of targets) await conversations.cancelTurn(context, id, turn.turnId);
     },
     async reconcile(context, id) {
       await conversations.reconcileTurn(context, id);
@@ -3450,19 +3603,28 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
     },
     async respondApproval(context, id, approvalId, decision, expectedRunId) {
       const { turns } = await conversations.runtimeState(context, id);
-      let turn = turns.find((item) => item.state === 'awaiting_approval');
+      const candidates =
+        expectedRunId !== undefined
+          ? turns.filter((item) => item.runId === expectedRunId)
+          : [
+              ...turns.filter((item) => !item.isolatedBackground),
+              ...turns.filter((item) => item.isolatedBackground),
+            ];
+      let turn = candidates.find((item) => item.state === 'awaiting_approval');
       // Narrow race-window fix: if a live run has already entered awaiting_approval before the turn
       // projection catches up, verify persisted run status instead of rejecting with conflict.
       // Intentionally kept standalone without runtime/session prewarm lifecycle changes.
       if (!turn?.runId) {
-        const active = turns.find(
-          (item) => item.runId && (item.state === 'starting' || item.state === 'running'),
-        );
-        if (active?.runId) {
+        for (const active of candidates) {
+          if (!active.runId || (active.state !== 'starting' && active.state !== 'running'))
+            continue;
           const found = await options.storage.transaction(context, (tx) =>
             readRun(tx, context, active.runId!),
           );
-          if (found?.detail.run.status === 'awaiting_approval') turn = active;
+          if (found?.detail.run.status === 'awaiting_approval') {
+            turn = active;
+            break;
+          }
         }
       }
       // Native request IDs can be reused by a subsequent run.

@@ -860,6 +860,7 @@ test('runtime digest uses explicit live replies and main chat without another mo
   subsequent.push({ id: 'reply', self: true, replyTo: 'ask', text: 'Tomorrow', sender: 'alice' });
   t.mock.timers.setTime(Date.parse(ask.nextReviewAt));
   await digestTimer(f, ask.requestId)();
+  await settled(service, ask.requestId);
   assert.equal(reviews, 2);
   assert.equal((await service.get(context, ask.requestId)).sourceReplyId, 'reply');
   assert.equal((await service.get(context, news.requestId)).deliveries[0].messageId, 'summary');

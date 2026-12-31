@@ -7,6 +7,7 @@ import type { NativeCliSetupStatus } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
 import type { MessageKey } from '../../i18n/locale-messages.js';
+import { AntigravityLogin } from './antigravity-login.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 
@@ -86,11 +87,13 @@ export function GeminiSetupCard({
       } else {
         setApiKey('');
         setRevealed(false);
-        setNotice(
-          action === 'clear'
-            ? 'settings.harnessSettings.geminiKeyCleared'
-            : 'settings.harnessSettings.geminiConfigureSuccess',
-        );
+        if (result.refreshFailed) setError('settings.harnessSettings.cliRefreshFailed');
+        else
+          setNotice(
+            action === 'clear'
+              ? 'settings.harnessSettings.geminiKeyCleared'
+              : 'settings.harnessSettings.geminiConfigureSuccess',
+          );
         onRefreshed();
       }
     } catch {
@@ -145,6 +148,14 @@ export function GeminiSetupCard({
               )}
             </span>
           </div>
+          {agy && setup.installed && !loadFailed && (
+            <AntigravityLogin
+              onSignedIn={onRefreshed}
+              key={JSON.stringify([setup.host, setup.user, setup.commandHint, setup.localRuntime])}
+              setup={setup}
+              disabled={disabled || busy !== null}
+            />
+          )}
           <p role="status">
             {!agy && (
               <>
@@ -156,14 +167,20 @@ export function GeminiSetupCard({
                 {' · '}
               </>
             )}
+            {(!agy || setup.providerConfigured) &&
+              t(
+                setup.apiKeyVerified
+                  ? 'settings.harnessSettings.geminiKeyVerified'
+                  : setup.providerConfigured
+                    ? 'settings.harnessSettings.geminiKeyUnverified'
+                    : 'settings.harnessSettings.geminiLoginUnverified',
+              )}
+            {(!agy || setup.providerConfigured) && ' · '}
             {t(
-              setup.apiKeyVerified
-                ? 'settings.harnessSettings.geminiKeyVerified'
-                : setup.providerConfigured
-                  ? 'settings.harnessSettings.geminiKeyUnverified'
-                  : 'settings.harnessSettings.geminiLoginUnverified',
+              setup.modelReady
+                ? 'settings.harnessSettings.modelResponded'
+                : 'settings.harnessSettings.geminiInferenceUnverified',
             )}
-            {!setup.modelReady && <> · {t('settings.harnessSettings.geminiInferenceUnverified')}</>}
           </p>
           {savedKey && (!canConfigure || unreadable) && <p>{savedKey}</p>}
 
@@ -184,7 +201,6 @@ export function GeminiSetupCard({
               )}
             </div>
           )}
-          {agy && !loadFailed && !unreadable && !setup.maskedCredential && <p>{t(signIn)}</p>}
         </section>
         {canConfigure && !unreadable && (
           <Disclosure
@@ -301,7 +317,7 @@ export function GeminiSetupCard({
             })}
           </p>
         )}
-        {setup.installed && !canConfigure && setup.commandHint && (
+        {!agy && setup.installed && !canConfigure && setup.commandHint && (
           <CliCode>{setup.commandHint}</CliCode>
         )}
         {notice && <p role="status">{t(notice)}</p>}

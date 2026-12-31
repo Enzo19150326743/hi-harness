@@ -1,0 +1,9 @@
+<resources>
+  <string name="hh_wifi_title">Background control pairing</string>
+  <string name="hh_wifi_code">6-digit pairing code</string>
+  <string name="hh_wifi_reply">Enter pairing code</string>
+  <string name="hh_wifi_hint">Enter the code from Wireless debugging here.</string>
+  <string name="hh_wifi_pairing">Pairing…</string>
+  <string name="hh_wifi_paired">Paired. Tap to return to hi harness.</string>
+  <string name="hh_wifi_failed">Pairing failed. Get a new code and try again.</string>
+</resources>

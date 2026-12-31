@@ -1,3 +1,4 @@
+import { managedCodexArgs } from './install/codex-entry.js';
 import { createHash } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -146,13 +147,10 @@ function configureRuntimeProfile(
         : { env: baseEnv };
     if (!installations) return launch;
     if (!selected) throw missingCliError();
-    const commandArgs = [...selected.args, ...(native.commandArgs ?? [])];
-    if (
-      kind === 'codex' &&
-      selected.command.endsWith('/CodexCLI.app/Contents/MacOS/codex') &&
-      !commandArgs.includes('--no-daemon')
-    )
-      commandArgs.push('--no-daemon');
+    const commandArgs =
+      kind === 'codex'
+        ? managedCodexArgs(selected, native)
+        : [...selected.args, ...(native.commandArgs ?? [])];
     return {
       ...launch,
       ...(kind === 'workbuddy' && {
@@ -189,6 +187,7 @@ function configureRuntimeProfile(
     ...base,
     ...(sidechatForks && { sidechatForks }),
     managedCredentials:
+      configured.kind === 'codex' ||
       configured.kind === 'workbuddy' ||
       configured.kind === 'kimi' ||
       (!!geminiRoot && (configured.kind === 'antigravity' || configured.kind === 'gemini')),

@@ -229,6 +229,43 @@ export function createRuntimeModelSettings(options: {
     return key;
   }
   const api: RuntimeModelSettings = {
+    async testResponses(input) {
+      const parsed = credentialSchema.options[0]
+        .extend({ baseUrl: inputSchema.shape.baseUrl, model: text })
+        .safeParse(input);
+      if (!parsed.success)
+        throw new ApplicationError('invalid_request', 'Invalid Responses provider');
+      const { baseUrl, apiKey, model } = parsed.data;
+      const response = await fetch(baseUrl.replace(/\/+$/, '') + '/responses', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(12000),
+        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          input: [{ role: 'user', content: 'Reply OK.' }],
+          store: false,
+          max_output_tokens: 32,
+        }),
+      }).catch(() => null);
+      if (!response) return { ok: false, reason: 'network' };
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { ok: false, httpStatus: response.status };
+      }
+      const result = z
+        .object({ status: z.literal('completed'), output: z.array(z.unknown()) })
+        .safeParse(await response.json().catch(() => null));
+      const message = z.object({
+        type: z.literal('message'),
+        content: z
+          .array(z.object({ type: z.literal('output_text'), text: z.string().min(1) }))
+          .min(1),
+      });
+      return result.success && result.data.output.some((item) => message.safeParse(item).success)
+        ? { ok: true }
+        : { ok: false, reason: 'protocol' };
+    },
     async discoverGptModels(context, input) {
       return (await api.discoverModelCatalog(context, input)).map(({ id }) => id);
     },

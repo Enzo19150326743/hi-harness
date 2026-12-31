@@ -1,5 +1,6 @@
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
+import { Disclosure } from '@heroui/react/disclosure';
 import type { KimiLoginRegion, NativeCliSetupStatus } from '@hi-harness/contracts';
 import { useEffect, useRef, useState } from 'react';
 import { client } from '../../host/chat-client.js';
@@ -47,6 +48,7 @@ export function KimiSetupCard({
   const [regionTouched, setRegionTouched] = useState(false);
   const [pending, setPending] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [loginError, setLoginError] = useState<{ id: number }>();
   const [copiedTarget, setCopiedTarget] = useState<'command' | 'code'>();
   const [copyError, setCopyError] = useState<{ id: number }>();
@@ -120,6 +122,7 @@ export function KimiSetupCard({
         setPending(false);
         if (result.modelReady) {
           setLoginError(undefined);
+          setDetailsOpen(false);
           refresh.current?.();
         } else {
           setLoginError({ id: ++eventSeq.current });
@@ -190,7 +193,10 @@ export function KimiSetupCard({
       if (!running) loginRef.current = undefined;
       setSetup(result.setup);
       setPending(running);
-      if (result.status === 'completed') refresh.current?.();
+      if (result.status === 'completed') {
+        setDetailsOpen(false);
+        refresh.current?.();
+      }
       if (result.status === 'failed') setLoginError({ id: ++eventSeq.current });
     } catch {
       if (id === generation.current) {
@@ -230,48 +236,65 @@ export function KimiSetupCard({
         ? t('settings.harnessSettings.kimiCliMissing')
         : undefined;
 
-  const content = (
+  const signedIn =
+    !compact && (status === 'ready' || (status === 'checking' && setup?.modelReady === true));
+  const regionLabel = t(
+    region === 'global'
+      ? 'settings.harnessSettings.kimiRegionGlobal'
+      : 'settings.harnessSettings.kimiRegionCn',
+  );
+  const showRegionSummary = Boolean(setup?.region || regionTouched);
+  const accountSummary = pending
+    ? t('settings.harnessSettings.kimiLoginPending')
+    : showRegionSummary
+      ? `${t('settings.connections.signedIn')} · ${regionLabel}`
+      : t('settings.connections.signedIn');
+
+  const controls = (
     <>
-      <p>{t('settings.harnessSettings.kimiSignIn')}</p>
-      <div
-        className="cr-row cr-kimi-region"
-        role="group"
-        aria-label={t('settings.harnessSettings.kimiRegionLabel')}
-      >
+      <div className="cr-kimi-region">
         <span className="cr-kimi-region-label">
           {t('settings.harnessSettings.kimiRegionLabel')}
         </span>
-        <Button
-          size="sm"
-          variant={region === 'mainland-cn' ? 'primary' : 'secondary'}
-          aria-pressed={region === 'mainland-cn'}
-          isDisabled={pending || busy || disabled}
-          onPress={() => chooseRegion('mainland-cn')}
+        <div
+          className="cr-kimi-region-options"
+          role="group"
+          aria-label={t('settings.harnessSettings.kimiRegionLabel')}
         >
-          {t('settings.harnessSettings.kimiRegionCn')}
-        </Button>
-        <Button
-          size="sm"
-          variant={region === 'global' ? 'primary' : 'secondary'}
-          aria-pressed={region === 'global'}
-          isDisabled={pending || busy || disabled}
-          onPress={() => chooseRegion('global')}
-        >
-          {t('settings.harnessSettings.kimiRegionGlobal')}
-        </Button>
-      </div>
-      {canSignInInApp && (
-        <div className="cr-row cr-kimi-login-actions">
           <Button
             size="sm"
-            variant={pending || status === 'ready' ? 'secondary' : 'primary'}
+            variant="ghost"
+            className="cr-kimi-region-btn"
+            aria-pressed={region === 'mainland-cn'}
+            isDisabled={pending || busy || disabled}
+            onPress={() => chooseRegion('mainland-cn')}
+          >
+            {t('settings.harnessSettings.kimiRegionCn')}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            className="cr-kimi-region-btn"
+            aria-pressed={region === 'global'}
+            isDisabled={pending || busy || disabled}
+            onPress={() => chooseRegion('global')}
+          >
+            {t('settings.harnessSettings.kimiRegionGlobal')}
+          </Button>
+        </div>
+      </div>
+      {canSignInInApp && (
+        <div className="cr-kimi-login-actions">
+          <Button
+            size="sm"
+            variant={pending || signedIn ? 'secondary' : 'primary'}
             isDisabled={busy || disabled}
             onPress={() => void toggleSignIn()}
           >
             {t(
               pending
                 ? 'settings.connections.cancel'
-                : status === 'ready'
+                : signedIn
                   ? 'settings.harnessSettings.kimiReloginButton'
                   : 'settings.harnessSettings.kimiLoginButton',
             )}
@@ -286,7 +309,7 @@ export function KimiSetupCard({
       {pending && (verificationUrl || userCode) && (
         <div className="cr-kimi-device" role="status">
           <p>{t('settings.harnessSettings.kimiDeviceFallback')}</p>
-          <div className="cr-row cr-kimi-device-row">
+          <div className="cr-kimi-device-row">
             {verificationUrl && (
               <a href={verificationUrl} target="_blank" rel="noreferrer">
                 {t('settings.harnessSettings.kimiOpenVerificationUrl')}
@@ -312,7 +335,7 @@ export function KimiSetupCard({
           </div>
         </div>
       )}
-      <div className="cr-row cr-kimi-command">
+      <div className="cr-kimi-command">
         <CliCode>{commandText}</CliCode>
         <Button
           size="sm"
@@ -326,12 +349,17 @@ export function KimiSetupCard({
           )}
         </Button>
       </div>
-      <p>{t('settings.harnessSettings.kimiModelDiscoveryNote')}</p>
-      <p>
+      <p className="cr-kimi-note">{t('settings.harnessSettings.kimiModelDiscoveryNote')}</p>
+      <p className="cr-kimi-docs">
         <a href={KIMI_DOCS_URL} target="_blank" rel="noreferrer">
           {t('settings.harnessSettings.kimiDocsLink')}
         </a>
       </p>
+    </>
+  );
+
+  const toasts = (
+    <>
       {blockingKind && blockingMessage && dismissedKey !== blockingKind && (
         <FeedbackToast blocking onDismiss={() => setDismissedKey(blockingKind)}>
           {blockingMessage}
@@ -360,10 +388,61 @@ export function KimiSetupCard({
     </>
   );
 
-  if (compact) return <div className="cr-kimi-guidance">{content}</div>;
+  if (compact) {
+    return (
+      <div className="cr-kimi-guidance">
+        <p className="cr-kimi-note">{t('settings.harnessSettings.kimiSignIn')}</p>
+        {controls}
+        {toasts}
+      </div>
+    );
+  }
+
+  if (signedIn) {
+    return (
+      <div className="grouped-settings cr-groups">
+        <Card className="settings-group cr-account-group">
+          <Disclosure
+            className="cr-signed cr-kimi-signed"
+            isExpanded={pending || detailsOpen}
+            onExpandedChange={(open) => {
+              if (!pending) setDetailsOpen(open);
+            }}
+          >
+            <Disclosure.Heading>
+              <Disclosure.Trigger className="cr-navigation">
+                <span className="cr-account-label">
+                  <span>{t('settings.harnessSettings.kimiAccount')}</span>
+                  <small>{accountSummary}</small>
+                </span>
+                <span className="rt-value">{t('settings.models.manage')}</span>
+                <Disclosure.Indicator />
+              </Disclosure.Trigger>
+            </Disclosure.Heading>
+            <Disclosure.Content>
+              <Disclosure.Body className="cr-section cr-kimi-guidance cr-kimi-signed-body">
+                {controls}
+              </Disclosure.Body>
+            </Disclosure.Content>
+          </Disclosure>
+          {toasts}
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="grouped-settings cr-groups">
-      <Card className="settings-group cr-section cr-kimi-guidance">{content}</Card>
+      <Card className="settings-group cr-account-group">
+        <section className="cr-section cr-kimi-guidance">
+          <div className="cr-copy">
+            <h3>{t('settings.harnessSettings.kimiAccount')}</h3>
+            <p>{t('settings.harnessSettings.kimiSignIn')}</p>
+          </div>
+          {controls}
+          {toasts}
+        </section>
+      </Card>
     </div>
   );
 }

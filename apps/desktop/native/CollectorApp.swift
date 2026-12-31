@@ -166,8 +166,41 @@ struct Receipt: Decodable { let eventId: String; let status: String }
 }
 
 @main struct CollectorApp {
+    // Remember the source, never a second copy of the token. Bind capture to the
+    // original pairing and data directory, not just to a replaceable file path.
+    private static func fileKey(_ directory: URL) -> String {
+        "gatewayFile:" + directory.standardizedFileURL.path
+    }
+    private static func pairing(_ config: CollectorConfig) -> String {
+        let fields = [config.url, config.token, config.connectionId, config.deviceId, config.agentId ?? ""]
+        return Data(SHA256.hash(data: Data(fields.joined(separator: "\u{0}").utf8))).base64EncodedString()
+    }
+    static func rememberFile(_ path: String, descriptor: Bool, directory: URL, config: CollectorConfig, capture: Bool) {
+        let record: [String: Any] = ["path": path, "descriptor": descriptor,
+                                     "capture": capture ? pairing(config) : "",
+                                     "direct": descriptor && UserDefaults.standard.string(forKey: "runtimeConnectionDirectory") == directory.path]
+        UserDefaults.standard.set(record, forKey: fileKey(directory))
+    }
+    static func restoredFile(in directory: URL) throws -> (config: CollectorConfig, capture: Bool)? {
+        guard let record = UserDefaults.standard.dictionary(forKey: fileKey(directory)),
+              let path = record["path"] as? String, let descriptor = record["descriptor"] as? Bool else { return nil }
+        let data = try Data(contentsOf: URL(fileURLWithPath: path))
+        let config: CollectorConfig
+        if descriptor {
+            let connection = try JSONDecoder().decode(RuntimeConnection.self, from: data)
+            let root = record["direct"] as? Bool == true
+                ? directory : directory.appendingPathComponent("connections")
+            config = try connection.configuration(in: root)
+        } else {
+            config = try JSONDecoder().decode(CollectorConfig.self, from: data)
+            try validate(config)
+        }
+        return (config, (record["capture"] as? String) == pairing(config))
+    }
+
     @MainActor static var petAppLink: DesktopPetAppLink?
     @MainActor static var desktop: DesktopWindow?
+    @MainActor static var disconnected: DisconnectedDesktop?
     #if !HH_STANDALONE_CLIENT
     @MainActor static var installed: InstalledApplication?
     #endif
@@ -250,49 +283,80 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         #endif
         let explicitConnection = connectionIndex.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
         let legacyConfig = index.flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
-        var descriptor = explicitConnection ?? UserDefaults.standard.string(forKey: "runtimeConnectionFile")
-        var configPath = legacyConfig ?? UserDefaults.standard.string(forKey: "desktopConfigPath")
-        if legacyConfig == nil && (descriptor != nil || configPath == nil) {
+        let overrideDataDir = arguments.firstIndex(of: "--data-directory").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
+        let appDataName = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String ?? "HH Desktop"
+        let gatewayDataDirectory = overrideDataDir.map { URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appDataName)", isDirectory: true)
+        var preloadedGatewayConfig: CollectorConfig?
+        let rememberedFile = UserDefaults.standard.dictionary(forKey: fileKey(gatewayDataDirectory))
+        var descriptor = explicitConnection
+        var rememberedConfig: String?
+        if legacyConfig == nil && explicitConnection == nil {
+            if let active = DesktopGateways.activeRemoteConfig(in: gatewayDataDirectory) {
+                preloadedGatewayConfig = active.config
+            } else if let rememberedFile, let path = rememberedFile["path"] as? String {
+                if FileManager.default.fileExists(atPath: path) {
+                    if rememberedFile["descriptor"] as? Bool == true { descriptor = path }
+                    else { rememberedConfig = path }
+                }
+            } else if overrideDataDir == nil, let remembered = UserDefaults.standard.string(forKey: "runtimeConnectionFile"),
+                      FileManager.default.fileExists(atPath: remembered) {
+                descriptor = remembered
+            }
+        }
+        let legacyPath = overrideDataDir == nil && rememberedFile == nil ? UserDefaults.standard.string(forKey: "desktopConfigPath") : nil
+        var configPath = legacyConfig ?? rememberedConfig ?? legacyPath
+        if preloadedGatewayConfig != nil {
             app.setActivationPolicy(.regular)
-            if descriptor == nil {
-                let panel = NSOpenPanel()
-                panel.prompt = DesktopLanguage.text("连接", "Connect")
-                panel.message = DesktopLanguage.text("选择 Runtime 发行提供的连接文件。", "Choose the connection file for your Runtime service.")
-                panel.canChooseDirectories = false
-                guard panel.runModal() == .OK, let file = panel.url else { return }
-                descriptor = file.path
+            configPath = nil
+        } else if legacyConfig == nil && (descriptor != nil || configPath == nil) {
+            app.setActivationPolicy(.regular)
+            guard let descriptor else {
+                let home = DisconnectedDesktop(directory: gatewayDataDirectory)
+                disconnected = home
+                home.show()
+                app.run()
+                return
             }
             configPath = descriptor
         } else {
             descriptor = nil
             app.setActivationPolicy(.accessory)
         }
-        guard let configPath else { return }
-        let connectionFile = descriptor != nil
+        guard preloadedGatewayConfig != nil || configPath != nil else { return }
+        let connectionFile = preloadedGatewayConfig != nil || descriptor != nil
         let chatOnly = arguments.contains("--chat-only")
         let showUI = connectionFile || chatOnly || arguments.contains("--ui") || index == nil
         Task {
             var loaded: CollectorConfig?
             do {
-                let data = try Data(contentsOf: URL(fileURLWithPath: configPath))
                 let config: CollectorConfig
                 var capture = !chatOnly
-                if connectionFile {
+                if let preloadedGatewayConfig {
+                    config = preloadedGatewayConfig
+                    capture = false
+                } else if connectionFile, let configPath {
+                    let data = try Data(contentsOf: URL(fileURLWithPath: configPath))
                     let connection = try JSONDecoder().decode(RuntimeConnection.self, from: data)
-                    let override = arguments.firstIndex(of: "--data-directory").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
                     let defaults = UserDefaults.standard
                     let savedDirectory = defaults.string(forKey: "runtimeConnectionFile") == configPath
                         ? defaults.string(forKey: "runtimeConnectionDirectory") : nil
-                    let selectedDirectory = override ?? savedDirectory
+                    let selectedDirectory = overrideDataDir ?? savedDirectory
                     if let selectedDirectory, !selectedDirectory.hasPrefix("/") { throw CollectorError.invalidConfig }
-                    let appData = Bundle.main.object(forInfoDictionaryKey: "HHDataDirectoryName") as? String ?? "HH Desktop"
                     let directory = selectedDirectory.map { URL(fileURLWithPath: $0, isDirectory: true) }
-                        ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/\(appData)/connections")
+                        ?? gatewayDataDirectory.appendingPathComponent("connections", isDirectory: true)
                     config = try connection.configuration(in: directory)
                     defaults.set(selectedDirectory, forKey: "runtimeConnectionDirectory")
                     capture = capture && connection.connectionId != nil
-                } else {
+                } else if let configPath {
+                    let data = try Data(contentsOf: URL(fileURLWithPath: configPath))
                     config = try JSONDecoder().decode(CollectorConfig.self, from: data)
+                } else {
+                    throw CollectorError.invalidConfig
+                }
+                if legacyConfig == nil && explicitConnection == nil {
+                    // A legacy path without a directory-scoped pairing grants no capture rights.
+                    capture = capture && (rememberedFile?["capture"] as? String) == pairing(config)
                 }
                 loaded = config
                 try validate(config)
@@ -301,14 +365,32 @@ struct Receipt: Decodable { let eventId: String; let status: String }
                     if let file = config.devEnvironmentSnapshotPath {
                         DeviceEnvironmentSnapshot.publish(to: URL(fileURLWithPath: file))
                     }
-                    UserDefaults.standard.set(configPath, forKey: connectionFile ? "runtimeConnectionFile" : "desktopConfigPath")
+                    if let configPath {
+                        UserDefaults.standard.set(configPath, forKey: connectionFile ? "runtimeConnectionFile" : "desktopConfigPath")
+                    }
                     let window = DesktopWindow(config: config, location: location, initialPage: chatOnly || connectionFile ? "chat" : "connections", collectNotifications: capture); desktop = window
+                    window.gatewayDirectory = gatewayDataDirectory
+                    window.hasLocalRuntime = false
+                    window.connectionOverride = preloadedGatewayConfig == nil
+                    if let configPath {
+                        window.fileConnection = config
+                        window.fileCaptureEnabled = capture
+                        rememberFile(configPath, descriptor: connectionFile, directory: gatewayDataDirectory, config: config, capture: capture)
+                    } else if let restored = try? restoredFile(in: gatewayDataDirectory) {
+                        window.fileConnection = restored.config
+                        window.fileCaptureEnabled = !chatOnly && restored.capture
+                    }
                     #if HH_DESKTOP_DEV
+                    let host = URL(string: config.url)?.host?.lowercased() ?? ""
+                    window.localDevelopmentConnection = preloadedGatewayConfig == nil &&
+                        ["127.0.0.1", "localhost", "::1", "[::1]"].contains(host)
                     let storagePath = arguments.firstIndex(of: "--data-directory").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
                     if let storagePath, storagePath.hasPrefix("/") {
                         window.storageDirectory = URL(fileURLWithPath: storagePath, isDirectory: true)
                     }
-                    DesktopDevelopmentLaunch.remember(configPath: configPath, location: location, chatOnly: chatOnly, bundlePath: Bundle.main.bundleURL.path, dataDirectory: window.storageDirectory)
+                    if let configPath {
+                        DesktopDevelopmentLaunch.remember(configPath: configPath, location: location, chatOnly: chatOnly, bundlePath: Bundle.main.bundleURL.path, dataDirectory: window.storageDirectory)
+                    }
 
                     if let isolation = config.devCodexIsolation,
                        isolation.canSetIsolation != false,
@@ -405,8 +487,8 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         }
     }
     static func validate(_ config: CollectorConfig) throws {
-        guard let url = URL(string: config.url), let host = url.host, !host.isEmpty,
-              url.scheme == "https" || (url.scheme == "http" && ["127.0.0.1", "::1", "[::1]"].contains(host)),
+        guard let url = URL(string: config.url), let scheme = url.scheme?.lowercased(), let host = url.host, !host.isEmpty,
+              scheme == "https" || (scheme == "http" && isAllowedPlaintextGatewayHost(host)),
               url.path.isEmpty, url.query == nil, url.fragment == nil, url.user == nil, url.password == nil,
               config.token.count >= 16, config.token.rangeOfCharacter(from: .controlCharacters) == nil,
               config.connectionId.range(of: "^[a-zA-Z0-9_-]{1,100}$", options: .regularExpression) != nil else { throw CollectorError.invalidConfig }
@@ -418,8 +500,9 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         if let agentId = config.agentId { request.setValue(agentId, forHTTPHeaderField: "X-Agent-Id") }
         return request
     }
+    private static let collectorTransport = LocalTransport()
     static func isConnected(_ config: CollectorConfig) async throws -> Bool {
-        let (data, response) = try await URLSession.shared.data(for: request(config, "/v1/connections"))
+        let (data, response) = try await collectorTransport.session(for: URL(string: config.url)).data(for: request(config, "/v1/connections"))
         if let code = (response as? HTTPURLResponse)?.statusCode, [401, 403].contains(code) { throw CollectorError.unauthenticated }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CollectorError.uploadFailed }
         guard let list = try JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { throw CollectorError.uploadFailed }
@@ -429,7 +512,7 @@ struct Receipt: Decodable { let eventId: String; let status: String }
         var request = request(config, "/v1/connections/\(config.connectionId)/ingest"); request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(Upload(deviceId: config.deviceId, items: items))
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await collectorTransport.session(for: request.url).data(for: request)
         if let code = (response as? HTTPURLResponse)?.statusCode, [401, 403].contains(code) { throw CollectorError.unauthenticated }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw CollectorError.uploadFailed }
         let receipts = try JSONDecoder().decode([Receipt].self, from: data)

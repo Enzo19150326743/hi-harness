@@ -343,6 +343,28 @@ test('untrusted evidence cannot corroborate a preference in either order or alon
   }
 });
 
+test('restoring an earlier preference alongside untrusted or stale evidence keeps confidence unchanged', () => {
+  const changed = makeSource('Give detailed replies.', '2026-12-12T10:00:00.000Z', 'changed');
+  const base = planPreference([first]).addition;
+  const [old] = planPreference([changed], { old: base }).changes;
+  const again = makeSource(first.text, '2026-12-13T10:00:00.000Z', 'again');
+  const card = {
+    ...makeSource('Concise', '2026-12-13T10:00:00.000Z', 'card'),
+    preferenceEligible: false,
+  };
+  const stale = makeSource('I like short replies.', '2026-12-11T10:00:00.000Z', 'stale');
+  const late = { ...again, sourceTime: stale.sourceTime };
+  assert.deepEqual(planPreference([stale], { old }).changes, []);
+  for (const citation of [card, stale]) {
+    assert.deepEqual(planPreference([late, citation], { old }).changes, []);
+    const { changes } = planPreference([again, citation], { old });
+    assert.equal(changes.length, 1, citation.sourceId);
+    assert.equal(changes[0].content, first.text);
+    assert.equal(changes[0].confidence, old.confidence);
+    assert.ok(changes[0].sources.some((source) => source.sourceId === again.sourceId));
+  }
+});
+
 test('a direct correction inherits promotion only from a promoted conflict target', () => {
   const old = planPreference([first, second]).addition;
   const correction = makeSource('Give detailed replies.');

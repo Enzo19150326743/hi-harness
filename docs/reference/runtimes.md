@@ -49,6 +49,29 @@ Antigravity verifies keys in a temporary directory. Chats use the host’s permi
 
 Saving, replacing, or clearing a key refreshes new connections for that CLI, including profiles with a custom executable path. Clearing the key restores the original CLI environment and leaves the other CLI unchanged. An existing CLI sign-in can work without a saved key. Settings shows an unverified sign-in when it cannot confirm that login.
 
+### Check Antigravity sign-in
+
+**CLI available** means the Runtime can find the CLI. Select **Check sign-in** to run `agy login --status` on the Runtime host. If the check fails, check the network and CLI version and retry. A verified API key and a CLI sign-in are separate. Neither tests a model response.
+
+If credentials are missing or expired, select **Sign in to Antigravity** on either a local or remote Runtime. Finish within five minutes. Keep the link and code private.
+
+1. Select **Open browser to sign in** or **Copy sign-in link** to use a different browser profile.
+2. Paste the authorization code or full callback URL and select **Submit to finish sign-in**. The Runtime checks sign-in again automatically. **Cancel** stops the pending CLI process.
+
+Alternatively, run the displayed `agy acp --login` command as the Runtime user on the service host, then select **Check sign-in**. Clearing the saved key or completing Google sign-in removes a stale Gemini API key selection if no key remains configured.
+
+## Sign in to Codex on a remote Gateway
+
+On Mac, add the remote URL and access token in **Settings → Environments**. Testing does not switch environments. With multiple environments, use the menu above the chat list to switch the entire app without restarting. Chats, files and model settings stay in their original environment. Switch back to access them. If the connection fails, your previous environment and draft remain available.
+
+Connect to the Gateway as an administrator. In a new chat or **Settings → Environments**, sign in with a browser. Custom models are configured separately.
+
+- **Browser**. Open or copy the OpenAI link. Paste the full callback URL or the authorization code into the desktop. If the browser cannot reach localhost, copy the address anyway. Only the remote Runtime contacts its own CLI at `127.0.0.1:1455`. Keep this port private.
+
+**Custom models (not account sign-in)**. Enter a trusted Responses base URL, key and model ID. Testing sends a short request that may incur charges. Save the configuration and check the selected model in chat.
+
+CLI sign-in persists on the remote machine. Use a separate Runtime for each trust boundary and HTTPS outside an isolated network.
+
 ## Kimi Code CLI
 
 **Development builds** from `main` add the Kimi Code CLI driver (`packages/harness-driver-kimi`) over ACP v1 stdio JSON-RPC (`kimi acp`). It is not part of v1.3.0.

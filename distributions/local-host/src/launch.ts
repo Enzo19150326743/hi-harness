@@ -82,6 +82,9 @@ export async function prepareLocalLaunch(
     resources,
     env,
     codexLogin,
+    ...(!setup && process.platform === 'win32'
+      ? { windowsCodexPickerToken: randomBytes(32).toString('hex') }
+      : {}),
     ...(!setup ? { storageControlToken: randomBytes(32).toString('hex') } : {}),
     memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     diagnostics: {
@@ -112,6 +115,7 @@ export async function prepareLocalLaunch(
           workerPid,
           hostPid: process.pid,
           canApplyCodex: info.canRestart,
+          windowsCodexPickerToken: input.windowsCodexPickerToken,
           warnings,
           ...(info.storageControlAvailable && input.storageControlToken
             ? { storageControlToken: input.storageControlToken }

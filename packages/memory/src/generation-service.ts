@@ -187,13 +187,20 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
   return selected;
 }
 
-/** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
-function followupSource(
-  memory: MemoryDocument,
-  state: MemoryState,
-  now: number,
-  direct: (source: MemorySource) => boolean,
-) {
+// Ignore metadata-only edits and a repeated confirmation of the same criterion.
+export function eventCheckVersion(scope: string | undefined, text: string) {
+  return fingerprint([scope, text]);
+}
+
+function retiredCheck(state: MemoryState | undefined, id: string) {
+  return (
+    state?.removed[id] ||
+    state?.superseded[id] ||
+    state?.conflicts.some(({ memoryIds }) => memoryIds.includes(id))
+  );
+}
+
+function currentFollowup(memory: MemoryDocument, now: number) {
   const reliableConfirmed =
     memory.certainty === 'confirmed' &&
     (memory.confidence === undefined || memory.confidence >= 0.8);
@@ -202,17 +209,46 @@ function followupSource(
     memory.certainty === 'reported' &&
     memory.confidence !== undefined &&
     memory.confidence >= untrustedMaxConfidence;
+  return (
+    memory.applicability === 'user' &&
+    (reliableConfirmed || reliableEventObservation) &&
+    !memory.uncertainty &&
+    !(memory.validFrom && Date.parse(memory.validFrom) > now) &&
+    !(memory.validTo && Date.parse(memory.validTo) <= now)
+  );
+}
+
+/** A queued check can outlive the recent page. Read that document directly
+ * and require positive evidence of a change before cancelling delivery. */
+export async function changedEventCheck(
+  tx: StorageTransaction,
+  memoryId: string,
+  version: string,
+  now: number,
+) {
+  const state = (await tx.get<MemoryState>('memory-state', 'current'))?.value;
+  if (retiredCheck(state, memoryId)) return true;
+  const doc = (await tx.get<MemoryDocument>('memory-documents', memoryId))?.value;
+  return (
+    !!doc &&
+    (doc.type !== 'user' ||
+      !currentFollowup(doc, now) ||
+      eventCheckVersion(doc.checkScope, doc.content) !== version)
+  );
+}
+
+/** Mixed evidence can carry private or Goal-only context into an otherwise public fact. */
+function followupSource(
+  memory: MemoryDocument,
+  state: MemoryState,
+  now: number,
+  direct: (source: MemorySource) => boolean,
+) {
   if (
     (memory.type !== 'observation' && memory.type !== 'user') ||
     memory.origin !== 'memory-compress' ||
-    memory.applicability !== 'user' ||
-    (!reliableConfirmed && !reliableEventObservation) ||
-    memory.uncertainty ||
-    (memory.validFrom && Date.parse(memory.validFrom) > now) ||
-    (memory.validTo && Date.parse(memory.validTo) <= now) ||
-    state.removed[memory.memoryId] ||
-    state.superseded[memory.memoryId] ||
-    state.conflicts.some(({ memoryIds }) => memoryIds.includes(memory.memoryId)) ||
+    !currentFollowup(memory, now) ||
+    retiredCheck(state, memory.memoryId) ||
     !memory.sources.every((source) =>
       memory.type === 'user'
         ? direct(source) && source.sourceId.startsWith('message:')

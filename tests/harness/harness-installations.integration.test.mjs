@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { delimiter, dirname, join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -34,7 +34,10 @@ import {
   geminiLaunch,
 } from '../../apps/runtime-service/dist/install/gemini-setup.js';
 import { createWorkBuddySetupManager } from '../../apps/runtime-service/dist/install/workbuddy-setup.js';
-import { provisionBundledCodex } from '../../apps/runtime-service/dist/install/codex.js';
+import {
+  provisionBundledCodex,
+  windowsNpmCodexCommands,
+} from '../../apps/runtime-service/dist/install/codex.js';
 import { piCli } from '../fixtures/pi-cli.mjs';
 import { cliFixture, cliName } from '../support/cli-fixture.mjs';
 import { codexTarget, writeCodexBinaries } from '../support/codex-package.mjs';
@@ -520,6 +523,112 @@ test('a failed bundled installation preserves the old CLI and a later corrected 
     await readFile(join(target, 'codex-package.json'), 'utf8'),
     await readFile(join(source, 'codex-package.json'), 'utf8'),
   );
+});
+
+test('Windows npm Codex covers nested, hoisted and bundled native binaries without a shell shim', async (t) => {
+  const dir = await temporary(t);
+  const prefix = join(dir, 'npm prefix');
+  const scope = join(prefix, 'node_modules/@openai');
+  const paths = [...windowsNpmCodexCommands(['relative', prefix, prefix], {}, 'x64')];
+  for (const root of ['codex/node_modules/@openai/codex-win32-x64', 'codex-win32-x64', 'codex']) {
+    assert.ok(paths.includes(join(scope, root, 'vendor/x86_64-pc-windows-msvc/bin/codex.exe')));
+  }
+  assert.ok(paths.includes(join(scope, 'codex/vendor/x86_64-pc-windows-msvc/codex/codex.exe')));
+  assert.ok(paths.every((path) => path.startsWith(prefix) && path.endsWith('codex.exe')));
+  const arm = [...windowsNpmCodexCommands([], { npm_config_prefix: prefix }, 'arm64')];
+  assert.ok(
+    arm.includes(join(scope, 'codex-win32-arm64/vendor/aarch64-pc-windows-msvc/bin/codex.exe')),
+  );
+  assert.ok(!arm.some((path) => path.includes('x86_64')));
+  const exe = join(
+    dir,
+    'npm/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe',
+  );
+  const native = await writeCodexBinaries(dirname(exe), '0.2.0');
+  if (exe !== native) await copyFile(native, exe);
+  const matches = [];
+  for (const command of windowsNpmCodexCommands([], { APPDATA: dir }, 'x64')) {
+    const version = await probeHarness('codex', { command, args: [] });
+    if (version) matches.push({ command, version });
+  }
+  assert.deepEqual(matches, [{ command: exe, version: '0.2.0' }]);
+});
+
+test(
+  'Windows discovers npm codex.exe after an incomplete PATH entry and never runs codex.cmd',
+  { skip: process.platform !== 'win32' },
+  async (t) => {
+    const dir = await temporary(t);
+    const prefix = join(dir, 'npm prefix');
+    const bad = await writeCodexBinaries(join(dir, 'bad'), '0.1.0');
+    await rm(join(dirname(bad), 'codex-code-mode-host.exe'));
+    const [npm] = windowsNpmCodexCommands([prefix]);
+    await writeCodexBinaries(dirname(npm), '0.2.0');
+    const shim = join(prefix, 'codex.cmd');
+    const trace = join(dir, 'shim-called');
+    await writeFile(shim, '@echo off\r\necho shim > "' + trace + '"\r\n');
+    await writeFile(join(dir, 'desktop-settings.json'), JSON.stringify({ chosenCodexPath: shim }));
+    usePath(t, dirname(bad), '"' + prefix + '"');
+    const manager = createHarnessInstallations(dir, dir);
+    assert.equal((await manager.discover('codex', true))?.command, npm);
+    assert.equal((await manager.discover('codex'))?.command, npm);
+    assert.equal((await manager.codexStatus(true)).runningPath, npm);
+    await assert.rejects(stat(trace), { code: 'ENOENT' });
+  },
+);
+
+test('a trusted Windows picker can select an unlisted exe and failed probes preserve the active CLI', async (t) => {
+  const dir = await temporary(t);
+  usePath(t, dir);
+  const pickerToken = 'a'.repeat(64);
+  const manager = createHarnessInstallations(
+    dir,
+    dir,
+    {},
+    {
+      windowsCodexPickerToken: pickerToken,
+      darwinLoginPathDirs: async () => [],
+    },
+  );
+  const cache = join(dir, 'harnesses', 'codex-entry.json');
+  async function fixture(name, source) {
+    const bin = join(dir, name);
+    const native = await writeCodexBinaries(bin, '0.1.0', source);
+    const exe = join(bin, 'codex.exe');
+    if (native !== exe) await copyFile(native, exe);
+    return exe;
+  }
+  const selected = await fixture('manual CLI');
+  const marker = join(dir, 'not-authorized');
+  const untrusted = await fixture(
+    'untrusted',
+    'require("node:fs").writeFileSync(' + JSON.stringify(marker) + ', "ran")',
+  );
+  const shim = join(dir, 'codex.cmd');
+  await copyFile(untrusted, shim);
+  await assert.rejects(manager.selectCodex(untrusted), /harness_unknown_entry/);
+  await assert.rejects(manager.selectCodex(untrusted, 'b'.repeat(64)), /harness_unknown_entry/);
+  await assert.rejects(
+    createHarnessInstallations(dir, dir).selectCodex(untrusted, pickerToken),
+    /harness_unknown_entry/,
+  );
+  await assert.rejects(manager.selectCodex(shim, pickerToken), /harness_unknown_entry/);
+  await assert.rejects(stat(marker), { code: 'ENOENT' });
+  assert.equal(await manager.selectCodex(selected, pickerToken), true);
+  assert.equal((await manager.discover('codex')).command, selected);
+  const saved = await readFile(cache, 'utf8');
+  const incomplete = await fixture('missing helper');
+  await rm(join(dirname(incomplete), cliName('codex-code-mode-host')));
+  const invalid = await fixture('wrong version', 'console.log("other-cli 0.1.0")');
+  const broken = await fixture(
+    'bad server',
+    'if (process.argv.includes("app-server")) process.exit(1); console.log("codex-cli 0.1.0")',
+  );
+  for (const path of ['relative.exe', invalid, incomplete, broken]) {
+    await assert.rejects(manager.selectCodex(path, pickerToken), /harness_unknown_entry/);
+    assert.equal(await readFile(cache, 'utf8'), saved);
+    assert.equal((await manager.discover('codex')).command, selected);
+  }
 });
 
 test('Codex reuses a verified CLI across managers and discovers a replacement when it disappears', async (t) => {

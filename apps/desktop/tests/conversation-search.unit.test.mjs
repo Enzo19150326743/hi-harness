@@ -313,6 +313,7 @@ async function checkOpeningRetry(mode, superseded = false) {
 
     const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+    assert.equal(render().form['data-unsent-draft'], undefined);
     const text = mode === 'image' ? '' : 'Investigate startup latency';
     if (text) render().textarea.onChange({ target: { value: text } });
     if (mode !== 'text') {
@@ -320,6 +321,8 @@ async function checkOpeningRetry(mode, superseded = false) {
       render().picker.onClick();
       await flush();
     }
+    // The Gateway switch guard queries the form before the first send.
+    assert.equal(render().form['data-unsent-draft'], '');
     if (mode === 'image') {
       selection = Array.from({ length: CHAT_ATTACHMENT_MAX_PER_MESSAGE }, (_, i) => ({
         ...file,

@@ -220,3 +220,23 @@ For an idle sidechat, choose a profile from `ChatSnapshot.sidechatRuntimeIds` an
 The thread and its saved messages stay together. When the latest native session belongs to another profile or driver, the next turn starts a fresh session with up to 36,000 characters of recent saved chat. For longer histories, the Runtime also supplies a read-only snapshot under its data directory, limited to the latest 1,000,000 characters. Returning to a previously used profile after a turn elsewhere starts another fresh session.
 
 Native copy and fork actions are unavailable when the saved thread spans multiple Runtimes. A single native session cannot verify the full timeline.
+
+## Manage a standalone Linux Runtime
+
+Keep the default loopback listener for local use. A standalone service can opt into `HH_GATEWAY_EXPOSURE=lan` on a trusted private network or `trusted-proxy` behind HTTPS. Set the exact external origin in `HH_PUBLIC_URL` and supply a random administrator token of at least 32 characters. See the [Linux deployment guide](https://github.com/hi-harness/hi-harness/tree/main/deploy/linux-sandbox).
+
+For outbound traffic, set these variables before starting Compose (also supported by the multi-box example). Leave them unset for direct connections.
+
+```sh
+export HTTP_PROXY=http://proxy.example.com:3128
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=api.example.com
+```
+
+The sandbox accepts lowercase names too. Uppercase proxy URLs take precedence. A single URL covers both protocols. Alternatively set `HH_OUTBOUND_PROXY` as a fallback, or set it to `off` or `none` to disable proxies. The entrypoint merges both bypass lists and always excludes loopback addresses for health checks and sign-in callbacks. It enables Node's environment proxy support for Runtime fetch when configured. Restart by recreating the container after changes. Tools can read these variables, so keep credentials out of shared configuration.
+
+Read the `codexBrowserAuth` capability from `GET /v1/status`. Administrators use `POST /v1/harness-installations/codex/oauth` to start browser authorization, then complete it with the same flowId and a code or full callback URL, or cancel the flow. Device sessions and Direct access cannot administer the host.
+
+Check the selected profile’s `browserAuthSupported` before offering sign-in or logout. Profiles that reuse the host login protect both the source and snapshot homes from remote account changes. Remote Codex history defaults to the profile home unless `codexHistoryHome` is configured.
+
+Host login reuse requires an explicit `codexHome`. Set `localCodexAccountKey` only with `reuseLocalCodexLogin: true`. A mismatched bound account blocks the connection.

@@ -19,6 +19,7 @@ import {
 import { runPluginCommandFromChat } from '../plugins/install-command.js';
 import { createWorkBuddySetupManager } from '../install/workbuddy-setup.js';
 import { createDshSetupManager } from '../install/dsh-setup.js';
+import { createCodexRemoteLogin } from '../install/codex-remote-login.js';
 import { createGeminiSetupManager } from '../install/gemini-setup.js';
 import { createKimiSetupManager } from '../install/kimi-setup.js';
 import { builtInIdeas } from '../plugins/ideas.js';
@@ -50,7 +51,9 @@ import {
   observeForConversation,
 } from '@hi-harness/model-usage';
 import {
+  previousRecallText,
   transformConversationPrompt,
+  type LocalMemoryRecall,
   type ResidentMemorySnapshot,
 } from './conversations/conversation-prompts.js';
 import {
@@ -154,6 +157,7 @@ import {
   writeMemory,
 } from '@hi-harness/context';
 import {
+  createDeviceExecutors,
   startGateway,
   type GatewayHandle,
   type GatewayMemory,
@@ -167,7 +171,6 @@ import {
   type BackgroundAdmission,
   type HarnessInstallationStatus,
   type DataScope,
-  type PromptMemoryRecall,
   type RequestContext,
   type AccountRequestContext,
   type AccountView,
@@ -333,6 +336,17 @@ export async function startRuntimeService(
   config: RuntimeServiceConfig,
   dependencies: RuntimeServiceDependencies = {},
 ): Promise<RuntimeServiceHandle> {
+  const exposed = config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy';
+  if (
+    exposed &&
+    (dependencies.authenticate ||
+      config.ingestionConfigPath ||
+      !config.accounts.length ||
+      config.accounts.some(({ token }) => !/^[-A-Za-z0-9._~+/=]{32,}$/.test(token)))
+  )
+    throw new Error(
+      'Exposed Gateway requires explicit account tokens of at least 32 characters and standalone mode',
+    );
   const installed = dependencies.installedPlugins ?? (await installedPlugins(config.pluginCatalog));
   if (!dependencies.installedPlugins) startupPhase(dependencies, 'plugin_catalog');
   dependencies = { ...dependencies, installedPlugins: installed };
@@ -739,6 +753,12 @@ async function startWithProvider(
   }
   // Keep the authenticated session kind on the request, never in the wire identity.
   const historySession = Symbol('historySession');
+  async function resolveExecutor(
+    { account, device }: Awaited<ReturnType<typeof authenticateAccountDetailed>>,
+    agentId: string,
+  ) {
+    return { context: await agents.resolve(account, agentId), device };
+  }
   const authenticateResolved = async (
     {
       account,
@@ -812,7 +832,15 @@ async function startWithProvider(
   const lookupVersion =
     dependencies.latestPluginVersion ??
     (dependencies.installPluginPackage ? undefined : latestPluginRelease);
+  const deviceExecutors = createDeviceExecutors(async (context) => {
+    const [grants, profiles] = await Promise.all([
+      accounts.listDevices(context),
+      remoteAccessManager?.management.profiles(context),
+    ]);
+    return grants.map((grant) => ({ ...grant, ...profiles?.get(grant.deviceId) }));
+  });
   const plugins = createPluginHost({
+    devices: deviceExecutors.client,
     validateActivation({ id }) {
       if (id === 'hub-connector' || id === 'direct-lan-connector')
         throw new ApplicationError(
@@ -1079,7 +1107,7 @@ async function startWithProvider(
         input: ConversationCompileInput,
         eventQuery?: string,
       ) => Promise<
-        { recall: PromptMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
+        { recall: LocalMemoryRecall; residentMemory?: ResidentMemorySnapshot } | undefined
       >)
     | undefined;
   let scopedPreferenceRules:
@@ -1162,6 +1190,7 @@ async function startWithProvider(
                     {
                       ...pack,
                       agentDefinition,
+                      ...(followup?.eventChecks?.length && { eventChecks: followup.eventChecks }),
                     },
                     input.background
                       ? undefined
@@ -1341,6 +1370,7 @@ async function startWithProvider(
           voiceCallSecrets,
           transformPrompt: (context, prompt) => plugins.transformPrompt(context, prompt),
           sharedProfiles: true,
+          remoteGateway: !privateGatewayLocal,
           ...(dependencies.harnessInstallations
             ? { harnessInstallations: dependencies.harnessInstallations }
             : {}),
@@ -2670,8 +2700,7 @@ async function startWithProvider(
       const mode = embedding ? 'hybrid' : 'keyword';
       try {
         // A short follow-up ("发布", "把 id 给我") only makes sense next to what came just before it.
-        const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
-        const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+        const recent = previousRecallText(input);
         const residentMemory = await projection?.residentMemorySnapshot(context);
         const residentCount = residentMemory
           ? residentMemory.ids.length + residentMemory.customizedIds.length
@@ -2706,6 +2735,21 @@ async function startWithProvider(
             source: 'pa',
             partial: result.partial,
             ...(reason ? { reason } : {}),
+            async activeRevisions(ids) {
+              // A Wiki edit can precede publication to the search index.
+              const generated = items.filter(
+                (item) => ids.includes(item.memoryId) && item.memoryId.startsWith('generated:'),
+              );
+              const visible =
+                projection && generated.length
+                  ? await projection.filterForConversation(context, generated, input.conversation)
+                  : generated;
+              const allowed = ids.filter(
+                (id) =>
+                  !id.startsWith('generated:') || visible.some((item) => item.memoryId === id),
+              );
+              return memoryStorage.memory.activeRevisions(context.scope, allowed);
+            },
             items: items.map((item) => {
               const occurredAt = item.source.factOccurredAt ?? item.source.occurredAt;
               return {
@@ -2915,6 +2959,7 @@ async function startWithProvider(
           await nativeRuntime?.runtimes.invalidateManagedCredentials('kimi');
         },
       });
+    const localRuntimeMode = privateGatewayLocal;
     const dshSetup =
       installs &&
       createDshSetupManager({
@@ -2925,30 +2970,83 @@ async function startWithProvider(
       installs &&
       createGeminiSetupManager({
         kind,
+        ...(kind === 'antigravity' ? { antigravityHome: homedir() } : {}),
         directory: config.storage.dataRoot,
         discover: (target) => installs.discover(target),
-        localRuntime: localGatewayHost,
+        localRuntime: localRuntimeMode,
         invalidate: async () => {
           await nativeRuntime?.runtimes.invalidateManagedCredentials(kind);
         },
       });
     const keySetups = { gemini: googleSetup('gemini'), antigravity: googleSetup('antigravity') };
+    const codexTarget = async (context: RequestContext, profileId?: string) => {
+      if (profileId && !nativeRuntime)
+        throw new ApplicationError('forbidden', 'No visible Codex profile');
+      return (
+        (await nativeRuntime?.codexTarget(context, profileId)) ?? {
+          profileId: 'codex',
+          readOnly: false,
+          borrowedStatus: undefined,
+          cli: {},
+          home: installs?.codexHome(),
+        }
+      );
+    };
+    const remoteLogin = localRuntimeMode
+      ? undefined
+      : installs &&
+        createCodexRemoteLogin({
+          discover: () => installs.discover('codex'),
+          invalidate: async () => {
+            await nativeRuntime?.runtimes.invalidateManagedCredentials('codex');
+          },
+        });
     const harnessInstallations: import('@hi-harness/gateway').GatewayServices['harnessInstallations'] =
       installs && {
         canManage: canManageInstallations,
         progress: installs.progress,
         cancelInstall: installs.cancelInstall,
-        async codexStatus(context, selectedOnly) {
-          const status = await installs.codexStatus(selectedOnly);
-          const active = nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
-          return active && active !== status.runningPath
-            ? { ...status, pendingPath: status.runningPath, runningPath: active }
-            : status;
+        async codexStatus(context, selectedOnly, profileId) {
+          const target = localRuntimeMode ? undefined : await codexTarget(context, profileId);
+          const status = await installs.codexStatus(selectedOnly, target?.home, target?.cli);
+          const active = !target && nativeRuntime?.runtimes.defaultEntryPath(context, 'codex');
+          const resolved =
+            active && active !== status.runningPath
+              ? { ...status, pendingPath: status.runningPath, runningPath: active }
+              : status;
+          return {
+            ...resolved,
+            loginStatus: target?.borrowedStatus ?? resolved.loginStatus,
+            browserAuthSupported: Boolean(remoteLogin && !target?.readOnly),
+          };
         },
-        async configureCodex(action, value) {
+        ...(remoteLogin
+          ? {
+              async codexOAuth(
+                input: import('@hi-harness/contracts').CodexOAuthRequest,
+                owner: string,
+                context: RequestContext,
+                profileId?: string,
+              ) {
+                // Cancellation releases an existing process; never resolve a newly selected home.
+                if (input.action === 'cancel') return remoteLogin.oauth(input, owner);
+                const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
+                return remoteLogin.oauth(input, owner, target.home, target.profileId, target.cli);
+              },
+              async logoutCodex(context: RequestContext, profileId?: string) {
+                const target = await codexTarget(context, profileId);
+                if (target.readOnly)
+                  throw new ApplicationError('forbidden', 'Codex uses host login');
+                return remoteLogin.logout(target.home, target.cli);
+              },
+            }
+          : {}),
+        async configureCodex(action, value, pickerToken) {
           const changed =
             action === 'select'
-              ? await installs.selectCodex(value)
+              ? await installs.selectCodex(value, pickerToken)
               : await installs.updateCodex(value);
           if (changed) await nativeRuntime?.runtimes.invalidateManagedEntry('codex');
         },
@@ -3078,6 +3176,7 @@ async function startWithProvider(
             : kind === 'kimi'
               ? kimiSetup!.cancel(true)
               : dshSetup!.cancelDshConfigure(true),
+        antigravityLogin: (input, owner) => keySetups.antigravity!.login.run(input, owner),
         configureGemini: (input, kind) => keySetups[kind]!.configure(input, true),
       };
     const { sidechatTitleSettings, outputReviewModels } =
@@ -3093,6 +3192,17 @@ async function startWithProvider(
     const voiceCalls = nativeRuntime?.voiceCalls ?? standaloneVoiceCalls!;
     const scheduleService = processing?.scheduler;
     const baseGatewayDeps: import('@hi-harness/gateway').GatewayDependencies = {
+      ...(!dependencies.authenticate && {
+        deviceExecutors,
+        authenticateExecutor: async (token: string, agentId: string) =>
+          resolveExecutor(await authenticateAccountDetailed(token), agentId),
+      }),
+      ...(config.gateway.exposure === 'lan' || config.gateway.exposure === 'trusted-proxy'
+        ? {
+            acceptsAccountToken: (token: string) =>
+              config.accounts.some((a) => sameToken(token, a.token)),
+          }
+        : {}),
       ...(config.gateway.tls ? { iosPush } : {}),
       testDevicePush: iosPush.test,
       ...(dependencies.storageControlToken && storageController
@@ -3322,7 +3432,10 @@ async function startWithProvider(
               ...accounts,
               async revokeDevice(owner, id) {
                 const revoked = await accounts.revokeDevice(owner, id);
-                if (revoked) await iosPush.forgetDevice(id);
+                if (revoked) {
+                  deviceExecutors.revoke(owner.scope, id);
+                  await iosPush.forgetDevice(id);
+                }
                 await remoteAccessManager?.forget(owner, id);
                 return revoked;
               },
@@ -3380,6 +3493,11 @@ async function startWithProvider(
           : execution && compiler
             ? 'external'
             : 'unconfigured',
+        runtimeMode: localRuntimeMode ? 'local' : 'remote',
+        capabilities: {
+          codexBrowserAuth: Boolean(remoteLogin),
+          modelProviders: true,
+        },
       },
     };
     if (!dependencies.authenticate) {
@@ -3393,6 +3511,7 @@ async function startWithProvider(
           pets: _pets,
           plugins: _plugins,
           canManageInstallations: _canManageInstallations,
+          acceptsAccountToken: _acceptsAccountToken,
           canManageHost: _canManageHost,
           authorizePluginManagement: _authorizePluginManagement,
           localGuestForToken: _localGuestForToken,
@@ -3402,6 +3521,12 @@ async function startWithProvider(
         return {
           ...directDeps,
           iosPush,
+          async authenticateExecutor(token: string, agentId: string) {
+            const session = await (verifiedKeySession
+              ? verifiedKeySession(token)
+              : accounts.authenticateSession(token));
+            return resolveExecutor(await verifyAccountSession(session), agentId);
+          },
           async authenticate(token: string, agentId?: string) {
             const session = await (verifiedKeySession
               ? verifiedKeySession(token)
@@ -3580,7 +3705,9 @@ async function startWithProvider(
             ['external_login', () => externalLogin?.close()],
             ['workbuddy_setup', () => workBuddySetup?.dispose()],
             ['kimi_setup', () => kimiSetup?.dispose()],
+            ['antigravity_login', () => keySetups.antigravity?.login.dispose()],
             ['dsh_setup', () => dshSetup?.dispose()],
+            ['codex_remote_login', () => remoteLogin?.dispose()],
             ['browser_companion', () => browserConnection?.close() ?? Promise.resolve()],
             ['hub_access', () => remoteAccessManager?.close() ?? Promise.resolve()],
             ['direct_access', () => directAccessManager?.close() ?? Promise.resolve()],

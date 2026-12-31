@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
 import { Disclosure } from '@heroui/react/disclosure';
@@ -11,10 +12,12 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import {
   desktopBridge,
   desktopCodexBridge,
+  installedWindows,
   windowsHost,
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
+import { CodexRemoteAccount } from './codex-remote-account.js';
 import { OpenCodeLogin } from './opencode-login.js';
 import { WorkBuddySetup } from './workbuddy-setup.js';
 import { DshSetupCard } from './dsh-setup-card.js';
@@ -87,6 +90,7 @@ const descriptions = {
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
+  browserAuthSupported?: boolean;
   preferLocalAccount?: boolean;
   localAccountKey?: string;
   accountChangePending?: boolean;
@@ -264,7 +268,8 @@ export function HarnessSettingsPanel({
   const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
   const hasWindowsCodex = windows && window.__hhWindowsCodex === true;
-  const codexBridge = useRef(desktopCodexBridge()).current;
+  const canBrowseCodex = !remoteGateway() && hasWindowsCodex && installedWindows();
+  const codexBridge = useRef(remoteGateway() ? undefined : desktopCodexBridge()).current;
   const platformName = windows
     ? 'Windows'
     : (
@@ -378,6 +383,7 @@ export function HarnessSettingsPanel({
   const [codexCheck, setCodexCheck] = useState(0);
   const [readingCodex, setReadingCodex] = useState(false);
   const [updatingCodex, setUpdatingCodex] = useState(false);
+  const [choosingCodex, setChoosingCodex] = useState(false);
   const [codexUpdateError, setCodexUpdateError] = useState<{ message: MessageKey }>();
   const reportCodexError = (message: MessageKey) => setCodexUpdateError({ message });
   const [retryingDefault, setRetryingDefault] = useState(false);
@@ -394,6 +400,31 @@ export function HarnessSettingsPanel({
   const codexBusy =
     updatingCodex ||
     Boolean(codexProgress || codex?.accountChangePending || codex?.browserLoginPending);
+  const cliSelectionDisabled = choosingCodex || codexBusy || loggingIn || reconnecting;
+  async function chooseCodex(path?: string) {
+    if (cliSelectionDisabled || (path === undefined && !canBrowseCodex)) return;
+    const identity = desktopIdentity();
+    const current = () =>
+      activeScope.current &&
+      settingsCache === cache &&
+      identity === desktopIdentity() &&
+      cache.connectionRevision === connectionRevision;
+    setChoosingCodex(true);
+    setCodexUpdateError(undefined);
+    try {
+      if (path !== undefined) await client.selectCodexEntry(path);
+      else if (!(await windowsCodexBridge.postMessage({ method: 'chooseCodexCli', identity })))
+        return;
+      if (!current()) return;
+      cache.codex = {};
+      recheckCodex();
+      if (canBrowseCodex) void recheckCli('codex');
+    } catch {
+      if (current()) reportCodexError('settings.codexAccount.chooseFailed');
+    } finally {
+      setChoosingCodex(false);
+    }
+  }
   function recheckCodex() {
     setReadingCodex(true);
     setCodexUpdateError(undefined);
@@ -475,7 +506,7 @@ export function HarnessSettingsPanel({
   ]);
 
   useEffect(() => {
-    if (!bridge) return;
+    if (!bridge || remoteGateway()) return;
     let active = true;
     void refreshSettingsRead(cache.installed, () =>
       bridge.postMessage({ method: 'installedStatus', identity: desktopIdentity() }),
@@ -796,10 +827,10 @@ export function HarnessSettingsPanel({
       if ((result || activate) && !connected) throw new Error('harness_start_failed');
       report(
         'success',
-        (kind === 'opencode' && !connected) ||
+        kind === 'antigravity' ||
+          (kind === 'opencode' && !connected) ||
           ((kind === 'dsh' ||
             kind === 'workbuddy' ||
-            kind === 'antigravity' ||
             kind === 'gemini' ||
             kind === 'qwen-code' ||
             kind === 'trae' ||
@@ -974,7 +1005,11 @@ export function HarnessSettingsPanel({
             ) : checking ? (
               <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
             ) : ready ? (
-              t('settings.harnessSettings.available')
+              t(
+                isAntigravity
+                  ? 'settings.harnessSettings.cliAvailable'
+                  : 'settings.harnessSettings.available',
+              )
             ) : recovering ? (
               t('settings.harnessSettings.preparing')
             ) : installed === false ? (
@@ -1024,7 +1059,7 @@ export function HarnessSettingsPanel({
             <button
               className="channel-connect"
               aria-label={`${installLabel} ${harnessLabels[kind]}`}
-              disabled={!!progress || setupUnavailable}
+              disabled={!!progress || setupUnavailable || (kind === 'codex' && choosingCodex)}
               onClick={() => {
                 setSelectedKind(kind);
                 void connect(kind);
@@ -1198,7 +1233,7 @@ export function HarnessSettingsPanel({
                           <h2>{harnessLabels[kind]}</h2>
                           {!job && !progress && (
                             <span className={'settings-list-status' + (selectable ? ' ready' : '')}>
-                              {ready && (isGemini || isAntigravity)
+                              {ready && isGemini
                                 ? t('settings.harnessSettings.runtimeConnected')
                                 : statusText}
                               {openCodeVersion && ' · ' + openCodeVersion}
@@ -1263,7 +1298,7 @@ export function HarnessSettingsPanel({
                               ) : installCodex ? (
                                 <button
                                   className="channel-connect"
-                                  disabled={codexBusy}
+                                  disabled={codexBusy || choosingCodex}
                                   onClick={() => void updateCodex()}
                                 >
                                   {t('settings.version.downloadNow')}
@@ -1321,10 +1356,28 @@ export function HarnessSettingsPanel({
                                 <CodexAccount
                                   bridge={codexBridge}
                                   status={codex}
-                                  busy={codexBusy || selectionLocked}
+                                  busy={codexBusy || choosingCodex || selectionLocked}
                                   checking={readingCodex}
                                   refresh={recheckCodex}
                                   manualRestart={hasWindowsCodex && !codex.canApplyCodex}
+                                />
+                              )}
+                            {codex?.browserAuthSupported &&
+                              codex.cliAvailability === 'available' &&
+                              !(
+                                codexBridge &&
+                                (hasWindowsCodex || settingsAvailable) &&
+                                codex.accountManageable
+                              ) && (
+                                <CodexRemoteAccount
+                                  status={codex}
+                                  busy={codexBusy || selectionLocked}
+                                  checking={readingCodex}
+                                  refresh={() => {
+                                    recheckCodex();
+                                    onModelsChanged();
+                                    onProfilesChanged?.();
+                                  }}
                                 />
                               )}
                             {catalog}
@@ -1356,7 +1409,7 @@ export function HarnessSettingsPanel({
                                   size="sm"
                                   variant="secondary"
                                   className="cr-windows-login"
-                                  isDisabled={loggingIn || codexBusy}
+                                  isDisabled={loggingIn || codexBusy || choosingCodex}
                                   onPress={async () => {
                                     setLoggingIn(true);
                                     cancelledWindowsLogin.current = false;
@@ -1415,10 +1468,20 @@ export function HarnessSettingsPanel({
                                 </p>
                               </div>
                               <div className="cr-row-actions">
+                                {canBrowseCodex && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    isDisabled={cliSelectionDisabled}
+                                    onPress={() => void chooseCodex()}
+                                  >
+                                    {t('settings.onboarding.chooseCodexCliFile')}
+                                  </Button>
+                                )}
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  isDisabled={readingCodex || codexBusy}
+                                  isDisabled={readingCodex || codexBusy || choosingCodex}
                                   onPress={recheckCodex}
                                 >
                                   {t(
@@ -1433,7 +1496,7 @@ export function HarnessSettingsPanel({
                                     <Button
                                       size="sm"
                                       variant="secondary"
-                                      isDisabled={codexBusy || readingCodex}
+                                      isDisabled={codexBusy || readingCodex || choosingCodex}
                                       onPress={() => void updateCodex()}
                                     >
                                       {codex.canRepair
@@ -1578,15 +1641,9 @@ export function HarnessSettingsPanel({
                                           cliTrigger.current?.closest('dialog') ?? undefined,
                                         );
                                     }}
-                                    onChange={async (path) => {
-                                      if (typeof path !== 'string') return;
-                                      try {
-                                        await client.selectCodexEntry(path);
-                                        cache.codex = {};
-                                        recheckCodex();
-                                      } catch {
-                                        reportCodexError('settings.codexAccount.chooseFailed');
-                                      }
+                                    isDisabled={cliSelectionDisabled}
+                                    onChange={(path) => {
+                                      if (typeof path === 'string') void chooseCodex(path);
                                     }}
                                   >
                                     <Label>{t('settings.onboarding.chooseCodexCli')}</Label>

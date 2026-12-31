@@ -1,16 +1,20 @@
+import { isolateAgyHome } from './antigravity-home.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { createChatClient } from '../../packages/client-sdk/dist/index.js';
 import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { createManagedHarnesses } from '../../apps/runtime-service/dist/launch/managed-harnesses.js';
+import { createHarnessInstallations } from '../../apps/runtime-service/dist/install/harness-tools.js';
+import { writeCodexBinaries } from '../support/codex-package.mjs';
+import { testDirectory } from '../support/test-directory.mjs';
 
 const token = () => randomBytes(32).toString('base64url');
 const progress = [
@@ -94,6 +98,131 @@ async function start(t, accounts, extra = {}, profiles = []) {
   };
   return { request, calls, probes, url: service.url, root };
 }
+
+test('Codex picker switches managed and npm executables without interrupting a running turn', async (t) => {
+  const dir = await testDirectory('codex-picker-');
+  const log = join(dir, 'sessions.jsonl');
+  const source = String.raw`
+    const fs = require('node:fs');
+    const log = ${JSON.stringify(log)};
+    if (process.argv.includes('--version')) console.log('codex-cli 0.171.0');
+    else if (process.argv.includes('app-server') && !process.argv.includes('--help')) {
+      const send = frame => console.log(JSON.stringify(frame));
+      require('node:readline').createInterface({ input: process.stdin }).on('line', async line => {
+        const { id, method, params } = JSON.parse(line);
+        if (id === undefined) return;
+        const reply = result => send({ id, result });
+        if (method === 'initialize') return reply({ userAgent: 'codex/0.171.0' });
+        if (method === 'model/list') return reply({ data: [{ model: 'fixture', displayName: 'Fixture', isDefault: true }] });
+        if (method === 'account/read') return reply({ requiresOpenaiAuth: false });
+        if (method === 'config/read') return reply({ config: { model: 'fixture' } });
+        if (method === 'thread/start' || method === 'thread/resume') {
+          return reply({ thread: { id: params.threadId ?? require('node:crypto').randomUUID() }, model: 'fixture' });
+        }
+        if (method !== 'turn/start') return reply({});
+        const label = params.input.map(item => item.text).join('').match(/test-(hold|npm|back)/)?.[1];
+        const threadId = params.threadId, turnId = require('node:crypto').randomUUID();
+        if (label) fs.appendFileSync(log, JSON.stringify({threadId, label, command:process.argv[1], pid:process.pid}) + '\n');
+        reply({ turn: { id: turnId } });
+        send({ method:'turn/started', params:{threadId,turn:{id:turnId}} });
+        if (label === 'hold') while (!fs.existsSync(log + '.release')) await new Promise(resolve => setTimeout(resolve, 20));
+        send({ method:'item/completed', params:{ threadId, turnId, item:{ type:'agentMessage', id:turnId, text:'fixture answer' } } });
+        send({ method:'turn/completed', params:{threadId,turn:{id:turnId,status:'completed'}} });
+      });
+    }
+  `;
+  const managed = await writeCodexBinaries(
+    join(dir, 'codex-cli', '0.171.0', 'bin'),
+    '0.171.0',
+    source,
+  );
+  const npm = join(
+    dir,
+    'npm prefix/node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe',
+  );
+  const native = await writeCodexBinaries(dirname(npm), '0.171.0', source);
+  if (native !== npm) await copyFile(native, npm);
+  const pickerToken = randomBytes(32).toString('hex');
+  const installations = createHarnessInstallations(
+    dir,
+    dir,
+    {},
+    {
+      windowsCodexPickerToken: pickerToken,
+      darwinLoginPathDirs: async () => [],
+    },
+  );
+  const admin = localAccount('operator', true);
+  const member = localAccount('member', false);
+  const { request, url } = await start(
+    t,
+    [admin, member],
+    { harnessInstallations: installations },
+    [{ profileId: 'codex', kind: 'codex', requireConnection: true, codexHome: dir }],
+  );
+  const client = createChatClient({
+    async request(path, method = 'GET', body) {
+      const response = await fetch(url + path, {
+        method,
+        headers: { authorization: 'Bearer ' + admin.token, 'content-type': 'application/json' },
+        ...(body && { body: JSON.stringify(body) }),
+      });
+      const data = await response.json();
+      assert.equal(response.status, 200, path + JSON.stringify(data));
+      return data;
+    },
+  });
+  const events = async () => (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  const startTurn = async (label) => {
+    const { conversationId } =
+      label === 'hold'
+        ? await client.main('codex')
+        : await client.createHistoryDraft('codex', 'picker-' + label);
+    await client.send(conversationId, 'test-' + label, label);
+    return conversationId;
+  };
+  const finish = (id) =>
+    t.waitFor(
+      async () => {
+        const chat = await client.get(id);
+        assert.equal(chat.status, 'succeeded');
+        return chat.nativeSessionId;
+      },
+      { timeout: 10000 },
+    );
+  const active = await startTurn('hold');
+  try {
+    await t.waitFor(async () => assert.equal((await events())[0].command, managed), {
+      timeout: 12000,
+    });
+    const select = (body) => request(admin.token, '/codex/select', body);
+    const picked = { value: npm, pickerToken };
+    assert.equal((await request(member.token, '/codex/select', picked)).status, 403);
+    assert.equal((await select({ value: npm })).status, 400);
+    assert.equal((await select({ ...picked, pickerToken: '0'.repeat(64) })).status, 400);
+    assert.equal((await select(picked)).status, 200);
+    const npmThread = await finish(await startTurn('npm'));
+    await client.selectCodexEntry(managed);
+    const managedThread = await finish(await startTurn('back'));
+    const running = await client.get(active);
+    assert.equal(running.status, 'running');
+    // Background title generation can also see the prompt. Check the actual conversation threads.
+    const threads = [running.nativeSessionId, npmThread, managedThread];
+    const records = (await events()).filter((event) => threads.includes(event.threadId));
+    assert.deepEqual(
+      records.map(({ label, command }) => [label, command]),
+      [
+        ['hold', managed],
+        ['npm', npm],
+        ['back', managed],
+      ],
+    );
+    assert.equal(new Set(records.map(({ pid }) => pid)).size, 3);
+  } finally {
+    await writeFile(log + '.release', '');
+  }
+  await finish(active);
+});
 
 test('Gemini and Antigravity recover from corrupt keys and refresh custom CLI connections', async (t) => {
   const admin = localAccount('operator', true);
@@ -190,7 +319,12 @@ test('Gemini and Antigravity recover from corrupt keys and refresh custom CLI co
     assert.equal(rejected.body.status, 'failed');
     assert.equal(rejected.body.setup.savedCredentialUnreadable, true);
     assert.ok((await readFile(file, 'utf8')) === damaged);
+    const cache = join(home, '.gemini', 'antigravity-cli', 'cache');
+    await mkdir(cache, { recursive: true });
+    const override = join(cache, 'acp-auth-state.json');
+    const contents = JSON.stringify({ methodId: 'gemini-api-key' });
     for (const key of [undefined, 'first', 'second', undefined]) {
+      await writeFile(override, contents);
       const result = await request(
         admin.token,
         changePath,
@@ -198,6 +332,9 @@ test('Gemini and Antigravity recover from corrupt keys and refresh custom CLI co
       );
       assert.equal(result.body.status, 'completed');
       assert.ok(!result.body.setup.savedCredentialUnreadable);
+      if (!key && kind === 'antigravity')
+        await assert.rejects(readFile(override), { code: 'ENOENT' });
+      else assert.equal(await readFile(override, 'utf8'), contents);
       await check(key ? ['gemini-catalog-' + key] : []);
     }
   }
@@ -415,6 +552,7 @@ test('custom authentication authorizes scoped connect independently of host mana
 });
 
 test('signed-in employee keeps account scope; only an owned desktop can use its device credential for installation', async (t) => {
+  await isolateAgyHome(t);
   const device = localAccount('local-user', true);
   let employee;
   let pluginInstalls = 0;
@@ -563,6 +701,25 @@ test('signed-in employee keeps account scope; only an owned desktop can use its 
 });
 
 test('the desktop proxy supports Antigravity setup and WorkBuddy and Claude Code installation and recheck', async (t) => {
+  const home = await isolateAgyHome(t);
+  const cli = join(home, 'fake.cjs');
+  const link =
+    'https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=fixture';
+  await writeFile(
+    cli,
+    `
+ const fs=require('node:fs');
+ if(process.argv[2]==='login'){
+ if(fs.existsSync('signed-in'))console.log('private account');
+ else {console.error('not signed in');process.exitCode=1;}
+ }else if(process.argv.slice(2).join(' ')==='acp --login'){
+ console.log('${link}');
+ if(fs.readFileSync(0,'utf8')==='4/example\\n')fs.writeFileSync('signed-in','yes');
+ else process.exitCode=1;
+ }else process.exitCode=1;
+ `,
+  );
+  let available = false;
   const admin = localAccount('operator', true);
   const member = localAccount('member');
   let antigravityInstalled = false;
@@ -589,7 +746,9 @@ test('the desktop proxy supports Antigravity setup and WorkBuddy and Claude Code
     discover: async (kind) => {
       if (kind === 'codex') return { command: '/test/codex', args: [], version: '1.0.0' };
       if (kind === 'antigravity' && antigravityInstalled)
-        return { command: '/test/agy', args: [], version: '1.5.26' };
+        return available
+          ? { command: process.execPath, args: [cli], version: '1.5.31' }
+          : { command: '/test/agy', args: [], version: '1.5.26' };
       if (kind === 'claude-code' && claudeInstalled) return claudeEntry;
       if (kind === 'workbuddy' && workBuddyInstalled) return workBuddyEntry;
       if (kind === 'qwen-code' && qwenInstalled) return qwenEntry;
@@ -693,7 +852,44 @@ test('the desktop proxy supports Antigravity setup and WorkBuddy and Claude Code
   assert.equal((await client.startWorkBuddyLogin()).status, 'failed');
   assert.equal(setup.kind, 'antigravity');
   assert.equal(setup.installed, true);
+  assert.equal(
+    (await request(member.token, '/antigravity/configure', { action: 'start' })).status,
+    403,
+  );
+  assert.equal(
+    (await request(admin.token, '/antigravity/configure', { action: 'start', clear: true })).status,
+    400,
+  );
+  assert.equal((await client.antigravityLogin({ action: 'check' })).phase, 'unverified');
+  assert.equal((await client.antigravityLogin({ action: 'start' })).phase, 'unverified');
+  for (const action of ['complete', 'cancel', 'status']) {
+    const body = {
+      action,
+      flowId: '00000000-0000-4000-8000-000000000000',
+      ...(action === 'complete' ? { answer: 'mock' } : {}),
+    };
+    assert.equal((await request(member.token, '/antigravity/configure', body)).status, 403);
+    assert.equal((await client.antigravityLogin(body)).phase, 'failed');
+  }
+  available = true;
+  const cache = join(home, '.gemini', 'antigravity-cli', 'cache');
+  await mkdir(cache, { recursive: true });
+  const override = join(cache, 'acp-auth-state.json');
+  const key = JSON.stringify({ methodId: 'gemini-api-key' });
+  await writeFile(override, key);
+  const waiting = await client.antigravityLogin({ action: 'start' });
+  assert.deepEqual(waiting, { phase: 'waiting', url: link, flowId: waiting.flowId });
+  const complete = { action: 'complete', flowId: waiting.flowId, answer: '4/example' };
+  assert.equal((await request(member.token, '/antigravity/configure', complete)).status, 403);
+  assert.deepEqual(await client.antigravityLogin(complete), { phase: 'signedIn' });
+  await assert.rejects(readFile(override), { code: 'ENOENT' });
+  await writeFile(override, key);
+  process.env.GEMINI_API_KEY = 'fixture';
+  assert.deepEqual(await client.antigravityLogin({ action: 'start' }), { phase: 'signedIn' });
+  assert.equal(await readFile(override, 'utf8'), key);
+  delete process.env.GEMINI_API_KEY;
   const cleared = await client.configureGemini({ clear: true }, 'antigravity');
+  await assert.rejects(readFile(override), { code: 'ENOENT' });
   assert.equal(cleared.status, 'completed');
   assert.equal(cleared.setup.kind, 'antigravity');
   for (const body of [{ apiKey: ' ' }, { apiKey: 'sample', clear: true }, { apiKey: 'bad\nkey' }]) {

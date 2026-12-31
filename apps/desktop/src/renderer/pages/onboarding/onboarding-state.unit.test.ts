@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { AccountSessionView } from '@hi-harness/contracts';
 import { runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
-import { onboardingApplications, onboardingKey, readOnboarding } from './onboarding-state.js';
+import {
+  codexSetupState,
+  onboardingApplications,
+  onboardingKey,
+  readOnboarding,
+} from './onboarding-state.js';
 
 test('setup offers Windows notifications before the first connection only when both host and catalog support it', () => {
   const windows = { pluginId: 'windows-notifications' };
@@ -51,4 +56,14 @@ test('onboarding progress is isolated by tenant, account and PA; existing users 
 test('invalid stored UI state is not interpreted as completion or new authorization', () => {
   for (const value of ['', 'connected', '{"goal":true}', 'approved', 'null'])
     assert.equal(readOnboarding({ getItem: () => value }, 'key'), undefined);
+});
+
+test('a custom Codex CLI without version metadata can sign in and become selectable', () => {
+  const status = {
+    cliAvailability: 'available',
+    currentVersion: null,
+    requiresLocalLogin: true,
+  } as const;
+  assert.equal(codexSetupState({ ...status, loginStatus: 'signedOut' }).state, 'login');
+  assert.equal(codexSetupState({ ...status, loginStatus: 'chatgpt' }).state, 'ready');
 });

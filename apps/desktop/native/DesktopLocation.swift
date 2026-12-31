@@ -104,6 +104,8 @@ struct DesktopLocation {
 
     static func allowsHarnessInstallRoute(verb: String, path: String) -> Bool {
         guard path.utf8.count <= 600 else { return false }
+        if verb == "GET", path.range(of: #"\A/v1/harness-installations/codex\?(?:view=selected&)?profileId=[a-zA-Z0-9_-]{1,100}\z"#, options: .regularExpression) != nil { return true }
+        if verb == "POST", path.range(of: #"\A/v1/harness-installations/codex/(?:oauth|logout)\?profileId=[a-zA-Z0-9_-]{1,100}\z"#, options: .regularExpression) != nil { return true }
         if verb == "GET" {
             return path.range(of: #"^/v1/harness-installations/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|claude-code|dsh|kimi)/status$"#, options: .regularExpression) != nil ||
                 path == "/v1/harness-installations/kimi/setup"

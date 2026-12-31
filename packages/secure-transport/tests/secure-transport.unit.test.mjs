@@ -24,7 +24,7 @@ function issued() {
     expiresAt: new Date(Date.now() + 60000).toISOString(),
   };
 }
-async function setup(now = Date.now, authority) {
+async function setup(now = Date.now, authority, openExecutor) {
   const frames = [];
   const host = await createTestHost({
     now,
@@ -32,7 +32,9 @@ async function setup(now = Date.now, authority) {
     async dispatchRpc({ body, bodyBase64, raw }) {
       return raw ? { status: 200, headers: {}, bodyBase64 } : body;
     },
-    openUpstreamSync({ cursor, onEvent }) {
+    openUpstreamSync(request) {
+      if (request.executor) return openExecutor(request);
+      const { cursor, onEvent } = request;
       onEvent({ type: 'caught_up', cursor });
       return { close() {} };
     },
@@ -48,7 +50,13 @@ async function setup(now = Date.now, authority) {
     openStream(handlers) {
       const stream = host.attachSyncStream({ send: handlers.onFrame, close: handlers.onClose });
       queueMicrotask(handlers.onOpen);
-      return { send: stream.onFrame, close: stream.close };
+      return {
+        send(frame) {
+          frames.push(frame);
+          return stream.onFrame(frame);
+        },
+        close: stream.close,
+      };
     },
   };
   const invite = host.createPairInvite(
@@ -320,6 +328,43 @@ test(
     await host.revokeDevice(client.deviceId);
     await closed.promise;
     await assert.rejects(client.chat.request('/v1/me'), /untrusted_device/);
+  },
+);
+test(
+  'paired executor returns a large observation within the encrypted socket limit',
+  { timeout: 5000 },
+  async (t) => {
+    const reply = Promise.withResolvers();
+    const id = crypto.randomUUID();
+    const device = { adapter: 'hi-cua', platform: 'android', name: '测试手机' };
+    const result = { ok: true, tree: '订单金额📱'.repeat(2200), image: 'A'.repeat(24000) };
+    const { options, frames } = await setup(
+      Date.now,
+      undefined,
+      ({ agentId, executor, onEvent }) => {
+        onEvent({ version: 1, type: 'ready' });
+        onEvent({ version: 1, id, action: { type: 'observe' } });
+        return { send: (message) => reply.resolve({ agentId, executor, message }), close() {} };
+      },
+    );
+    await pairDevice(options);
+    const client = await createSecureTransport(options);
+    t.after(() => client.close());
+    client.forAgent('main').openExecutor({
+      ...device,
+      async onRequest(action) {
+        assert.equal(action.type, 'observe');
+        return result;
+      },
+      onClose: () => reply.reject(new Error('executor disconnected')),
+    });
+    const { agentId, executor, message } = await reply.promise;
+    assert.equal(agentId, 'main');
+    assert.deepEqual(executor, device);
+    assert.deepEqual(JSON.parse(message), { version: 1, id, result });
+    const stream = frames.filter((frame) => frame.type === 'sync_frame');
+    assert.ok(stream.length > 2);
+    for (const frame of stream) assert.ok(Buffer.byteLength(JSON.stringify(frame)) <= 16384);
   },
 );
 test('expired codes and host failure blacklist', async () => {

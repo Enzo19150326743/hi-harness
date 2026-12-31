@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { FeedbackToast, useResultToast } from '../../ui/result-toast.js';
 import { copyRequest } from '../chat/event-reference.js';
 import { ConnectionDialog as Drawer } from './connection-dialog.js';
@@ -528,7 +529,10 @@ export function ConnectionsPanel({
       try {
         const initial = onboarding && !cache.items ? prefetchOnboardingConnections() : undefined;
         if (initial) await initial.pending;
-        const catalog = initial?.items ?? (await client.connections());
+        const items = initial?.items ?? (await client.connections());
+        const catalog = remoteGateway()
+          ? items.filter((item) => item.presentation.deviceCapability !== 'system-notifications')
+          : items;
         if (stopped) return;
         if (initial?.applications) setSuggestedApps(initial.applications);
         cache.items = catalog.map((item) => ({

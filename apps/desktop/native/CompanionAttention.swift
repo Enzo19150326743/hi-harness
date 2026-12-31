@@ -15,7 +15,7 @@ import Foundation
     private let config: CollectorConfig
     private let emit: (Event) -> Void
     private let transport = LocalTransport()
-    private lazy var sync = DesktopSync(session: transport.session)
+    private lazy var sync = DesktopSync(transport: transport)
     private var interval = UUID()
     private var closed = false
     private var subscribed = false
@@ -51,7 +51,7 @@ import Foundation
         endInterval()
         reconnect?.cancel()
         reconnect = nil
-        transport.session.invalidateAndCancel()
+        transport.invalidateAndCancel()
     }
 
     private func signedOut() {

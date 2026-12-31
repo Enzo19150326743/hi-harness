@@ -197,7 +197,7 @@ export function configureKimi(screen, mode) {
       if (requestedKind !== kind) throw Error('Unexpected install kind: ' + requestedKind);
       installCalls += 1;
       kimiInstalled = true;
-      kimiSignedIn = screen !== 'onboarding';
+      kimiSignedIn = false;
       return { version: '2.11.0' };
     },
     harnessSetupStatus: async (requestedKind) => {
@@ -234,6 +234,43 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
   const assertDedicatedKimiIcon = (container) => {
     const img = container?.querySelector(`img[src="${ICON_URL}"]`);
     if (!img) throw Error('Expected dedicated Kimi icon in container');
+  };
+  const assertCompactRegionSelector = (container) => {
+    const row = container?.querySelector('.cr-kimi-region');
+    if (!row || row.classList.contains('cr-row')) {
+      throw Error('Expected Kimi region row without stretched cr-row class');
+    }
+    const group = row.querySelector('.cr-kimi-region-options');
+    const buttons = [...(group?.querySelectorAll('.cr-kimi-region-btn') ?? [])];
+    if (buttons.length !== 2) throw Error('Expected two Kimi region buttons');
+    if (buttons.some((button) => !button.hasAttribute('aria-pressed'))) {
+      throw Error('Expected aria-pressed on Kimi region buttons');
+    }
+    // desktop-locale-switch.platform.test.mjs loads the bundle without stylesheets.
+    if (getComputedStyle(group).display === 'block') return;
+    const first = buttons[0].getBoundingClientRect();
+    const second = buttons[1].getBoundingClientRect();
+    const groupRect = group.getBoundingClientRect();
+    const containerRect = container.getBoundingClientRect();
+    const sameRow = Math.abs(first.top - second.top) < 4;
+    if (sameRow && second.left - first.right > 20) {
+      throw Error(
+        `Kimi region buttons are stretched apart (${Math.round(second.left - first.right)}px gap)`,
+      );
+    }
+    if (containerRect.width > 0 && groupRect.width >= containerRect.width - 4) {
+      throw Error(
+        `Kimi region selector spans full width (${Math.round(groupRect.width)}px / ${Math.round(containerRect.width)}px)`,
+      );
+    }
+  };
+  const isDisclosureContentExpanded = (el) => {
+    const content = el?.closest('[data-slot="disclosure-content"]');
+    return Boolean(
+      content &&
+        content.getAttribute('data-expanded') === 'true' &&
+        content.getAttribute('aria-hidden') !== 'true',
+    );
   };
 
   if (screen === 'onboarding' && mode === 'kimi-missing') {
@@ -369,6 +406,33 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
     );
     const drawer = await waitFor(inspector);
     assertDedicatedKimiIcon(drawer);
+    // Post-login card starts collapsed to keep the inspector compact.
+    const trigger = await waitFor(() => drawer.querySelector('.cr-kimi-signed .cr-navigation'));
+    await waitFor(
+      () =>
+        trigger.textContent.includes('Kimi account') &&
+        trigger.textContent.includes('Signed in · Mainland China (kimi.com)') &&
+        trigger.textContent.includes('Manage'),
+    );
+    if (trigger.getAttribute('aria-expanded') !== 'false') {
+      throw Error('Expected signed-in Kimi card to start collapsed');
+    }
+    const commandContent = drawer
+      .querySelector('.cr-kimi-command')
+      ?.closest('[data-slot="disclosure-content"]');
+    if (!commandContent || commandContent.getAttribute('data-expanded') === 'true') {
+      throw Error('Expected Kimi command disclosure content to be collapsed');
+    }
+    if (commandContent.getAttribute('aria-hidden') !== 'true' && !commandContent.inert) {
+      throw Error('Expected collapsed Kimi command disclosure content to be hidden');
+    }
+    if (isDisclosureContentExpanded(drawer.querySelector('.cr-kimi-note'))) {
+      throw Error('Expected Kimi caveat note to be hidden while collapsed');
+    }
+    trigger.click();
+    await waitFor(() => trigger.getAttribute('aria-expanded') === 'true');
+    await waitFor(() => isDisclosureContentExpanded(drawer.querySelector('.cr-kimi-command')));
+    assertCompactRegionSelector(drawer.querySelector('.cr-kimi-signed-body'));
     if (!drawer.textContent.includes('Sign in again')) throw Error('Missing Sign in again button');
     if (!drawer.textContent.includes('kimi login')) throw Error('Missing kimi login command');
     if (!drawer.querySelector(`a[href="${DOCS_URL}"]`)) {
@@ -405,7 +469,23 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
     await waitFor(
       () =>
         installCalls === 1 &&
-        inspector()?.querySelector('.rt-identity .ready')?.textContent.includes('Available'),
+        text().includes('Kimi Code CLI is installed.') &&
+        !text().includes('CLI CLI'),
+    );
+    const signInButton = await waitFor(() =>
+      findByText('.runtime-inspector[data-kind="kimi"] button', 'Sign in to Kimi'),
+    );
+    signInButton.click();
+    await waitFor(
+      () =>
+        startLoginCalls === 1 &&
+        inspector()?.textContent.includes('Continue sign-in in your browser'),
+    );
+    kimiLoginPending = false;
+    kimiSignedIn = true;
+    window.dispatchEvent(new Event('focus'));
+    await waitFor(() =>
+      inspector()?.querySelector('.rt-identity .ready')?.textContent.includes('Available'),
     );
     return;
   }
@@ -423,6 +503,7 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
       throw Error('Missing Chinese model discovery caveat');
     }
     // Switch to global region (kimi.ai), verify command & device-code fallback URL + code, then cancel.
+    assertCompactRegionSelector(drawer.querySelector('.cr-kimi-guidance'));
     const zhGlobal = await waitFor(() =>
       findByText('.runtime-inspector[data-kind="kimi"] button', '国际站（kimi.ai）'),
     );
@@ -482,6 +563,7 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
     const enCn = await waitFor(() =>
       findByText('.runtime-inspector[data-kind="kimi"] button', 'Mainland China (kimi.com)'),
     );
+    assertCompactRegionSelector(inspector()?.querySelector('.cr-kimi-guidance'));
     enCn.click();
     const enSignIn = await waitFor(() =>
       findByText('.runtime-inspector[data-kind="kimi"] button', 'Sign in to Kimi'),
@@ -501,6 +583,10 @@ export async function verifyKimi(screen, mode, waitFor, changeLanguage, releaseS
     await waitFor(() =>
       inspector()?.querySelector('.rt-identity .ready')?.textContent.includes('Available'),
     );
+    await waitFor(() => {
+      const signedTrigger = inspector()?.querySelector('.cr-kimi-signed .cr-navigation');
+      return signedTrigger && signedTrigger.getAttribute('aria-expanded') === 'false';
+    });
     return;
   }
 

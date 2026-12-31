@@ -64,7 +64,7 @@ test('hh plugin validate checks the built directory and real archive without run
   assert.equal(verified.valid, true);
   assert.equal(verified.pluginId, 'test-clock');
   assert.equal(verified.uiFiles, 2);
-  assert.equal(verified.runtimeApiVersion, '1.1.0');
+  assert.equal(verified.runtimeApiVersion, '1.2.0');
   assert.deepEqual(verified.warnings, []);
   const tgz = await pack();
   assert.deepEqual(JSON.parse((await run(tgz)).stdout), verified);

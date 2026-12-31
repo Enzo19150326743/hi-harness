@@ -126,6 +126,8 @@ Mac 展示手机上次同步的选择，提交自动提醒时附带该选择。�
 
 在旁聊中延迟发送请求，切换到另一会话再返回。确认待发送消息只出现在原会话中。请求成功后，消息应只显示一条，且“正在发送”提示消失。再模拟一次发送失败，确认原会话中显示错误提示。
 
+在桌面端聊天中发送一条多行消息。输入框为空时按 ↑，确认上一条用户消息的正文回到输入框，光标位于末尾。分别试用整条引用和划词引用。确认按 ↑ 后，原引用与正文一起恢复，消息不会自动发送，附件不会重新添加。切换会话后，确认 ↑ 只恢复当前会话的输入，已有草稿不会被覆盖。
+
 ### 桌面宠物
 
 全新安装公版后，「设置 → 宠物」应只列出小嗨。导入并切换其他宠物，在会话侧栏悬停、点击主聊头像，确认头像保持静止，悬浮桌宠和主聊顶部的动画仍能播放。
@@ -195,6 +197,8 @@ Vite 开发模式和未配置 `hhDesktopAnalytics` 的发行版跳过统计。�
 在目标平台运行 `pnpm build:desktop`。macOS 产物是 `.runtime/products/hi harness Desktop.app`，独立客户端无需安装系统 Node.js。Windows x64 需要 .NET 10 SDK 构建 WPF 客户端，产物位于 `.runtime/products/windows-desktop/`，内含供 WebView 通信和桌宠使用的 Node.js。启动 `HH.Desktop.Windows.exe` 后选择连接文件，也可以用 `--connection <file>` 指定。文件字段见[配置与数据](../reference/config.md)。
 
 Windows 安装包启动本机 Runtime Service。首次启动时，填写称呼即可使用本地账号继续。桌面账号登录是可选的。
+
+Windows Runtime 会查找 npm 全局安装中的原生 `codex.exe`，包括 `@openai/codex/node_modules` 下的平台包，不会执行 `codex.cmd`。验证手动选择时，使用具有管理权限的账号，在安装版中打开「设置 → Runtime → Codex → 选择 Codex CLI 文件」。即使未检测到 CLI，也能使用此按钮。Runtime 验证版本、配套工具和 app-server 后才保存路径。验证失败时保留当前 CLI。切换后，新会话使用选中的程序，正在运行的任务继续使用原进程。连接外部 Runtime 的客户端不能浏览本机可执行文件。
 
 ## 构建并启动运行服务
 

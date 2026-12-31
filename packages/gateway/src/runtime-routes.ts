@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   cardResponseSchema,
   TaskConfirmationReplySchema,
@@ -217,8 +218,22 @@ export async function routeRuntime(
       send(await service.setupStatus(kind, true));
       return true;
     }
+    const codexProfile =
+      kind === 'codex' ? (url.searchParams.get('profileId') ?? undefined) : undefined;
+    if (
+      codexProfile !== undefined &&
+      (!/^[a-zA-Z0-9_-]{1,100}$/.test(codexProfile) ||
+        url.searchParams.getAll('profileId').length !== 1)
+    )
+      throw new ChannelError('invalid_input');
     if (parts.length === 3 && kind === 'codex' && request.method === 'GET') {
-      send(await service.codexStatus(context, url.searchParams.get('view') === 'selected'));
+      send(
+        await service.codexStatus(
+          context,
+          url.searchParams.get('view') === 'selected',
+          codexProfile,
+        ),
+      );
       return true;
     }
     if (parts.length === 5 && request.method === 'POST' && parts[4] === 'cancel') {
@@ -267,8 +282,57 @@ export async function routeRuntime(
         send(await service.startConfigure(kind, region ? { region } : undefined));
         return true;
       }
+      if (kind === 'codex' && parts[3] === 'oauth' && service.codexOAuth) {
+        const value = await input();
+        const { action, flowId, answer } = value;
+        const owner = createHash('sha256')
+          .update(JSON.stringify([context.principalId, context.scope, bearer]))
+          .digest('hex');
+        const count = Object.keys(value).length;
+        if (action === 'start' && count === 1)
+          send(await service.codexOAuth({ action }, owner, context, codexProfile));
+        else if (typeof flowId === 'string' && /^[a-f0-9-]{36}$/.test(flowId)) {
+          if (action === 'cancel' && count === 2)
+            send(await service.codexOAuth({ action, flowId }, owner, context, codexProfile));
+          else if (
+            action === 'complete' &&
+            count === 3 &&
+            typeof answer === 'string' &&
+            answer.length <= 16384
+          )
+            send(
+              await service.codexOAuth({ action, flowId, answer }, owner, context, codexProfile),
+            );
+          else throw new ChannelError('invalid_input');
+        } else throw new ChannelError('invalid_input');
+        return true;
+      }
       if (supportsGeminiKey && parts[3] === 'configure' && service.configureGemini) {
         const value = await input();
+        if ('action' in value || 'flowId' in value || 'answer' in value || 'cliAction' in value) {
+          if (kind !== 'antigravity' || !service.antigravityLogin)
+            throw new ChannelError('invalid_input');
+          const { action, flowId, answer } = value;
+          const count = Object.keys(value).length;
+          const owner = createHash('sha256')
+            .update(JSON.stringify([context.principalId, bearer]))
+            .digest('hex');
+          if ((action === 'check' || action === 'start') && count === 1)
+            send(await service.antigravityLogin({ action }, owner));
+          else if (typeof flowId === 'string' && /^[a-f0-9-]{36}$/.test(flowId)) {
+            if ((action === 'cancel' || action === 'status') && count === 2)
+              send(await service.antigravityLogin({ action, flowId }, owner));
+            else if (
+              action === 'complete' &&
+              count === 3 &&
+              typeof answer === 'string' &&
+              answer.length <= 16384
+            )
+              send(await service.antigravityLogin({ action, flowId, answer }, owner));
+            else throw new ChannelError('invalid_input');
+          } else throw new ChannelError('invalid_input');
+          return true;
+        }
         const apiKey = typeof value.apiKey === 'string' ? value.apiKey : undefined;
         const clear = value.clear === true;
         if (
@@ -291,11 +355,23 @@ export async function routeRuntime(
         );
         return true;
       }
+      if (kind === 'codex' && parts[3] === 'logout' && service.logoutCodex) {
+        send(await service.logoutCodex(context, codexProfile));
+        return true;
+      }
       if (kind === 'codex' && (parts[3] === 'select' || parts[3] === 'update')) {
         const value = await input();
         if (typeof value.value !== 'string' || value.value.length > 4096)
           throw new ChannelError('invalid_input');
-        await service.configureCodex(parts[3], value.value);
+        const pickerToken = value.pickerToken;
+        if (
+          pickerToken !== undefined &&
+          (parts[3] !== 'select' ||
+            typeof pickerToken !== 'string' ||
+            !/^[a-f0-9]{64}$/.test(pickerToken))
+        )
+          throw new ChannelError('invalid_input');
+        await service.configureCodex(parts[3], value.value, pickerToken);
         send({});
         return true;
       }
@@ -564,6 +640,30 @@ export async function routeRuntime(
       send(await services.sidechatTitleSettings(context, parsed.data));
       return true;
     }
+  }
+  if (
+    services.models &&
+    request.method === 'POST' &&
+    (url.pathname === '/v1/model-providers' || url.pathname === '/v1/model-providers/test')
+  ) {
+    if (url.pathname.endsWith('/test')) {
+      if (
+        !(await services.harnessInstallations?.canManage(
+          context,
+          request.headers.authorization?.slice(7) ?? '',
+        ))
+      )
+        throw new ApplicationError('forbidden', 'Administrator required');
+      send(await services.models.testResponses(await input()));
+    } else {
+      send(
+        await services.models.save(
+          context,
+          (await input()) as unknown as import('@hi-harness/contracts').SaveRuntimeModelConfiguration,
+        ),
+      );
+    }
+    return true;
   }
   if (services.models && parts[0] === 'v1' && parts[1] === 'model-configurations') {
     if (parts.length === 3 && request.method === 'POST') {

@@ -51,6 +51,7 @@ test('Kimi and binary effort localization keys stay synchronized across English 
     'desktop.chat.kimiAuthorization',
     'settings.runtime.kimi',
     'settings.harnessSettings.usesYourConfiguredKimi',
+    'settings.harnessSettings.kimiAccount',
     'settings.harnessSettings.kimiCliMissing',
     'settings.harnessSettings.kimiAuthRequired',
     'settings.harnessSettings.kimiSignIn',
@@ -79,4 +80,36 @@ test('Kimi and binary effort localization keys stay synchronized across English 
   assert.match(zhCN['desktop.chat.kimiAuthorization'], /kimi login/);
   assert.equal(en['desktop.modelPicker.effort.on'], 'On');
   assert.equal(zhCN['desktop.modelPicker.effort.on'], '开启');
+});
+
+test('Runtime CLI status messages do not duplicate CLI for labels ending in CLI', () => {
+  const keys = [
+    'settings.harnessSettings.cliInstalled',
+    'settings.harnessSettings.cliMissing',
+    'settings.harnessSettings.cliNeedsAdmin',
+    'settings.harnessSettings.cliUnavailable',
+  ] as const;
+  const labels = [harnessLabels.kimi, harnessLabels.gemini, harnessLabels.trae];
+  for (const key of keys) {
+    for (const runtime of labels) {
+      assert.doesNotMatch(
+        en[key].replace('{runtime}', runtime),
+        /\bCLI\s+CLI\b/i,
+        `en:${key}:${runtime}`,
+      );
+      assert.doesNotMatch(
+        zhCN[key].replace('{runtime}', runtime),
+        /\bCLI\s+CLI\b/i,
+        `zhCN:${key}:${runtime}`,
+      );
+    }
+  }
+  assert.equal(
+    en['settings.harnessSettings.cliInstalled'].replace('{runtime}', harnessLabels.kimi),
+    'Kimi Code CLI is installed.',
+  );
+  assert.equal(
+    zhCN['settings.harnessSettings.cliInstalled'].replace('{runtime}', harnessLabels.kimi),
+    'Kimi Code CLI 已安装。',
+  );
 });

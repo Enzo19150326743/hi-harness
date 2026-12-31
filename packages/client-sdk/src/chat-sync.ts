@@ -81,7 +81,12 @@ export function watchChat(
     ...(options.cursor ? { cursor: options.cursor } : {}),
     onState: (state) => {
       if (!closed) {
-        if (state === 'disconnected') {
+        if (state === 'connected' && halted) {
+          halted = false;
+          invalidate();
+        }
+        if (state === 'disconnected' || state === 'reconnecting') {
+          projectionVersion++;
           halted = true;
           dirty = false;
           clearTimeout(timer);

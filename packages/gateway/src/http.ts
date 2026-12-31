@@ -363,7 +363,7 @@ export class HealthController {
     respond(response, 405, { error: 'method_not_allowed' });
   }
 }
-function sessionHash(bearer: string) {
+export function sessionHash(bearer: string) {
   return createHash('sha256').update(bearer).digest('hex');
 }
 
@@ -1024,6 +1024,7 @@ export class AccountController {
       if (verified === false) {
         // The guard already authenticated this bearer. Retire only that hi harness session.
         await deps.accounts.logout(bearer);
+        deps.deviceExecutors?.logout(sessionHash(bearer));
         throw new ApplicationError(
           'unauthenticated',
           'External account authorization is no longer valid',
@@ -1059,6 +1060,7 @@ export class AccountController {
     if (!token?.startsWith('Bearer '))
       throw new ApplicationError('unauthenticated', 'Bearer token required');
     await this.deps.accounts.logout(token.slice(7));
+    this.deps.deviceExecutors?.logout(sessionHash(token.slice(7)));
     await this.deps.iosPush?.forgetSession(sessionHash(token.slice(7)));
     return { ok: true };
   }
@@ -1174,7 +1176,11 @@ export class DeviceOnboardingController {
 
 function assertLoopbackSurface(gateway: GatewayContext, request: GatewayRequest) {
   if (gateway.draining) throw new ApplicationError('unavailable', 'Gateway is draining');
-  if (gateway.surface === 'direct_access' || !gateway.isLocalRequest(request)) {
+  if (gateway.surface === 'direct_access') {
+    throw new ApplicationError('not_found', 'Route not found');
+  }
+  const remoteAdminAllowed = gateway.exposure === 'lan' || gateway.exposure === 'trusted-proxy';
+  if (!gateway.isLocalRequest(request) && !remoteAdminAllowed) {
     throw new ApplicationError('not_found', 'Route not found');
   }
   const deps = gateway.dependencies;
@@ -1405,6 +1411,9 @@ export class DeviceManagementController {
   async listDevices(@Req() request: GatewayRequest) {
     const deps = assertLoopbackSurface(this.gateway, request);
     await rejectDeviceSession(deps, request);
+    if (!this.gateway.isLocalRequest(request)) {
+      await assertHostCredential(deps, request, true);
+    }
     if (!deps.accounts)
       throw new ApplicationError('not_implemented', 'Device management is not configured');
     const grants = await deps.accounts.listDevices(request.context);

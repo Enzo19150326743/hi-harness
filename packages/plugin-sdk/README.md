@@ -143,4 +143,8 @@ ChannelPluginDefinition 的可选字段 `toolExposure` 默认为 `discovery`，�
 
 npm 渠道可以直接提供 `create`，也可以由 `setup` 绑定当前助手的配置、取消信号、凭据和 HTTP 路由，再返回适配器工厂及可选授权实现。额外权限需要显式声明。通过 `presentation.setupBeforeConnect` 和 `connections.detail.<id>` 在连接器页面完成授权前配置和后续管理。
 
-宿主插件 API 当前为 `1.1.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。
+宿主插件 API 当前为 `1.2.0`。npm 插件可用 `hhPlugin.runtimeApi` 声明兼容范围。Runtime 在导入入口前检查范围，本地压缩包试装复用同一个加载器。示例见[插件开发指南](../../docs/zh/developers/plugin.md)。
+
+使用设备执行器的插件声明 Runtime API `^1.2.0`，并在包权限和清单能力中加入 `devices:invoke`。在插件激活期间，`context.devices?.list()` 仅返回当前账号和助手下、适配器名与插件 ID 一致的在线设备。将返回的临时 ID 传给 `context.devices.invoke(id, action, signal)`。重连后重新获取 ID。操作超时后先观察结果，避免重复执行。
+
+调用 `list({ includePaired: true })` 还可查看当前账号已配对、尚无匹配执行器连接的 Android 和 iOS 设备。这些条目的 `connected` 为 `false`，ID 仅用于展示。`online` 字段存在时表示手机是否连上 Runtime。向已连接的执行器发送只读的 `status` 请求不会占用设备。

@@ -408,19 +408,47 @@ export function createOutputService(deps: OutputDependencies): OutputService {
   const claiming = new Map<string, Promise<void>>();
   const jobs = new Map<string, Promise<void>>();
   // Queue request IDs before fetching their messages or starting a model deadline.
+  // Round-robin across principals so a burst of reviews for one principal never starves others.
   let busySlots = 0;
-  const waiters = new Set<() => void>();
-  async function backgroundSlot<T>(run: () => Promise<T>) {
+  const slotBuckets = new Map<string, (() => void)[]>();
+  const slotOrder: string[] = [];
+  const principalSlotKey = (ctx: RequestContext) =>
+    JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
+  function nextSlotWaiter(): (() => void) | undefined {
+    while (slotOrder.length > 0) {
+      const bucketKey = slotOrder.shift()!;
+      const bucket = slotBuckets.get(bucketKey);
+      if (!bucket?.length) {
+        slotBuckets.delete(bucketKey);
+        continue;
+      }
+      const wake = bucket.shift()!;
+      if (bucket.length > 0) slotOrder.push(bucketKey);
+      else slotBuckets.delete(bucketKey);
+      return wake;
+    }
+    return undefined;
+  }
+  async function backgroundSlot<T>(context: RequestContext, run: () => Promise<T>) {
     if (busySlots < 2) busySlots++;
-    else await new Promise<void>((resolve) => waiters.add(resolve));
+    else {
+      const bucketKey = principalSlotKey(context);
+      await new Promise<void>((resolve) => {
+        let bucket = slotBuckets.get(bucketKey);
+        if (!bucket) {
+          bucket = [];
+          slotBuckets.set(bucketKey, bucket);
+          slotOrder.push(bucketKey);
+        }
+        bucket.push(resolve);
+      });
+    }
     try {
       return await run();
     } finally {
-      const next = waiters.values().next().value;
-      if (next) {
-        waiters.delete(next);
-        next();
-      } else busySlots--;
+      const next = nextSlotWaiter();
+      if (next) next();
+      else busySlots = Math.max(0, busySlots - 1);
     }
   }
   const scheduled = new Map<string, RequestContext>();
@@ -877,7 +905,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           scheduled.set(retryKey, context);
           deps.schedule(context, retryKey, new Date(+now() + 30_000).toISOString(), async () => {
             scheduled.delete(retryKey);
-            await publish(context, await read(context, r.requestId));
+            if (closed) return;
+            const task = (async () => {
+              await publish(context, await read(context, r.requestId));
+            })();
+            track(task);
+            await task;
           });
         }
       }
@@ -1026,7 +1059,10 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     scheduled.set(id, context);
     deps.schedule(context, id, r.engagement!.until, async () => {
       scheduled.delete(id);
-      await engage(context, [r.requestId], expire);
+      if (closed) return;
+      const task = engage(context, [r.requestId], expire);
+      track(task);
+      await task;
     });
   }
   function schedule(context: RequestContext, r: Record) {
@@ -1035,8 +1071,14 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     scheduled.set(id, context);
     deps.schedule(context, id, r.nextReviewAt, async () => {
       scheduled.delete(id);
-      await jobs.get(id);
-      await start(context, r.requestId, false, 'timer');
+      if (closed) return;
+      const task = (async () => {
+        await jobs.get(id);
+        if (closed) return;
+        await start(context, r.requestId, false, 'timer');
+      })();
+      track(task);
+      await task;
     });
   }
   async function boundedSourceCheck<T>(
@@ -1990,7 +2032,11 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     if (existing) return existing;
     const run = () => (closed ? Promise.resolve() : process(context, id, 1, wakeSource));
     const job = (
-      direct ? run() : backgroundSlot(() => processQueued(context, id, wakeSource))
+      direct
+        ? run()
+        : backgroundSlot(context, () =>
+            closed ? Promise.resolve() : processQueued(context, id, wakeSource),
+          )
     ).finally(() => jobs.delete(jobKey));
     jobs.set(jobKey, job);
     return job;
@@ -2548,7 +2594,7 @@ export function createOutputService(deps: OutputDependencies): OutputService {
           if (!latest.available) reason = 'context_unavailable';
           else if (latest.stamp.messageVersion !== current.context?.messageVersion) {
             const basis = latest;
-            const review = await backgroundSlot(() =>
+            const review = await backgroundSlot(context, () =>
               evaluate(context, current, facts, basis, 'claim_review'),
             );
             if (closed) return {};

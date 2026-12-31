@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import {
   useEffect,
   useEffectEvent,
@@ -314,7 +315,8 @@ export function ApplicationDirectory({
     setCategory(catalog.categories.find((c) => c.toLowerCase() === category.toLowerCase()) ?? '');
   }, [catalog, category]);
   const visible = (app: ChannelApplication) =>
-    nativeDesktop || Boolean(windowsHost()) || !app.presentation.nativeOnly;
+    !(remoteGateway() && app.presentation.deviceCapability === 'system-notifications') &&
+    (nativeDesktop || Boolean(windowsHost()) || !app.presentation.nativeOnly);
   function matches(app: ChannelApplication, item?: ChannelConnectionView) {
     if (!query) return true;
     const p = localizeChannelPresentation(app.presentation, desktopLanguage());
