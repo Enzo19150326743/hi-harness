@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 import { createPromptService } from '@hi-harness/prompts';
 import {
   eventGroup,
@@ -142,28 +143,51 @@ test('automatic recall uses a quoted or pinned update while plain questions keep
   assert.deepEqual(await recallGroup(store, context, input), {
     eventGroup: eventGroup(update('A').event),
   });
-  const eventReference = { eventId: 'event-b', decisionBatchId: 'batch-b', title: 'Same name' };
-  const events = {
-    async get(_ctx, id) {
-      assert.equal(id, 'event-b');
-      return { received: update('B') };
-    },
+  const eventReference = {
+    eventId: eventIdFromRequestId('event-b'),
+    decisionBatchId: 'batch-b',
+    title: 'Same name',
   };
-  const human = { role: 'user', text: 'Which fees apply?' };
+  const entry = update('B');
+  entry.event.request_id = 'event-b';
+  const batch = {
+    input: { batch_id: 'batch-b', events: [entry], routing_rules: [{ target }] },
+    result: { batch_id: 'batch-b', events: [entry] },
+  };
+  const pinned = {
+    transaction: (_context, read) =>
+      read({
+        getMany: async (table) =>
+          table === 'events'
+            ? [{ value: { eventId: eventReference.eventId, received: entry } }]
+            : [{ id: 'batch-b', value: batch }],
+      }),
+  };
+  const human = { ...main, messageId: 'human', role: 'user', text: 'Which fees apply?' };
   const mixed = { ...trigger, eventReference };
   const replies = await quotedReplies(store, context, main, [mixed]);
   assert.deepEqual(replies.get(mixed.messageId), { text: criterion, followupGroup: null });
-  assert.deepEqual(await recallGroup(store, context, { ...input, trigger: mixed }, events), {
+  assert.deepEqual(await recallGroup(store, context, { ...input, trigger: mixed }), {
     eventGroup: null,
   });
   const unpinned = { ...human, eventReference: { eventId: 'event-b', title: 'Same name' } };
-  assert.deepEqual(await recallGroup(store, context, { ...input, trigger: unpinned }, events), {
+  assert.deepEqual(await recallGroup(store, context, { ...input, trigger: unpinned }), {
     eventGroup: null,
   });
   assert.deepEqual(
-    await recallGroup(store, context, { ...input, trigger: { ...human, eventReference } }, events),
+    await recallGroup(pinned, context, { ...input, trigger: { ...human, eventReference } }),
     { eventGroup: eventGroup(update('B').event) },
   );
+  const goal = { type: 'goal_session', id: 'goal' };
+  batch.result.events = [{ ...entry, decision_result: { target: goal, tag: 'do' } }];
+  const cited = { ...human, eventReference };
+  assert.equal(
+    (await quotedReplies(pinned, context, main, [cited])).get('human').followupGroup,
+    null,
+  );
+  assert.deepEqual(await recallGroup(pinned, context, { ...input, trigger: cited }), {
+    eventGroup: null,
+  });
   assert.equal(await recallGroup(store, context, { ...input, trigger: human }), undefined);
   assert.deepEqual(
     await recallGroup(store, context, {

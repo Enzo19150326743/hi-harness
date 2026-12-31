@@ -57,7 +57,12 @@ import {
   independentSources,
   untrustedMaxConfidence,
 } from './confidence.js';
-import { parseOperations, planOperation, wikiFileName } from './generation-operations.js';
+import {
+  parseOperations,
+  planOperation,
+  verifiedCheckOwner,
+  wikiFileName,
+} from './generation-operations.js';
 import { forgetSubject, planForgetting } from './generation-forget.js';
 import { groundQuote } from './generation-evidence.js';
 import type { MemoryGenerationProjection } from './generation-projection.js';
@@ -1288,14 +1293,8 @@ export function createMemoryService(
           // this source and the author. Do not import other questions or Goals.
           const exact =
             memory.checkGroup &&
-            memory.checkGroup !== 'all_groups' &&
             keys?.includes(memory.checkGroup) &&
-            memory.sources.some(
-              (s) =>
-                s.followupOwner === context.principalId &&
-                s.followupGroup === memory.checkGroup &&
-                memory.evidence.some((e) => e.sourceId === s.sourceId),
-            );
+            verifiedCheckOwner(memory) === context.principalId;
           const source = followupSource(
             memory,
             state,

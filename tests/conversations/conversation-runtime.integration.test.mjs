@@ -1473,12 +1473,32 @@ for (const phase of [
   'group unchanged',
   'move during review',
   'move before claim',
+  'move during claim',
+  'steered move during review',
+  'steered move before claim',
+  'steered group unchanged',
 ]) {
   test('Main rechecks a cited project rule at delivery: ' + phase, async (t) => {
     const storage = await openSqliteStorage({ dataRoot: await directory(t) });
-    const runtimes = fakeRuntimes();
+    const steered = phase.startsWith('steered ');
+    const scenario = phase.replace(/^steered /, '');
+    const runtimes = fakeRuntimes(steered ? { shutdown: 'succeeded' } : {});
+    let accepted;
+    if (steered) {
+      const adapter = await runtimes.acquire();
+      const capabilities = await adapter.capabilities();
+      adapter.capabilities = async () => ({
+        ...capabilities,
+        supportsCurrentRunSteer: true,
+        supportsSteer: true,
+      });
+      adapter.steer = async (_handle, instruction) => {
+        accepted = instruction;
+        return { status: 'accepted' };
+      };
+    }
     const createdAt = new Date(Date.now() - 60000).toISOString();
-    const grouped = phase === 'group unchanged' || phase.startsWith('move ');
+    const grouped = scenario === 'group unchanged' || scenario.startsWith('move ');
     const text = grouped
       ? 'Only in this group, compare RX42 conversion for paying accounts.'
       : 'Only compare RX42 conversion for paying accounts.';
@@ -1522,24 +1542,28 @@ for (const phase of [
       }),
     });
     let batch;
+    let initial;
     const bundle = createRuntimeConversationService({
       storage,
       runtimes,
       runtimeProfileId: 'codex',
       pollIntervalMs: 10,
-      context: withEventContext(() => ({ getDelivery: async () => ({ batch }) }), {
-        async compile(ctx, input) {
-          const followup = await mainEventFollowup(memory.recentFollowupSources, ctx, input);
-          const pack = await compileConversationContext(ctx, input);
-          return transformConversationPrompt(
-            { transformPrompt: async (_, p) => ({ ...p, applied: [], memoryRecalls: [] }) },
-            ctx,
-            input,
-            { ...pack, eventChecks: followup?.eventChecks },
-            { followup },
-          );
+      context: withEventContext(
+        () => ({ getDelivery: async (_, id) => ({ batch: id === 'initial' ? initial : batch }) }),
+        {
+          async compile(ctx, input) {
+            const followup = await mainEventFollowup(memory.recentFollowupSources, ctx, input);
+            const pack = await compileConversationContext(ctx, input);
+            return transformConversationPrompt(
+              { transformPrompt: async (_, p) => ({ ...p, applied: [], memoryRecalls: [] }) },
+              ctx,
+              input,
+              { ...pack, eventChecks: followup?.eventChecks },
+              { followup },
+            );
+          },
         },
-      }),
+      ),
     });
     const { conversations } = bundle;
     const release = Promise.withResolvers();
@@ -1564,6 +1588,7 @@ for (const phase of [
     });
     t.after(async () => {
       release.resolve();
+      runtimes.approval.resolve();
       await outputs.close();
       await bundle.close();
       await storage.close();
@@ -1598,21 +1623,67 @@ for (const phase of [
       assert.equal(moved.checkGroup, group('b'));
     }
     batch.events[0].event.body = 'RX42 paid conversion 8%, previously 9%.';
-    const trigger = { kind: 'event', sourceId: 'test', summary: 'Conversion update' };
+    const trigger = {
+      kind: 'event',
+      sourceId: steered ? 'initial' : 'test',
+      summary: 'Conversion update',
+    };
+    if (steered) {
+      initial = largeEventBatch({ type: 'main_session', id: conversationId });
+      initial.batch_id = 'initial';
+      initial.events[0].event.client = room('other');
+      initial.events[0].event.body = 'Other group report.';
+      await storage.transaction(
+        owner,
+        async (tx) => {
+          for (const snapshot of [initial, batch]) {
+            const id = snapshot.batch_id;
+            await tx.put('event_deliveries', {
+              id,
+              expectedRevision: null,
+              value: {
+                deliveryId: id,
+                target: { type: 'main_session', id: conversationId },
+                batch: snapshot,
+              },
+            });
+          }
+        },
+        { stream: 'events' },
+      );
+      await conversations.deliver(owner, {
+        conversationId,
+        clientMessageId: 'first',
+        text: trigger.summary,
+        sourceRef: 'event:initial',
+        wake: 'now',
+        trigger,
+      });
+      await eventually(
+        async () => (await conversations.eventDeliveryAdmission(owner, conversationId)).runId,
+      );
+    }
     await conversations.deliver(owner, {
       conversationId,
       clientMessageId: 'delivery',
       text: trigger.summary,
       wake: 'now',
-      trigger,
+      sourceRef: 'event:test',
+      trigger: { ...trigger, sourceId: 'test' },
     });
+    if (steered) {
+      assert.ok(accepted?.includes(text));
+      assert.ok(!accepted.includes(memoryId) && !accepted.includes(group('a')));
+      runtimes.approval.resolve();
+    }
     await eventually(
       async () =>
         runtimes.calls.length &&
         !(await conversations.activeTurns(owner, conversationId)).turns.length,
     );
     const { runId, context: sent } = runtimes.calls[0];
-    assert.ok(sent.instruction.includes(text));
+    assert.equal(runtimes.calls.length, 1);
+    assert.equal(sent.instruction.includes(text), !steered);
     assert.equal(sent.eventChecks, undefined);
     assert.ok(!sent.instruction.includes(memoryId));
     if (grouped) assert.ok(!sent.instruction.includes(group('a')));
@@ -1625,7 +1696,7 @@ for (const phase of [
     const { requestId } = await outputs.request(owner, input, call);
     await eventually(() => reviewing);
     if (phase === 'title') await memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
-    else if (phase === 'move during review') await moveRule();
+    else if (scenario === 'move during review') await moveRule();
     else if (phase === 'review' || phase === 'unrelated')
       await memory.remove(owner, memoryId, null);
     release.resolve();
@@ -1633,15 +1704,36 @@ for (const phase of [
     const result = await outputs.get(owner, requestId);
     assert.equal(
       result.status,
-      phase === 'review' || phase === 'move during review' ? 'cancelled' : 'written',
+      phase === 'review' || scenario === 'move during review' ? 'cancelled' : 'written',
     );
+    if (steered && result.status === 'written') {
+      const history = await conversations.history(owner, conversationId, {
+        afterSeq: 0,
+        limit: 20,
+      });
+      const output = history.items.find((m) => m.sourceRef?.startsWith('speak:'));
+      assert.equal(output?.eventDeliveryId, 'test');
+    }
     if (phase === 'desktop')
       await memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
-    if (phase === 'move before claim') await moveRule();
+    if (scenario === 'move before claim') await moveRule();
+    if (phase === 'move during claim') {
+      // The snapshot read follows the initial check but precedes the atomic claim.
+      const read = conversations.outputMessages.bind(conversations);
+      t.mock.method(
+        conversations,
+        'outputMessages',
+        async (...args) => {
+          await moveRule();
+          return read(...args);
+        },
+        { times: 1 },
+      );
+    }
     const claim = await outputs.claim(owner, requestId, 'desktop_notification');
     assert.equal(
       !!claim.deliveryId,
-      phase === 'unrelated' || phase === 'title' || phase === 'group unchanged',
+      phase === 'unrelated' || phase === 'title' || scenario === 'group unchanged',
     );
     assert.equal((await outputs.request(owner, input, call)).requestId, requestId);
   });

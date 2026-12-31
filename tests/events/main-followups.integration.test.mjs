@@ -96,7 +96,12 @@ function updatePreview({ storage, conversations, conversation }, memory, receive
   return { snapshot, prepare };
 }
 
-async function quoteSecondDelivery({ storage, conversations, conversation }, incoming, text) {
+async function quoteSecondDelivery(
+  { storage, conversations, conversation },
+  incoming,
+  text,
+  expired = false,
+) {
   const { conversationId } = conversation;
   const receiver = createConversationEventReceiver(storage, conversations);
   const events = createEventService({
@@ -117,7 +122,7 @@ async function quoteSecondDelivery({ storage, conversations, conversation }, inc
     await events.processDeliveries(context);
     return eventId;
   };
-  await deliver('first', 'b');
+  const firstId = await deliver('first', 'b');
   let runId;
   for (let i = 0; i < 200 && !runId; i++) {
     await delay(10);
@@ -134,10 +139,18 @@ async function quoteSecondDelivery({ storage, conversations, conversation }, inc
     storage,
     conversations,
     scheduler: () => undefined,
-    runtimes: {
-      nativeInferenceModels: async () => [],
-      complete: async () =>
-        JSON.stringify({ decision: 'inapp', reason: 'Update', category: 'other' }),
+    runtimes: { nativeInferenceModels: async () => [] },
+    reviewModelPriority: ['fixture'],
+    models: {
+      inferenceModelCatalogs: () => [
+        Promise.resolve([{ id: 'fixture', configurationId: 'fixture' }]),
+      ],
+      complete: async (_ctx, { prompt }) =>
+        JSON.stringify(
+          prompt.includes('independent')
+            ? { independent: true }
+            : { decision: 'inapp', reason: 'Update', category: 'other' },
+        ),
     },
   });
   try {
@@ -146,12 +159,30 @@ async function quoteSecondDelivery({ storage, conversations, conversation }, inc
       runId,
       trigger: { kind: 'event', sourceId: first.sourceRef.slice(6), summary: first.text },
     };
+    const actions = [
+      {
+        id: 'old',
+        action: 'answer',
+        text: 'Old bid',
+        recheck: {
+          method: 'source_message_replies',
+          sourceApp: 'chat',
+          messageId: 'old',
+          eventId: firstId,
+        },
+        latestUsefulAt: '2020-01-01T00:00:00Z',
+      },
+      { id: 'current', action: 'deliver', text: 'Renewal report' },
+    ];
     await outputs.request(
       context,
       {
         reason: 'update',
-        itemRef: { type: 'event', id },
-        content: { type: 'text', text: 'Renewal report' },
+        ...(expired ? { actions } : { itemRef: { type: 'event', id } }),
+        content: {
+          type: 'text',
+          text: expired ? actions.map((a) => a.text).join('\n\n') : 'Renewal report',
+        },
       },
       { origin, callId: 'report' },
     );
@@ -161,7 +192,11 @@ async function quoteSecondDelivery({ storage, conversations, conversation }, inc
     await outputs.close();
   }
   const speak = (await history()).find((m) => m.sourceRef?.startsWith('speak:'));
-  assert.equal(speak.eventDeliveryId, second.sourceRef.slice('event:'.length));
+  assert.equal(speak.text, 'Renewal report');
+  assert.equal(
+    speak.eventDeliveryId,
+    expired ? undefined : second.sourceRef.slice('event:'.length),
+  );
   const quote = {
     mode: 'message',
     messageId: speak.messageId,
@@ -184,10 +219,8 @@ async function quoteSecondDelivery({ storage, conversations, conversation }, inc
   return (await quotedReplies(storage, context, conversation, [message])).get(message.messageId);
 }
 
-async function groupFixture(t, active = false) {
-  const env = await setup(t, active);
-  const { conversationId } = env.conversation;
-  const incoming = (key, room = 'a', connection = 'work', kind = 'group') => {
+function groupEvent(conversationId) {
+  return (key, room = 'a', connection = 'work', kind = 'group') => {
     const event = {
       request_id: key,
       timestamp: new Date().toISOString(),
@@ -209,6 +242,19 @@ async function groupFixture(t, active = false) {
       decision_result: { tag: 'do', target: { type: 'main_session', id: conversationId } },
     };
   };
+}
+
+test('an expired action cannot attribute the remaining unreferenced paragraph to the first delivery', async (t) => {
+  const env = await setup(t, true);
+  const incoming = groupEvent(env.conversation.conversationId);
+  const reply = await quoteSecondDelivery(env, incoming, 'Only here, check RX42 renewals.', true);
+  assert.equal(reply.followupGroup, null);
+});
+
+async function groupFixture(t, active = false) {
+  const env = await setup(t, active);
+  const { conversationId } = env.conversation;
+  const incoming = groupEvent(conversationId);
   const group = eventGroup(incoming('original').event);
   const text = 'Only in this group, compare RX42 renewal conversion for paying accounts.';
   const reply = active
@@ -221,11 +267,12 @@ async function groupFixture(t, active = false) {
     async generate(_ctx, input) {
       const prompt = memoryGenerationPrompt(input);
       assert.ok(!prompt.includes(group));
-      if (output[0].check_source) assert.match(prompt, /"quoted_update":"group"/);
+      if (output[0].check_source?.kind === 'quoted_group')
+        assert.match(prompt, /"quoted_update":"group"/);
       return { output };
     },
   });
-  async function write(step, content, confidence, prior, relation) {
+  async function write(step, content, confidence, prior, relation, condition = null) {
     const time = new Date(Date.now() - (4 - step) * 60000).toISOString();
     const sourceId = 'message:' + step;
     const message = {
@@ -237,6 +284,7 @@ async function groupFixture(t, active = false) {
       sourceTime: time,
       receivedAt: time,
       timezone: 'UTC',
+      followupOwner: context.principalId,
       ...(!prior ? reply : {}),
     };
     const path = prior && prior.memoryId.replaceAll(':', '-') + '.md';
@@ -249,7 +297,7 @@ async function groupFixture(t, active = false) {
         content,
         confidence,
         check_scope: 'RX42',
-        check_source: prior ? null : { kind: 'quoted_group', quote: 'Only in this group' },
+        check_source: prior ? condition : { kind: 'quoted_group', quote: 'Only in this group' },
         global: false,
         edit_target: relation === 'merge' ? path : null,
         target: prior ? [{ memory_path: path, type: relation, global: false }] : [],
@@ -272,9 +320,9 @@ async function groupFixture(t, active = false) {
   const doc = await write(1, text, 0.9);
   // A keyword hit for a different lead must not reintroduce a restricted rule.
   const projection = createMemoryGenerationProjection(env.storage, {});
-  const visible = (check, events) =>
+  const visible = (check, events, principal = context) =>
     projection.filterForConversation(
-      context,
+      principal,
       [
         {
           memoryId: 'generated:' + check.memoryId,
@@ -338,10 +386,26 @@ test('a quoted output follows its second event delivery in both routing passes',
   );
 });
 
+test('all groups does not include another principal in the same account', async (t) => {
+  const { incoming, doc, write, visible } = await groupFixture(t);
+  const shared = await write(2, 'Use RX42 active accounts in all groups.', 0.9, doc, 'merge', {
+    kind: 'all_groups',
+    quote: 'all groups',
+  });
+  assert.equal(shared.checkGroup, 'all_groups');
+  const other = incoming('other', 'b');
+  assert.equal((await visible(shared, [other])).length, 1);
+  assert.deepEqual(await visible(shared, [other], { ...context, principalId: 'other' }), []);
+});
+
 test('a tentative conflict stays in the quoted group after confirmation', async (t) => {
   const { env, incoming, group, memory, doc, write, visible } = await groupFixture(t);
   const correction = await write(2, 'Use RX42 active accounts instead.', 0.6, doc, 'conflict');
-  assert.equal((await memory.get(context, doc.memoryId)).confidence.toFixed(2), '0.36');
+  const previous = await memory.get(context, doc.memoryId);
+  assert.equal(previous.confidence.toFixed(2), '0.36');
+  assert.equal(previous.checkScope, undefined);
+  assert.deepEqual(await visible(previous, [incoming('same-room')]), []);
+  assert.equal((await visible(previous)).length, 1);
   assert.equal(correction.checkGroup, group);
   const right = incoming('right');
   const other = incoming('other', 'b');

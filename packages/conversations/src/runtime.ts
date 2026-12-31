@@ -1690,6 +1690,25 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         invalidate();
         throw error;
       }
+      // A later delivery can contribute a different check to the same run.
+      // Keep accepted evidence even if the run ends during prompt accounting.
+      const checks = pack?.eventChecks;
+      if (receipt.status === 'accepted' && !receipt.disposition && checks?.length) {
+        await options.storage.transaction(context, async (tx) => {
+          const record = await tx.get<NativeRecord>(records, runId);
+          if (!record || record.value.principalId !== context.principalId) return;
+          const previous = record.value.eventChecks ?? [];
+          const added = checks.filter(
+            (check) => !previous.some((old) => old.deliveryId === check.deliveryId),
+          );
+          if (!added.length) return;
+          await tx.put(records, {
+            id: runId,
+            expectedRevision: record.revision,
+            value: { ...record.value, eventChecks: [...previous, ...added] },
+          });
+        });
+      }
       if (receipt.status === 'accepted' && !receipt.disposition)
         await options.modelUsage?.capturePrompt(
           context,

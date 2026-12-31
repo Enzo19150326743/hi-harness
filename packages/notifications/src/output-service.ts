@@ -140,6 +140,13 @@ export interface OutputDependencies {
       beforeCommit: (tx: StorageTransaction) => Promise<void>,
     ): Promise<{ messageId: string; createdAt: string }>;
   };
+  /** Recheck local evidence in the transaction that grants a desktop claim. */
+  changedBeforeClaim?(
+    tx: StorageTransaction,
+    context: RequestContext,
+    input: OutputInput,
+    origin: ToolOrigin,
+  ): Promise<boolean>;
   independentActions?(
     context: RequestContext,
     actions: NonNullable<OutputInput['actions']>,
@@ -1946,9 +1953,18 @@ export function createOutputService(deps: OutputDependencies): OutputService {
     });
     let receipt;
     try {
+      const outcomes = r.actionOutcomes;
       const payload =
         r.expression && r.input.content.type === 'text'
-          ? { ...r.input, content: { type: 'text' as const, text: r.expression.conversation } }
+          ? {
+              ...r.input,
+              // Only the paragraphs actually written can establish the event source.
+              ...(r.input.actions &&
+                outcomes && {
+                  actions: r.input.actions.filter((a) => !outcomes.some((o) => o.id === a.id)),
+                }),
+              content: { type: 'text' as const, text: r.expression.conversation },
+            }
           : r.input;
       receipt = wasWritten
         ? { state: 'written' as const, messageId: wasWritten.messageId }
@@ -2627,6 +2643,12 @@ export function createOutputService(deps: OutputDependencies): OutputService {
             else preview = desktopPreview(parts.text);
           }
           if (expired()) reason = 'expired';
+          if (
+            !r.direct &&
+            !reason &&
+            (await deps.changedBeforeClaim?.(t, context, r.input, r.origin))
+          )
+            reason = 'item_changed';
           if (!current.direct && !reason) {
             const preferences = storedSettings(
               (await t.get<OutputSettings>('output-settings', context.principalId))?.value,

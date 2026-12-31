@@ -302,13 +302,14 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             !matchesCheckGroup(entry.checkGroup, options.eventGroup)
           )
             continue;
-          if (options?.eventGroup && entry.checkGroup && entry.checkGroup !== 'all_groups') {
+          if (options?.eventGroup && entry.checkGroup) {
+            // A superseded rule may remain in history after losing its project tag.
             if (
+              !entry.checkScope ||
               entry.sources.some((s) => s.followupOwner && s.followupOwner !== context.principalId)
             )
               continue;
             if (
-              entry.checkScope &&
               options.matchesSubject &&
               !options.matchesSubject(
                 entry.checkScope,

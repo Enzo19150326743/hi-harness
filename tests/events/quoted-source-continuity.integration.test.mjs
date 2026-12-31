@@ -21,6 +21,7 @@ import {
   memoryGenerationPrompt,
 } from '../../packages/memory/dist/generation.js';
 import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
+import { memoryInput, userEvidence } from '../support/automatic-preference.mjs';
 import { testDirectory } from '../support/test-directory.mjs';
 
 const owner = {
@@ -30,8 +31,17 @@ const owner = {
   traceId: 'test',
 };
 
-for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
-  test('a pinned ' + kind + ' check survives a cold reopen after Main changes', async (t) => {
+for (const [kind, correction] of [
+  ['group'],
+  ['document'],
+  ['mail_thread'],
+  ['mail'],
+  ['group', 0.6],
+  ['group', 0.9],
+]) {
+  const label = correction ? ' corrected at ' + correction : '';
+  const name = 'a pinned ' + kind + ' check' + label + ' survives a cold reopen after Main changes';
+  test(name, async (t) => {
     const dataRoot = await testDirectory('pinned-');
     const group = kind === 'group';
     const app = group ? 'chat' : 'office';
@@ -61,12 +71,14 @@ for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
     assert.ok(locator);
     const text = 'Only here, check RX42 renewal bids for installation costs.';
     let ref;
+    let replacement;
     let prompt;
     const model = {
       model: 'fixture',
       contextWindow: 128000,
       async generate(_ctx, input) {
         prompt = memoryGenerationPrompt(input);
+        if (replacement) return { output: [replacement] };
         return {
           output: [
             {
@@ -125,6 +137,10 @@ for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
         ...message,
         eventReference: { ...eventReference, decisionBatchId: 'different' },
       };
+      const recallCitation = async (trigger) =>
+        (await recallGroup(storage, owner, { conversation, trigger })).eventGroup;
+      assert.equal(await recallCitation(message), locator);
+      assert.equal(await recallCitation(bad), null);
       const unresolved = await quotedReplies(storage, owner, conversation, [bad]);
       assert.equal(unresolved.get(message.messageId)?.followupGroup, null);
       worker.resume(owner);
@@ -143,6 +159,49 @@ for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
           !prompt.includes(original.body),
       );
       await worker.close();
+      if (correction) {
+        const correct = async (action, content, confidence) => {
+          const path = check.memoryId.replaceAll(':', '-') + '.md';
+          const at = new Date(Date.now() + (action === 'conflict' ? 1 : 2)).toISOString();
+          const source = userEvidence(action, content, {
+            sourceTime: at,
+            receivedAt: at,
+            followupOwner: owner.principalId,
+            conversationId: conversation.conversationId,
+          });
+          ref = source.sourceId;
+          replacement = {
+            type: action === 'conflict' ? 'add' : 'edit',
+            memory_type: 'user',
+            title: 'Renewals',
+            description: content,
+            content,
+            confidence,
+            check_scope: 'RX42',
+            check_source: null,
+            global: false,
+            edit_target: action === 'conflict' ? null : path,
+            target: [{ memory_path: path, type: action, global: false }],
+            occur_date: null,
+            valid_to: null,
+            update_time: at.slice(0, 19).replace('T', ' '),
+            evidence: [{ sourceId: ref, quote: content }],
+          };
+          const batch = memoryInput([source]);
+          batch.environment.now = at;
+          await memory.generate(owner, batch);
+          check = (await memory.bySource(owner, ref)).find((d) => d.checkScope === 'RX42');
+          assert.equal(check.checkGroup, locator);
+        };
+        await correct('conflict', 'For RX42, check shipping instead.', correction);
+        if (correction === 0.6) {
+          assert.deepEqual(
+            await memory.recentFollowupSources(owner, 'new-main', { sourceKeys: [locator] }),
+            [],
+          );
+          await correct('merge', 'Yes, include shipping for RX42.', 0.9);
+        }
+      }
       // Move the rule off the first recency page without retaining unrelated questions.
       await storage.transaction(owner, async (tx) => {
         for (let i = 0; i < 12; i++) {
@@ -153,7 +212,7 @@ for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
             value: {
               memoryId: id,
               type: 'user',
-              createdAt: new Date(Date.now() + i + 1).toISOString(),
+              createdAt: new Date(Date.now() + i + 100).toISOString(),
               content: 'Other topic',
               sources: [],
               origin: 'user',
@@ -210,12 +269,18 @@ for (const kind of ['group', 'document', 'mail_thread', 'mail']) {
       );
       assert.equal(await prepare(matching, { ...owner, principalId: 'other' }), undefined);
       if (group) assert.equal(await prepare(event('unrelated', 'LY97 bid opened')), undefined);
-      assert.match((await prepare(matching))?.reminder, /installation costs/);
+      const reminder = (await prepare(matching))?.reminder;
+      assert.match(reminder, correction ? /shipping/ : /installation costs/);
+      if (correction) assert.doesNotMatch(reminder, /installation costs/);
 
       // Independent keyword hits must obey the same provenance on automatic
       // turns, while an explicit history question remains searchable.
       const [saved] = await memory.bySource(owner, ref);
       const doc = await memory.get(owner, saved.memoryId);
+      if (correction) {
+        assert.ok(doc.sources.every((s) => !s.text.includes('installation costs')));
+        assert.ok(doc.evidence.every((e) => !e.quote.includes('installation costs')));
+      }
       const projection = createMemoryGenerationProjection(reopened, {});
       const item = {
         memoryId: 'generated:' + doc.memoryId,

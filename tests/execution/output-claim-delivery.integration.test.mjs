@@ -1521,6 +1521,38 @@ test('source-based urgency is bounded by explicit preferences, quiet hours and d
   assert.deepEqual(await f.service.claim(context, quiet.requestId, 'companion_bubble'), {});
 });
 
+test('only delivered paragraphs retain source links after expiry and a confirmed reply', async (t) => {
+  const f = await fixture(t);
+  f.deps.answeredMention = async (_, part) =>
+    part.recheck?.messageId === 'answered' ? 'reply' : null;
+  const actions = ['expired', 'answered', 'current'].map((id) => ({
+    id,
+    text: id + ' report',
+    action: 'answer',
+    recheck: {
+      method: 'source_message_replies',
+      sourceApp: 'chat',
+      messageId: id,
+      eventId: 'event-' + id,
+    },
+    ...(id === 'expired' && { latestUsefulAt: new Date(+f.state.time - 1).toISOString() }),
+  }));
+  const request = {
+    reason: 'update',
+    actions,
+    content: { type: 'text', text: actions.map((a) => a.text).join('\n\n') },
+  };
+  const { requestId } = await f.service.request(context, request, { origin, callId: 'parts' });
+  const result = await settled(f.service, requestId);
+  assert.deepEqual(
+    result.actionOutcomes.map((o) => o.state),
+    ['expired', 'answered'],
+  );
+  assert.equal(f.state.delivered[0].value.content.text, 'current report');
+  assert.deepEqual(f.state.delivered[0].value.actions, [actions[2]]);
+  assert.equal(request.actions.length, 3);
+});
+
 test('independent actions use the original wording at write and claim, preserve useful links, and fail open per action', async (t) => {
   const f = await fixture(t);
   let answered = 'package';
@@ -1560,6 +1592,7 @@ test('independent actions use the original wording at write and claim, preserve 
       .map((a) => a.text)
       .join('\n\n'),
   );
+  assert.deepEqual(f.state.delivered[0].value.actions, parts.slice(1));
   answered = 'access';
   const claim = await f.service.claim(context, r.requestId, 'desktop_notification');
   assert.equal(

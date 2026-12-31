@@ -105,6 +105,21 @@ export interface MemoryDocument extends MemoryCandidate {
   checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
 }
+// Match a stable identifier even when the organizer kept surrounding
+// punctuation in the user's literal subject. Do not split compound IDs.
+export function projectCodes(text: string) {
+  return [
+    ...new Set(
+      (
+        text
+          .normalize('NFKC')
+          .toLowerCase()
+          .match(/[a-z0-9]+(?:[._:/-][a-z0-9]+)*/g) ?? []
+      ).filter((x) => x.length >= 4 && /[a-z]/.test(x) && /\d/.test(x)),
+    ),
+  ];
+}
+
 /** Manual lookup has no event constraint. Automatic reuse needs a verified
  * group for both a particular room and an explicit all-groups condition. */
 export function matchesCheckGroup(restriction: string | null | undefined, group: string | null) {

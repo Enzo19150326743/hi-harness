@@ -536,10 +536,33 @@ test('corrections inherit only applicable restrictions, even when a conflicted r
     const replace = (target, siblings = []) =>
       planCheck([correction], null, { old: target, siblings, replace: true, confidence });
     assert.equal(replace(other).addition.checkGroup, undefined);
+    assert.equal(
+      replace({ ...old, checkScope: '「Marina」ＲＸ４２' }).addition.checkGroup,
+      'room-a',
+    );
+    assert.equal(replace({ ...old, checkScope: 'RX42 / LY97' }).addition.checkGroup, null);
+    assert.equal(replace({ ...old, checkScope: 'RX42-US' }).addition.checkGroup, undefined);
     assert.equal(replace(old, [other]).addition.checkGroup, 'room-a');
     assert.equal(replace(old, [{ ...other, checkScope: 'ｒｘ４２' }]).addition.checkGroup, null);
     assert.equal(replace({ ...old, checkGroup: null }).addition.checkGroup, null);
     // An intervening edit can clear the project tag while retaining its group.
     assert.equal(replace({ ...old, checkScope: undefined }).addition.checkGroup, 'room-a');
   }
+});
+
+test('a conflict cannot borrow a verified source from another principal or invent an owner', () => {
+  const old = planCheck([{ ...check, followupOwner: 'alice' }], thisGroup).addition;
+  const correction = makeSource('Count RX42 shipping instead.', undefined, 'message:2');
+  const replace = (followupOwner) =>
+    planCheck([{ ...correction, followupOwner }], null, { old, replace: true }).addition;
+  for (const owner of ['bob', undefined]) {
+    const denied = replace(owner);
+    assert.equal(denied.checkGroup, null);
+    assert.equal(denied.sources[0].followupGroup, undefined);
+  }
+  const corrected = replace('alice');
+  assert.deepEqual(corrected.sources, [
+    { ...correction, followupOwner: 'alice', followupGroup: 'room-a' },
+  ]);
+  assert.deepEqual(corrected.evidence, [{ sourceId: correction.sourceId, quote: correction.text }]);
 });

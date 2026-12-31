@@ -8,13 +8,14 @@ import {
   goalContactDenial,
   type JsonValue,
   type RequestContext,
+  type ToolOrigin,
 } from '@hi-harness/contracts';
 import { createOutputService, builtinOutputDeclarations } from '@hi-harness/notifications';
 import { deliverCard, presentArtifactsInput } from '@hi-harness/tools';
 import { createPromptService } from '@hi-harness/prompts';
 import { readRunEventChecks, type ConversationService } from '@hi-harness/conversations';
 import { changedEventCheck } from '@hi-harness/memory/generation';
-import type { SqliteStorageHandle } from '@hi-harness/storage';
+import type { SqliteStorageHandle, StorageTransaction } from '@hi-harness/storage';
 import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
 import { artifactItems } from '../artifacts.js';
@@ -166,6 +167,47 @@ export function createUnifiedOutput(options: {
       options.readOutputReplies!(context, candidates[0]!, input.recheck?.messageId, signal);
     return { read, eventAt: candidates[0]!.timestamp };
   }
+  // The initial trigger does not change when another delivery joins the run.
+  // Resolve only a unique host-offered check matching the actual citation.
+  async function citedCheck(
+    tx: StorageTransaction,
+    context: RequestContext,
+    input: OutputInput,
+    origin: ToolOrigin,
+  ) {
+    const ref = input.evidenceRefs?.[0];
+    if (
+      !ref ||
+      origin.trigger?.kind !== 'event' ||
+      input.reason !== 'update' ||
+      input.content.type !== 'text' ||
+      input.actions ||
+      (input.itemRef && input.itemRef.type !== 'event')
+    )
+      return;
+    const checks = await readRunEventChecks(tx, context, origin.runId);
+    const matches = checks?.filter(
+      (check) =>
+        check.messageId === ref &&
+        (!input.itemRef || input.itemRef.id === check.eventId) &&
+        (!input.recheck?.eventId || input.recheck.eventId === check.eventId),
+    );
+    return matches?.length === 1 ? matches[0] : undefined;
+  }
+  async function checkRevision(
+    tx: StorageTransaction,
+    context: RequestContext,
+    input: OutputInput,
+    origin: ToolOrigin,
+  ) {
+    const check = await citedCheck(tx, context, input, origin);
+    if (!check) return;
+    const now = options.now?.().getTime() ?? Date.now();
+    return {
+      deliveryId: check.deliveryId,
+      stale: await changedEventCheck(tx, check.memoryId, check.version, now),
+    };
+  }
   const onOutputError = () =>
     console.warn('Output processing failed; persisted request retained for reconciliation');
   const outputs = createOutputService({
@@ -187,6 +229,9 @@ export function createUnifiedOutput(options: {
     },
     storage,
     ...(options.channels ? { channels: options.channels } : {}),
+    async changedBeforeClaim(tx, context, input, origin) {
+      return (await checkRevision(tx, context, input, origin))?.stale ?? false;
+    },
     async resolve(context, input, origin) {
       const conversation = await conversations.get(context, origin.conversationId);
       if (
@@ -220,34 +265,18 @@ export function createUnifiedOutput(options: {
         );
         direct ||= original?.trigger.kind === 'human';
       }
-      // A Main event check cites its source message first. The citation alone
-      // is not proof: the host must have offered the check to this very run.
-      const ref = input.evidenceRefs?.[0];
-      const trigger = origin.trigger;
+      let citedDelivery: string | undefined;
       if (
         !direct &&
-        ref &&
-        trigger?.kind === 'event' &&
-        (conversation.purpose ?? 'main') === 'main' &&
-        input.reason === 'update' &&
-        input.content.type === 'text' &&
-        !input.actions &&
-        (!input.itemRef || input.itemRef.type === 'event')
+        input.evidenceRefs?.length &&
+        origin.trigger?.kind === 'event' &&
+        (conversation.purpose ?? 'main') === 'main'
       ) {
-        const stale = await storage.transaction(context, async (tx) => {
-          const checks = await readRunEventChecks(tx, context, origin.runId);
-          const matches = checks?.filter(
-            (check) =>
-              check.deliveryId === trigger.sourceId &&
-              check.messageId === ref &&
-              (!input.itemRef || check.eventId === input.itemRef.id) &&
-              (!input.recheck?.eventId || input.recheck.eventId === check.eventId),
-          );
-          if (matches?.length !== 1) return false;
-          const { memoryId, version } = matches[0]!;
-          return changedEventCheck(tx, memoryId, version, options.now?.().getTime() ?? Date.now());
-        });
-        if (stale) return { direct, valid: false, reason: 'item_changed', evidence: null };
+        const linked = await storage.transaction(context, (tx) =>
+          checkRevision(tx, context, input, origin),
+        );
+        if (linked?.stale) return { direct, valid: false, reason: 'item_changed', evidence: null };
+        citedDelivery = linked?.deliveryId;
       }
       let goalId = conversation.goalId;
       let deadline: string | undefined;
@@ -310,7 +339,7 @@ export function createUnifiedOutput(options: {
         }
       }
       if (!direct && !sourceKey && origin.trigger?.kind === 'event') {
-        const batchId = origin.trigger.sourceId;
+        const batchId = citedDelivery ?? origin.trigger.sourceId;
         const batch = await storage.transaction(context, (t) =>
           t.get<import('@hi-harness/events').EventDelivery>('event_deliveries', batchId),
         );
@@ -610,8 +639,15 @@ export function createUnifiedOutput(options: {
           const { conversationId, runId, trigger } = call.origin;
           const message = await conversations.appendExternalMessage(context, {
             ...(trigger?.kind === 'event' && {
-              resolveEventDelivery: (tx) =>
-                outputEventDelivery(tx, conversationId, runId, trigger.sourceId, input),
+              resolveEventDelivery: async (tx) =>
+                outputEventDelivery(
+                  tx,
+                  conversationId,
+                  runId,
+                  trigger.sourceId,
+                  input,
+                  await citedCheck(tx, context, input, call.origin),
+                ),
             }),
             conversationId: call.origin.conversationId,
             messageKey: call.deliveryId,

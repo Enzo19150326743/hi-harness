@@ -2726,7 +2726,7 @@ async function startWithProvider(
               context,
               result.items,
               input.conversation,
-              await recallGroup(hookedStorage, context, input, processing?.events),
+              await recallGroup(hookedStorage, context, input),
             )
           : result.items;
         const reason =

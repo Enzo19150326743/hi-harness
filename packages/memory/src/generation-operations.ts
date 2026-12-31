@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   candidateSchema,
+  projectCodes,
   type MemoryCandidate,
   type MemoryDocument,
   type MemoryGenerationC4bTargetTrace,
@@ -342,6 +343,35 @@ export function parseOperations(output: unknown, request: MemoryRequest) {
   return { memories, byKey, docs, suggested, visibleIds };
 }
 
+// A shorter literal can name the same project. A mixed title is insufficient
+// evidence to transfer a binding, but also cannot remove the restriction.
+function correctionScope(previous?: string, next?: string) {
+  if (
+    !previous ||
+    !next ||
+    previous.normalize('NFKC').toLowerCase() === next.normalize('NFKC').toLowerCase()
+  )
+    return 'same';
+  const before = projectCodes(previous);
+  const after = projectCodes(next);
+  if (before.length === 1 && after.length === 1)
+    return before[0] === after[0] ? 'same' : 'different';
+  return 'ambiguous';
+}
+
+export function verifiedCheckOwner(doc: MemoryDocument) {
+  if (!doc.checkGroup || doc.checkGroup === 'all_groups') return;
+  return doc.sources.find(
+    (s) =>
+      s.followupOwner &&
+      s.followupGroup === doc.checkGroup &&
+      !s.goalId &&
+      isTrustedUserSource(s) &&
+      s.sourceId.startsWith('message:') &&
+      doc.evidence.some((e) => e.sourceId === s.sourceId && e.quote.trim()),
+  )?.followupOwner;
+}
+
 // A grounded quotation may have been recovered from a different message.
 // Such recovery must never change the source restriction of a check.
 function checkAuthor(op: Operation, candidate: MemoryCandidate, sources: readonly MemorySource[]) {
@@ -477,6 +507,7 @@ export function planOperation(
   );
   let obsolete = false;
   let inheritedGroup: string | null | undefined;
+  let inheritedOwner: string | undefined;
   for (const t of targets) {
     const old = docs.get(t.memory_path)!;
     if (forgotten.has(old.memoryId)) continue;
@@ -512,19 +543,22 @@ export function planOperation(
     }
     const isNewer = hasCurrentSource || restored;
     const prior = old.confidence ?? old.initialConfidence ?? initialConfidence(old);
-    // Inherit before testing deletion. An earlier edit can clear the project tag,
-    // so only rule out a conflict target when both projects are known to differ.
-    if (
-      isNewer &&
-      t.type === 'conflict' &&
-      old.checkGroup !== undefined &&
-      (!result.checkScope ||
-        !old.checkScope ||
-        result.checkScope.normalize('NFKC').toLowerCase() ===
-          old.checkScope.normalize('NFKC').toLowerCase())
-    ) {
-      inheritedGroup =
-        inheritedGroup === undefined || inheritedGroup === old.checkGroup ? old.checkGroup : null;
+    // The group restriction survives either side of the deletion threshold.
+    if (isNewer && !merge && old.checkGroup !== undefined) {
+      const relation = correctionScope(old.checkScope, result.checkScope);
+      if (relation !== 'different') {
+        const owner = verifiedCheckOwner(old);
+        if (
+          relation === 'ambiguous' ||
+          (inheritedGroup !== undefined && old.checkGroup !== inheritedGroup) ||
+          (inheritedOwner && owner && owner !== inheritedOwner)
+        ) {
+          inheritedGroup = null;
+        } else {
+          inheritedGroup = old.checkGroup;
+          inheritedOwner ??= owner;
+        }
+      }
     }
     if (!isNewer) {
       // The very same sentence can point at a new group when quoted in a new
@@ -658,8 +692,26 @@ export function planOperation(
     changes.push(change);
   }
   if (obsolete) return { changes: [], removals: [], addition: undefined, targetDetails };
-  if (result.type === 'user' && result.checkGroup === undefined && inheritedGroup !== undefined)
+  if (result.type === 'user' && result.checkGroup === undefined && inheritedGroup !== undefined) {
     result.checkGroup = inheritedGroup;
+    if (inheritedGroup && inheritedOwner) {
+      // Carry the verified locator on the correcting author's own evidence.
+      // Never copy the old words or infer an author from the organizer's target.
+      if (
+        sources.some(
+          (s) => s.followupOwner !== inheritedOwner || s.goalId || !isTrustedUserSource(s),
+        )
+      ) {
+        result.checkGroup = null;
+      } else {
+        result.sources = sources.map((s) =>
+          s.followupGroup === undefined && result.evidence.some((e) => e.sourceId === s.sourceId)
+            ? { ...s, followupGroup: inheritedGroup }
+            : s,
+        );
+      }
+    }
+  }
   return {
     changes,
     removals,

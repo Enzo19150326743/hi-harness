@@ -1,3 +1,4 @@
+import { projectCodes } from '@hi-harness/memory/generation';
 import { tokenizeMemoryText } from '@hi-harness/memory';
 import { createHash } from 'node:crypto';
 import {
@@ -12,7 +13,7 @@ import {
 } from '@hi-harness/contracts';
 import { createPromptService } from '@hi-harness/prompts';
 import { type ConversationContextPort, quotedEventDeliveries } from '@hi-harness/conversations';
-import type { EventBatch, EventDelivery, EventService } from '@hi-harness/events';
+import type { EventBatch, EventDelivery } from '@hi-harness/events';
 import type { SqliteStorageHandle, StorageService, StorageTransaction } from '@hi-harness/storage';
 import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 
@@ -33,18 +34,6 @@ export function bodyText(body: Event['body']): string {
   return text.trim();
 }
 
-// Match a stable identifier even when the organizer kept surrounding
-// punctuation in the user's literal subject. Do not split compound IDs.
-function codes(text: string) {
-  return [
-    ...new Set(
-      (text.match(/[a-z0-9]+(?:[._:/-][a-z0-9]+)*/g) ?? []).filter(
-        (x) => x.length >= 4 && /[a-z]/.test(x) && /\d/.test(x),
-      ),
-    ),
-  ];
-}
-
 /** A room alone never identifies the subject of a project check. */
 export function matchesSubject(
   scope: string,
@@ -53,8 +42,8 @@ export function matchesSubject(
   bound = false,
 ) {
   if (bound) {
-    const ids = codes(scope);
-    if (ids.length === 1) return codes(normalized).includes(ids[0]!);
+    const ids = projectCodes(scope);
+    if (ids.length === 1) return projectCodes(normalized).includes(ids[0]!);
   }
   return /^[a-z0-9]+$/.test(scope) ? terms.has(scope) : normalized.includes(scope);
 }
@@ -97,7 +86,7 @@ export function inactiveCheck(
   subject: string,
 ) {
   const scope = subject.normalize('NFKC').trim().toLowerCase();
-  const ids = codes(scope);
+  const ids = projectCodes(scope);
   return goals.some((g) => {
     if (
       g.state === 'active' ||
@@ -108,7 +97,7 @@ export function inactiveCheck(
     const title = g.title.normalize('NFKC').trim().toLowerCase();
     return (
       title === scope ||
-      (ids.length === 1 && codes(title).includes(ids[0]!)) ||
+      (ids.length === 1 && projectCodes(title).includes(ids[0]!)) ||
       (/[a-z]/.test(scope) && /\d/.test(scope) && title.split(/[\s()[\]]+/u).includes(scope))
     );
   });
@@ -194,8 +183,10 @@ export async function outputEventDelivery(
   runId: string,
   initial: string,
   input: OutputInput,
+  check?: { deliveryId: string; eventId: string },
 ) {
   const eventIds = new Set([
+    ...(check ? [check.eventId] : []),
     ...(input.itemRef?.type === 'event' ? [input.itemRef.id] : []),
     ...(input.recheck?.eventId ? [input.recheck.eventId] : []),
     ...(input.actions ?? []).flatMap((a) => (a.recheck?.eventId ? [a.recheck.eventId] : [])),
@@ -212,11 +203,11 @@ export async function outputEventDelivery(
     if (m.steering?.receipt.status !== 'accepted' || !m.sourceRef?.startsWith('event:')) return;
     deliveries.add(m.sourceRef.slice('event:'.length));
   }
+  if (check && !deliveries.has(check.deliveryId)) return;
   if (deliveries.size > 1 && !eventIds.size) return;
+  const candidates = check ? [check.deliveryId] : [...deliveries];
   let match: string | undefined;
-  for (const { id, value } of await tx.getMany<EventDelivery>('event_deliveries', [
-    ...deliveries,
-  ])) {
+  for (const { id, value } of await tx.getMany<EventDelivery>('event_deliveries', candidates)) {
     if (
       id !== value.deliveryId ||
       value.target.type !== 'main_session' ||
@@ -350,7 +341,6 @@ export async function recallGroup(
   storage: StorageService,
   context: RequestContext,
   input: Parameters<ConversationContextPort['compile']>[1],
-  events?: Pick<EventService, 'get'>,
 ) {
   const { conversation, trigger, eventBatch } = input;
   if (eventBatch) {
@@ -383,14 +373,11 @@ export async function recallGroup(
   }
   if ((conversation.purpose ?? 'main') !== 'main' || trigger.role !== 'user' || trigger.origin)
     return;
-  if (trigger.eventReference) {
-    if (trigger.quote || !trigger.eventReference.decisionBatchId) return { eventGroup: null };
-    // withEventContext has already checked membership in the pinned batch.
-    const record = await events?.get(context, trigger.eventReference.eventId);
-    return { eventGroup: record ? eventGroup(record.received.event) : null };
-  }
-  if (trigger.quote?.role !== 'assistant') return;
+  if (trigger.eventReference && (trigger.quote || !trigger.eventReference.decisionBatchId))
+    return { eventGroup: null };
+  if (!trigger.eventReference && trigger.quote?.role !== 'assistant') return;
   const replies = await quotedReplies(storage, context, conversation, [trigger]);
   const key = replies.get(trigger.messageId)?.followupGroup;
+  if (trigger.eventReference) return { eventGroup: key ?? null };
   if (key !== undefined) return { eventGroup: key };
 }
