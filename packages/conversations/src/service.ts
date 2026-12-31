@@ -323,6 +323,7 @@ export const backgroundExpired = 'background_start_expired';
 export const backgroundBudgetExhausted = 'background_budget_exhausted';
 const backgroundTrigger = (trigger: RunTrigger | undefined) =>
   modelUsageSourceForTrigger(trigger) === 'background';
+const assistantOutputLimit = 200_000;
 const resultText = (result: ConversationRunUpdate) =>
   result.outputs.map((output) => output.text).join('\n') ||
   result.detail?.run.messages
@@ -589,14 +590,15 @@ export function createManagedConversationService(
   }
   async function appendExternalMessageInState(
     state: ConversationRows,
-    { evidenceRefs, ...input }: ExternalMessageInput,
+    { evidenceRefs, replyFallback, ...input }: ExternalMessageInput,
   ): Promise<MessageView & { speakBudget?: { last2h: number; sinceHuman: number } }> {
     identifier(input.messageKey);
-    textInput(input.text, 32_000);
     textInput(input.sourceRef, 1000);
+    const prefix = `speak:${input.conversationId}:`;
+    const speech = input.sourceRef.startsWith(prefix);
+    textInput(input.text, replyFallback && speech ? assistantOutputLimit : 32_000);
     await requireConversation(state, input.conversationId);
     const externalKey = digest([input.conversationId, input.messageKey]);
-    const prefix = `speak:${input.conversationId}:`;
     if (
       (await state.get('conversation-deliveries', externalKey)) ||
       (await state.get('conversation-steering', externalKey)) ||
@@ -628,10 +630,10 @@ export function createManagedConversationService(
         digest: digest(input),
         messageId: message.messageId,
       });
-      if (!input.transcriptOnly && evidenceRefs?.length && input.sourceRef.startsWith(prefix))
+      if (!input.transcriptOnly && evidenceRefs?.length && speech)
         await reportSidechatResults(state, message, evidenceRefs);
     }
-    if (input.sourceRef.startsWith(prefix)) {
+    if (speech) {
       const deadline = performance.now() + 100;
       const midnight = new Date(message.createdAt);
       midnight.setHours(0, 0, 0, 0);
@@ -1342,7 +1344,7 @@ export function createManagedConversationService(
       if (!isolated && result.state === 'succeeded')
         for (const output of outputs) {
           identifier(output.outputItemId);
-          textInput(output.text, 200_000);
+          textInput(output.text, assistantOutputLimit);
           if (work.outputIds.includes(output.outputItemId)) continue;
           await append(state, {
             conversationId: work.view.conversationId,

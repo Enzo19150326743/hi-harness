@@ -26,6 +26,8 @@ export interface ExternalMessageInput {
   messageKey: string;
   text: string;
   sourceRef: string;
+  /** Host-only. Deliver a managed run's final answer through unified output. */
+  replyFallback?: true;
   transcriptOnly?: true;
   /** Evidence cited by a Main Chat output. Results named here are marked as reported. */
   evidenceRefs?: readonly string[];
