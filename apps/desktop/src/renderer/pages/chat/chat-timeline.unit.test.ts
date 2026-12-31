@@ -5,6 +5,7 @@ import { ChatSubmissions } from './chat-submissions.js';
 import {
   assistantRepliesByRun,
   chatNavigationTurns,
+  previousComposerInput,
   unreadQuestion,
   retainOpeningPage,
   chatTimeline,
@@ -53,6 +54,49 @@ test('run previews use the last visible reply of the originating run', () => {
       [mainRun.runId, 'spoken'],
     ],
   );
+});
+
+test('recall skips non-user messages and removes attachment paths', () => {
+  const messages = [
+    message('first', { role: 'user' }),
+    message('second', {
+      role: 'user',
+      text: 'line one\nline two\n\n[report](</tmp/.hh-attachments/id/report>)',
+    }),
+    message('reply'),
+    message('background', { role: 'user', origin: 'event' }),
+  ];
+  assert.equal(previousComposerInput(messages)?.text, 'line one\nline two');
+  assert.equal(previousComposerInput([message('greeting')]), undefined);
+  assert.equal(
+    previousComposerInput([...messages, message('file', { role: 'user', text: '' })]),
+    undefined,
+  );
+});
+
+test('recall restores the saved quote even when the original is outside the loaded page', () => {
+  for (const mode of ['message', 'selection'] as const) {
+    const quote = {
+      mode,
+      messageId: 'original',
+      text: 'quoted text',
+      role: 'assistant' as const,
+      createdAt: at,
+    };
+    const previous = previousComposerInput([
+      message('reply', { role: 'user', text: 'follow up', quote }),
+    ]);
+    assert.deepEqual(previous, {
+      text: 'follow up',
+      quote: {
+        preview: quote,
+        input:
+          mode === 'message'
+            ? { mode, messageId: 'original' }
+            : { mode, messageId: 'original', text: 'quoted text' },
+      },
+    });
+  }
 });
 
 test('native history matches partially linked messages within the current question', () => {

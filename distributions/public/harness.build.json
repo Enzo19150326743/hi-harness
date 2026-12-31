@@ -8,6 +8,9 @@
     "dsh",
     "claude-code",
     "gemini",
-    "qwen-code"
+    "qwen-code",
+    "trae",
+    "workbuddy",
+    "kimi"
   ]
 }

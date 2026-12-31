@@ -1,6 +1,7 @@
 import type {
   ChatProfile,
   ChatSnapshot,
+  Goal,
   ConversationRun,
   ConversationView,
   RequestContext,
@@ -182,6 +183,7 @@ export interface ConversationQuery {
 }
 
 export interface RuntimeConversationOptions {
+  maxConcurrentRuns?: number;
   prepareSessionInstructions?(
     context: RequestContext,
     input: Parameters<import('./ports.js').ConversationContextPort['compile']>[1],
@@ -226,7 +228,11 @@ export interface RuntimeConversationOptions {
   runtimes: import('@hi-harness/runtime').ConfiguredRuntimeHost;
   context?: import('./ports.js').ConversationContextPort;
   authorizeDispatch?(context: RequestContext): Promise<void>;
-  goalState?: import('./ports.js').ConversationDependencies['goalState'];
+  /** Including the revision also detects edits while opening a background session. */
+  goalState?(
+    context: RequestContext,
+    goalId: string,
+  ): Promise<Goal['state'] | Pick<Goal, 'state' | 'revision'>>;
   canStartBackground?: import('./ports.js').ConversationDependencies['canStartBackground'];
   runtimeProfileId?: string;
   modelSelection?(
@@ -240,5 +246,7 @@ export interface RuntimeConversationOptions {
   ): Promise<import('@hi-harness/contracts').RuntimeModelSelection | undefined>;
   pollIntervalMs?: number;
   preparationTimeoutMs?: number;
+  maxWakeContinueAttempts?: number;
+  maxAutomationHops?: number;
   onPreparationAborted?(context: RequestContext, conversationId: string): void | Promise<void>;
 }

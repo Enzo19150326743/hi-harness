@@ -6,6 +6,12 @@
 
 `createExecutionService({ storage, runtimes, onEvent })` 是唯一 Run 服务。复用既有主聊派发与执行记录，先持久化，再经 Runtime Host 执行；按可信 owner 回投事件。
 
+同一 ExecutionService 的所有账号和会话共用 `maxConcurrentRuns` 个执行名额，默认 4 个。会话层将用户直接发起的消息标为 `interactive`，其他来源和未标注的请求进入 `background`。并发上限大于 1 时，为用户保留一个名额，默认后台最多同时运行 3 个。只有一个名额时两类请求共用它。已开始的请求不会被抢占。
+
+两队各按到达顺序派发。后台有请求在等时，连续派发 3 个交互请求后，下一个可供后台使用的名额优先给后台。保留的用户名额不受这条规则限制。
+
+先持久化 `queued`，获得名额后写入 `starting`，再调用原生执行器。等待时可以取消，超过 `latestStartAt` 的请求不会发出。发送中尚未取得原生句柄时，取消先记为 `cancelling`，拿到句柄后再中断。中断回执不能代替最终结果。关停会取消等待者。重启发现遗留的 `queued` 请求时将其标为取消，不自动重发。已取得原生回执但结果未知时，本实例保留名额，直到核对到终态。此限制不涵盖会话准备和独立推理调用。
+
 - `submit(context, { owner, idempotencyKey, context: pack, runtimeProfileId, runtimeSessionId })`：一次请求一次派发。当前只支持 conversation owner，其他 owner 显式拒绝。
 - `executionRunId(context, owner, idempotencyKey)`：消息层与执行层共用的稳定身份计算。
 - `get` / `reconcile(context, runId, profileId?)`：读取执行记录，核对原执行并按确认结果落库。重启后从同一 scope / 主体的账本加载 Profile 和原生 Session/Run 回执，交给 Runtime Host 只读核对；旧记录的 Profile 由持久 Conversation Session 补齐。缺少身份、原生结果仍未知或适配器不支持时保留 unknown_outcome，不重派发。

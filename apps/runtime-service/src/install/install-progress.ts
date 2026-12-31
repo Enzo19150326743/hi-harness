@@ -24,7 +24,10 @@ export const estimatedBytes = {
   openclaw: 167_768_343,
   gemini: 21_881_797,
   'qwen-code': 120_000_000,
+  trae: 197_745_345,
+  kimi: 61_957_754,
   dsh: 308_000_000,
+  workbuddy: 113_119_804,
   node: 47_440_849,
 } satisfies Record<InstallableHarnessKind | 'node', number>;
 

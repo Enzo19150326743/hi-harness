@@ -83,6 +83,8 @@ Claude Code can exit before the adapter reads its final reply. A complete result
 
 A lost connection can leave the caller uncertain whether a tool produced a side effect. Preserve the session and run identity. Use the driver’s reconciliation capability if available. Repeating an instruction that may already have succeeded could perform it twice.
 
+For Gemini CLI and Antigravity, a session that disconnects between turns rejects the next prompt before dispatch. You can close that session. If the connection drops after dispatch and the reply is lost, the run stays `unknown` and the adapter blocks another turn.
+
 ## Read subscription limits
 
 Call `await harness.readRateLimits()` on a connected harness. Each window includes `remainingPercent` and may provide a model or limit name, `windowMinutes`, and `resetsAt` in Unix seconds. Codex reads the current account's limits from its app server. Drivers without a quota source return an empty list. Display missing data as unavailable and keep the provider's limits separate from local token accounting.

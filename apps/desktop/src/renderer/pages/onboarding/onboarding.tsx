@@ -1,3 +1,6 @@
+import { WorkBuddySetup } from '../harnesses/workbuddy-setup.js';
+import { CodexRemoteAccount } from '../harnesses/codex-remote-account.js';
+import { remoteGateway } from '../../host/gateway-state.js';
 import { warnOnboardingStyle } from '../settings/assistant-style.js';
 import { Button } from '@heroui/react/button';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -41,12 +44,15 @@ import {
   isInstallableHarnessKind,
   type AccountSessionView,
   type ChatProfile,
+  type InstallableHarnessKind,
   type RuntimeKind,
 } from '@hi-harness/contracts';
 import { LocalNameForm } from '../accounts/account-form.js';
 import { changeIdentity, useAccountLoginOptions } from '../accounts/accounts.js';
 import { accountRequest, desktopIdentity } from '../../host/account-client.js';
 import { client, runtimeConnection, runtimeRecoveryRevision } from '../../host/chat-client.js';
+import { KimiSetupCard } from '../harnesses/kimi-setup-card.js';
+import { classifyKimiUnavailable } from '../harnesses/kimi-status.js';
 import type { CodexCliProgress } from '../harnesses/harness-settings.js';
 import { harnessLabels, runtimeDisplayOrder, runtimeSearch } from '../harnesses/runtime-labels.js';
 import { useScreenView } from '../../host/analytics.js';
@@ -54,7 +60,7 @@ import { SetupPage, SetupPrimaryLabel, SetupProgress } from './setup-frame.js';
 import { EnvironmentProgress } from './installed-setup.js';
 import { Icon, type IconName } from '../../ui/components.js';
 import { useLaunchContent } from '../../app/launch-content.js';
-import { onboardingKey, readOnboarding } from './onboarding-state.js';
+import { codexSetupState, onboardingKey, readOnboarding } from './onboarding-state.js';
 import { useSetupScrollFade } from './setup-scroll-fade.js';
 import './onboarding.css';
 import { FirstLogin, FirstConnectors } from '../../app/desktop-presentation.js';
@@ -63,20 +69,15 @@ import { SetupAfterHarness } from './setup-after-harness.js';
 
 const setupSteps = { welcome: 1, agent: 2, access: 3, models: 4 } as const;
 
-async function onboardingCodexStatus() {
-  const status = await client.codexInstallation(true);
-  const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
+async function onboardingCodexStatus(profileId?: string) {
+  const status = await client.codexInstallation(true, profileId);
   return {
-    state: !status.currentVersion
-      ? ('missing' as const)
-      : signedIn || !status.requiresLocalLogin
-        ? ('ready' as const)
-        : ('login' as const),
+    remoteStatus: status,
+    ...codexSetupState(status),
     canInstall: status.canRepair,
     detail: '',
     path: status.pendingPath ?? status.runningPath,
     version: status.currentVersion ?? '',
-    signedIn,
     accountManageable: status.accountManageable,
     ...(status.localAccountKey ? { localAccountKey: status.localAccountKey } : {}),
     usingLocalAccount: status.loginStatus === 'localChatgpt',
@@ -84,16 +85,18 @@ async function onboardingCodexStatus() {
   };
 }
 
+type CodexStatuses = Map<string, Awaited<ReturnType<typeof onboardingCodexStatus>>>;
 type AgentScan = {
   key: string;
   catalog: { kind: RuntimeKind; read: ReturnType<typeof client.profiles> }[];
   detection: ReturnType<typeof client.harnessInstallations>;
-  codex: Promise<Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined>;
+  defaultCodex: Promise<Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined>;
+  codex: Promise<CodexStatuses | undefined>;
   profiles: ChatProfile[];
   pendingKinds: RuntimeKind[];
   failedKinds: RuntimeKind[];
   installed?: Awaited<ReturnType<typeof client.harnessInstallations>>;
-  codexResult?: Awaited<ReturnType<typeof onboardingCodexStatus>> | undefined;
+  codexResult?: CodexStatuses | undefined;
   detectionDone: boolean;
   codexDone: boolean;
 };
@@ -105,7 +108,10 @@ function needsProfileProbe(kind: RuntimeKind) {
     kind === 'claude-code' ||
     kind === 'gemini' ||
     kind === 'antigravity' ||
-    kind === 'qwen-code'
+    kind === 'workbuddy' ||
+    kind === 'qwen-code' ||
+    kind === 'trae' ||
+    kind === 'kimi'
   );
 }
 
@@ -141,8 +147,28 @@ export function beginAgentScan(
   const readCodexStatus = deps.readCodexStatus ?? onboardingCodexStatus;
   const catalog = scanSelectionProfiles(readProfiles);
   const detection = readInstallations();
+  async function scanCodex(): Promise<CodexStatuses> {
+    if (remoteGateway()) {
+      const profiles = await catalog.find((item) => item.kind === 'codex')!.read;
+      if (profiles.length) {
+        const statuses: CodexStatuses = new Map();
+        await Promise.all(
+          profiles.map(async ({ profileId }) => {
+            try {
+              statuses.set(profileId, await readCodexStatus(profileId));
+            } catch {
+              /* A failed profile must not hide other working accounts. */
+            }
+          }),
+        );
+        if (!statuses.size) throw new Error('Codex status unavailable');
+        return statuses;
+      }
+    }
+    return new Map([['codex', await readCodexStatus()]]);
+  }
   const codex = native
-    ? readCodexStatus().catch(async (error) => {
+    ? scanCodex().catch(async (error) => {
         if (!(await detection).canManage) return undefined;
         throw error;
       })
@@ -151,6 +177,10 @@ export function beginAgentScan(
     key,
     catalog,
     detection,
+    defaultCodex: codex.then(
+      (items) => items?.get('codex'),
+      () => undefined,
+    ),
     codex,
     profiles: [],
     pendingKinds: [...runtimeKinds],
@@ -285,7 +315,7 @@ export function OnboardingGate({
           stage={stage}
           advance={advance}
           preferredKind={preferredKind}
-          codexStatus={scan.current?.codex}
+          codexStatus={scan.current?.defaultCodex}
           preferredProfile={preferredProfile}
           modelsBusy={modelsBusy}
           onModelBusyChange={setModelsBusy}
@@ -302,9 +332,8 @@ export function OnboardingGate({
           setLastSelection(selection);
           advance('welcome');
         }}
-        initialProfile={
-          lastSelection || preferredProfile || localStorage.getItem(key + ':kind') || ''
-        }
+        initialProfile={lastSelection || preferredProfile}
+        initialKind={preferredKind}
         onEnter={(profileId, kind) => {
           setLastSelection(undefined);
           if (kind) localStorage.setItem(key + ':kind', kind);
@@ -420,6 +449,7 @@ export function maybePrewarmStep2Codex({
 function AgentSelection({
   draftKey,
   initialProfile,
+  initialKind,
   scan,
   revision,
   recheck,
@@ -428,6 +458,7 @@ function AgentSelection({
 }: {
   draftKey: string;
   initialProfile: string;
+  initialKind: RuntimeKind | undefined;
   scan: React.RefObject<AgentScan | undefined>;
   revision: number;
   recheck(): void;
@@ -436,7 +467,7 @@ function AgentSelection({
 }) {
   const bridge = useRef(desktopCodexBridge()).current;
   const list = useSetupScrollFade();
-  const { reconnecting } = useSyncExternalStore(
+  const { reconnecting, terminal } = useSyncExternalStore(
     runtimeConnection.subscribe,
     runtimeConnection.getSnapshot,
   );
@@ -448,22 +479,12 @@ function AgentSelection({
   const [installed, setInstalled] = useState<
     Partial<Awaited<ReturnType<typeof client.harnessInstallations>>>
   >(scan.current?.installed ?? {});
-  const [codex, setCodex] = useState<
-    | {
-        state: 'ready' | 'missing' | 'failed' | 'login';
-        detail: string;
-        canInstall: boolean;
-        path?: string;
-        version?: string;
-        signedIn?: boolean;
-        accountManageable: boolean;
-        localAccountKey?: string;
-        usingLocalAccount?: boolean;
-        preferLocalAccount?: boolean;
-      }
-    | undefined
-  >(scan.current?.codexResult);
-  const [drawer, setDrawer] = useState<'codex' | 'claude-code'>();
+  const [statuses, setStatuses] = useState(scan.current?.codexResult);
+  const codex = statuses?.get('codex');
+  const remoteProfiles =
+    remoteGateway() && bridge ? profiles.filter((p) => p.kind === 'codex') : [];
+
+  const [drawer, setDrawer] = useState<string>();
   const [more, setMore] = useState(false);
   const [query, setQuery] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -528,14 +549,12 @@ function AgentSelection({
       isInstallableHarnessKind(item.kind) &&
       !isInstalling(tasks[item.kind]) &&
       !setup.active[item.kind] &&
-      (needsProfileProbe(item.kind) ||
-        (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
-        installed[item.kind] !== false) &&
-      (item.availability === 'ready' || (item.kind === 'codex' && codex?.state === 'ready')) &&
-      (item.kind !== 'codex' ||
-        !bridge ||
-        (!codexPending && !codex && !installed.canManage) ||
-        codex?.state === 'ready'),
+      (item.kind === 'codex' && bridge && (statuses || installed.canManage)
+        ? statuses?.get(remoteGateway() ? item.profileId : 'codex')?.state === 'ready'
+        : (needsProfileProbe(item.kind) ||
+            (item.kind === 'opencode' && installed.unsupportedOpenCode) ||
+            installed[item.kind] !== false) &&
+          item.availability === 'ready'),
   );
   const identity = desktopIdentity();
   const hasDesktopBridge = Boolean(bridge);
@@ -562,15 +581,15 @@ function AgentSelection({
     );
   }
   // Only pick a default once. Opening a drawer or installing a CLI must not change it.
-  const firstReady = runtimeDisplayOrder
-    .map((kind) => ready.find((item) => item.kind === kind))
-    .find(Boolean)?.profileId;
+  // Resolve a legacy kind once. An explicit profile must never switch accounts on logout.
+  const firstReady = initialKind
+    ? ready.find((item) => item.kind === initialKind)?.profileId
+    : runtimeDisplayOrder.map((kind) => ready.find((item) => item.kind === kind)).find(Boolean)
+        ?.profileId;
   useEffect(() => {
     if (!loading && !selection && firstReady) setSelected(firstReady);
   }, [firstReady, selection, loading]);
-  const selectedProfile =
-    ready.find((item) => item.profileId === selection) ??
-    ready.find((item) => item.kind === selection);
+  const selectedProfile = ready.find((item) => item.profileId === selection);
   const selected = selectedProfile?.profileId ?? '';
   const selectedProfileId = selectedProfile?.profileId;
   const selectedProfileKind = selectedProfile?.kind;
@@ -613,7 +632,7 @@ function AgentSelection({
     setCodexPending(!snapshot.codexDone);
     setUnverified([]);
     if (snapshot.installed) setInstalled(snapshot.installed);
-    if (snapshot.codexResult) setCodex(snapshot.codexResult);
+    setStatuses(snapshot.codexResult);
     setProfiles(snapshot.profiles);
     void Promise.all(
       snapshot.catalog.map(async ({ kind, read }) => {
@@ -643,18 +662,7 @@ function AgentSelection({
           if (current()) setInstalled(detected);
         } catch {
           if (!current()) return;
-          setUnverified((previous) => [
-            ...previous,
-            'pi',
-            'codex',
-            'openclaw',
-            'opencode',
-            'antigravity',
-            'gemini',
-            'claude-code',
-            'dsh',
-            'qwen-code',
-          ]);
+          setUnverified((previous) => [...previous, ...runtimeDisplayOrder]);
         } finally {
           if (current()) setDetectionPending(false);
         }
@@ -663,7 +671,7 @@ function AgentSelection({
         void (async () => {
           try {
             const status = await snapshot.codex;
-            if (current()) setCodex(status);
+            if (current()) setStatuses(status);
           } catch {
             if (!current()) return;
             setUnverified((previous) => [...previous, 'codex']);
@@ -684,10 +692,10 @@ function AgentSelection({
     if (!bridge || !installed.canManage) return;
     const identity = desktopIdentity();
     scan.current = undefined;
+    if (remoteGateway()) return recheck();
     const status = await onboardingCodexStatus();
     if (desktopIdentity() !== identity) return;
-    setCodex(status);
-    setInstalled((current) => ({ ...current, codex: Boolean(status.version) }));
+    setStatuses(new Map([['codex', status]]));
     if (status.state === 'ready' || status.state === 'login') {
       const items = await client.profiles('codex', 'selection');
       if (desktopIdentity() === identity) {
@@ -698,7 +706,7 @@ function AgentSelection({
         ]);
       }
     }
-  }, [bridge, installed.canManage]);
+  }, [bridge, installed.canManage, recheck]);
 
   useEffect(() => {
     const refreshApplied = () => {
@@ -720,8 +728,8 @@ function AgentSelection({
       if (desktopIdentity() !== identity) return;
       setMore(false);
       setQuery('');
-      if (kind === 'claude-code' && !wasInstalled) {
-        setDrawer('claude-code');
+      if ((kind === 'claude-code' || kind === 'workbuddy' || kind === 'kimi') && !wasInstalled) {
+        setDrawer(kind);
         setInstalled((current) => {
           if (current[kind] !== false) return current;
           const next = { ...current };
@@ -742,7 +750,8 @@ function AgentSelection({
       actionPending.current = false;
     }
   }
-  const windowsCliLogin = bridge === windowsCodexBridge && codex?.accountManageable === false;
+  const windowsCliLogin =
+    !remoteGateway() && bridge === windowsCodexBridge && codex?.accountManageable === false;
   async function configureCodex(action: 'install' | 'login' | 'local' | 'logout', key?: string) {
     if (!bridge || !installed.canManage || codexActionPending.current || codexPending) return;
     codexActionPending.current = true;
@@ -825,28 +834,42 @@ function AgentSelection({
     if (desktopIdentity() === currentIdentity) recheck();
   }
 
-  const rows = runtimeDisplayOrder.map((kind) => {
-    const entries = ready.filter((item) => item.kind === kind);
-    const task = tasks[kind];
+  const rows = runtimeDisplayOrder.flatMap((kind) =>
+    kind === 'codex' && remoteProfiles.length
+      ? remoteProfiles.map((profile) => buildRow(kind, profile))
+      : [buildRow(kind)],
+  );
+  function buildRow(kind: InstallableHarnessKind, profile?: ChatProfile) {
+    const codex = statuses?.get(profile?.profileId ?? 'codex');
+    const entries = profile
+      ? ready.filter((item) => item === profile)
+      : ready.filter((item) => item.kind === kind);
+    const managed = isInstallableHarnessKind(kind);
+    const task = managed ? tasks[kind] : undefined;
     const transfer = isInstalling(task) ? task : undefined;
-    const progress = setup.active[kind];
+    const progress = managed ? setup.active[kind] : undefined;
     const pending = !!progress || !!transfer || (kind === 'codex' && codexAction === 'install');
     const checking = checkingKind(kind);
-    const nativeCodex = kind === 'codex' && !!bridge && (!!codex || !!installed.canManage);
+    const nativeCodex = kind === 'codex' && !!bridge && (!!statuses || !!installed.canManage);
     const failed =
-      failedKinds.includes(kind) || (unverified.includes(kind) && installed[kind] === undefined);
-    const recovering = profiles.some((item) => item.kind === kind && item.recovering);
+      failedKinds.includes(kind) ||
+      (managed && unverified.includes(kind) && installed[kind] === undefined);
+    const recovering = profile
+      ? !!profile.recovering
+      : profiles.some((item) => item.kind === kind && item.recovering);
     const missing =
       !entries.length &&
       !pending &&
       !recovering &&
       !checking &&
       !failed &&
+      managed &&
       installed.canManage === true &&
       (nativeCodex ? codex?.state === 'missing' && codex.canInstall : installed[kind] === false);
     return {
       kind,
       entries,
+      profile,
       transfer,
       progress,
       pending,
@@ -856,16 +879,19 @@ function AgentSelection({
       recovering,
       missing,
     };
-  });
+  }
   const missing = rows.filter((item) => item.missing);
   const detected = rows.filter((item) => !item.missing);
   const { term, matches: matchesRuntime } = runtimeSearch(query);
-  function matches({ kind, entries }: (typeof rows)[number]) {
+  function matches({ kind, entries, profile }: (typeof rows)[number]) {
     return (
       !term ||
       matchesRuntime(
         kind,
-        entries.flatMap((item) => [item.profileId, runtimeModel(item)?.name]),
+        (profile ? [profile] : entries).flatMap((item) => [
+          item.profileId,
+          runtimeModel(item)?.name,
+        ]),
       )
     );
   }
@@ -900,6 +926,7 @@ function AgentSelection({
   function renderRow({
     kind,
     entries,
+    profile,
     transfer,
     progress,
     pending,
@@ -912,32 +939,60 @@ function AgentSelection({
     const incompatible =
       kind === 'opencode' && installed[kind] === false ? installed.unsupportedOpenCode : undefined;
     const canConnect = (kind === 'openclaw' || kind === 'opencode') && installed[kind] === true;
-    const repair = nativeCodex && codex?.state === 'failed' && codex.canInstall;
-    const signIn = nativeCodex && codex?.state === 'login';
-    const estimate = installed.installPlans?.[kind]?.estimatedBytes;
+
+    const kimiUnavailableKind =
+      kind === 'kimi'
+        ? classifyKimiUnavailable(
+            profiles.find((entry) => entry.kind === kind && entry.unavailableReason)
+              ?.unavailableReason,
+          )
+        : undefined;
+
+    const estimate = isInstallableHarnessKind(kind)
+      ? installed.installPlans?.[kind]?.estimatedBytes
+      : undefined;
     return (entries.length ? entries : [undefined]).map((item, index) => {
+      const profileId = profile?.profileId;
+      const codex = statuses?.get(profileId ?? 'codex');
+
+      const drawerKey = profileId && remoteProfiles.length > 1 ? 'codex:' + profileId : kind;
+      const repair = nativeCodex && codex?.state === 'failed' && codex.canInstall;
+      const signIn = nativeCodex && codex?.state === 'login';
       const model = item && runtimeModel(item);
       const configurable =
         index === 0 &&
         !missing &&
         !repair &&
-        ((nativeCodex && !!codex && codex.state !== 'missing') ||
-          (kind === 'claude-code' && installed[kind] === true && !!installed.canManage));
-      const expanded = configurable && drawer === kind && !checking && !pending;
+        ((kind === 'kimi' && !item && installed[kind] !== false) ||
+          (nativeCodex && !!codex && codex.state !== 'missing') ||
+          ((kind === 'claude-code' || kind === 'workbuddy') &&
+            installed[kind] === true &&
+            !!installed.canManage));
+      const expanded = configurable && drawer === drawerKey && !checking && !pending;
       function statusText() {
         if (progress) return setupLabel(progress);
         if (checking) return t('settings.onboarding.checking');
         if (item)
           return model?.groupLabel || model?.name || t('settings.harnessSettings.available');
-        if (failed) return t('settings.harnessSettings.unavailable');
+        if (failed || (profile && !codex)) return t('settings.harnessSettings.unavailable');
         if (recovering) return t('desktop.chat.reconnecting');
         if (incompatible)
           return t('settings.harnessSettings.opencodeVersionUnsupported', {
             version: incompatible.version,
           });
+        if (kimiUnavailableKind === 'auth') return t('settings.onboarding.needsSignIn');
         if (signIn) return t('settings.codexAccount.signedOut');
+        if (kind === 'trae' && installed.traeLoginStatus === 'signed_out')
+          return t('settings.codexAccount.signedOut');
+        if (
+          kind === 'trae' &&
+          installed.traeLoginStatus === 'signed_in' &&
+          installed.traeModelStatus === 'unavailable'
+        )
+          return t('settings.harnessSettings.traeNoCliAccess');
         if (missing && estimate) return Math.round(estimate / 1e6) + ' MB';
-        if (missing || installed[kind] === false) return t('settings.onboarding.notInstalled');
+        if (missing || (isInstallableHarnessKind(kind) && installed[kind] === false))
+          return t('settings.onboarding.notInstalled');
         return canConnect
           ? t('settings.harnessSettings.disconnected')
           : t('settings.onboarding.needsConfiguration');
@@ -962,17 +1017,28 @@ function AgentSelection({
           else void connect(kind);
         } else if (signIn && windowsCliLogin) {
           void configureCodex('login');
-        } else if (configurable && (kind === 'claude-code' || kind === 'codex')) {
-          setDrawer(expanded ? undefined : kind);
+        } else if (
+          configurable &&
+          (kind === 'kimi' || kind === 'claude-code' || kind === 'codex' || kind === 'workbuddy')
+        ) {
+          setDrawer(expanded ? undefined : drawerKey);
         } else if (canConnect) void connect(kind);
       }
       const attemptId = transfer?.attemptId;
       return (
         <SetupRuntimeChoice
-          key={item?.profileId ?? kind}
+          key={profileId ?? item?.profileId ?? kind}
           kind={kind}
           profileId={item?.profileId}
-          showProfile={entries.length > 1}
+          profileLabel={
+            profileId
+              ? remoteProfiles.length > 1
+                ? profileId
+                : undefined
+              : entries.length > 1
+                ? item?.profileId
+                : undefined
+          }
           checked={!!item && selected === item.profileId}
           disabled={reconnecting || !!codexAction}
           missing={missing}
@@ -981,7 +1047,7 @@ function AgentSelection({
           progress={transfer && <RuntimeTransfer progress={transfer} mini showSpeed />}
           onSelect={choose}
           action={
-            transfer?.cancellable && attemptId ? (
+            isInstallableHarnessKind(kind) && transfer?.cancellable && attemptId ? (
               <Button
                 className="gd-action"
                 size="sm"
@@ -1013,16 +1079,48 @@ function AgentSelection({
         >
           {expanded && (
             <div className="gd-tools">
-              {kind === 'codex' && codex ? (
+              {kind === 'kimi' ? (
+                <KimiSetupCard
+                  compact
+                  status={
+                    failed
+                      ? 'error'
+                      : profiles.some((entry) => entry.kind === kind)
+                        ? 'unavailable'
+                        : 'disconnected'
+                  }
+                  unavailableKind={kimiUnavailableKind}
+                  canManage={installed.canManage === true}
+                  loginCommand={installed.kimiLoginCommand}
+                  disabled={blocked}
+                  onRefreshed={recheck}
+                />
+              ) : kind === 'codex' && codex ? (
                 <>
-                  {codex.path && codex.version && (
+                  {codex.path && (
                     <div className="gd-cli">
                       <span>{t('settings.codexAccount.cliPath')}</span>
                       <CliCode inline>{codex.path}</CliCode>
-                      <CliCode inline>{codex.version}</CliCode>
+                      {codex.version && <CliCode inline>{codex.version}</CliCode>}
                     </div>
                   )}
-                  {codexAction === 'login' ? (
+                  {remoteGateway() ? (
+                    !installed.canManage ? (
+                      <p>
+                        {t(loading ? 'settings.gateways.loading' : 'settings.gateways.restricted')}
+                      </p>
+                    ) : codex.remoteStatus?.browserAuthSupported ? (
+                      <CodexRemoteAccount
+                        profileId={profileId}
+                        status={codex.remoteStatus}
+                        busy={blocked}
+                        checking={loading}
+                        refresh={recheck}
+                      />
+                    ) : (
+                      <p>{t('settings.gateways.networkHint')}</p>
+                    )
+                  ) : codexAction === 'login' ? (
                     <div role="status" className="gd-wait">
                       <LoadingSpinner />
                       {t('settings.codexAccount.waitBrowser')}
@@ -1049,6 +1147,8 @@ function AgentSelection({
                   )}
                   {codex.state === 'failed' && codex.detail && <p>{codex.detail}</p>}
                 </>
+              ) : kind === 'workbuddy' ? (
+                <WorkBuddySetup disabled={blocked} ready={!!item} onRefreshed={recheck} />
               ) : (
                 <>
                   <p>{t('settings.harnessSettings.claudeCodeSignIn')}</p>
@@ -1105,15 +1205,17 @@ function AgentSelection({
             size="sm"
             variant="ghost"
             className="gd-rescan"
-            isDisabled={!canRescan}
-            onPress={() => void checkAgain()}
+            isDisabled={!terminal && !canRescan}
+            onPress={() => (terminal ? runtimeConnection.reconnect() : void checkAgain())}
           >
-            {loading || reconnecting ? <LoadingSpinner /> : <Icon name="refresh" />}
-            {reconnecting
-              ? t('desktop.chat.reconnecting')
-              : loading
-                ? t('settings.onboarding.checking')
-                : t('settings.onboarding.checkAgain')}
+            {!terminal && (loading || reconnecting) ? <LoadingSpinner /> : <Icon name="refresh" />}
+            {terminal
+              ? t('desktop.chat.reconnect')
+              : reconnecting
+                ? t('desktop.chat.reconnecting')
+                : loading
+                  ? t('settings.onboarding.checking')
+                  : t('settings.onboarding.checkAgain')}
           </Button>
         </div>
         <div className="gd-find">

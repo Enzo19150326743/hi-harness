@@ -40,6 +40,23 @@ type Row = Record<string, unknown>;
 
 const parse = <T>(value: unknown): T => JSON.parse(String(value)) as T;
 
+// Only user-facing reads opt in. Extraction and maintenance use the current graph alone.
+function graphSelection(profile: string, filter: BackendMemorySearchFilter) {
+  const format = /^(fact-graph-lines-v3:(?:filtered|unfiltered))(?::[^:]+)?$/.exec(profile)?.[1];
+  if (!filter.includePreviousGraph || !format)
+    return {
+      sql: "g.profile=? AND d.graph_profile=g.profile AND d.graph_state='ready'",
+      values: [profile],
+    };
+  return {
+    sql: `d.graph_profile=? AND (
+      (d.graph_state='ready' AND g.profile=d.graph_profile)
+      OR (d.graph_state IN ('pending','processing','failed','disabled')
+          AND (g.profile=? OR g.profile GLOB ?)))`,
+    values: [profile, format, format + ':*'],
+  };
+}
+
 function scopeValues(scope: DataScope): [string, string, string] {
   assertDataScope(scope);
   return [scope.tenantId, scope.accountId, scope.agentId];
@@ -388,6 +405,18 @@ export function createSqliteMemoryReader(
       return row ? documentFromRow(row) : null;
     },
 
+    async activeDocumentRevisions(scope, ids) {
+      const db = source.getDb(scope);
+      if (!db || !ids.length) return new Map();
+      const rows = prepareCached(
+        db,
+        `SELECT id, revision FROM memory_documents
+         WHERE tenant=? AND account=? AND agent=? AND status='active'
+           AND id IN (SELECT value FROM json_each(?))`,
+      ).all(...scopeValues(scope), JSON.stringify(ids));
+      return new Map(rows.map((row) => [String(row['id']), Number(row['revision'])]));
+    },
+
     async originalNeighbors(scope, memoryId, revision) {
       const db = source.getDb(scope);
       if (!db) return [];
@@ -612,13 +641,14 @@ export function createSqliteMemoryReader(
       const db = source.getDb(scope);
       if (!db) return [];
       const selection = filtersSql(filter);
+      const graph = graphSelection(profile, filter);
       const from = `FROM memory_graph g JOIN memory_documents d ON d.tenant=g.tenant AND d.account=g.account AND d.agent=g.agent AND d.id=g.memory_id
         JOIN memory_chunks c ON c.tenant=g.tenant AND c.account=g.account AND c.agent=g.agent AND c.memory_id=g.memory_id AND c.chunk_id=g.chunk_id
-        WHERE g.tenant=? AND g.account=? AND g.agent=? AND g.profile=? AND d.status='active' AND d.revision=g.revision AND c.revision=g.revision AND d.graph_profile=g.profile AND d.graph_state='ready'${selection.sql}`;
-      const values: SQLInputValue[] = [...scopeValues(scope), profile, ...selection.values];
+        WHERE g.tenant=? AND g.account=? AND g.agent=? AND ${graph.sql} AND d.status='active' AND d.revision=g.revision AND c.revision=g.revision${selection.sql}`;
+      const values: SQLInputValue[] = [...scopeValues(scope), ...graph.values, ...selection.values];
       const rows = prepareCached(
         db,
-        `SELECT g.memory_id,g.revision,g.chunk_id,g.fact,g.vector ${from} ORDER BY g.memory_id,g.fact_id LIMIT ?`,
+        `SELECT g.memory_id,g.revision,g.chunk_id,g.fact,CASE WHEN g.profile=d.graph_profile THEN g.vector END AS vector ${from} ORDER BY g.memory_id,g.fact_id LIMIT ?`,
       ).all(...values, limit + 1);
       if (rows.length > limit) {
         throw new ApplicationError('unavailable', 'graph_capacity_exceeded');
@@ -671,6 +701,7 @@ export function createSqliteMemoryReader(
       const db = source.getDb(scope);
       if (!db) return [];
       const selection = filtersSql(filter);
+      const graph = graphSelection(profile, filter);
       const normalized = normalizeEntityName(query);
       const read = (match: string, relevance = ''): BackendMemoryFactHit[] =>
         prepareCached(
@@ -680,12 +711,19 @@ export function createSqliteMemoryReader(
         FROM memory_graph g JOIN memory_documents d ON d.tenant=g.tenant AND d.account=g.account AND d.agent=g.agent AND d.id=g.memory_id
         JOIN memory_chunks c ON c.tenant=g.tenant AND c.account=g.account AND c.agent=g.agent AND c.memory_id=g.memory_id AND c.chunk_id=g.chunk_id
         CROSS JOIN search
-        WHERE g.tenant=? AND g.account=? AND g.agent=? AND g.profile=? AND d.status='active'
-          AND d.revision=g.revision AND c.revision=g.revision AND d.graph_profile=g.profile AND d.graph_state='ready'${selection.sql}
+        WHERE g.tenant=? AND g.account=? AND g.agent=? AND ${graph.sql} AND d.status='active'
+          AND d.revision=g.revision AND c.revision=g.revision${selection.sql}
           ${match}
         ORDER BY ${relevance}d.updated_at DESC,g.memory_id,g.fact_id LIMIT ?`,
         )
-          .all(query, normalized, ...scopeValues(scope), profile, ...selection.values, limit)
+          .all(
+            query,
+            normalized,
+            ...scopeValues(scope),
+            ...graph.values,
+            ...selection.values,
+            limit,
+          )
           .map((row) => ({ ...hitFromRow(row), fact: parse<BackendMemoryFact>(row['fact']) }));
 
       if (!query) return read('');
@@ -1047,6 +1085,12 @@ export function createSqliteMemoryReader(
       }[]
     > {
       const col = kind === 'vector' ? 'vector_profile' : 'graph_profile';
+      const eligible =
+        kind === 'vector'
+          ? " AND vector_reason IS NOT 'event_vector_expired'"
+          : profile === null
+            ? " AND graph_state NOT IN ('ready','failed')"
+            : '';
       const results: {
         readonly scope: DataScope;
         readonly memoryId: string;
@@ -1059,7 +1103,7 @@ export function createSqliteMemoryReader(
           db,
           `SELECT tenant, account, agent, id, revision, graph_reason, context
              FROM memory_documents
-             WHERE status='active' AND ${col} IS NOT ?${kind === 'vector' ? " AND vector_reason IS NOT 'event_vector_expired'" : ''}`,
+             WHERE status='active' AND ${col} IS NOT ?${eligible}`,
         ).all(profile);
         for (const row of rows) {
           results.push({

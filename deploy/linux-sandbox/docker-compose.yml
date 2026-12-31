@@ -1,0 +1,24 @@
+services:
+  box:
+    image: hh-sandbox:local
+    build:
+      context: ../..
+    ports:
+      - '${LAN_IP:?set private LAN_IP}:8080:8080'
+    environment:
+      HTTP_PROXY: ${HTTP_PROXY:-}
+      HTTPS_PROXY: ${HTTPS_PROXY:-}
+      NO_PROXY: ${NO_PROXY:-}
+      http_proxy: ${http_proxy:-}
+      https_proxy: ${https_proxy:-}
+      no_proxy: ${no_proxy:-}
+      HH_OUTBOUND_PROXY: ${HH_OUTBOUND_PROXY:-}
+      HH_GATEWAY_EXPOSURE: lan
+      HH_PUBLIC_URL: http://${LAN_IP}:8080
+      HH_API_TOKEN: ${HH_API_TOKEN:?set strong token}
+      HH_CREDENTIAL_KEY: ${HH_CREDENTIAL_KEY:?set 32 byte key}
+    volumes:
+      - data:/data
+    restart: unless-stopped
+volumes:
+  data:

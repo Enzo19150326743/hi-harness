@@ -170,7 +170,10 @@ internal sealed class InstalledTransport(InstalledRuntime runtime, CoreWebView2 
                 : request.Method == HttpMethod.Post && path is
                     "/hh-api/v1/harness-installations/antigravity/install" or
                     "/hh-api/v1/harness-installations/gemini/install" or
+                    "/hh-api/v1/harness-installations/workbuddy/install" or
                     "/hh-api/v1/harness-installations/qwen-code/install" or
+                    "/hh-api/v1/harness-installations/trae/install" or
+                    "/hh-api/v1/harness-installations/kimi/install" or
                     "/hh-api/v1/harness-installations/claude-code/install"
                     ? runtime.CreateHttpClient(TimeSpan.FromMinutes(20))
                 : null;

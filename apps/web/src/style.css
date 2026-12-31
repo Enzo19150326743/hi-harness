@@ -700,6 +700,45 @@ dd {
 .chat-markdown :is(pre, .chat-table) {
   overflow-x: auto;
 }
+.chat-code {
+  margin-block: 12px;
+  min-width: 0;
+  border-radius: 10px;
+  background: var(--inputBackground);
+  border: 1px solid var(--border);
+}
+.chat-code-tools {
+  display: flex;
+  align-items: center;
+  color: var(--inkSecondary);
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 6px 4px 12px;
+  gap: 4px;
+}
+.chat-code-tools span {
+  flex: 1;
+  font-family: var(--font-mono);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.chat-code-tools button {
+  padding: 5px 9px;
+  border-radius: 6px;
+}
+.chat-code-tools button:hover,
+.chat-code-tools button[aria-pressed='true'] {
+  background: var(--border);
+  color: var(--inkStrong);
+}
+.chat-markdown .chat-code pre {
+  margin: 0;
+}
+.chat-code[data-wrap='true'] pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .chat-markdown table {
   width: 100%;
   border-collapse: collapse;

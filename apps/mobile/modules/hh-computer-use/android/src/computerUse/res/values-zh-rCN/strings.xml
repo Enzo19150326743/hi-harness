@@ -1,0 +1,3 @@
+<resources>
+  <string name="hh_computer_use_description">允许已连接的助手在设备解锁时查看和操作前台应用的窗口。关闭此服务即可停止访问。</string>
+</resources>

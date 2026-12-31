@@ -30,7 +30,7 @@ function RunHeading({
   run,
   running,
 }: {
-  run: Pick<ConversationRunSummary, 'startedAt' | 'endedAt' | 'status'>;
+  run: Pick<ConversationRunSummary, 'startedAt' | 'endedAt' | 'firstReplyAt' | 'status'>;
   running: boolean;
 }) {
   const start = Date.parse(run.startedAt);
@@ -53,8 +53,14 @@ function RunHeading({
     );
   const duration = runDuration(elapsed);
   if (running) return t('desktop.sidechats.workingFor', { duration });
-  const worked = t('desktop.sidechats.worked', { duration });
-  return status ? worked + ' · ' + status : worked;
+  const firstReplyMs = run.firstReplyAt ? Date.parse(run.firstReplyAt) - start : Number.NaN;
+  const firstReply =
+    Number.isFinite(firstReplyMs) && firstReplyMs >= 0
+      ? t('desktop.chat.firstReply', { duration: runDuration(firstReplyMs / 1000) })
+      : '';
+  return [t('desktop.sidechats.worked', { duration }), firstReply, status]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 function Thinking({ waiting }: { waiting?: string | undefined }) {

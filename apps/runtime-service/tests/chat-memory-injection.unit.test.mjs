@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
-import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
+import {
+  previousRecallText,
+  transformConversationPrompt,
+} from '../dist/bootstrap/conversations/conversation-prompts.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
   scope: { tenantId: 'test', accountId: 'a', agentId: 'a' },
@@ -595,6 +598,74 @@ const passage = (memoryId, revision, content, start = 0, headingPath = []) => ({
   sourceSpan: { start, end: start + content.length },
 });
 
+test('fallback drops stale passages and their dedup aliases, even when relevance fails', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([
+        passage('edited', 2, 'Friday'),
+        passage('live', 1, 'Friday'),
+        passage('removed', 1, 'Monday'),
+      ]),
+    ],
+    useLocalRrfFallback: true,
+    async activeRevisions() {
+      return new Map([
+        ['live', 1],
+        ['edited', 3],
+      ]);
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.path),
+    ['local/live'],
+  );
+  assert.equal(result.window.entries.length, 1);
+  assert.equal(result.recalledMemories.length, 1);
+  assert.equal(result.initialText, result.text);
+});
+
+test('a stale winner cannot lend its verdict to another path with the same wording', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([passage('removed', 1, 'Friday'), { ...passage('gone', 1, 'Monday'), confidence: 1 }]),
+      recall([{ content: 'Friday' }, { content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    assessor: {
+      async assess(_, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+    async activeRevisions() {
+      return new Map();
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => [item.source, item.content]),
+    [['remote', 'Monday']],
+  );
+});
+
+test('a failed revision read keeps independently scored remote evidence', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([{ ...passage('old', 2, 'Friday'), confidence: 1 }]),
+      recall([{ content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    async activeRevisions() {
+      throw Error('private diagnostic');
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.content),
+    ['Monday'],
+  );
+  assert.equal(parse(result.text).partial, true);
+  assert.doesNotMatch(result.text, /Friday|private diagnostic/);
+});
+
 test('a local correction can restore earlier wording without refreshing unchanged or rejected hits', async () => {
   const calls = [];
   const assessor = {
@@ -865,5 +936,39 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
       expected,
       name,
     );
+  }
+});
+
+test('only a direct Main follow-up borrows the previous visible reply', () => {
+  const trigger = { role: 'user', seq: 4, text: 'Which one?' };
+  const input = {
+    conversation: { purpose: 'main' },
+    trigger,
+    messages: [
+      { role: 'system', sourceRef: 'speak:main:run', seq: 1, text: 'Orion' },
+      {
+        role: 'system',
+        sourceRef: 'output-receipt:run',
+        seq: 2,
+        text: 'Internal',
+        displayText: '',
+      },
+      { role: 'assistant', seq: 3, text: 'Neptune', displayText: '' },
+      trigger,
+    ],
+  };
+  assert.equal(previousRecallText(input), 'Orion');
+  assert.equal(previousRecallText({ ...input, eventBatch: { events: [] } }), '');
+  assert.equal(previousRecallText({ ...input, background: { sessionPolicy: 'reuse' } }), '');
+  for (const extra of [
+    { quote: { mode: 'message', messageId: 'other' } },
+    { eventReference: { eventId: 'other' } },
+    { origin: 'event' },
+  ]) {
+    assert.equal(previousRecallText({ ...input, trigger: { ...trigger, ...extra } }), '');
+  }
+  // Goal and sidechat history have separate context policies.
+  for (const purpose of ['goal', 'history']) {
+    assert.equal(previousRecallText({ ...input, conversation: { purpose } }), 'Neptune');
   }
 });

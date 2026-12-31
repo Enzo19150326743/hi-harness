@@ -1,3 +1,5 @@
+import { RemoteSetup } from '../harnesses/remote-setup.js';
+import { remoteGateway } from '../../host/gateway-state.js';
 import { useVisibleReceipts } from '../../host/use-visible-receipts.js';
 import { useBackdropDismiss } from '../../ui/use-backdrop-dismiss.js';
 import { UiTooltip } from '../../ui/ui-tooltip.js';
@@ -6,7 +8,7 @@ import { ForkIcon, useSidechatFork } from './sidechat-fork.js';
 import { SpeechInput } from './speech-input.js';
 import { selectRuntimeModel } from '@hi-harness/contracts/model';
 import type { MessageKey } from '../../i18n/locale-messages.js';
-import { failureMessages } from '../../i18n/runtime-failures.js';
+import { failureMessages, workBuddyFailures } from '../../i18n/runtime-failures.js';
 import {
   appendDraftText,
   applyPrefill,
@@ -30,6 +32,7 @@ import {
 } from '@hi-harness/contracts/plugin';
 import type { PluginUiView, ChatExtensionLabel, GoalSummary } from '@hi-harness/contracts';
 import type { ComponentProps } from 'react';
+import { flushSync } from 'react-dom';
 import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel, LoadingSpinner } from '../../ui/loading.js';
 import { GoalRunEntry } from '../goals/goal-run-entry.js';
@@ -114,6 +117,7 @@ import { ChatMessages, type ChatMessagesHandle } from './chat-messages.js';
 import {
   assistantRepliesByRun,
   chatNavigationTurns,
+  previousComposerInput,
   retainOpeningPage,
   type SeenMessage,
   chatTimeline,
@@ -578,12 +582,14 @@ export function RunModal({
   }, [settings]);
   const inputs = run.messages.filter((m) => m.role === 'user');
   const count = (value: number) => value.toLocaleString(desktopLanguage());
+  const firstReply = run.firstReplyAt ? duration(run.startedAt, run.firstReplyAt) : '';
   const content = (
     <>
       <header className="run-modal-head">
         {!settings && <h2 data-ui-tooltip={title}>{title}</h2>}
         <RunStatusChip tone={st.tone} label={t(st.text)} />
         <div className="run-modal-actions">
+          {firstReply && <small>{t('desktop.chat.firstReply', { duration: firstReply })}</small>}
           <small>{duration(run.startedAt, run.endedAt)}</small>
           {!settings && (
             <IconButton label={t('desktop.chat.close')} icon="close" onClick={onClose} />
@@ -895,6 +901,8 @@ export function ChatView({
   runtimeSettingsContainer,
   renderRuntimeSettings,
   modelSettingsRevision,
+  remoteModel,
+  onRemoteModelHandled,
   attention,
   companionDeliveryId,
   readsPaused,
@@ -950,6 +958,8 @@ export function ChatView({
   runtimeSettingsContainer?: HTMLElement | null;
   renderRuntimeSettings?(selection: RuntimeSelection): ReactNode;
   modelSettingsRevision: number;
+  remoteModel?: { id: string } | undefined;
+  onRemoteModelHandled?(): void;
   attention?: AttentionNavigation | undefined;
   companionDeliveryId?: string | undefined;
   readsPaused?: boolean;
@@ -1076,6 +1086,7 @@ export function ChatView({
     kind: string;
     model?: RuntimeModelSelection | null;
   } | null>(null);
+  const [dismissedKimiAuthKey, setDismissedKimiAuthKey] = useState<string>();
   const queuedExecution = useRef<
     | {
         patch: ExecutionSelectionPatch;
@@ -1506,10 +1517,18 @@ export function ChatView({
       if (!mounted.current || version !== refreshVersion.current || view !== viewVersion.current)
         return;
       if (chatRef.current) {
-        setSyncError(t('desktop.chat.localServiceRetry'));
+        setSyncError(
+          t(remoteGateway() ? 'desktop.chat.reconnecting' : 'desktop.chat.localServiceRetry'),
+        );
       } else {
         setSyncState('disconnected');
-        setRuntimeError(t('desktop.chat.localServiceUnavailable'));
+        setRuntimeError(
+          t(
+            remoteGateway()
+              ? 'settings.gateways.readFailed'
+              : 'desktop.chat.localServiceUnavailable',
+          ),
+        );
       }
     } finally {
       if (mounted.current && version === refreshVersion.current) setRefreshing(false);
@@ -2095,6 +2114,7 @@ export function ChatView({
     setAttachments((previous) => [...previous, ...files]);
   }
   async function chooseFilesFromMention() {
+    if (remoteGateway()) return setError(t('settings.gateways.remoteFiles'));
     if (attachmentBusy || !chat?.canSend || cardInputLocked) return;
     const conversation = chat.conversationId;
     invalidatePendingSubmit();
@@ -2129,6 +2149,7 @@ export function ChatView({
   }
   async function pasteFiles(files: File[], clipboard = false) {
     if (!files.length) return;
+    if (remoteGateway()) return setError(t('settings.gateways.remoteFiles'));
     if (attachmentBusy || !chat?.canSend || cardInputLocked || sessionRefs.preparing) return;
     const conversation = chat?.conversationId;
     invalidatePendingSubmit();
@@ -2508,7 +2529,86 @@ export function ChatView({
     ) + 1,
   );
   const modelsLoading = !!profileId && (!activeCatalog || activeCatalog.loading);
+  async function openConfiguredRuntime(kind: 'codex' | 'antigravity', configurationId?: string) {
+    const view = viewVersion.current;
+    try {
+      const entries = await client.profiles(kind, 'selection');
+      const target =
+        entries.find((p) => p.profileId === profileId) ??
+        entries.find((p) => p.profileId === kind) ??
+        entries[0];
+      if (!target) throw new Error('missing profile');
+      const catalog = await client.models(target.profileId);
+      const model = catalog.find(
+        (m) => m.available !== false && (!configurationId || m.configurationId === configurationId),
+      );
+      if (!model) throw new Error('model unavailable');
+      if (!mounted.current || view !== viewVersion.current) return;
+      const next = await open(target.profileId, setRuntimeError, selectRuntimeModel(model));
+      if (next) {
+        setProfiles((current) => [
+          ...current.filter((p) => p.profileId !== target.profileId),
+          { ...target, availability: 'ready' },
+        ]);
+        setCatalogRevision((n) => n + 1);
+      }
+    } catch {
+      if (mounted.current && view === viewVersion.current)
+        setError(t('desktop.chat.selectedAssistantUnavailable'));
+    }
+  }
   const modelsError = activeCatalog?.error;
+  const setupRemote =
+    desktopMain &&
+    remoteGateway() &&
+    !hidden &&
+    !goal &&
+    !historyKind &&
+    !refreshing &&
+    !chat?.model &&
+    !models.length &&
+    !modelsLoading &&
+    !syncError &&
+    Boolean(runtimeError || chat);
+  // A new remote may have selected the other, still signed-out profile on first open.
+  // Revisit it once after returning from Settings, without changing an existing model.
+  const checkedSetup = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (remoteModel && !hidden && !refreshing && !modelsLoading) {
+      checkedSetup.current = modelSettingsRevision;
+      onRemoteModelHandled?.();
+      if (remoteGateway() && chat?.status !== 'queued' && (!chat || !active(chat)))
+        void openConfiguredRuntime('codex', remoteModel.id);
+      return;
+    }
+    if (remoteModel || !setupRemote || checkedSetup.current === modelSettingsRevision) return;
+    checkedSetup.current = modelSettingsRevision;
+    const kind = selectedProfile?.kind === 'codex' ? 'antigravity' : 'codex';
+    let current = true;
+    void client
+      .profiles(kind, 'selection')
+      .then(async (entries) => {
+        const target = entries.find((p) => p.profileId === kind) ?? entries[0];
+        if (!target || !current || target.profileId === profileId) return;
+        const available = await client.models(target.profileId);
+        if (current && !chatRef.current?.model && available.some((m) => m.available !== false))
+          void openConfiguredRuntime(kind);
+      })
+      .catch(() => {
+        /* The setup card remains available for manual login. */
+      });
+    return () => {
+      current = false;
+    };
+  }, [
+    setupRemote,
+    modelSettingsRevision,
+    profileId,
+    remoteModel,
+    hidden,
+    refreshing,
+    modelsLoading,
+  ]);
   const modelPlaceholder = modelsLoading
     ? t('desktop.chat.loading')
     : modelsError || (models.length ? t('desktop.chat.chooseModel') : t('desktop.chat.noModels'));
@@ -3486,7 +3586,7 @@ export function ChatView({
               {goal.title}
             </p>
           ))}
-        {chatError && (
+        {chatError && (!setupRemote || !!error) && (
           <FeedbackToast
             {...(typeof error === 'object' && { event: error })}
             tone="danger"
@@ -3527,7 +3627,16 @@ export function ChatView({
         }}
       >
         {openingMessage}
-        {showWelcome && !runsOpen && (
+        {setupRemote && (
+          <RemoteSetup
+            selecting={switching || activeOptimistic !== null}
+            codexProfileId={
+              (selectedProfile?.kind ?? chat?.kind) === 'codex' ? profileId || undefined : undefined
+            }
+            onReady={openConfiguredRuntime}
+          />
+        )}
+        {showWelcome && !runsOpen && !setupRemote && (
           <div className="message-group assistant chat-greeting">
             <div className="bubble assistant">
               <p>{t('chat.greeting', { agent: agentName })}</p>
@@ -3672,7 +3781,11 @@ export function ChatView({
                       ) : undefined
                     }
                     onQuote={quoteMessage}
-                    onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
+                    onAddFile={
+                      chat?.canSend && !attachmentBusy && !remoteGateway()
+                        ? addFileFromMessage
+                        : undefined
+                    }
                     onJump={(id) => void jumpToQuotedMessage(id)}
                   >
                     {message.role === 'assistant' ? (
@@ -3769,7 +3882,11 @@ export function ChatView({
                       ? () => quoteMessage({ mode: 'message', messageId: message.id })
                       : undefined
                   }
-                  onAddFile={chat?.canSend && !attachmentBusy ? addFileFromMessage : undefined}
+                  onAddFile={
+                    chat?.canSend && !attachmentBusy && !remoteGateway()
+                      ? addFileFromMessage
+                      : undefined
+                  }
                 />
               )}
               {message.role === 'user' && feed}
@@ -3832,9 +3949,15 @@ export function ChatView({
             <div className="runtime-progress" role="status">
               <strong>
                 {chat.failureReason
-                  ? Object.hasOwn(failureMessages, chat.failureReason)
-                    ? t(failureMessages[chat.failureReason])
-                    : undefined
+                  ? chat.failureReason === 'model_authorization_failed' && chat.kind === 'kimi'
+                    ? t('desktop.chat.kimiAuthorization')
+                    : Object.hasOwn(failureMessages, chat.failureReason)
+                      ? t(
+                          (chat.kind === 'workbuddy'
+                            ? workBuddyFailures[chat.failureReason]
+                            : undefined) ?? failureMessages[chat.failureReason],
+                        )
+                      : undefined
                   : chat.status === 'failed'
                     ? t('desktop.chat.runFailedHint')
                     : t('desktop.chat.incompleteOutcome')}
@@ -3845,6 +3968,21 @@ export function ChatView({
                   {t('desktop.chat.viewRunDetails')}
                 </button>
               )}
+              {chat.status === 'failed' &&
+                chat.failureReason === 'model_authorization_failed' &&
+                chat.kind === 'kimi' &&
+                dismissedKimiAuthKey !== (chat.runId ?? chat.conversationId) && (
+                  <FeedbackToast
+                    blocking
+                    action={{
+                      children: t('desktop.chat.openRuntimeSettings'),
+                      onPress: () => onOpenSettings('runtime'),
+                    }}
+                    onDismiss={() => setDismissedKimiAuthKey(chat.runId ?? chat.conversationId)}
+                  >
+                    {t('desktop.chat.kimiAuthorization')}
+                  </FeedbackToast>
+                )}
             </div>
           )}
         {purpose !== 'main' && failedTools > 0 && chat?.runId && chat.status !== 'failed' && (
@@ -3959,6 +4097,7 @@ export function ChatView({
           {sessionRefs.panel}
           <form
             className="composer"
+            data-unsent-draft={hasVisibleDraft(composer) ? '' : undefined}
             onMouseDown={(event) => {
               if (
                 !composerDisabled &&
@@ -4052,12 +4191,30 @@ export function ChatView({
                 }}
                 onKeyDown={(e) => {
                   if (sessionRefs.keyDown(e)) return;
+                  const plainKey = !e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey;
+                  if (
+                    plainKey &&
+                    e.key === 'ArrowUp' &&
+                    composer === emptyComposerDraft &&
+                    !quote
+                  ) {
+                    const previous = previousComposerInput(displayMessages);
+                    if (!previous) return;
+                    e.preventDefault();
+                    flushSync(() => {
+                      setDraft(previous.text);
+                      setQuote(previous.quote);
+                    });
+                    const end = previous.text.length;
+                    composerInput.current?.setSelectionRange(end, end);
+                    return;
+                  }
                   if (quote && draft === '' && (e.key === 'Backspace' || e.key === 'Delete')) {
                     e.preventDefault();
                     removeQuote();
                     return;
                   }
-                  if (e.key === 'Enter' && !e.metaKey && !e.shiftKey && !e.altKey && !e.ctrlKey) {
+                  if (plainKey && e.key === 'Enter') {
                     e.preventDefault();
                     void send();
                   }
@@ -4080,9 +4237,16 @@ export function ChatView({
                 <Icon name="plus" />
               </button>
               {chat &&
-                (['codex', 'pi', 'claude-code', 'antigravity', 'gemini', 'qwen-code'].includes(
-                  chat.kind,
-                ) ||
+                ([
+                  'codex',
+                  'pi',
+                  'claude-code',
+                  'antigravity',
+                  'gemini',
+                  'qwen-code',
+                  'trae',
+                  'workbuddy',
+                ].includes(chat.kind) ||
                   (chat.kind === 'opencode' && !!chat.permission)) && (
                   <PermissionMenu
                     label={t('desktop.chat.permission', {
@@ -4101,7 +4265,7 @@ export function ChatView({
                     onOpen={() => setFullConfirm(false)}
                   >
                     {(close) =>
-                      (chat.kind === 'pi' || chat.kind === 'opencode'
+                      (chat.kind === 'pi' || chat.kind === 'opencode' || chat.kind === 'trae'
                         ? (['ask', 'full'] as const)
                         : (['ask', 'auto', 'full'] as const)
                       ).map((level) => (

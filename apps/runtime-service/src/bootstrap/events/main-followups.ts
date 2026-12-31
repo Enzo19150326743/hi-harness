@@ -1,7 +1,12 @@
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 import type { ReceivedEvent, RequestContext } from '@hi-harness/contracts';
 import type { ConversationContextPort } from '@hi-harness/conversations';
 import { tokenizeMemoryText } from '@hi-harness/memory';
-import { matchesCheckGroup, type MemoryService } from '@hi-harness/memory/generation';
+import {
+  eventCheckVersion,
+  matchesCheckGroup,
+  type MemoryService,
+} from '@hi-harness/memory/generation';
 import { createPromptService } from '@hi-harness/prompts';
 import { bodyText, eventGroup, matchesSubject, inactiveCheck } from './followup-group.js';
 
@@ -35,7 +40,7 @@ function features(text: string) {
 }
 
 /** A shortlist, never a decision to notify. One exact code, two words or three Han bigrams. */
-export async function relatedMainInputs(
+async function selectMainInputs(
   read: ReadFollowupSources,
   context: RequestContext,
   conversationId: string,
@@ -139,7 +144,8 @@ export async function relatedMainInputs(
                 ? input.followupGroup.split(':', 1)[0]!
                 : 'group',
             }),
-          ...(checkScope ? { checkScope } : memoryId ? { memoryId } : {}),
+          ...(checkScope ? { checkScope } : {}),
+          ...(memoryId ? { memoryId } : {}),
         },
       });
     }
@@ -148,6 +154,18 @@ export async function relatedMainInputs(
     .sort((a, b) => b.score - a.score)
     .slice(0, 2)
     .map(({ input }) => input);
+}
+
+// An observation cites its document. A project check cites only the user's
+// message in model input. Keep its document identity on the host.
+function visibleLead(input: RelatedInput) {
+  if (!input.checkScope) return input;
+  const { memoryId: _document, ...visible } = input;
+  return visible;
+}
+
+export async function relatedMainInputs(...args: Parameters<typeof selectMainInputs>) {
+  return (await selectMainInputs(...args)).map(visibleLead);
 }
 
 /** Recheck the delivered originals and current evidence instead of persisting a second copy. */
@@ -161,7 +179,7 @@ export async function mainEventFollowup(
   const actions = input.eventBatch.events.filter(
     ({ decision_result }) => decision_result.tag === 'do',
   );
-  const related = await relatedMainInputs(
+  const related = await selectMainInputs(
     read,
     context,
     input.conversation.conversationId,
@@ -178,12 +196,32 @@ export async function mainEventFollowup(
     version: '1.1.0',
     variables: {
       checks: checks?.text.trim() ?? '',
-      evidence: JSON.stringify(related).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e'),
+      evidence: JSON.stringify(related.map(visibleLead))
+        .replaceAll('<', '\\u003c')
+        .replaceAll('>', '\\u003e'),
     },
   });
+  const deliveryId = input.eventBatch.batch_id;
+  const eventChecks = related.flatMap(({ messageId, memoryId, request_id, checkScope, text }) =>
+    messageId && memoryId && checkScope
+      ? [
+          {
+            deliveryId,
+            messageId,
+            memoryId,
+            eventId: eventIdFromRequestId(request_id),
+            version: eventCheckVersion(checkScope, text),
+          },
+        ]
+      : [],
+  );
   const query = actions
     .filter(({ event }) => related.some((match) => match.request_id === event.request_id))
     .map(({ event }) => bodyText(event.body))
     .join('\n');
-  return { query, reminder: '<system-reminder>\n' + reminder.text.trim() + '\n</system-reminder>' };
+  return {
+    query,
+    eventChecks,
+    reminder: '<system-reminder>\n' + reminder.text.trim() + '\n</system-reminder>',
+  };
 }

@@ -6,6 +6,7 @@ import type { RunOwner } from './domain.js';
 export type PluginCapability =
   | 'hooks:listen'
   | 'tools:register'
+  | 'devices:invoke'
   | 'events:read'
   | 'channels:deliver'
   | 'channels:invoke'
@@ -320,6 +321,7 @@ export function isBasicPluginPermission(permission: string) {
 export const pluginPermissionSchema = z.union([
   z.enum([
     ...basicGrants,
+    'devices:invoke',
     'hooks:listen',
     'channel:register',
     'channels:invoke',

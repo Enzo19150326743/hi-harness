@@ -437,7 +437,7 @@ test('Runtime compatibility rejects a candidate before import and preserves inst
     state: 'failed',
     error: 'incompatible_runtime',
     requiredRuntimeApi: '>=2',
-    runtimeApiVersion: '1.1.0',
+    runtimeApiVersion: '1.2.0',
   });
   await assert.rejects(chat.installPlugin(name + '@3.0.0'), { status: 400 });
   assert.deepEqual(trace.log, []);
@@ -453,7 +453,7 @@ test('Runtime compatibility rejects a candidate before import and preserves inst
     assert.equal(blocked.error, 'incompatible_runtime');
     assert.equal(blocked.currentVersion, '1.0.0');
     assert.equal(blocked.requiredRuntimeApi, '>=2');
-    assert.equal(blocked.runtimeApiVersion, '1.1.0');
+    assert.equal(blocked.runtimeApiVersion, '1.2.0');
   }
   assert.equal(attempts, beforeCheck);
   versions.latest = { version: '2.0.0', runtimeApi: '^1' }; // Recheck the actual downloaded manifest.

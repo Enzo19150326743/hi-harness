@@ -53,6 +53,12 @@ Open [hi harness Web](https://web.hi-harness.com/). Check that the address is `h
 
 ![The Web client shows Scan QR code, a Pairing link field, and Pair & Connect.](../assets/multi-device/web-en.png)
 
+## Read code in a reply
+
+On your phone or in the web client, turn on **Wrap lines** above a code block to read long lines without scrolling sideways. Turn it off to see the original line layout. Copying the block preserves its indentation and line breaks in either view.
+
+Common languages such as Python, TypeScript and PowerShell are highlighted when the reply labels the code block. Untagged, unfamiliar or especially large blocks stay in plain text.
+
 ## Connection help
 
 - **Can’t scan?** Click **Copy pairing link** on your computer and tap **Paste link** on your phone. Each code works once. Clicking the refresh icon replaces the current code.

@@ -668,6 +668,9 @@ importers:
       '@hi-harness/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      highlight.js:
+        specifier: 11.11.2
+        version: 11.11.2
     devDependencies:
       '@types/node':
         specifier: 22.20.5
@@ -1058,6 +1061,16 @@ importers:
         specifier: 22.20.5
         version: 22.20.5
 
+  packages/harness-driver-kimi:
+    dependencies:
+      '@hi-harness/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
   packages/harness-driver-openclaw:
     dependencies:
       '@hi-harness/harness-adapter':
@@ -1107,6 +1120,26 @@ importers:
         version: 22.20.5
 
   packages/harness-driver-qwen-code:
+    dependencies:
+      '@hi-harness/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
+  packages/harness-driver-trae:
+    dependencies:
+      '@hi-harness/harness-adapter':
+        specifier: workspace:*
+        version: link:../harness-adapter
+    devDependencies:
+      '@types/node':
+        specifier: 22.20.5
+        version: 22.20.5
+
+  packages/harness-driver-workbuddy:
     dependencies:
       '@hi-harness/harness-adapter':
         specifier: workspace:*

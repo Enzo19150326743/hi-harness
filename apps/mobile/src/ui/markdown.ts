@@ -1,7 +1,91 @@
-import { Lexer, Marked, type Links, type MarkedToken, type Token, type Tokens } from 'marked';
+import {
+  Lexer,
+  Marked,
+  Tokenizer,
+  type Links,
+  type MarkedToken,
+  type Token,
+  type Tokens,
+} from 'marked';
 import markedCjkFriendly from 'marked-cjk-friendly';
 
 const markdown = new Marked({ gfm: true, breaks: true }, markedCjkFriendly());
+
+// Keep Marked's captures (opener, info, body) and its handling of unfinished blocks.
+// The closer must start with the full opener and contain only one kind of marker.
+const fences =
+  /^ {0,3}(`{3,}(?=[^`\n]*(?:\n|$))|~{3,})([^\n]*)(?:\n|$)(?:|([\s\S]*?)(?:\n|$))(?: {0,3}(?=\1)(?:`+|~+)[ \t]*(?=\n|$)|$)/;
+
+function endColumn(text: string, column: number) {
+  for (const ch of text) column += ch === '\t' ? 4 - (column % 4) : 1;
+  return column;
+}
+
+// Marked removes one quote prefix per line before recursively tokenizing the
+// contents. Each tokenizer sees a suffix of that text, so its length identifies
+// the line even when adjacent quote markers start in different columns.
+function quoteColumns(raw: string, sourceLength: number, outer?: Map<number, number>) {
+  const columns = new Map<number, number>();
+  const quote = raw.replace(/\n+$/, '');
+  let originalLength = sourceLength - quote.length;
+  let contentLength = 0;
+  for (const line of quote.split('\n').reverse()) {
+    originalLength += line.length;
+    const prefix = /^ {0,3}>[ \t]?/.exec(line)?.[0];
+    if (!prefix) {
+      // Marked starts a separate blockTokens call at a lazy continuation.
+      contentLength = 0;
+    } else {
+      contentLength += line.length - prefix.length;
+      if (line.includes('\t')) {
+        const start = outer?.get(originalLength) ?? 0;
+        columns.set(contentLength, endColumn(prefix, start));
+      }
+      contentLength++;
+    }
+    originalLength++;
+  }
+  return columns;
+}
+
+const columnsByLexer = new WeakMap<Lexer, Map<number, number>>();
+markdown.use({
+  tokenizer: {
+    blockquote(src) {
+      if (!this.rules.other.blockquoteStart.test(src)) return false;
+      const raw = this.rules.block.blockquote.exec(src)?.[0];
+      if (!raw?.includes('\t')) return false;
+      const outer = columnsByLexer.get(this.lexer);
+      columnsByLexer.set(this.lexer, quoteColumns(raw, src.length, outer));
+      try {
+        return Tokenizer.prototype.blockquote.call(this, src);
+      } finally {
+        if (outer) columnsByLexer.set(this.lexer, outer);
+        else columnsByLexer.delete(this.lexer);
+      }
+    },
+    fences(src) {
+      const columns = columnsByLexer.get(this.lexer);
+      if (!columns) return false;
+      const token = Tokenizer.prototype.fences.call(this, src);
+      if (!token) return;
+      // Look for an earlier tab-indented closer. A second tab would always
+      // exceed the three-column limit. Never expand tabs in the code itself.
+      const tabbed = /^( {0,2}\t {0,2})(`{3,}|~{3,})[ \t]*$/gm;
+      const opener = /^ {0,3}(`+|~+)/.exec(src)![1]!;
+      for (const match of token.raw.matchAll(tabbed)) {
+        const [line, indent, marker] = match;
+        if (!marker!.startsWith(opener)) continue;
+        const column = columns.get(src.length - match.index) ?? 0;
+        if (endColumn(indent!, column) - column > 3) continue;
+        const closed = Tokenizer.prototype.fences.call(this, src.slice(0, match.index) + marker)!;
+        closed.raw = src.slice(0, match.index + line.length);
+        return closed;
+      }
+      return token;
+    },
+  },
+});
 
 export type MarkdownBlock =
   | { type: 'heading'; level: number; text: string }
@@ -108,6 +192,9 @@ export function parseMarkdownDocument(source: string) {
   // Keep definitions local to the reply for deferred inline rendering, including
   // references that precede their definition or occur in nested blocks.
   const lexer = new Lexer(markdown.defaults);
+  // Marked shares its block rules across lexers. Override only the mobile copy.
+  const rules = lexer.options.tokenizer!.rules;
+  rules.block = { ...rules.block, fences };
   const blocks = blocksFromTokens(lexer.blockTokens(source.replace(/\r\n?/g, '\n')));
   const links = lexer.tokens.links;
   return { blocks, links: Object.keys(links).length ? links : undefined };

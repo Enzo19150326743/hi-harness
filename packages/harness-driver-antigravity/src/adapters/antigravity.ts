@@ -4,7 +4,8 @@ import {
   extractAcpModels,
   fetchGeminiApiModels,
   findAcpModelConfig,
-  type AcpClient,
+  AcpClient,
+  type AcpConnection,
   type AcpInitializeResult,
   type AcpModeInfo,
   type AcpSessionResult,
@@ -61,12 +62,17 @@ export class AntigravityDriver extends AcpSessionDriver {
   protected override readonly modelStartupDiagnostic = missingPlanModel;
   protected override readonly terminalFailure = networkFailure;
 
+  protected override isExpectedAuthDiscoveryError(error: AcpRpcError): boolean {
+    return error.code === -32000 && error.message.trim() === 'Authentication required';
+  }
+
   protected override isStaleModelError(error: unknown, requested: string): boolean {
     return error instanceof AcpRpcError && isStaleModelError(error.message, requested);
   }
 
-  prepareRun(nativeId: string): Promise<void> {
-    return this.prepareModelRecovery(nativeId);
+  override async prepareRun(nativeId: string): Promise<void> {
+    await this.prepareModelRecovery(nativeId);
+    await super.prepareRun(nativeId);
   }
 
   protected override mapFailureReason(error: unknown): RunFailureReason {
@@ -101,7 +107,7 @@ export class AntigravityDriver extends AcpSessionDriver {
         ? await observeSubagents(options.cwd, () => this.childActivity(client))
         : undefined;
     try {
-      const started = await super.launchClient({
+      const started = await AcpClient.start({
         ...options,
         ...(settings && { args: settings.args }),
         ...(observer && { env: { ...options.env, ...observer.env } }),
@@ -152,7 +158,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   }
 
   protected override async applySessionMode(
-    client: AcpClient,
+    client: AcpConnection,
     nativeId: string,
     permission: Snapshot['permission'],
     availableModes?: readonly AcpModeInfo[],
@@ -176,7 +182,7 @@ export class AntigravityDriver extends AcpSessionDriver {
   protected override async resolveDiscoveredModels(
     created: AcpSessionResult,
     env: NodeJS.ProcessEnv,
-    client: AcpClient,
+    client: AcpConnection,
   ) {
     const models = extractAcpModels(created);
     const { models: catalog, cacheable } = await fetchGeminiApiModels(

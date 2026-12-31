@@ -578,7 +578,7 @@ pnpm desktop:windows:dev
 
 Windows 启动时在桌面中央显示当前桌宠的等待动画和「启动中…」，登录、首次设置、错误重试或主界面内容就绪后显示窗口。桌宠消息面板在主界面完成初始化后提供。桌宠完成保存或同步后，本机缓存等待动画供下一次启动使用。没有可用缓存时使用内置桌宠，关闭系统动画时使用静止画面。 按 Ctrl+W 可关闭当前活动的主窗口或通知设置窗口，关闭主窗口后 hi harness 继续驻留托盘。
 
-Windows 安装版启动时优先使用已保存的 Codex CLI，然后在 PATH 的绝对目录中查找 codex.exe。仍未找到时，从当前用户注册的 OpenAI.Codex 应用中查找 CLI，应用更新后使用当前注册的安装位置。可在「设置 → Runtime → Codex → 高级选项 → 选择已安装的 Codex」中指定可执行文件。手动选择时会检查 CLI 版本、配套工具和 app-server。检测到可用路径时会显示待切换路径。
+Windows 安装版的本机 Runtime 依次检查已选路径、托管安装、上次验证的路径、旧配置中的备用路径、PATH、本机 npm 全局安装和当前用户注册的 OpenAI.Codex 应用。npm 安装直接使用原生 `codex.exe`，不会执行 `codex.cmd`。即使未发现 CLI，具有管理权限的用户也可在「设置 → Runtime → Codex → 选择 Codex CLI 文件」中浏览本机 `.exe`。Runtime 验证 CLI 版本、配套工具及 app-server 后才保存选择。新会话使用所选 CLI，运行中的任务继续使用原进程。连接外部 Runtime 时没有本机浏览入口。
 
 「设置 → 通用 → 版本」显示当前 Windows 包的四段版本号。发行方可通过 `windowsReleaseURL` 提供 EXE 更新地址，已有的 `windowsAppInstallerURL` 继续支持 MSIX。发现新版时，用户在浏览器中下载并手动安装。未配置更新源时，客户端提示向分发者获取安装包。
 

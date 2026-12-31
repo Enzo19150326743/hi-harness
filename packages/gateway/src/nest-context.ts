@@ -29,5 +29,6 @@ export interface GatewayContext {
   draining: boolean;
   allowRegistration: boolean;
   surface: 'default' | 'direct_access';
+  exposure?: 'loopback' | 'trusted-proxy' | 'lan';
   isLocalRequest(request: IncomingMessage): boolean;
 }

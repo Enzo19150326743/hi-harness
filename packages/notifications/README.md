@@ -30,4 +30,6 @@ Gateway 的 `/v1/notifications` 使用可信账号作用域返回投影，不接
 
 行动窗口内的会话写入、桌面延后恢复、逐动作筛选和审核证据规则见[逐动作复核与行动窗口](../../packages/notifications/output-source-recheck.md#逐动作复核与行动窗口)。
 
+到期输出复审由 `unified-output` 在共享 `SchedulerClock` 回调触发时异步解耦派发并立即释放时钟槽位，不在共享时钟上持锁等待模型审核；`OutputService` 内部对到期复审按请求去重，并由有界且按主体公平轮转（round-robin）的槽位池执行，重启时由 `resume` 从持久化的 `nextReviewAt` 恢复到期记录且不重复投递。
+
 `createVoiceCallService` 管理紧急电话外呼通知：默认关闭，通过可插拔 `VoiceCallProviderRegistry` 接入外呼提供方（内置注册 Twilio Programmable Voice 与支持可选 `statusUrl` 轮询的通用 HTTP Voice Webhook，桌面端按提供方描述符动态渲染）。凭据按 `providerId + 目标指纹` 隔离保存在宿主 `SecretStore`，变更提供方或目标地址/账号时自动清理旧凭据并清空号码验证态；验证电话在发起外呼前通过 Storage CAS 原子占位限流。支持 `run`（默认随任务结束自动过期）与 `conversation` 两种审批 watch 作用域；修改等待时长会同步重排现有待发计划，已取消的审批升级支持重新激活；外呼前对所有类别复核业务条件与静默时段，CAS 写入 `dialing` 屏障防重拨，并通过活跃/历史索引避免全表扫描，重启后自动恢复待发计划与 `placed` 状态轮询。播报文案严格使用预设脱敏短模板，不包含任务敏感内容，且接听电话绝不视为审批通过；呼叫失败或无人接听保留原通知并记录结果。

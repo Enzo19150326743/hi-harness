@@ -162,6 +162,11 @@ export interface GatewayStatus {
   protocolVersion: 1;
   execution: 'unconfigured' | 'debug_echo' | 'external';
   persistence: 'sqlite' | 'injected';
+  runtimeMode?: 'local' | 'remote';
+  capabilities?: {
+    codexBrowserAuth?: boolean;
+    modelProviders?: boolean;
+  };
 }
 
 /** Bounded, read-only product history. A runtime session is scoped by its business conversation. */

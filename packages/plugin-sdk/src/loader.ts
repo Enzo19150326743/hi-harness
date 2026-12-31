@@ -41,6 +41,7 @@ const assetPath = z
 const capability = z.enum([
   'hooks:listen',
   'tools:register',
+  'devices:invoke',
   'events:read',
   'channels:deliver',
   'channels:invoke',
@@ -641,6 +642,7 @@ const serverManifest = manifest.omit({ ui: true }).extend({
         'channels:manage',
         'secrets:manage',
         'tools:register',
+        'devices:invoke',
         'http:register',
         'prompt:transform',
         'storage:read',

@@ -26,6 +26,10 @@ _The example is a single check-in. Confirm the next run and timezone before rely
 
 ## Check the outcome
 
+Opening a different goal does not move a queued check-in. Before starting, the assistant checks the original goal’s rules and open tasks again. For example, if you change a threshold from 82% to 75%, a check-in that asks for the current threshold gets the updated rule. If you wrote “use 82% for this check” in the schedule, those words stay in the instructions.
+
+A paused goal waits for you to resume it. A completed or canceled goal skips the pending check. After a restart, the service refreshes a check it had prepared but had yet to submit. If submission may already have happened, it checks the original run to avoid repeating the work.
+
 If you move a recurring check-in you created from a goal to Main, a delivery already in progress still retries at the original goal. If the goal ends and that delivery is canceled, future check-ins continue in Main.
 
 If a one-time reminder misses its start window, its history entry and details show **Missed (did not run)**. **Triggered** means the queue accepted the reminder. It does not confirm that the assistant completed the task.

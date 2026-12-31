@@ -31,10 +31,14 @@ export interface ConversationRunRequest {
   /** Visible user inputs held for this dispatch, frozen with its history snapshot. */
   heldMessageSeqs?: readonly number[];
   triggerText?: string;
+  /** Background Goal task board before compilation. Null means no task batch yet. */
+  goalTaskRevision?: string | null;
   context: ContextPack;
   runtimeProfileId: string;
   sessionPolicy: 'reuse_main';
   historyMode?: 'continuation' | 'restore';
+  /** These Run bodies were left out of a full restore and require the original live session. */
+  residentBackgroundRunIds?: readonly string[];
   background?: BackgroundRunPolicy;
   binding?: ConversationBinding;
   trigger?: RunTrigger;
@@ -141,6 +145,7 @@ export interface ConversationContextPort {
       conversation: ConversationView;
       continuationOnly?: true;
       truncatedHistory?: true;
+      residentBackgroundRunIds?: readonly string[];
       messages: readonly MessageView[];
       /** Earlier Main chat messages eligible for optional memory recall. */
       recentMainMessages?: readonly MessageView[];
@@ -186,6 +191,11 @@ export interface ConversationDependencies {
   storage: StorageService;
   execution?: ConversationExecutionPort;
   context?: ConversationContextPort;
+  residentBackgroundRuns?(
+    context: RequestContext,
+    conversation: ConversationView,
+    binding: ConversationBinding,
+  ): readonly string[] | undefined;
   canContinue?(
     context: RequestContext,
     conversation: ConversationView,
@@ -194,6 +204,8 @@ export interface ConversationDependencies {
   runtimeProfileId: string;
   pollIntervalMs?: number;
   preparationTimeoutMs?: number;
+  maxWakeContinueAttempts?: number;
+  maxAutomationHops?: number;
   changeRetention?: number;
   /** Revalidates the persisted command principal/delegation before dispatch. */
   authorizeDispatch(context: RequestContext): Promise<void>;

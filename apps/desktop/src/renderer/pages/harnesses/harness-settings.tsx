@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { Button } from '@heroui/react/button';
 import { Card } from '@heroui/react/card';
 import { Disclosure } from '@heroui/react/disclosure';
@@ -11,13 +12,18 @@ import { OverlayPresence } from '../../ui/overlay-presence.js';
 import {
   desktopBridge,
   desktopCodexBridge,
+  installedWindows,
   windowsHost,
   windowsCodexBridge,
 } from '../../host/desktop-bridge.js';
 import { CodexAccount } from './codex-account.js';
+import { CodexRemoteAccount } from './codex-remote-account.js';
 import { OpenCodeLogin } from './opencode-login.js';
+import { WorkBuddySetup } from './workbuddy-setup.js';
 import { DshSetupCard } from './dsh-setup-card.js';
 import { GeminiSetupCard } from './gemini-setup-card.js';
+import { KimiSetupCard } from './kimi-setup-card.js';
+import { classifyKimiUnavailable } from './kimi-status.js';
 import { CliCode } from '../../ui/cli-code.js';
 import { HarnessSignInHint } from './harness-sign-in-hint.js';
 import { ModelSettingsPanel } from '../models/model-settings.js';
@@ -78,9 +84,13 @@ const descriptions = {
   antigravity: 'settings.harnessSettings.usesYourConfiguredAntigravity',
   gemini: 'settings.harnessSettings.usesYourConfiguredGemini',
   'qwen-code': 'settings.harnessSettings.usesYourConfiguredQwenCode',
+  trae: 'settings.harnessSettings.usesYourConfiguredTrae',
+  workbuddy: 'settings.harnessSettings.workBuddyDescription',
+  kimi: 'settings.harnessSettings.usesYourConfiguredKimi',
 } as const;
 export type CodexCliStatus = {
   accountManageable?: boolean;
+  browserAuthSupported?: boolean;
   preferLocalAccount?: boolean;
   localAccountKey?: string;
   accountChangePending?: boolean;
@@ -258,7 +268,8 @@ export function HarnessSettingsPanel({
   const bridge = useRef(desktopBridge()).current;
   const windows = Boolean(windowsHost());
   const hasWindowsCodex = windows && window.__hhWindowsCodex === true;
-  const codexBridge = useRef(desktopCodexBridge()).current;
+  const canBrowseCodex = !remoteGateway() && hasWindowsCodex && installedWindows();
+  const codexBridge = useRef(remoteGateway() ? undefined : desktopCodexBridge()).current;
   const platformName = windows
     ? 'Windows'
     : (
@@ -372,6 +383,7 @@ export function HarnessSettingsPanel({
   const [codexCheck, setCodexCheck] = useState(0);
   const [readingCodex, setReadingCodex] = useState(false);
   const [updatingCodex, setUpdatingCodex] = useState(false);
+  const [choosingCodex, setChoosingCodex] = useState(false);
   const [codexUpdateError, setCodexUpdateError] = useState<{ message: MessageKey }>();
   const reportCodexError = (message: MessageKey) => setCodexUpdateError({ message });
   const [retryingDefault, setRetryingDefault] = useState(false);
@@ -388,6 +400,31 @@ export function HarnessSettingsPanel({
   const codexBusy =
     updatingCodex ||
     Boolean(codexProgress || codex?.accountChangePending || codex?.browserLoginPending);
+  const cliSelectionDisabled = choosingCodex || codexBusy || loggingIn || reconnecting;
+  async function chooseCodex(path?: string) {
+    if (cliSelectionDisabled || (path === undefined && !canBrowseCodex)) return;
+    const identity = desktopIdentity();
+    const current = () =>
+      activeScope.current &&
+      settingsCache === cache &&
+      identity === desktopIdentity() &&
+      cache.connectionRevision === connectionRevision;
+    setChoosingCodex(true);
+    setCodexUpdateError(undefined);
+    try {
+      if (path !== undefined) await client.selectCodexEntry(path);
+      else if (!(await windowsCodexBridge.postMessage({ method: 'chooseCodexCli', identity })))
+        return;
+      if (!current()) return;
+      cache.codex = {};
+      recheckCodex();
+      if (canBrowseCodex) void recheckCli('codex');
+    } catch {
+      if (current()) reportCodexError('settings.codexAccount.chooseFailed');
+    } finally {
+      setChoosingCodex(false);
+    }
+  }
   function recheckCodex() {
     setReadingCodex(true);
     setCodexUpdateError(undefined);
@@ -469,7 +506,7 @@ export function HarnessSettingsPanel({
   ]);
 
   useEffect(() => {
-    if (!bridge) return;
+    if (!bridge || remoteGateway()) return;
     let active = true;
     void refreshSettingsRead(cache.installed, () =>
       bridge.postMessage({ method: 'installedStatus', identity: desktopIdentity() }),
@@ -716,6 +753,12 @@ export function HarnessSettingsPanel({
       if (kind === 'claude-code' && !status.claudeCodeLoginCommand)
         delete next.claudeCodeLoginCommand;
       if (kind === 'qwen-code' && !status.qwenCodeSignInCommand) delete next.qwenCodeSignInCommand;
+      if (kind === 'trae') {
+        if (!status.traeSignInCommand) delete next.traeSignInCommand;
+        if (!status.traeLoginStatus) delete next.traeLoginStatus;
+        if (!status.traeModelStatus) delete next.traeModelStatus;
+      }
+      if (kind === 'kimi' && !status.kimiLoginCommand) delete next.kimiLoginCommand;
       if (kind === 'opencode') {
         if (!status.openCodeVersion) delete next.openCodeVersion;
         if (!status.openCodeAcpVersion) delete next.openCodeAcpVersion;
@@ -761,7 +804,10 @@ export function HarnessSettingsPanel({
         kind === 'antigravity' ||
         kind === 'claude-code' ||
         kind === 'gemini' ||
-        kind === 'qwen-code'
+        kind === 'workbuddy' ||
+        kind === 'qwen-code' ||
+        kind === 'trae' ||
+        kind === 'kimi'
           ? client.harnessInstallation(kind).catch(() => undefined)
           : undefined,
       ]);
@@ -781,12 +827,15 @@ export function HarnessSettingsPanel({
       if ((result || activate) && !connected) throw new Error('harness_start_failed');
       report(
         'success',
-        (kind === 'opencode' && !connected) ||
+        kind === 'antigravity' ||
+          (kind === 'opencode' && !connected) ||
           ((kind === 'dsh' ||
-            kind === 'antigravity' ||
+            kind === 'workbuddy' ||
             kind === 'gemini' ||
             kind === 'qwen-code' ||
-            kind === 'claude-code') &&
+            kind === 'trae' ||
+            kind === 'claude-code' ||
+            kind === 'kimi') &&
             !items.some((item) => item.availability === 'ready'))
           ? 'settings.harnessSettings.cliInstalled'
           : 'settings.harnessSettings.connectedYouCanNowSelect',
@@ -847,8 +896,12 @@ export function HarnessSettingsPanel({
           const isDsh = kind === 'dsh';
           const isPi = kind === 'pi';
           const isClaudeCode = kind === 'claude-code';
+          const isWorkBuddy = kind === 'workbuddy';
           const isQwenCode = kind === 'qwen-code';
-          const showCliStatus = isDsh || isClaudeCode || isQwenCode;
+          const isTrae = kind === 'trae';
+          const isKimi = kind === 'kimi';
+          const showCliStatus =
+            isDsh || isClaudeCode || isQwenCode || isTrae || isWorkBuddy || isKimi;
           if (
             showCliStatus &&
             result &&
@@ -904,6 +957,12 @@ export function HarnessSettingsPanel({
           const local = isInstallableHarnessKind(kind);
           const isAntigravity = kind === 'antigravity';
           const isGemini = kind === 'gemini';
+          const kimiUnavailableKind = isKimi
+            ? classifyKimiUnavailable(
+                configured.find((profile) => profile.unavailableReason)?.unavailableReason,
+              )
+            : undefined;
+
           const installed = local ? localHarnesses?.[kind] : undefined;
           const acpVersion = kind === 'opencode' ? localHarnesses?.openCodeAcpVersion : undefined;
           const openCodeVersion =
@@ -915,8 +974,8 @@ export function HarnessSettingsPanel({
               ? localHarnesses?.unsupportedOpenCode
               : undefined;
           const activity = local ? feedback[kind] : undefined;
-          const task = tasks[kind];
-          const progress = setup.active[kind];
+          const task = local ? tasks[kind] : undefined;
+          const progress = local ? setup.active[kind] : undefined;
           const job =
             installing(task) || (!progress && task?.phase === 'succeeded' && !ready)
               ? task
@@ -934,7 +993,7 @@ export function HarnessSettingsPanel({
             !progress &&
             !job;
           const missing = needsInstall && !!localHarnesses?.canManage && !incompatible;
-          const plan = localHarnesses?.installPlans?.[kind];
+          const plan = local ? localHarnesses?.installPlans?.[kind] : undefined;
           const downloadSize =
             plan?.estimatedBytes === undefined ? undefined : (plan.estimatedBytes / 1e6).toFixed(1);
           const checking =
@@ -946,7 +1005,11 @@ export function HarnessSettingsPanel({
             ) : checking ? (
               <LoadingLabel>{t('settings.harnessSettings.loading')}</LoadingLabel>
             ) : ready ? (
-              t('settings.harnessSettings.available')
+              t(
+                isAntigravity
+                  ? 'settings.harnessSettings.cliAvailable'
+                  : 'settings.harnessSettings.available',
+              )
             ) : recovering ? (
               t('settings.harnessSettings.preparing')
             ) : installed === false ? (
@@ -996,7 +1059,7 @@ export function HarnessSettingsPanel({
             <button
               className="channel-connect"
               aria-label={`${installLabel} ${harnessLabels[kind]}`}
-              disabled={!!progress || setupUnavailable}
+              disabled={!!progress || setupUnavailable || (kind === 'codex' && choosingCodex)}
               onClick={() => {
                 setSelectedKind(kind);
                 void connect(kind);
@@ -1035,6 +1098,38 @@ export function HarnessSettingsPanel({
               }
               return t(descriptions.pi);
             }
+            if (isKimi) {
+              const runtime = harnessLabels.kimi;
+              if (reconnecting) return t('desktop.chat.reconnecting');
+              if (progress || job) return t('settings.harnessSettings.cliInstalling', { runtime });
+              if (switching) return t('settings.harnessSettings.cliSwitching', { runtime });
+              if (profileErrors[kind])
+                return t('settings.harnessSettings.couldNotLoadConnectionStatus');
+              if (current) return t('settings.harnessSettings.cliCurrent', { runtime });
+              if (ready) return t('settings.harnessSettings.cliReady', { runtime });
+              if (recovering) return t('settings.harnessSettings.preparing');
+              if (localError || result === null)
+                return t('settings.harnessSettings.couldNotDetectCliTools');
+              if (checking || localHarnesses === undefined)
+                return t('settings.harnessSettings.lookingForAvailableCliTools');
+              if (installed === false) {
+                if (activity?.state === 'error') return t(activity.message, { runtime });
+                return t(
+                  localHarnesses?.canManage
+                    ? 'settings.harnessSettings.cliMissing'
+                    : 'settings.harnessSettings.cliNeedsAdmin',
+                  { runtime },
+                );
+              }
+              if (configured.length) {
+                if (kimiUnavailableKind === 'auth')
+                  return t('settings.harnessSettings.kimiAuthRequired');
+                if (kimiUnavailableKind === 'missing_cli')
+                  return t('settings.harnessSettings.kimiCliMissing');
+                return t('settings.harnessSettings.cliProfileUnavailable', { runtime });
+              }
+              return t(descriptions.kimi);
+            }
             if (!showCliStatus) return t(descriptions[kind]);
             const runtime = harnessLabels[kind];
             if (reconnecting) return t('desktop.chat.reconnecting');
@@ -1052,6 +1147,7 @@ export function HarnessSettingsPanel({
               return t('settings.harnessSettings.lookingForAvailableCliTools');
             if (installed === false) {
               if (activity?.state === 'error') return t(activity.message, { runtime });
+              if (isWorkBuddy && localHarnesses?.canManage) return t(descriptions.workbuddy);
               return t(
                 localHarnesses?.canManage
                   ? 'settings.harnessSettings.cliMissing'
@@ -1059,6 +1155,7 @@ export function HarnessSettingsPanel({
                 { runtime },
               );
             }
+            if (isWorkBuddy && installed) return t(descriptions.workbuddy);
             if (installed)
               return t(
                 configured.length
@@ -1100,7 +1197,7 @@ export function HarnessSettingsPanel({
                       : '',
               status: statusText,
               action:
-                missing && showConnect
+                local && missing && showConnect
                   ? {
                       label: installLabel,
                       title: downloadSize && t('settings.install.estimate', { size: downloadSize }),
@@ -1136,7 +1233,7 @@ export function HarnessSettingsPanel({
                           <h2>{harnessLabels[kind]}</h2>
                           {!job && !progress && (
                             <span className={'settings-list-status' + (selectable ? ' ready' : '')}>
-                              {ready && (isGemini || isAntigravity)
+                              {ready && isGemini
                                 ? t('settings.harnessSettings.runtimeConnected')
                                 : statusText}
                               {openCodeVersion && ' · ' + openCodeVersion}
@@ -1148,7 +1245,7 @@ export function HarnessSettingsPanel({
                         <RuntimeTransfer progress={job} />
                       ) : progress ? (
                         <HarnessSetupProgress progress={progress} />
-                      ) : needsInstall ? (
+                      ) : local && needsInstall ? (
                         <div className="rt-install">
                           {failed ? (
                             <div className="rt-failed" role="alert">
@@ -1201,7 +1298,7 @@ export function HarnessSettingsPanel({
                               ) : installCodex ? (
                                 <button
                                   className="channel-connect"
-                                  disabled={codexBusy}
+                                  disabled={codexBusy || choosingCodex}
                                   onClick={() => void updateCodex()}
                                 >
                                   {t('settings.version.downloadNow')}
@@ -1259,10 +1356,28 @@ export function HarnessSettingsPanel({
                                 <CodexAccount
                                   bridge={codexBridge}
                                   status={codex}
-                                  busy={codexBusy || selectionLocked}
+                                  busy={codexBusy || choosingCodex || selectionLocked}
                                   checking={readingCodex}
                                   refresh={recheckCodex}
                                   manualRestart={hasWindowsCodex && !codex.canApplyCodex}
+                                />
+                              )}
+                            {codex?.browserAuthSupported &&
+                              codex.cliAvailability === 'available' &&
+                              !(
+                                codexBridge &&
+                                (hasWindowsCodex || settingsAvailable) &&
+                                codex.accountManageable
+                              ) && (
+                                <CodexRemoteAccount
+                                  status={codex}
+                                  busy={codexBusy || selectionLocked}
+                                  checking={readingCodex}
+                                  refresh={() => {
+                                    recheckCodex();
+                                    onModelsChanged();
+                                    onProfilesChanged?.();
+                                  }}
                                 />
                               )}
                             {catalog}
@@ -1294,7 +1409,7 @@ export function HarnessSettingsPanel({
                                   size="sm"
                                   variant="secondary"
                                   className="cr-windows-login"
-                                  isDisabled={loggingIn || codexBusy}
+                                  isDisabled={loggingIn || codexBusy || choosingCodex}
                                   onPress={async () => {
                                     setLoggingIn(true);
                                     cancelledWindowsLogin.current = false;
@@ -1353,10 +1468,20 @@ export function HarnessSettingsPanel({
                                 </p>
                               </div>
                               <div className="cr-row-actions">
+                                {canBrowseCodex && (
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    isDisabled={cliSelectionDisabled}
+                                    onPress={() => void chooseCodex()}
+                                  >
+                                    {t('settings.onboarding.chooseCodexCliFile')}
+                                  </Button>
+                                )}
                                 <Button
                                   size="sm"
                                   variant="secondary"
-                                  isDisabled={readingCodex || codexBusy}
+                                  isDisabled={readingCodex || codexBusy || choosingCodex}
                                   onPress={recheckCodex}
                                 >
                                   {t(
@@ -1371,7 +1496,7 @@ export function HarnessSettingsPanel({
                                     <Button
                                       size="sm"
                                       variant="secondary"
-                                      isDisabled={codexBusy || readingCodex}
+                                      isDisabled={codexBusy || readingCodex || choosingCodex}
                                       onPress={() => void updateCodex()}
                                     >
                                       {codex.canRepair
@@ -1516,15 +1641,9 @@ export function HarnessSettingsPanel({
                                           cliTrigger.current?.closest('dialog') ?? undefined,
                                         );
                                     }}
-                                    onChange={async (path) => {
-                                      if (typeof path !== 'string') return;
-                                      try {
-                                        await client.selectCodexEntry(path);
-                                        cache.codex = {};
-                                        recheckCodex();
-                                      } catch {
-                                        reportCodexError('settings.codexAccount.chooseFailed');
-                                      }
+                                    isDisabled={cliSelectionDisabled}
+                                    onChange={(path) => {
+                                      if (typeof path === 'string') void chooseCodex(path);
                                     }}
                                   >
                                     <Label>{t('settings.onboarding.chooseCodexCli')}</Label>
@@ -1566,6 +1685,8 @@ export function HarnessSettingsPanel({
                         !isPi &&
                         !isAntigravity &&
                         !isClaudeCode &&
+                        !isWorkBuddy &&
+                        !isKimi &&
                         !activity &&
                         !progress &&
                         !incompatible &&
@@ -1603,6 +1724,27 @@ export function HarnessSettingsPanel({
                           fallback="qwen"
                         />
                       )}
+                      {isTrae && (
+                        <>
+                          {localHarnesses?.traeLoginStatus === 'signed_in' &&
+                          localHarnesses?.traeModelStatus === 'unavailable' ? (
+                            <p>{t('settings.harnessSettings.traeNoCliAccess')}</p>
+                          ) : (
+                            <HarnessSignInHint
+                              visible={Boolean(
+                                installed &&
+                                  localHarnesses?.canManage &&
+                                  !localError &&
+                                  !progress &&
+                                  localHarnesses?.traeLoginStatus !== 'signed_in',
+                              )}
+                              message="settings.harnessSettings.traeSignIn"
+                              command={localHarnesses?.traeSignInCommand}
+                              fallback="traecli login"
+                            />
+                          )}
+                        </>
+                      )}
                       {(isGemini || isAntigravity) &&
                         (ready || localHarnesses?.[kind]) &&
                         !progress && (
@@ -1614,6 +1756,21 @@ export function HarnessSettingsPanel({
                             disabled={reconnecting || switching || result === undefined}
                             onRefreshed={() => {
                               void recheckCli(kind);
+                              onModelsChanged();
+                              onProfilesChanged?.();
+                            }}
+                          />
+                        )}
+                      {isWorkBuddy &&
+                        localHarnesses?.canManage &&
+                        installed &&
+                        !job &&
+                        !progress && (
+                          <WorkBuddySetup
+                            ready={ready}
+                            disabled={reconnecting || switching || checking}
+                            onRefreshed={() => {
+                              void recheckCli('workbuddy');
                               onModelsChanged();
                               onProfilesChanged?.();
                             }}
@@ -1631,6 +1788,36 @@ export function HarnessSettingsPanel({
                           }}
                         />
                       )}
+                      {isKimi &&
+                        !job &&
+                        !progress &&
+                        !needsInstall &&
+                        (ready || installed || configured.length > 0) && (
+                          <KimiSetupCard
+                            status={
+                              profileErrors[kind] || result === null
+                                ? 'error'
+                                : checking
+                                  ? 'checking'
+                                  : ready
+                                    ? 'ready'
+                                    : configured.length
+                                      ? 'unavailable'
+                                      : 'disconnected'
+                            }
+                            unavailableKind={kimiUnavailableKind}
+                            canManage={localHarnesses?.canManage === true}
+                            loginCommand={localHarnesses?.kimiLoginCommand}
+                            revision={revision}
+                            disabled={reconnecting || switching || checking}
+                            showBlockingToast
+                            onRefreshed={() => {
+                              void recheckCli('kimi');
+                              onModelsChanged();
+                              onProfilesChanged?.();
+                            }}
+                          />
+                        )}
                       {kind === 'opencode' &&
                         acpVersion &&
                         localHarnesses?.canManage &&
@@ -1639,6 +1826,8 @@ export function HarnessSettingsPanel({
                         !isDsh &&
                         !isAntigravity &&
                         !isClaudeCode &&
+                        !isWorkBuddy &&
+                        !isKimi &&
                         !ready &&
                         setupUnavailable && <p>{t('settings.harnessSettings.setupUnavailable')}</p>}
                       {local && localError && localHarnesses && (

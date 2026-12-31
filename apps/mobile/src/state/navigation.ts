@@ -1,7 +1,14 @@
 import type { ConversationArtifact, Schedule } from '@hi-harness/contracts';
 import type { WorkTab } from '../features/work/WorkScreen';
 
-export type SettingsView = 'root' | 'push' | 'general' | 'account' | 'about' | 'output-rules';
+export type SettingsView =
+  | 'root'
+  | 'push'
+  | 'general'
+  | 'computer-use'
+  | 'account'
+  | 'about'
+  | 'output-rules';
 
 export type WorkspaceRoute =
   | { kind: 'main-chat' }

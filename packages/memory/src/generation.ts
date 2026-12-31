@@ -3,6 +3,8 @@ export type { MemoryRecallC4cTrace } from './ports.js';
 export { inputSchema, manualSchema, matchesCheckGroup } from './generation-api.js';
 export {
   createMemoryService,
+  eventCheckVersion,
+  changedEventCheck,
   extractPreRecallClauses,
   roundRobinMergeIds,
 } from './generation-service.js';

@@ -1,8 +1,14 @@
+import { extractAttachmentLinks } from '@hi-harness/contracts/chat-attachment';
 import { stripSidechatSystemText } from '@hi-harness/contracts';
 import type { MessageKey } from '../../i18n/locale-messages.js';
 import { t } from '../../i18n/locale.js';
 import { referenceDraftText } from './references/reference-draft.js';
-import type { ChatMessage, ChatSnapshot, ConversationRunSummary } from '@hi-harness/contracts';
+import type {
+  ChatMessage,
+  ChatSnapshot,
+  ConversationRunSummary,
+  MessageQuoteInput,
+} from '@hi-harness/contracts';
 
 export type SubmittedMessage = {
   conversationId: string;
@@ -75,6 +81,32 @@ export function assistantRepliesByRun(rows: readonly { message: ChatMessage }[])
   return replies;
 }
 
+function isUserPrompt(message: ChatMessage) {
+  return (
+    message.role === 'user' &&
+    !message.source &&
+    (!message.origin || message.origin === 'human') &&
+    !message.card &&
+    !message.cardResponse &&
+    !message.userInputReply
+  );
+}
+
+export function previousComposerInput(messages: readonly ChatMessage[]) {
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (!isUserPrompt(message)) continue;
+    const body = extractAttachmentLinks(message.text).text;
+    const text = referenceDraftText(body, message.references ?? []);
+    const preview = message.quote;
+    if (!preview) return text ? { text } : undefined;
+    const { mode, messageId } = preview;
+    const input: MessageQuoteInput =
+      mode === 'selection' ? { mode, messageId, text: preview.text } : { mode, messageId };
+    return { text, quote: { input, preview } };
+  }
+}
+
 export function chatNavigationTurns(
   messages: readonly ChatMessage[],
   runs: readonly ConversationRunSummary[],
@@ -96,12 +128,7 @@ export function chatNavigationTurns(
     }
     if (message.role === 'user') {
       adjacent = undefined;
-      if (
-        message.source ||
-        (message.origin && message.origin !== 'human') ||
-        message.userInputReply
-      )
-        continue;
+      if (!isUserPrompt(message)) continue;
       const turn: ChatNavigationTurn = {
         id: message.id,
         text: referenceDraftText(

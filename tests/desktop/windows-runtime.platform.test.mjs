@@ -394,10 +394,17 @@ test('Windows client bridge forwards Runtime, approval, task and Goal draft requ
   assert.equal((await post('update', { trial: { archive } })).status, 413);
   for (const [method, route] of [
     ['GET', '/v1/runtime-profiles?kind=codex&view=main'],
-    ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code'].map((kind) => [
+    ...['codex', 'pi', 'opencode', 'openclaw', 'claude-code', 'kimi'].map((kind) => [
       'GET',
       '/v1/runtime-profiles?kind=' + kind + '&view=selection',
     ]),
+    ['GET', '/v1/runtime-profiles?kind=kimi'],
+    ['GET', '/v1/harness-installations/kimi/status'],
+    ['GET', '/v1/harness-installations/kimi/setup'],
+    ['POST', '/v1/harness-installations/kimi/install'],
+    ['POST', '/v1/harness-installations/kimi/install/cancel'],
+    ['POST', '/v1/harness-installations/kimi/configure'],
+    ['POST', '/v1/harness-installations/kimi/configure/cancel'],
     ['GET', '/v1/harness-installations/codex?view=selected'],
     ['GET', '/v1/harness-installations/opencode/setup'],
     ['GET', '/v1/harness-installations/antigravity/setup'],
@@ -793,5 +800,128 @@ test(
     child.stdin.end();
     assert.equal((await exit)[0], 0);
     assert.equal(service.listening, true);
+  },
+);
+
+test(
+  'Windows login supervisor accepts a delayed callback and bounds abandoned jobs',
+  { skip: process.platform !== 'win32', timeout: 45_000 },
+  async (t) => {
+    const { spawnWindowsLogin, stopWindowsLogin } = await import(
+      '../../apps/runtime-service/dist/install/antigravity-windows.js'
+    );
+    // Do not depend on a grandchild inheriting PowerShell's stdout after the shim exits.
+    async function listener(limit, shim = false) {
+      const dir = await mkdtemp(join(tmpdir(), 'hh-login-job-'));
+      const entry = join(dir, 'listener.cjs');
+      await writeFile(
+        entry,
+        `
+        if (process.argv[2] === 'shim') {
+          // unref alone lets libuv kill the listener when this shim exits on Windows.
+          // detached skips that extra job, not the enclosing supervisor's job.
+          require('node:child_process').spawn(process.execPath, [__filename], {
+            detached: true, windowsHide: true, stdio: 'ignore',
+          }).unref();
+        } else {
+          setTimeout(() => process.exit(1), 15_000).unref(); // Safety net if job cleanup regresses.
+          const server = require('node:http').createServer((req, res) => {
+            if (req.url === '/ready') return res.end('ready');
+            res.end('ok', () => process.exit(0));
+          });
+          server.listen(0, '127.0.0.1', () => {
+            require('node:fs').writeFileSync('port', String(server.address().port));
+          });
+        }
+      `,
+      );
+      const kind = shim ? 'shim' : 'direct';
+      const child = spawnWindowsLogin(process.execPath, [entry, kind], dir, process.env, limit);
+      const closed = once(child, 'close');
+      t.after(async () => {
+        stopWindowsLogin(child);
+        await closed;
+        await rm(dir, { recursive: true, force: true, maxRetries: 3 });
+      });
+      let diagnostics = '';
+      child.stderr.on('data', (chunk) => {
+        diagnostics = (diagnostics + chunk).slice(-512);
+      });
+      while (child.exitCode === null && child.signalCode === null) {
+        const port = await readFile(join(dir, 'port'), 'utf8').catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+        });
+        if (port) {
+          assert.match(port, /^\d+$/);
+          const url = 'http://127.0.0.1:' + port;
+          assert.equal(await (await fetch(url + '/ready')).text(), 'ready');
+          return { url, closed };
+        }
+        await delay(50);
+      }
+      assert.fail(`${kind} exited before listening: ${child.exitCode} ${diagnostics}`);
+    }
+    const delayed = await listener(10_000);
+    await delay(3_500);
+    assert.equal(await (await fetch(delayed.url)).text(), 'ok');
+    assert.equal((await delayed.closed)[0], 0);
+    // Exercise both WaitForExit and the remaining job after a launcher exits.
+    for (const shim of [false, true]) {
+      const abandoned = await listener(3_000, shim);
+      assert.equal((await abandoned.closed)[0], 2);
+      await assert.rejects(fetch(abandoned.url));
+    }
+  },
+);
+
+test(
+  'Windows login supervisor closes Codex shim descendants on status timeout and logout disposal',
+  { skip: process.platform !== 'win32', timeout: 30000 },
+  async (t) => {
+    const { codexLoginStatus } = await import('../../apps/runtime-service/dist/install/codex.js');
+    const { createCodexRemoteLogin } = await import(
+      '../../apps/runtime-service/dist/install/codex-remote-login.js'
+    );
+    const home = await mkdtemp(join(tmpdir(), 'hh-codex-job-'));
+    t.after(() => rm(home, { recursive: true, force: true, maxRetries: 3 }));
+    const script = join(home, 'shim.cjs');
+    await writeFile(
+      script,
+      `
+      if (process.argv[2] === 'worker') {
+        require('node:fs').writeFileSync(process.argv[3],String(process.pid));
+        setTimeout(() => process.exit(1),20000);
+      } else {
+        require('node:child_process').spawn(process.execPath,[__filename,'worker',process.argv[2]],{
+          detached:true,windowsHide:true,stdio:'ignore'
+        }).unref();
+      }
+    `,
+    );
+    const worker = (name) =>
+      t.waitFor(
+        async () => {
+          const pid = Number(await readFile(join(home, name), 'utf8'));
+          assert.ok(pid > 0);
+          return pid;
+        },
+        { timeout: 8000 },
+      );
+    const stopped = (pid) =>
+      t.waitFor(() => assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }));
+    const status = codexLoginStatus(process.execPath, home, [script], home);
+    const first = await worker('login');
+    assert.equal(await status, 'unknown');
+    await stopped(first);
+    const manager = createCodexRemoteLogin({ discover: async () => undefined });
+    t.after(() => manager.dispose());
+    const logout = assert.rejects(
+      manager.logout(home, { command: process.execPath, commandArgs: [script], cwd: home }),
+      { name: 'AbortError' },
+    );
+    const second = await worker('logout');
+    await manager.dispose();
+    await logout;
+    await stopped(second);
   },
 );

@@ -44,6 +44,8 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 可信宿主通过 `deliver` 的 `sidechatDispatch` 在入队时记下派发轮次。轮询只取该轮自己的回复，之后的追问不会替换原结果。`sidechatResult` 在主聊保存消息的同一事务中记录接收状态，clientMessageId 固定为 `sidechatResultRef(turnId)`。只有写入主聊的输出在 `evidenceRefs` 中明确引用了该轮，才标记已汇报。`sidechatHandoff` 与旁聊列表读取同一条记录，只表示主聊已接收或已写入汇报，不表示桌面送达或用户已读。升级前派发的旁聊没有该记录，不再按标题推断。
 
+For an event accepted through `deliver`, the managed runtime checks the native ledger on restart. A prepared event with no run record returns to the queue under its original turn ID. It uses the original batch and message boundary, rereads eligible context, and keeps the original runtime selection. Prompt transforms may run again. Later held inputs remain pending. Submitted runs, user replies and uncertain steering receipts keep their existing recovery paths.
+
 事件交付保留完整材料，不应用普通文本消息的 32K 输入上限；来源权限及 Event 入站校验仍由事件链路负责。交付不改变原 Run 的身份、工具或配置；追加要求需通过原主体、scope 和委托校验，消息保留人类、事件或会话来源。原生已接纳不等于模型已经消费。原生调用在事务和执行 lane 外完成，避免跨会话工具汇报持锁等待。历史 Work / steering / external 记录保持原语义；相同旧命令重投返回原回执，不因升级重新交付。新增交付字段可缺省，不增加 SQLite 表结构或批量重写历史；降级至旧程序的执行语义不作保证。
 
 `chat.steer(context, { conversationId, runId, clientMessageId, text })` 校验原会话、执行及主体，经 Execution 公共入口追加要求。消息先持久保存 unknown，再按真实回执更新；重复键只返回原记录，内容或 Run 不一致拒绝。返回 ChatSnapshot，消息的 steering 保留原 Run 与 receipt；不创建 Turn、不排队或重新派发，执行已结束返回 conflict。message.updated 沿现有游标同步；重启后的未确认追加保持 unknown。相关回归见[steering-idempotency.integration.test.mjs](../../tests/conversations/steering-idempotency.integration.test.mjs)。
@@ -77,6 +79,8 @@ ContextPack.runtime 的 systemPrompt、toolNames、cwd 随请求冻结。主聊�
 Goal 会话的工具列表排除 goals_create 和 goals_advance，适用于默认目录及显式配置；保留 goals_notify 等其他已配置工具。跨目标协作通过 goals_notify 交主聊协调，工具隐藏不替代业务权限校验。相关回归见[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)。
 
 Runtime 配置按 PA 统一保存。切换时已准备的请求和运行中的 Run 保留原配置，下一次派发按最新设置重建所需的底层 Session；业务原文保留，不复用私有推理。派发时若绑定的原生会话仍在且会话上下文未变，发送 Context 的 continuation，否则发送完整 instruction；编译输入附带本会话的 Run 记录，供 Context 恢复历史。当前编译器尚无自动摘要、检查点压缩。PA AgentDefinition、Prompt transforms 随请求冻结，Runtime 校验其 scope 与绑定一致；PA workspace 不作为底层会话工作目录的绑定条件。
+
+The managed runtime can prepare an enqueued background turn again until its first native ledger entry. It rechecks the target Goal, its task batch, the user profile and background admission. An edit allows one refresh. A second edit during preparation cancels that occurrence. On restart a prepared background turn without a ledger entry returns to the queue. Prompt transforms can run again on the original input. The target, instructions and runtime settings stay pinned. A newly required approval still applies. A change of workspace or enterprise context cancels the pending turn. An existing ledger entry always uses the original request for reconciliation.
 
 ChatService.mainConversation 返回同一持久主聊的元数据和已选 Runtime，供桌面在切页或重新打开时恢复选择；该查询不打开底层 Session。
 
@@ -205,3 +209,5 @@ Event receiver 使用 eventDeliveryAdmission 只读判断目标是否空闲或�
 `wake: next` 的 held 状态通知不会自动启动 Run，也不能追加到运行中的用户 Run；后续请求仍可读取已保存状态作为历史上下文。真正需要执行的后台事件使用 `wake: now`，独立调度并接受后台预算检查。
 
 预算提醒的最近已接纳阶段持久化到会话作用域，跨Run/重启保留。初次输入以 started（或无 started 的成功终态）为依据，追加以 accepted 回执为依据；拒绝或未知回执不推进状态，用户输入不覆盖后台状态。恢复输入被接纳后记为 abundant，后续不重复解除提醒。
+
+`sessionPolicy: 'fresh'` 的隔离后台任务在独立原生 Session 车道运行，不持有主绑定会话车道，在途期间不阻塞同一会话后续的人工或主会话输入（`reuse` 后台任务仍与主会话串行）。`runtime_wake_interrupted` 自动续跑按中断链限制最多重试 `maxWakeContinueAttempts` 次（默认 `3` 次）；无人工介入的跨会话 `session`（`goals_advance` / `goals_notify`）及 `subagent:` 自动 `wake: 'now'` 唤醒链追踪持久跳数 `automationDepth`，超出 `maxAutomationHops`（默认 `6` 跳）时自动降级为 `held`（`wake: 'next'`），由下一次人工或计划轮次读取，阻断死循环乒乓且不丢消息。

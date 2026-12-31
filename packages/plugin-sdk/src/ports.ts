@@ -12,6 +12,11 @@ import type {
 import type { StorageService } from '@hi-harness/storage';
 
 export interface PluginHostDependencies {
+  devices?(
+    context: RequestContext,
+    adapter: string,
+    lifetime: AbortSignal,
+  ): import('./api.js').PluginDeviceClient;
   validateActivation?(manifest: import('@hi-harness/contracts').PluginManifest): void;
   /** Trusted installation authority on the Runtime machine. The host chooses the target. */
   packages?: {

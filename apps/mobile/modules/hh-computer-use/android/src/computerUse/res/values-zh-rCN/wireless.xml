@@ -1,0 +1,9 @@
+<resources>
+  <string name="hh_wifi_title">小嗨后台操作配对</string>
+  <string name="hh_wifi_code">6 位配对码</string>
+  <string name="hh_wifi_reply">填写配对码</string>
+  <string name="hh_wifi_hint">在「无线调试」中获取配对码，在这里填写。</string>
+  <string name="hh_wifi_pairing">正在配对…</string>
+  <string name="hh_wifi_paired">配对成功，点按返回小嗨。</string>
+  <string name="hh_wifi_failed">配对未成功，请重新获取配对码。</string>
+</resources>

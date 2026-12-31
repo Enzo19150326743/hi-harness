@@ -611,6 +611,40 @@ test('a single conflict deletes only targets strictly below 0.3 and keeps the ne
   assert.deepEqual(batch.value.decisions.conflictDeletes, { [old[0].memoryId]: 0.295 });
 });
 
+test('a newer account edit can restore an earlier mapping without scoring the same text again', async (t) => {
+  const { send, list, user } = await setup(t);
+  const first = 'Use Pine for work and Birch for personal mail.';
+  const second = 'Use Cedar for work and Birch for personal mail.';
+  const account = { title: 'Accounts', global: true, confidence: 0.9 };
+  const at = (day) => ({ sourceTime: `2026-12-0${day}T09:00:00Z` });
+  await send('first', first, [account], at(1));
+  const edit = {
+    ...account,
+    type: 'edit',
+    edit_target: 'M1',
+    target: [{ type: 'merge', memory_path: 'M1', global: true }],
+  };
+  await send('second', second, [edit], at(3));
+  const [current] = await list();
+  assert.equal(current.content, second);
+  await send('first', first, [edit], at(4));
+  await send('late', first, [edit], at(2));
+  assert.equal((await list())[0].content, second);
+  await send('restore', first, [edit], at(5));
+  await send('out-of-order', second, [edit], at(4));
+  await send('repeat', first, [edit], at(6));
+  const [restored] = await list();
+  assert.equal(restored.memoryId, current.memoryId);
+  assert.equal(restored.content, first);
+  assert.equal(restored.confidence, current.confidence);
+  assert.deepEqual(
+    restored.sources.map((s) => s.sourceId),
+    ['first', 'second', 'restore'],
+  );
+  assert.ok((await user()).includes(first));
+  assert.ok(!(await user()).includes(second));
+});
+
 test('stale and repeated conflict evidence cannot remove a current preference', async (t) => {
   const { send, list, svc } = await setup(t);
   await send('one', '偏好上午开会。', [{ global: false, confidence: 0.8 }]);

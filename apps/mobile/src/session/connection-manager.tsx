@@ -11,7 +11,7 @@ import {
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
-import type { AgentView } from '@hi-harness/contracts';
+import type { AgentView, DeviceGrantSource } from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createDeviceClient,
@@ -30,6 +30,7 @@ import {
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
 import type { MobileNoticeKind } from '@hi-harness/contracts';
+import { attachAndroidExecutor } from './android-executor';
 import { createIosPush, iosPushModule, type PushStatus } from './ios-push';
 import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
@@ -88,6 +89,7 @@ export type ConnectionPhase =
 export interface ActiveSessionContext {
   readonly profile: SavedRuntimeProfile;
   readonly token?: string;
+  readonly grantSource?: DeviceGrantSource;
   readonly agentId: string;
   readonly agents: readonly AgentView[];
   readonly transport: MobileAuthenticatedTransport;
@@ -307,6 +309,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     },
     [session?.transport],
   );
+  useEffect(() => {
+    if (phase === 'connected' && isNetworkOnline && !isOfflineBrowsing && session?.transport)
+      return attachAndroidExecutor(session.transport, session.grantSource, modelName || 'Android');
+  }, [phase, isNetworkOnline, isOfflineBrowsing, session?.transport, session?.grantSource]);
+
   const reloadProfiles = useCallback(() => {
     const all = listSavedLogins();
     setProfiles(all);
@@ -443,6 +450,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
       setSession({
         profile: updatedProfile,
+        ...(sessionInfo.device ? { grantSource: sessionInfo.device.grantSource } : {}),
         ...(typeof credential === 'string' ? { token: credential } : {}),
         agentId: resolvedAgentId,
         agents,

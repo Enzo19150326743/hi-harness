@@ -30,6 +30,45 @@ Scan, select a QR image, paste or open a `hhpair://` link. Hub and Direct E2EE a
 
 扫码、相册、粘贴和深链均使用 `hhpair://`。Hub 和自部署直连也支持带 `#/pair?d=…` 片段的 HTTPS 链接。Hub 使用中继，直连使用 HTTPS，邀请带公钥指纹时必须校验。原生 Direct TLS 仍独立校验 CA 或公钥指纹。需重新构建原生客户端以更新系统链接注册。
 
+### Android computer use / Android 设备操作
+
+The optional Android 12+ sideload build includes an accessibility service for the `hi-cua` adapter. The standard build keeps its existing minimum SDK and omits the service. From `apps/mobile`, build the APK with the Android SDK and JDK installed.
+
+可选的 Android 12+ 侧载包为 `hi-cua` 适配器提供无障碍服务。常规包沿用原有的最低系统版本，不包含该服务。安装 Android SDK 和 JDK 后，在 `apps/mobile` 目录构建。
+
+```sh
+pnpm build
+pnpm exec expo prebuild --platform android --no-install
+cd android
+NODE_ENV=production ./gradlew -PhhComputerUse=true -Pandroid.minSdkVersion=31 :app:assembleRelease
+```
+
+The paired session connects the Android adapter to the Runtime. The adapter reports whether the device is unlocked and the hi harness accessibility service is running. Enable hi harness in Android Accessibility settings and unlock the device to let the assistant open apps and operate the foreground window, even when hi harness is in the background. Locking the device or disabling the service stops operations and keeps the adapter connected. Signing out disconnects the adapter. Password sessions cannot register an adapter.
+
+配对登录后，Android 设备操作服务随会话连接到 Runtime，助手可以查询手机是否解锁、小嗨无障碍服务是否已运行。在 Android 系统无障碍设置中启用小嗨并解锁设备后，助手可以打开应用、查看和操作前台窗口，小嗨本身可在后台运行。锁屏或关闭无障碍服务会停止操作，设备操作服务保持连接。退出登录会断开连接。密码登录不启用设备操作。
+
+With Build 8 and `hi-cua` 1.4.0, pass just `deviceId` to `cua_observe` for the entire default display, including the launcher, recent tasks, keyboard and system dialogs. The image shared with the Runtime and model can contain notifications and other apps. The tree describes the foreground package when available. Text input replaces the focused field, including password fields. The tree omits password values.
+
+Build 8 搭配 `hi-cua` 1.4.0 时，给 `cua_observe` 只传 `deviceId` 即可查看整个主屏幕，包括桌面、最近任务、键盘和系统弹窗。发给 Runtime 和模型的截图可能包含通知及其他应用的内容。控件树只返回前台包可读取的节点。文字输入会替换当前聚焦输入框的内容，包括密码框。控件树隐藏密码值。
+
+For a targeted observation, include `appId` and `windowId`. Android 14+ captures the individual window. Android 12–13 crop the display locally to the app or dialog, excluding system bars and a docked keyboard when detected. Overlays can still appear. If focus drops during a page change, the adapter waits up to 1.5 seconds for a window after the usual rendering delay.
+
+同时传入 `appId` 和 `windowId` 可定向观察。Android 14 及以上截取单个窗口。Android 12、13 在本地裁出应用或弹窗区域，排除系统栏和识别到的底部键盘，仍可能拍到浮层。换页暂时失焦时，执行器在常规渲染等待后最多再等 1.5 秒。
+
+If the OS blocks `cua_open`, inspect the foreground package and window summary. Send `cua_key` with `deviceId` and `back`, `home` or `recents`, then observe again. Opening `com.hiharness.mobile` only brings hi harness to the foreground. Observation, input and Back are blocked on the host. Home and Recents can leave it.
+
+系统拦截 `cua_open` 时，先看回执中的前台包名和窗口摘要。可以给 `cua_key` 传 `deviceId` 和 `back`、`home` 或 `recents`，再观察当前屏幕。打开 `com.hiharness.mobile` 只能将小嗨带回前台。禁止查看、操作小嗨及在其中按返回键，可以用主页键或最近任务离开。
+
+#### Background control / 后台操作
+
+By default, Android operates the main screen. To use a separate display with `hi-cua` 1.5.0, open Settings → General → hi harness accessibility → Background control. Enable Wireless debugging in Developer options and enter the pairing code in the hi harness notification. Return to hi harness to start the display process. For USB activation, select Activate via computer and run `./scripts/activate-background.sh -s SERIAL` from `apps/mobile` with an authorized ADB connection.
+
+默认使用主屏。安装 `hi-cua` 1.5.0 后，在「设置 → 通用 → 小嗨辅助功能 → 后台操作」开启虚拟屏。进入开发者选项，打开无线调试，选择使用配对码配对，在小嗨通知中输入配对码，点通知返回小嗨完成激活。也可以选择通过电脑激活，授权 USB 调试后，在 `apps/mobile` 目录执行 `./scripts/activate-background.sh -s 设备序列号`。
+
+Wireless debugging can be turned off after activation. If the process exits, activate it again in settings. Opening an app starts a display for the current chat turn. Drag or collapse the preview while work continues. Expand it to take control, hand it back or stop the turn. On systems with a single input focus, a system key such as Back can briefly move focus and dismiss the main keyboard.
+
+激活后可以关闭无线调试。进程退出后可回设置重新激活。小嗨在任务中打开应用时会创建独立屏幕，在对应聊天中显示实时预览。拖动或收起预览时任务继续运行，放大后可以接管、交还或停止任务。使用单一输入焦点的系统上，返回等系统按键可能短暂转移焦点并收起主屏键盘。
+
 ### Sign-in and saved connections / 登录与已保存的连接
 
 Scan a Direct or Hub invitation to sign in without a password. In the portrait viewfinder, swipe up to zoom in, swipe down to zoom out, and double-tap to reset. On iOS the scanner prefers the rear standard wide camera when available. Photos and Paste link use the same invitation. Manual Direct sign-in requires a Runtime that supports an HTTPS address, account and password. A failed connection or expired session offers a new scan. Back or Cancel returns to sign-in and stops retries while retaining saved entries.

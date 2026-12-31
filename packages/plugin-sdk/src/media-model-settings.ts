@@ -3,8 +3,10 @@ import { mediaServices, type MediaKind } from './media-providers.js';
 import { readMediaResponse } from './media-response.js';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { ApplicationError } from '@hi-harness/contracts';
+import { ApplicationError, parseModelCatalog } from '@hi-harness/contracts';
 import type { PluginHostContext } from './api.js';
+
+type MediaModelCatalog = { models: string[]; modelNames?: [string, string][] };
 
 const settings = z.strictObject({
   enabled: z.boolean(),
@@ -25,6 +27,7 @@ const settings = z.strictObject({
 });
 const stored = settings.extend({
   models: z.array(z.string()).optional(),
+  modelNames: z.array(z.tuple([z.string(), z.string()])).optional(),
   secretRef: z.uuid().optional(),
   verified: z.boolean().optional(),
 });
@@ -59,11 +62,12 @@ export function registerMediaModelSettings(
     return row && { ...stored.parse(row.value), revision: row.revision };
   }
   async function view(row: NonNullable<Awaited<ReturnType<typeof read>>>) {
-    const { secretRef, models, ...config } = row;
+    const { secretRef, models, modelNames, ...config } = row;
     const hasApiKey = Boolean(secretRef && (await api.secrets.read(secretRef)));
     return {
       ...config,
       ...(hasApiKey && models && { models }),
+      ...(hasApiKey && modelNames && { modelNames }),
       verified: hasApiKey && config.verified === true,
       hasApiKey,
     };
@@ -71,12 +75,13 @@ export function registerMediaModelSettings(
   const discovery = z.strictObject({
     baseUrl: settings.shape.baseUrl,
     apiKey: update.shape.apiKey.unwrap().unwrap().optional(),
+    includeNames: z.boolean().optional(),
   });
   async function discover(
     baseUrl: string,
     apiKey: string | undefined,
     previous: Awaited<ReturnType<typeof read>>,
-  ) {
+  ): Promise<MediaModelCatalog> {
     let key = apiKey;
     if (
       !key &&
@@ -92,11 +97,12 @@ export function registerMediaModelSettings(
         kind,
         signal: AbortSignal.any([api.signal, AbortSignal.timeout(12000)]),
       });
-      if (ids !== undefined) return [...new Set(z.array(settings.shape.model).parse(ids))].sort();
+      if (ids !== undefined)
+        return { models: [...new Set(z.array(settings.shape.model).parse(ids))].sort() };
     }
     if (kind !== 'image') {
       const catalog = speechModels(baseUrl, kind);
-      if (catalog) return catalog;
+      if (catalog) return { models: catalog };
     }
     const base = baseUrl.replace(/\/+$/, '');
     const host = new URL(base).hostname;
@@ -129,18 +135,12 @@ export function registerMediaModelSettings(
     const bytes = await readMediaResponse(response, 2 * 1024 * 1024);
     let catalog;
     try {
-      catalog = z
-        .object({ data: z.array(z.object({ id: z.string() })) })
-        .parse(JSON.parse(bytes.toString('utf8')));
+      catalog = parseModelCatalog(JSON.parse(bytes.toString('utf8')));
     } catch {
       throw new ApplicationError('unavailable', 'Invalid model catalog');
     }
     const official = mediaServices(kind).some((service) => new URL(service.url).hostname === host);
-    const ids = catalog.data
-      .map((item) => item.id)
-      .filter((id) => settings.shape.model.safeParse(id).success);
-    if (routerImages) return [...new Set(ids)].sort();
-    const matching = ids.filter((id) =>
+    const matching = catalog.filter(({ id }) =>
       host === 'api.openai.com' && kind !== 'image'
         ? (kind === 'asr'
             ? /^gpt-(?:transcribe|live-transcribe)(?:-|$)/
@@ -149,7 +149,14 @@ export function registerMediaModelSettings(
         : mediaModel.test(id),
     );
     // Compatible services may publish deployment aliases without modality metadata.
-    return [...new Set(!official && !matching.length ? ids : matching)].sort();
+    const selected = routerImages || (!official && !matching.length) ? catalog : matching;
+    const modelNames = selected
+      .filter(({ id, name }) => name !== id)
+      .map(({ id, name }): [string, string] => [id, name]);
+    return {
+      models: selected.map(({ id }) => id),
+      ...(modelNames.length && { modelNames }),
+    };
   }
   api.http.register({
     method: 'POST',
@@ -158,7 +165,8 @@ export function registerMediaModelSettings(
       const parsed = discovery.safeParse(body);
       if (!parsed.success)
         throw new ApplicationError('invalid_request', 'Invalid model discovery request');
-      return { body: await discover(parsed.data.baseUrl, parsed.data.apiKey, await read()) };
+      const catalog = await discover(parsed.data.baseUrl, parsed.data.apiKey, await read());
+      return { body: parsed.data.includeNames ? catalog : catalog.models };
     },
   });
   api.http.register({
@@ -170,11 +178,11 @@ export function registerMediaModelSettings(
       const previous = await read();
       if (!previous || previous.revision !== input.data.expectedRevision)
         throw new ApplicationError('conflict', 'Model settings changed');
-      const { revision, secretRef, verified, ...config } = previous;
-      const models = await discover(config.baseUrl, undefined, previous);
+      const { revision, secretRef, verified, models, modelNames, ...config } = previous;
+      const catalog = await discover(config.baseUrl, undefined, previous);
       const value = {
         ...config,
-        models,
+        ...catalog,
         ...(secretRef && { secretRef }),
         verified: verified === true,
       };
@@ -222,11 +230,17 @@ export function registerMediaModelSettings(
         previous.baseUrl === config.baseUrl &&
         apiKey === undefined &&
         (!config.enabled || (previous.secretRef && previous.verified));
-      let models = clearing ? undefined : previous?.models;
+      let catalog: MediaModelCatalog | undefined =
+        !clearing && previous?.models
+          ? {
+              models: previous.models,
+              ...(previous.modelNames && { modelNames: previous.modelNames }),
+            }
+          : undefined;
       if (!clearing && !onlyToggle) {
         if (apiKey === null) throw new ApplicationError('invalid_request', 'Enter an API key');
-        models = await discover(config.baseUrl, apiKey, previous);
-        if (!models.includes(config.model))
+        catalog = await discover(config.baseUrl, apiKey, previous);
+        if (!catalog.models.includes(config.model))
           throw new ApplicationError('invalid_request', 'Select an available model');
       }
       const fresh = apiKey ? randomUUID() : undefined;
@@ -234,7 +248,7 @@ export function registerMediaModelSettings(
       const verified = !clearing && (!onlyToggle || previous?.verified === true);
       const value = {
         ...config,
-        ...(models && { models }),
+        ...catalog,
         verified,
         ...(secretRef ? { secretRef } : {}),
       };

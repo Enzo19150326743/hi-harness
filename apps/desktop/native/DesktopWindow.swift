@@ -104,6 +104,14 @@ private final class DesktopTitlebarDragView: NSView {
     var ownsManagementTarget: ((CollectorConfig) -> Bool)?
     var onSettings: (() -> Void)?
     var storageDirectory: URL?
+    var gatewayDirectory: URL?
+    var localGatewayConfig: CollectorConfig?
+    var hasLocalRuntime = false
+    var usesBundledRuntime = false
+    var localDevelopmentConnection = false
+    var connectionOverride = false
+    var fileConnection: CollectorConfig?
+    var fileCaptureEnabled = false
     var onStorageInstances: (([String: Any], @escaping () -> Bool) async throws -> [String: Any])?
     private let speechCapture = DesktopSpeechCapture()
     private lazy var deviceAccess = DesktopDeviceAccess { [weak self] in
@@ -191,7 +199,8 @@ private final class DesktopTitlebarDragView: NSView {
     private var breadcrumbIdentity: String?
     private let breadcrumbClock = ISO8601DateFormatter()
     private let transport = LocalTransport()
-    private lazy var sync = DesktopSync(session: transport.session)
+    private lazy var sync = DesktopSync(transport: transport)
+    private lazy var computerUse = ComputerUseConnection(session: transport.session)
     private lazy var accounts = DesktopAccounts(config: config, transport: transport, requiresLogin: requiresLogin, ownsManagementTarget: { [weak self] target in self?.ownsManagementTarget?(target) == true })
     private lazy var collector = DesktopCollector(config: config, accounts: accounts)
     private let collectNotifications: Bool
@@ -303,10 +312,78 @@ private final class DesktopTitlebarDragView: NSView {
         return true
     }
 
+    @objc private func gatewayWake() {
+        guard !switchingGateway else { return }
+        webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-wake'))")
+    }
+    private var switchingGateway = false
+    private let gatewayLogins = GatewayLogins()
+    private var gatewayLoad: ((Bool) -> Void)?
+    // Keep the source view (including any draft) above the candidate until it can paint.
+    func presentGateway(in original: NSWindow, commit: () throws -> Void) async throws {
+        guard let old = original.contentView else { throw BridgeError(code: "unavailable") }
+        let delegate = original.delegate
+        let menu = NSApp.mainMenu
+        let previousUpdate = updates?.onChange
+        let ready = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            gatewayLoad = { [weak self] success in
+                self?.gatewayLoad = nil
+                continuation.resume(returning: success)
+            }
+            show(reusing: original)
+            Task { [weak self] in
+                try? await Task.sleep(for: .seconds(15))
+                self?.gatewayLoad?(false)
+            }
+        }
+        do {
+            guard ready, !DesktopRelaunch.pending, let webView else { throw BridgeError(code: "unavailable") }
+            try commit()
+            webView.evaluateJavaScript("window.dispatchEvent(new Event('hh-gateways-changed'))", completionHandler: nil)
+            let reveal = onLaunchContentReady
+            onLaunchContentReady = nil
+            reveal?(original)
+        } catch {
+            onLaunchContentReady = nil
+            retireGateway()
+            old.removeFromSuperview()
+            original.contentView = old
+            original.delegate = delegate
+            NSApp.mainMenu = menu
+            updates?.onChange = previousUpdate
+            throw error
+        }
+    }
+    private func webConfiguration() -> WKWebViewConfiguration {
+        let settings = WKWebViewConfiguration()
+        // Keep existing local preferences. Remote services never share a cookie or storage partition.
+        if !usesBundledRuntime && !localDevelopmentConnection {
+            settings.userContentController.addUserScript(WKUserScript(
+                source: "window.__hhRemoteGateway = true;",
+                injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
+        if !usesBundledRuntime {
+            let key = identity.serviceId
+            let groups = [8, 4, 4, 4, 12]
+            var offset = 0
+            let identifier = groups.map { length -> String in
+                defer { offset += length }
+                return String(key.dropFirst(offset).prefix(length))
+            }.joined(separator: "-")
+            if let id = UUID(uuidString: identifier) {
+                settings.websiteDataStore = WKWebsiteDataStore(forIdentifier: id)
+            } else {
+                settings.websiteDataStore = .nonPersistent()
+            }
+        }
+        return settings
+    }
+
     func show(reusing original: NSWindow? = nil) {
         NSApplication.shared.setActivationPolicy(.regular)
         Self.installMenu(updates: updates, window: self)
-        let settings = WKWebViewConfiguration()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(gatewayWake), name: NSWorkspace.didWakeNotification, object: nil)
+        let settings = webConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
         if PetAppLinkSource.registeredScheme != nil {
@@ -527,7 +604,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         guard (try? identity.current()) != nil else { return }
 
-        let settings = WKWebViewConfiguration()
+        let settings = webConfiguration()
         settings.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
         DesktopLanguage.install(in: settings)
         settings.setURLSchemeHandler(self, forURLScheme: "hh")
@@ -630,9 +707,9 @@ private final class DesktopTitlebarDragView: NSView {
     func notifyLanguageRestartFailed() {
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('hh-language-restart-failed'))", completionHandler: nil)
     }
-    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); sync.close(); cancelAssets() }
+    func closeSync() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); sync.close(); computerUse.close(); cancelAssets() }
     func stopCollector() async { await collector.stop() }
-    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); window?.close() }
+    func close() { deviceAccess.lock(); cancelSpeechCapture(); closeDeveloperTools(); stopPresence(); closeImagePreviews(); closeChatPreview(); pets.close(); companion.close(); cancelAssets(); accounts.cancelLogin(); collector.cancel(); sync.close(); computerUse.close(); window?.close() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if egoLite.isInstalling {
@@ -644,7 +721,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
         return .terminateNow
     }
-    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); closeChatPreview(); pets.close(); companion.close(); collector.cancel(); sync.close() }
+    func applicationWillTerminate(_ notification: Notification) { cancelSpeechCapture(); closeDeveloperTools(); closeChatPreview(); pets.close(); companion.close(); collector.cancel(); sync.close(); computerUse.close() }
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         guard webView === self.webView else { return }
         resetPage()
@@ -684,9 +761,11 @@ private final class DesktopTitlebarDragView: NSView {
         webContentRecovery.finished(navigation, failed: false)
     }
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        gatewayLoad?(false)
         webContentRecovery.finished(navigation, failed: true)
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        gatewayLoad?(false)
         webContentRecovery.finished(navigation, failed: true)
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -1027,11 +1106,13 @@ private final class DesktopTitlebarDragView: NSView {
         })
     }
     private func attachmentRoot() async throws -> URL {
+        guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
         guard let me = try await request("/v1/me/workspace") as? [String: Any],
               let path = me["workspace"] as? String, path.hasPrefix("/") else { throw BridgeError(code: "unavailable") }
         return URL(fileURLWithPath: path, isDirectory: true)
     }
     private func authorizedFileRoots(_ input: [String: Any]) async throws -> [URL] {
+        guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
         let keys = ["messageId", "artifactId", "runId"].filter { input[$0] != nil }
         guard keys.count == 1, let key = keys.first, let source = input[key] as? String,
               !source.isEmpty, source.count <= 4096,
@@ -1132,6 +1213,7 @@ private final class DesktopTitlebarDragView: NSView {
         }
     }
     private func perform(_ method: String, _ input: [String: Any], exportWindow: NSWindow?) async throws -> Any {
+        guard !switchingGateway else { throw BridgeError(code: "identity_changed") }
         if method == "recordBreadcrumb" {
             guard try identity.current() != nil, input["identity"] as? String == identity.revision else { throw BridgeError(code: "identity_changed") }
             guard let page = input["page"] as? String, page.range(of: #"^[a-z][a-z0-9:-]{0,63}$"#, options: .regularExpression) != nil else { throw BridgeError(code: "invalid_request") }
@@ -1154,7 +1236,9 @@ private final class DesktopTitlebarDragView: NSView {
             window.standardWindowButton(.zoomButton)?.isEnabled = true
             return NSNull()
         }
-        if method == "launchContentReady" {
+        if method == "launchContentReady" || method == "launchContentFailed" {
+            // On first launch show the retry screen. A staged switch must restore the source view.
+            if let gatewayLoad { gatewayLoad(method == "launchContentReady"); return NSNull() }
             let show = onLaunchContentReady
             onLaunchContentReady = nil
             show?(window)
@@ -1183,6 +1267,20 @@ private final class DesktopTitlebarDragView: NSView {
             updatePetButtonLabel()
             if let webView { DesktopLanguage.install(in: webView.configuration) }
             return NSNull()
+        }
+        if DesktopGateways.methods.contains(method) {
+            guard let dir = gatewayDirectory ?? storageDirectory else { throw BridgeError(code: "unavailable") }
+            let switching = DesktopGateways.isSwitch(method, input)
+            if switching {
+                guard gatewayLoad == nil else { throw BridgeError(code: "conflict") }
+                switchingGateway = true
+            }
+            defer { if switching && webView != nil { switchingGateway = false } }
+            return try await DesktopGateways.perform(method, input, directory: dir, config: config, transport: transport,
+                hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, fileConnection: fileConnection) { target, commit in
+                let fromFile = method == "gatewaySelect" && (input["id"] as? String) == "connection"
+                try await self.switchGateway(target, fromFile: fromFile, commit: commit)
+            }
         }
         if method == "account" { return try await account(input) }
         if ["chatSyncClose", "chatSyncPing"].contains(method) == false {
@@ -1605,6 +1703,7 @@ private final class DesktopTitlebarDragView: NSView {
             }
             return NSNull()
         case "readWorkspaceImage", "inspectChatFile", "revealAuthorizedFile", "openLocalFile", "revealLocalFile":
+            guard usesBundledRuntime || localDevelopmentConnection else { throw BridgeError(code: "remote_path_unavailable") }
             let scoped = method == "inspectChatFile" || method == "revealAuthorizedFile" ||
                 (method == "revealLocalFile" && input["conversationId"] != nil)
             guard let path = input["path"] as? String, !path.isEmpty, path.count <= 8192,
@@ -1655,15 +1754,17 @@ private final class DesktopTitlebarDragView: NSView {
                       (verb == "POST" && path.range(of: #"\A/v1/conversations/[a-zA-Z0-9_-]+/turns/[a-f0-9-]{36}/cancel\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"\A/v1/chat/conversations/[a-zA-Z0-9_-]+/preview-file\z"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && path.range(of: #"^/v1/goals/[a-zA-Z0-9_-]+/edit$"#, options: .regularExpression) != nil) ||
+                      DesktopLocation.allowsWorkBuddyRoute(verb: verb, path: path) ||
                       (verb == "POST" && (path == "/v1/plugins/install" || path == "/v1/plugins/update" || path == "/v1/plugins/uninstall")) ||
                       ((verb == "GET" || verb == "POST") && path == "/v1/devices/push/settings") ||
                       (verb == "POST" && path == "/v1/devices/push/settings/test") ||
                       (verb == "POST" && (path == "/v1/notifications/read" || path == "/v1/notifications/items/read")) ||
-                      (verb == "GET" && (path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
+                      (verb == "GET" && (path == "/v1/status" || path == "/v1/direct-access/status" || path == "/v1/devices" || path == "/v1/harness-installations/progress")) ||
+                      (verb == "POST" && (path == "/v1/model-providers/test" || path == "/v1/harness-installations/codex/oauth" || path == "/v1/harness-installations/codex/logout")) ||
                       (verb == "GET" && path.range(of: #"^/v1/channel-applications(?:\?logos=deferred(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,3}|/[a-z][a-z0-9-]{0,63}/logos/[a-f0-9]{64})$"#, options: .regularExpression) != nil) ||
                       (verb == "POST" && (path == "/v1/direct-access/settings" || path == "/v1/devices/pairing" || path == "/v1/devices/pairing/clear" || path.range(of: #"^/v1/devices/[a-zA-Z0-9_-]{1,128}/(?:revoke|rename)$"#, options: .regularExpression) != nil)) ||
                       path == "/v1/sidechat-title/settings" || path == "/v1/browser/pairing" || (verb == "POST" && path == "/v1/browser/revoke") ||
-                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/dsh/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh|qwen-code)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules/[a-zA-Z0-9_-]+/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules/[a-zA-Z0-9_-]+/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
+                      path.range(of: #"^/v1/(outputs/(?:settings|review-models)|notifications/voice-call/(?:providers|settings|verify/(?:start|confirm)|test|records(?:/[a-zA-Z0-9_-]+(?:/cancel)?|\?(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)(?:&(?:state=[a-z_]+|conversationId=[a-zA-Z0-9_-]+|limit=(?:[1-9][0-9]?|100)|cursor=[a-zA-Z0-9%_.~-]+)){0,3})?|watches(?:/[a-zA-Z0-9_-]+/cancel)?)|debug/traces|memory-store/(?:status|maintenance|embedding/settings|graph/(?:retry|settings)|recent/(?:ingest|recall|list|jsonl/(?:import|recall|delete)|windows/(?:claim|finish)))|memories(?:/(?:recall|list|graph)|/[A-Za-z0-9][A-Za-z0-9._:%-]{0,383}(?:/delete|/conflicts)?)?|diagnostics/upload|themes(?:/current|/apply|/[a-z][a-z0-9-]{0,63}/delete)?|pets(?:\?petApiVersion=1|/[a-z][a-z0-9-]{0,63}/delete)|plugins(?:/catalog|/ui\?platform=desktop&uiApiVersion=1|/[a-z][a-z0-9-]{0,63}/(?:config|enable|disable|ideas/[a-z][a-z0-9-]{0,63}/(?:start|status)|http(?:/[a-zA-Z0-9_-]+)+))?|agents(?:/[a-zA-Z0-9_-]+/name)?|me(?:/reply-style)?|channel-applications(?:\?(?:search|category|cursor)=[^&#\s]{0,8192}(?:&(?:search|category|cursor)=[^&#\s]{0,8192}){0,2})?|connections(?:/catalog|/[a-zA-Z0-9_-]+/(start|disconnect|revoke|settings|capabilities|ingest-url))?|authorization/[a-zA-Z0-9_-]+|tasks/counts|goals/[a-zA-Z0-9_-]+/tasks/counts|goals-tasks/version|goal-updates(?:\?(?:cursor=[a-zA-Z0-9_-]+(?:&notified=true)?|notified=true))?|decision-settings(?:/(providers|test|ollama-models))?|background-budget|model-usage/(?:operations|prompt-settings|prompts/[a-f0-9-]{36})|model-usage\?startDate=\d{4}-\d{2}-\d{2}&endDate=\d{4}-\d{2}-\d{2}&utcOffsetMinutes=-?\d{1,3}(?:&source=(?:user|background|unknown))?|model-configurations(?:/(?:discover-gpt|import-gpt|[a-f0-9-]{36}/delete))?|model-providers(?:/[a-z][a-z0-9-]{0,63}/models)?|harness-installations(?:/codex(?:\?view=selected|/(?:select|update))?|/(?:pi|codex|openclaw|opencode|antigravity|gemini|qwen-code|trae|kimi)/(?:install|connect|status)|/opencode/setup|/claude-code/(?:install|status)|/(?:dsh|kimi)/(?:install|status|setup|configure(?:/cancel)?)|/(?:gemini|antigravity)/(?:setup|configure))?|runtime-profiles(?:/codex/default-connection|/[a-zA-Z0-9_-]+/(?:models|sidechat-permission)|\?view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?|\?kind=codex&view=selection|\?kind=(?:pi|codex|openclaw|opencode|claude-code|antigravity|gemini|dsh|qwen-code|trae|kimi)(?:&view=(?:main|selection)(?:&profileId=[a-zA-Z0-9_-]{1,100})?)?)?|computer-use/apps(?:/[a-f0-9]{64}/revoke)?|conversations/[a-zA-Z0-9_-]+/artifacts(?:/[a-f0-9-]{36}/preview)?|chat/sidechats|chat/history-sources|chat/history-sessions(?:/(?:create|resume)|\?profileId=[a-zA-Z0-9_-]{1,100}(?:&(?:cursor|query|limit)=[^&#\s]{0,512}){0,3})|chat/references(?:/(list|prepare|projects|[a-f0-9]{64}))?|chat/memory/(agent|user)|chat/memory-documents(?:\?[^|)]+)?(?:/[^|)]+)?|events/(?:batches/[a-zA-Z0-9_-]+|[a-f0-9]{64}(?:/request(?:\?batchId=[a-zA-Z0-9_-]{1,200})?)?)|schedules/[a-zA-Z0-9_-]+/runs(?:\?cursor=[a-zA-Z0-9%_.~-]+)?|schedules/[a-zA-Z0-9_-]+/edit|schedules(?:\?limit=100(?:&cursor=[a-zA-Z0-9%_.~-]+)?(?:&goalId=[a-zA-Z0-9_-]+)?)?|tasks(?:/[a-zA-Z0-9_-]+(?:/(?:complete|confirm|state))?|\?limit=(?:[1-9][0-9]?|100)(?:&view=needs_me|&worker=(?:human|agent))?(?:&section=(?:unfinished|done|closed))?(?:&state=(?:open|in_progress|done|closed|awaiting_confirmation))?(?:&cursor=[a-zA-Z0-9%_.~-]+)?)|goals(?:/[a-zA-Z0-9_-]+(?:/(tasks|progress|conversation|state|rules|edit-draft|attention))?)?(?:\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[a-zA-Z0-9%_.~-]+)?)?|chat/conversations(?:/[a-zA-Z0-9_-]+(?:/(messages(?:\?response=receipt)?|steer|card-response|interrupt|reconcile|runtime|approvals|user-input|runs/[a-zA-Z0-9_-]+)|\?limit=[1-9][0-9]{0,5})?)?)$"#, options: .regularExpression) != nil
                   )) else { throw BridgeError(code: "invalid_request") }
             if verb == "GET", path == "/v1/harness-installations",
                try identity.current()?.local == true, let scan = onboardingInstallationsScan {
@@ -1692,7 +1793,15 @@ private final class DesktopTitlebarDragView: NSView {
             if protected && !deviceAccess.isUnlocked(for: identity.revision) {
                 throw BridgeError(code: "device_access_locked")
             }
-            let result = try await request(path, post: verb == "POST", body: input["body"])
+            let result: Any
+            if verb == "POST", let body = input["body"] as? [String: Any], body["action"] as? String == "start",
+               path.hasPrefix("/v1/harness-installations/codex/oauth") || path == "/v1/harness-installations/antigravity/configure" {
+                result = try await gatewayLogins.start(path: path) {
+                    try await self.accounts.request(path, post: true, body: body, timeout: 45)
+                }
+            } else {
+                result = try await request(path, post: verb == "POST", body: input["body"])
+            }
             if protected && !deviceAccess.isUnlocked(for: identity.revision) {
                 throw BridgeError(code: "device_access_locked")
             }
@@ -1798,8 +1907,10 @@ private final class DesktopTitlebarDragView: NSView {
     }
     private func account(_ input: [String: Any]) async throws -> Any {
         let previous = identity.revision
-        let result = try await accounts.perform(input)
+        let result = try await accounts.perform(input, stagingGateway: gatewayLoad != nil)
+        guard webView != nil else { throw BridgeError(code: "identity_changed") }
         if previous != identity.revision {
+            computerUse.close()
             deviceAccess.lock()
             onDiagnosticSessionChanged?(try? identity.current())
             closeDeveloperTools()
@@ -1817,6 +1928,13 @@ private final class DesktopTitlebarDragView: NSView {
             cancelSpeechCapture()
             pets.identityChanged()
         }
+        if previous != identity.revision || input["action"] as? String == "session",
+           let selected = try identity.current(), ComputerUseConnection.installed {
+            let revision = identity.revision
+            computerUse.open(service: config.url, token: selected.token, agentId: selected.agentId,
+                             descriptor: selected.local && config.portableCollectorRoot != nil,
+                             isCurrent: { [weak self] in self?.identity.revision == revision })
+        }
         if collectNotifications, input["action"] as? String == "session" {
             if onLaunchContentReady == nil { collector.refresh() }
         } else if collectNotifications {
@@ -1824,6 +1942,54 @@ private final class DesktopTitlebarDragView: NSView {
             await collector.refresh(newSelection: newSelection)?.value
         }
         return result
+    }
+    private func switchGateway(_ target: CollectorConfig?, fromFile: Bool, commit: () throws -> Void) async throws {
+        #if !HH_STANDALONE_CLIENT
+        if let installed = CollectorApp.installed {
+            try await installed.switchGateway(target, from: self, window: window, commit: commit)
+            return
+        }
+        #endif
+        guard let destination = target ?? localGatewayConfig, let directory = gatewayDirectory ?? storageDirectory else {
+            throw BridgeError(code: "unavailable")
+        }
+        if target == nil { try await DesktopGateways.verify(destination, in: directory, transport: transport) }
+        let next = DesktopWindow(config: destination, location: location, initialPage: "chat", collectNotifications: fromFile && fileCaptureEnabled)
+        next.fileCaptureEnabled = fileCaptureEnabled
+        next.gatewayDirectory = directory
+        next.hasLocalRuntime = hasLocalRuntime
+        next.localGatewayConfig = localGatewayConfig
+        next.fileConnection = fileConnection
+        next.connectionOverride = fromFile
+        next.localDevelopmentConnection = target == nil
+        if target == nil { next.storageDirectory = directory }
+        guard !DesktopRelaunch.pending, webView != nil else { throw BridgeError(code: "conflict") }
+        try await next.presentGateway(in: window, commit: commit)
+        retireGateway()
+        CollectorApp.desktop = next
+        NSApp.delegate = next
+    }
+
+    func retireGateway() {
+        switchingGateway = true
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        breadcrumbFlush?.cancel()
+        onDiagnosticSessionChanged = nil
+        onMonitoring = nil
+        accounts.cancelLogin()
+        collector.cancel()
+        closeSync()
+        // Keep the old transport alive without suspending the window ownership handoff.
+        Task { @MainActor in
+            await gatewayLogins.retire { path, flow in
+                _ = try? await self.accounts.request(path, post: true, body: ["action": "cancel", "flowId": flow], timeout: 5)
+            }
+            transport.invalidateAndCancel()
+        }
+        webView?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
+        webView?.navigationDelegate = nil
+        webView?.uiDelegate = nil
+        webView = nil
     }
     func request(_ path: String, post: Bool = false, body: Any? = nil, credential: DesktopCredential? = nil, anonymous: Bool = false) async throws -> Any {
         try await accounts.request(path, post: post, body: body, credential: credential, anonymous: anonymous)
@@ -1856,4 +2022,141 @@ struct BridgeError: Error { let code: String }
 
 @MainActor func notificationAccessStatusAsync() async -> String {
     await NotificationAccessStatusProbe.shared.check()
+}
+
+extension DesktopGateways {
+    static let methods: Set<String> = ["gatewayList", "gatewayTest", "gatewaySave", "gatewayDelete", "gatewaySelect"]
+
+    static func isSwitch(_ method: String, _ input: [String: Any]) -> Bool {
+        method == "gatewaySelect" || (method == "gatewaySave" && input["select"] as? Bool == true)
+    }
+
+    @MainActor static func perform(_ method: String, _ input: [String: Any], directory: URL,
+        config: CollectorConfig?, transport: LocalTransport, hasLocalRuntime: Bool, connectionOverride: Bool,
+        fileConnection: CollectorConfig? = nil,
+        activate: (CollectorConfig?, () throws -> Void) async throws -> Void) async throws -> Any {
+        func profiles() throws -> [String: Any] {
+            try list(in: directory, currentConfig: config, hasLocalRuntime: hasLocalRuntime, connectionOverride: connectionOverride, fileConnection: fileConnection)
+        }
+        guard !DesktopRelaunch.pending else { throw BridgeError(code: "conflict") }
+        #if !HH_STANDALONE_CLIENT
+        guard CollectorApp.installed?.quitting != true else { throw BridgeError(code: "conflict") }
+        #endif
+        if isSwitch(method, input) {
+            let staged = try stageSwitch(input, saving: method == "gatewaySave", in: directory, hasLocalRuntime: hasLocalRuntime, fileConnection: fileConnection)
+            if let target = staged.target { try await verify(target, in: directory, transport: transport) }
+            try await activate(staged.target, staged.commit)
+            return ["switched": true, "savedId": staged.id] as [String: Any]
+        }
+        switch method {
+        case "gatewayList": return try profiles()
+        case "gatewayTest": return try await test(input: input, in: directory, transport: transport)
+        case "gatewaySave":
+            let saved = try save(input: input, in: directory)
+            var payload = try profiles()
+            payload["savedId"] = saved.id
+            return payload
+        case "gatewayDelete":
+            guard let id = input["id"] as? String, !id.isEmpty else { throw BridgeError(code: "invalid_request") }
+            try delete(id: id, in: directory)
+            return try profiles()
+        default: throw BridgeError(code: "invalid_request")
+        }
+    }
+}
+
+// No runtime means no account, sync, or execution bridge. Only serve the bundled settings UI.
+@MainActor final class DisconnectedDesktop: NSObject, NSWindowDelegate, WKScriptMessageHandlerWithReply, WKURLSchemeHandler, WKNavigationDelegate {
+    private let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1000, height: 740),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+    private let directory: URL
+    private var switching = false
+    private let transport = LocalTransport()
+    private let location = try! DesktopLocation(arguments: [])
+
+    init(directory: URL) { self.directory = directory }
+
+    func show() {
+        DesktopWindow.installMenu(updates: nil)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        configuration.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "hh")
+        DesktopLanguage.install(in: configuration)
+        configuration.setURLSchemeHandler(self, forURLScheme: "hh")
+        let web = WKWebView(frame: .zero, configuration: configuration)
+        web.navigationDelegate = self
+        window.title = "hi harness"
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.minSize = NSSize(width: 600, height: 460)
+        window.contentView = web
+        web.load(URLRequest(url: location.entry(page: "disconnected")))
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        transport.invalidateAndCancel()
+        NSApp.terminate(nil)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(location.allows(navigationAction.request.url) ? .allow : .cancel)
+    }
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        do {
+            guard let url = task.request.url else { throw DesktopLocationError.invalidBundledAsset }
+            let (response, data) = try location.bundledResponse(url, root: Bundle.main.resourceURL!.appendingPathComponent("web"))
+            task.didReceive(response); task.didReceive(data); task.didFinish()
+        } catch { task.didFailWithError(error) }
+    }
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {}
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage, replyHandler: @escaping (Any?, String?) -> Void) {
+        guard message.frameInfo.isMainFrame, location.allows(message.frameInfo.request.url),
+              let body = message.body as? [String: Any] else { replyHandler(nil, "invalid_request"); return }
+        guard let method = body["method"] as? String else { replyHandler(nil, "invalid_request"); return }
+        Task {
+            do {
+                guard !switching, CollectorApp.disconnected === self else { throw BridgeError(code: "conflict") }
+                let changing = DesktopGateways.isSwitch(method, body) || method == "chooseConnectionFile"
+                if changing { switching = true }
+                defer { if changing { switching = false } }
+                if method == "chooseConnectionFile" {
+                    let panel = NSOpenPanel()
+                    guard await panel.beginSheetModal(for: window) == .OK, let file = panel.url else {
+                        replyHandler(NSNull(), nil); return
+                    }
+                    let connection = try JSONDecoder().decode(RuntimeConnection.self, from: Data(contentsOf: file))
+                    let target = try connection.configuration(in: directory.appendingPathComponent("connections"))
+                    try await DesktopGateways.verify(target, in: directory, transport: transport)
+                    try await connect(target, fromFile: true) {
+                        UserDefaults.standard.set(file.path, forKey: "runtimeConnectionFile")
+                        UserDefaults.standard.removeObject(forKey: "runtimeConnectionDirectory")
+                        CollectorApp.rememberFile(file.path, descriptor: true, directory: directory, config: target, capture: false)
+                    }
+                    replyHandler(NSNull(), nil)
+                    return
+                }
+                let result = try await DesktopGateways.perform(method, body, directory: directory, config: nil,
+                    transport: transport, hasLocalRuntime: false, connectionOverride: false) { target, commit in
+                        guard let target else { throw BridgeError(code: "unavailable") }
+                        try await self.connect(target, commit: commit)
+                    }
+                replyHandler(result, nil)
+            } catch { replyHandler(nil, (error as? BridgeError)?.code ?? "invalid_request") }
+        }
+    }
+
+    private func connect(_ target: CollectorConfig, fromFile: Bool = false, commit: () throws -> Void) async throws {
+        let next = DesktopWindow(config: target, location: location, initialPage: "chat", collectNotifications: false)
+        next.gatewayDirectory = directory
+        next.fileConnection = fromFile ? target : nil
+        next.connectionOverride = fromFile
+        let previousWeb = window.contentView as? WKWebView
+        try await next.presentGateway(in: window, commit: commit)
+        previousWeb?.configuration.userContentController.removeScriptMessageHandler(forName: "hh", contentWorld: .page)
+        transport.invalidateAndCancel()
+        CollectorApp.disconnected = nil
+        CollectorApp.desktop = next
+        NSApp.delegate = next
+    }
 }

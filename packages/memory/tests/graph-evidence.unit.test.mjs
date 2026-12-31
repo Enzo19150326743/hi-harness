@@ -206,6 +206,129 @@ test('graph accepts open daily-life subtypes and normalizes casing', async (t) =
   assert.equal(results[0].quotes[0].text, content);
 });
 
+test('graph resolves facts that cite known entities by ref without redeclaring them', async (t) => {
+  const content = '用户上周把早餐换成了燕麦粥。';
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      {
+        statement: '用户把早餐换成了燕麦粥。',
+        subject: 'k1',
+        predicate: 'prefers',
+        object: 'f',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+      {
+        statement: '不存在的已知实体引用应被丢弃。',
+        subject: 'k9',
+        predicate: 'prefers',
+        value: '燕麦粥',
+        polarity: 'affirmed',
+        status: 'current',
+        evidenceRanges: [[1, 1]],
+      },
+    ],
+    [{ id: 'f', name: '燕麦粥', type: 'RESOURCE', subtype: 'food' }],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const known = {
+    key: 'local:earlier-memory:ACTOR:用户',
+    name: '用户',
+    type: 'ACTOR',
+    subtype: 'person',
+    identity: 'local',
+  };
+  const results = await extractor.extract(job(content), { knownEntities: [known] });
+  assert.equal(results.length, 1);
+  assert.equal(results[0].subject.key, known.key);
+  assert.equal(results[0].subject.type, 'ACTOR');
+  assert.equal(results[0].object.name, '燕麦粥');
+});
+
+test('direct graph references stay local to the cited evidence and yield to declarations', async (t) => {
+  const content = 'Alice leads Atlas.\nBob leads Bravo.';
+  const fact = (subject, object, line) => ({
+    statement: line === 1 ? 'Alice leads Atlas.' : 'Bob leads Bravo.',
+    subject,
+    object,
+    predicate: 'responsible_for',
+    polarity: 'affirmed',
+    status: 'current',
+    evidenceRanges: [[line, line]],
+  });
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      fact('k1', 'k2', 1),
+      fact('k1', 'k3', 2),
+      fact('bob', 'k2', 2),
+      fact('bob', 'k3', 2),
+      fact('k4', 'k3', 2),
+    ],
+    [
+      { id: 'bob', name: 'Bob', type: 'person', subtype: '', ref: 'k1' },
+      { id: 'k4', name: 'Invalid' },
+    ],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const knownEntities = ['Absent', 'Alice', 'Atlas', 'Bravo', 'Bob'].map((name) => ({
+    key: 'known:' + name,
+    name,
+    identity: 'local',
+    type: ['Alice', 'Bob'].includes(name) ? 'ACTOR' : 'CONCEPT',
+    subtype: 'other',
+  }));
+  const results = await extractor.extract(job(content), { knownEntities });
+  assert.deepEqual(
+    results.map(({ subject, object }) => [subject.key, object.key]),
+    [
+      ['known:Alice', 'known:Atlas'],
+      ['local:noise-memory:ACTOR:bob', 'known:Bravo'],
+    ],
+  );
+});
+
+test('graph maps an entity category written as a subtype word instead of dropping its facts', async (t) => {
+  const content = 'Mia moved to Lisbon and bought a road bike.';
+  const fact = (statement, subject, object) => ({
+    statement,
+    subject,
+    predicate: 'related_to',
+    object,
+    polarity: 'affirmed',
+    status: 'current',
+    evidenceRanges: [[1, 1]],
+  });
+  const { endpoint } = mockGraphResponse(
+    t,
+    [
+      fact('Mia moved to Lisbon.', 'm', 'l'),
+      fact('Mia bought a road bike.', 'm', 'b'),
+      fact('Unsupported category text is still dropped.', 'm', 'x'),
+    ],
+    [
+      { id: 'm', name: 'Mia', type: 'person', subtype: '' },
+      { id: 'l', name: 'Lisbon', type: 'place', subtype: 'city' },
+      { id: 'b', name: 'road bike', type: 'Item' },
+      { id: 'x', name: 'Lisbon', type: 'unknown_category', subtype: '' },
+    ],
+  );
+  const extractor = createGraphExtractor(configuration(endpoint));
+  t.after(() => extractor.close());
+  const results = await extractor.extract(job(content));
+  assert.equal(results.length, 2);
+  assert.equal(results[0].subject.type, 'ACTOR');
+  assert.equal(results[0].subject.subtype, 'person');
+  assert.equal(results[0].object.type, 'CONCEPT');
+  assert.equal(results[0].object.subtype, 'city');
+  assert.equal(results[1].object.type, 'CONCEPT');
+  assert.equal(results[1].object.subtype, 'item');
+});
+
 test('graph normalizes entity type casing, fine-grained predicate aliases, and long statements', async (t) => {
   const content = 'Alice owns Project Atlas which belongs to Platform Org.';
   const longStatement =
@@ -247,4 +370,21 @@ test('graph normalizes entity type casing, fine-grained predicate aliases, and l
   assert.equal(results[0].subject.type, 'ACTOR');
   assert.equal(results[0].object.type, 'CONCEPT');
   assert.equal(results[1].predicate, 'part_of');
+});
+
+test('changing graph generation settings preserves the fact profile', async (t) => {
+  const settings = {
+    provider: 'model-settings',
+    configurationId: 'one',
+    timeoutMs: 2000,
+    maxOutputTokens: 500,
+  };
+  const extractors = [
+    configuration('https://first.example.test'),
+    { ...configuration('https://second.example.test'), model: 'other', thinking: 'enabled' },
+    settings,
+    { ...settings, configurationId: 'two', model: 'alternate', maxOutputTokens: 2000 },
+  ].map((config) => createGraphExtractor(config));
+  t.after(() => Promise.all(extractors.map((e) => e.close())));
+  assert.equal(new Set(extractors.map((e) => e.profile)).size, 1);
 });

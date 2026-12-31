@@ -13,6 +13,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import type { OutputSettings } from '@hi-harness/contracts';
 import { useTheme, type AppearancePreference } from '../../theme/theme';
+import { ComputerUseSettings, getComputerUse } from './ComputerUseSettings';
 import { PushSettings } from './PushSettings';
 import { dictationPreference } from '../chat/useDictation';
 import { PrivacyPolicy } from '../privacy/PrivacyPolicy';
@@ -539,6 +540,21 @@ export function SettingsScreen({
     );
   }
 
+  const computerUse = getComputerUse();
+  if (view === 'computer-use' && computerUse) {
+    return (
+      <SafeAreaView
+        style={[styles.screen, { backgroundColor: theme.colors.canvas }]}
+        edges={['top', 'bottom']}
+      >
+        <AppBar title={t('settings.accessibility')} left={backButton} />
+        <ScrollView contentContainerStyle={styles.scrollPadded}>
+          <ComputerUseSettings native={computerUse} />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
+
   if (view === 'general') {
     return (
       <SafeAreaView
@@ -581,6 +597,15 @@ export function SettingsScreen({
             showDivider
             onPress={() => setLanguageSheetOpen(true)}
           />
+          {computerUse && (
+            <ListRow
+              title={t('settings.accessibility')}
+              icon="accessibility"
+              showChevron
+              showDivider
+              onPress={() => onOpen('computer-use')}
+            />
+          )}
           <ListRow
             title={t('settings.about')}
             icon="info"

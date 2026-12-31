@@ -52,7 +52,7 @@ const missingReader = () =>
   new ApplicationError('harness_cli_missing', 'Reference CLI is unavailable');
 
 async function hasCommand(
-  kind: 'pi' | 'codex' | 'dsh' | 'opencode',
+  kind: 'pi' | 'codex' | 'dsh' | 'opencode' | 'kimi',
   options: { command?: string; env?: NodeJS.ProcessEnv },
   { installations }: ReaderSetup,
 ) {
@@ -78,8 +78,10 @@ async function hasCommand(
 
 // Keep each reader's access policy and history capabilities beside its factory.
 const registry: {
-  [K in Driver['kind']]: Registration<Extract<Driver, { kind: K }>>;
+  [K in Driver['kind']]: Registration<Extract<Driver, { kind: K }>> | null;
 } = {
+  // WorkBuddy verifies bound sessions for resume, but cannot browse native history.
+  workbuddy: null,
   codex: {
     label: 'Codex',
     iconUrl: '/source-codex.png',
@@ -165,6 +167,18 @@ const registry: {
       return createHarness('opencode', options);
     },
   },
+  kimi: {
+    label: 'Kimi Code CLI',
+    iconUrl: '/source-kimi.svg',
+    access: 'profile',
+    enabled: (_, nativeHistory) => nativeHistory,
+    available: ({ options }, setup) => hasCommand('kimi', options, setup),
+    useConversationTranscript: () => true,
+    async open({ options }, { entry }) {
+      const { entryIdentity: _identity, ...resolved } = await entry('kimi', options, missingReader);
+      return createHarness('kimi', { ...options, ...resolved });
+    },
+  },
   dsh: {
     label: 'DeepSeek Harness',
     iconUrl: '/source-deepseek.svg',
@@ -220,6 +234,14 @@ const registry: {
     enabled: () => false,
     open: async ({ options }) => createHarness('qwen-code', options),
   },
+  trae: {
+    label: 'TRAE CLI',
+    iconUrl: '/source-trae.svg',
+    access: 'profile',
+    // TRAE CLI native session transcript references are not implemented yet.
+    enabled: () => false,
+    open: async ({ options }) => createHarness('trae', options),
+  },
   openclaw: {
     label: 'OpenClaw',
     iconUrl: '/source-openclaw.svg',
@@ -232,7 +254,7 @@ const registry: {
 };
 
 export function usesHostHistory({ driver }: RuntimeProfileConfiguration) {
-  return driver.kind !== 'registered' && registry[driver.kind].access === 'hostFiles';
+  return driver.kind !== 'registered' && registry[driver.kind]?.access === 'hostFiles';
 }
 
 export function referenceSource<K extends Driver['kind']>(
@@ -240,6 +262,7 @@ export function referenceSource<K extends Driver['kind']>(
   setup: ReaderSetup,
 ): Source | undefined {
   const registration = registry[driver.kind];
+  if (!registration) return;
   if (registration.enabled && !registration.enabled(driver, setup.nativeHistory)) return;
   const { label, iconUrl, projects, pageSize } = registration;
   const { profileId } = setup.profile;

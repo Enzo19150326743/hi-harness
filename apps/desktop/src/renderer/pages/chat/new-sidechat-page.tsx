@@ -287,6 +287,7 @@ export function NewSidechatPage({
           </div>
 
           <form
+            data-unsent-draft={text.trim() || attachments.length ? '' : undefined}
             className="composer"
             onSubmit={handleSubmit}
             onDragOver={(event) => {

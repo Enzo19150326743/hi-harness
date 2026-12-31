@@ -1,0 +1,22 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+  <queries>
+    <intent>
+      <action android:name="android.intent.action.MAIN" />
+      <category android:name="android.intent.category.LAUNCHER" />
+    </intent>
+  </queries>
+  <application>
+    <provider android:name=".DisplayHandoff" android:authorities="${applicationId}.cua.display"
+        android:exported="true" android:permission="android.permission.DUMP" />
+    <receiver android:name=".WirelessPairingReply" android:exported="false" />
+    <service android:name="com.hiharness.computeruse.ComputerUseService"
+        android:exported="true" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data android:name="android.accessibilityservice"
+          android:resource="@xml/hh_computer_use" />
+    </service>
+  </application>
+</manifest>

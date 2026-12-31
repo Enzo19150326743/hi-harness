@@ -24,7 +24,7 @@ const entitySchema = z.object({
   id: z.string().min(1).max(32),
   name: z.string().min(1).max(200),
   type: z.string(),
-  subtype: z.string(),
+  subtype: z.string().optional(),
   identifier: z.string().min(2).max(300).optional(),
   ref: z.string().min(1).max(16).nullish(),
 });
@@ -199,6 +199,10 @@ export function createGraphExtractor(
       : operation();
   };
   const noiseFilter = options.noiseFilter !== false;
+  // The model produces candidates. Only the validated fact format and explicit admission
+  // mode determine whether stored facts can be read together.
+  const profile = 'fact-graph-lines-v3:' + (noiseFilter ? 'filtered' : 'unfiltered');
+  // Match the exact configuration of pre-upgrade indexes during their first refresh.
   const settings =
     config.provider === 'openai-compatible'
       ? {
@@ -215,7 +219,7 @@ export function createGraphExtractor(
           accountProviderId: config.accountProviderId,
           maxOutputTokens: config.maxOutputTokens,
         };
-  const profile = createHash('sha256')
+  const legacyProfile = createHash('sha256')
     .update(
       JSON.stringify({
         ...settings,
@@ -265,6 +269,7 @@ export function createGraphExtractor(
   }
   return {
     profile,
+    legacyProfile,
     request(context, prompt, signal) {
       checkOpen();
       return invoke(context, prompt, signal);
@@ -384,6 +389,12 @@ function normalizePredicate(raw: string): string {
   return predicateAliases[key] ?? key;
 }
 
+// Some model responses put a documented subtype in the type field.
+const subtypeOwners = new Map<string, MemoryEntityType>();
+for (const type of Object.keys(memoryEntitySubtypes) as MemoryEntityType[])
+  for (const subtype of memoryEntitySubtypes[type]) subtypeOwners.set(subtype, type);
+for (const subtype of ['place', 'event', 'item', 'food']) subtypeOwners.set(subtype, 'CONCEPT');
+
 /** Validate model output item by item; an unsupported item is dropped, never repaired by guessing. */
 function facts(
   parsed: z.infer<typeof outputSchema>,
@@ -394,18 +405,36 @@ function facts(
   mentionedAt: string | undefined,
   known: readonly KnownMemoryEntity[],
 ): StoredMemoryFact[] {
-  const entities = new Map<string, z.infer<typeof entitySchema> & { type: MemoryEntityType }>();
+  const entities = new Map<
+    string,
+    z.infer<typeof entitySchema> & { type: MemoryEntityType; subtype: string }
+  >();
+  // Only refs actually offered to this chunk are valid. A local declaration shadows a ref,
+  // even when malformed: never silently attach its facts to a different known entity.
+  const refs = new Map<string, StoredMemoryEntityRef>();
+  known.forEach((entity, index) => refs.set('k' + (index + 1), { ...entity }));
+  const inferredNames = new Map<string, string>();
   for (const value of parsed.entities) {
+    if (value && typeof value === 'object' && 'id' in value && typeof value.id === 'string')
+      refs.delete(value.id);
     const entity = entitySchema.safeParse(value);
-    if (!entity.success) continue;
-    const rawType = entity.data.type.trim().toUpperCase();
-    if (!Object.hasOwn(memoryEntitySubtypes, rawType)) continue;
-    const type = rawType as MemoryEntityType;
+    if (!entity.success || entities.has(entity.data.id)) continue;
+    const { id, type: rawType, name } = entity.data;
+    const category = rawType.trim().toUpperCase();
+    const word = category.toLowerCase();
+    const canonical = Object.hasOwn(memoryEntitySubtypes, category);
+    const type = canonical ? (category as MemoryEntityType) : subtypeOwners.get(word);
+    if (!type || (canonical && entity.data.subtype === undefined)) continue;
+    if (!canonical) {
+      if (!name.trim()) continue;
+      inferredNames.set(id, normalizeEntityName(name));
+    }
     const subtype =
-      entity.data.subtype.trim().toLowerCase().replace(/\s+/g, '_').slice(0, 64) || 'other';
-    if (!entities.has(entity.data.id))
-      entities.set(entity.data.id, { ...entity.data, type, subtype });
+      entity.data.subtype?.trim().toLowerCase().replace(/\s+/g, '_').slice(0, 64) ||
+      (canonical ? 'other' : word);
+    entities.set(id, { ...entity.data, type, subtype });
   }
+  const hasEntity = (id: string) => entities.has(id) || refs.has(id);
   type GroundedFact = Omit<z.infer<typeof factSchema>, 'evidenceRanges'> & {
     quotes: { start: number; end: number; text: string }[];
   };
@@ -418,8 +447,8 @@ function facts(
     const predicate = normalizePredicate(fact.data.predicate);
     if (
       !(memoryPredicates as readonly string[]).includes(predicate) ||
-      !entities.has(fact.data.subject) ||
-      (fact.data.object && !entities.has(fact.data.object)) ||
+      !hasEntity(fact.data.subject) ||
+      (fact.data.object && !hasEntity(fact.data.object)) ||
       (!fact.data.object && !fact.data.value) ||
       fact.data.evidenceRanges.some(([first, last]) => last < first || last > lines.length)
     )
@@ -431,6 +460,18 @@ function facts(
       return { start, end, text: content.slice(start, end) };
     });
     if (quotes.some((quote) => !quote.text.trim())) return undefined;
+    // Both recovery paths need evidence in the cited lines, not just elsewhere in the chunk.
+    for (const id of [fields.subject, fields.object]) {
+      if (!id) continue;
+      const direct = refs.get(id);
+      const inferred = inferredNames.get(id);
+      if (!direct && !inferred) continue;
+      const names = direct ? entityAliases(direct.name) : [inferred!];
+      if (
+        !quotes.some(({ text }) => names.some((name) => normalizeEntityName(text).includes(name)))
+      )
+        return undefined;
+    }
     return { ...fields, predicate, quotes };
   });
   // Identity is decided once per entity from every supporting quote in this chunk.
@@ -439,12 +480,16 @@ function facts(
     for (const id of [fact?.subject, fact?.object])
       if (fact && id)
         quotesOf.set(id, [...(quotesOf.get(id) ?? []), ...fact.quotes.map((q) => q.text)]);
-  const refs = new Map<string, StoredMemoryEntityRef>();
   for (const [id, entity] of entities) {
     const own = identity(entity, quotesOf.get(id) ?? [], memoryId);
     const reused = entity.ref ? known[Number(entity.ref.slice(1)) - 1] : undefined;
     // A reference reuses an earlier entity only for the same type; a bound identifier still wins.
-    if (own.identity === 'local' && /^k\d+$/.test(entity.ref ?? '') && reused?.type === entity.type)
+    if (
+      own.identity === 'local' &&
+      /^k\d+$/.test(entity.ref ?? '') &&
+      reused?.type === entity.type &&
+      (!inferredNames.has(id) || entityAliases(reused.name).includes(inferredNames.get(id)!))
+    )
       refs.set(id, { ...reused });
     else refs.set(id, { ...own, name: entity.name, type: entity.type, subtype: entity.subtype });
   }

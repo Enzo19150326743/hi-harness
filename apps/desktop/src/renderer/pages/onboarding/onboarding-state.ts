@@ -2,6 +2,7 @@ import {
   dataScopeKey,
   type AccountSessionView,
   type ChannelApplication,
+  type CodexInstallationStatus,
 } from '@hi-harness/contracts';
 
 export function onboardingApplications<T extends Pick<ChannelApplication, 'pluginId'>>(
@@ -50,4 +51,13 @@ export function readOnboarding(
     value === 'dismissed'
     ? value
     : undefined;
+}
+
+export function codexSetupState(
+  status: Pick<CodexInstallationStatus, 'cliAvailability' | 'requiresLocalLogin' | 'loginStatus'>,
+) {
+  const signedIn = !['unknown', 'signedOut'].includes(status.loginStatus);
+  if (status.cliAvailability === 'unavailable') return { state: 'missing', signedIn } as const;
+  if (status.cliAvailability === 'unknown') return { state: 'failed', signedIn } as const;
+  return { state: signedIn || !status.requiresLocalLogin ? 'ready' : 'login', signedIn } as const;
 }

@@ -25,7 +25,9 @@
 
 ## 添加自定义模型
 
-使用 Codex 或 Pi 时，打开 **设置 → 模型设置**，在 **自定义模型** 旁点 **管理 → 添加模型**。填写服务的基础 URL、协议和准确的模型标识符，按提供方要求填写凭据，再取一个容易辨认的显示名称。示例的显示名称为 **Release assistant**，模型标识符为 **release-assistant**。图中服务地址仅供示意。
+使用 Codex 或 Pi 时，打开 **设置 → 模型设置**，在 **自定义模型** 旁点 **管理 → 添加模型**。选择供应商并填写 API Key。使用自定义服务时，填写服务地址，按提示选择协议。点 **验证 Key 并获取模型**，选择模型并保存。
+
+模型列表支持 OpenAI 的 `data[].id` 和 Codex 的 `models[].slug`。如果供应商提供了 `display_name`，下拉列表会同时显示名称和标识符。下图的 **Release assistant** 在请求中使用的标识符为 `release-assistant`。图中服务地址仅供示意。
 
 ![自定义模型列表显示 Release assistant、模型标识符、Chat Completions 协议和服务地址。](../../assets/model/example.png)
 
@@ -103,9 +105,23 @@ Codex、Pi 和 OpenCode 2.x 支持在后台生成旁聊标题。默认使用首�
 
 ## 按 Harness 配置
 
-使用 Gemini CLI 时，打开 **设置 → Runtime → Gemini CLI**，沿用 CLI 登录或[配置 Gemini API 密钥](../reference/runtimes.md)。
+使用 Gemini CLI 时，打开 **设置 → Runtime → Gemini CLI**，沿用 CLI 登录或[配置 Gemini API 密钥](../reference/runtimes.md)。从 `main` 构建的开发版还支持 Qwen Code（`qwen`）和 [Kimi Code CLI](../reference/runtimes.md#kimi-code-cli)（`kimi`）。
 
 在 **设置 → Runtime** 的 **已添加** 中打开条目，查看连接状态和配置。需要接入其他 Harness 时，查看 **其他 Runtime**。
+
+### WorkBuddy
+
+首次设置时，可搜索 **WorkBuddy** 或 **CodeBuddy**。如果未安装 CLI，点击**安装**。如果已有 CLI，点击**配置**即可登录。下载时出现取消按钮后，可以取消本次下载。
+
+1. 在本机单账号 Runtime 的**设置 → Runtime → WorkBuddy** 中，如果未检测到兼容的 CLI，点击**安装**。每次安装时，Runtime 都会从 npm 获取 `@tencent-ai/codebuddy-code@latest`，在正式安装目录通过兼容性检查后再切换版本。更新失败时仍可使用原版本。
+2. 如果 CLI 需要授权，依次点击**登录 WorkBuddy** 和**打开登录页面**。可以在浏览器中使用微信扫码登录。npm 版打开 CodeBuddy 中国站，WorkBuddy 自带的 CLI 打开 WorkBuddy 登录页。两种客户端可能需要分别登录。
+3. 选择 WorkBuddy 作为主聊 Runtime。发送首条消息前可以查看默认模型，也可以切换到其他可用模型并选择推理强度。旁聊单独保存模型设置。
+
+WorkBuddy 加载账号可用模型时，列表可能需要几秒钟才会显示。旧聊天保存的 `auto` 会使用账号默认模型。如果你选定的模型不再可用，请重新选择可用模型和推理强度后再发送。hi harness 不会自动切换到付费版本。
+
+Runtime 重启后，主聊和 Goal 聊天会新建 WorkBuddy 会话，并从 hi harness 保存的消息中恢复上下文。只有旁聊会续接原来的 WorkBuddy 会话。
+
+继续旁聊时，请使用同一系统用户、CLI、账号和工作目录。升级后如果新 CLI 找不到原生会话，Runtime 会尝试通过仍可用的原 CLI 恢复。若无法恢复，请切回原账号、工作目录和 CLI 后重试，或新建旁聊。原消息仍保留在 hi harness 中。工具调用期间若连接中断，请先核对执行结果，避免重复操作。额度用完后，可以切换到可用模型或检查 WorkBuddy 套餐。
 
 ### OpenCode 2.x
 
@@ -138,3 +154,19 @@ OpenCode 2.x 先加载最近的历史消息，向前翻页时再读取更早的�
 首次设置时，hi harness 会检测服务主机能否用当前配置启动 Claude Code，也会检测自定义启动命令。如果没有可用的 CLI，主机管理员可以在首次设置时或**设置 → Runtime** 中点击**安装**。Runtime 会在自己的目录中安装并检测 Claude Code，不修改系统 `PATH`。
 
 Claude Code 会沿用服务主机上的登录状态和设置。如需登录，请在服务主机的终端运行 Claude Code 引导面板或详情中显示的命令，再点击**重新检测**。配置就绪后，点击**设为主聊**。
+
+### TRAE CLI
+
+首次设置时，hi harness 会检测服务主机能否用当前配置启动 TRAE CLI。如果没有可用的 CLI，主机管理员可以在首次设置时或**设置 → Runtime** 中点击**安装**。Runtime 会在自己的目录中安装并检测 TRAE CLI 0.226.0，不修改系统 `PATH`。
+
+TRAE CLI 沿用服务主机上 `~/.trae/traecli.toml` 和 `~/.trae/cli/auth.json` 中的登录与配置。如果尚未登录，请在 Runtime 主机的终端运行 TRAE CLI 详情中显示的命令，再点击**重新检测**。如果账号已登录但没有可用的 CLI 模型，请确认组织或套餐包含 TRAE CLI 访问权限。模型选择器保留 CLI 原生的模型和推理档位。默认使用**请求批准**，**完全访问权限**需再次确认。
+
+### Kimi Code CLI
+
+Kimi Code CLI 通过 `kimi acp` 连接。从 `main` 构建的开发版会优先检测并复用 Runtime 主机 `PATH`（或 `~/.kimi-code/bin`）上已有的 `kimi` 可执行文件，以及为配置显式指定的 `command`。若主机上尚未安装可用的 CLI，主机管理员可在首次引导或**设置 → Runtime** 中点击**安装**，从官方发布源下载经 SHA-256 校验的独立 Kimi Code CLI 二进制文件到 Runtime 托管目录，不修改系统 `PATH`。
+
+在单用户本机 Runtime 上，可在首次引导或**设置 → Runtime → Kimi Code CLI** 中选择账号区域（**中国大陆（`kimi.com`）** 或 **国际站（`kimi.ai`）**），直接点击**登录 Kimi** 启动 `kimi login` 打开浏览器授权；页面会同步显示验证链接与 8 位授权码作为兜底，关闭面板会自动中止未完成的登录进程，授权完成后会自动刷新可用状态与模型列表，无需重启 Runtime。若连接远端或无桌面环境的主机，可复制 `kimi login`（国际站账号带 `--region global`）命令在服务主机终端执行，随后点击**重新检测**。请注意：模型列表能够返回并不代表账号具备推理权限——部分账号可以列出模型，但首次发送消息时仍可能因登录失效、订阅或账号访问受限返回 `AUTH_REQUIRED`（`-32000` / `model_authorization_failed`）。
+
+模型选择器会动态展示 CLI 宣告的模型及其各自的思考强度档位（例如 `low`/`high`/`max` 或 `on`/`off`）；切换模型时不会把上一个模型不支持的档位带入新选择。会话默认使用 **请求批准**（`ask`）并按单次决定审批，hi harness 不会默认将 Kimi 切换到 `yolo` 模式。图片与文本附件会按 CLI 宣告的能力进行转发。
+
+Runtime 重启后，主聊和 Goal 对话会在下一轮开启新的 Kimi 会话，hi harness 会从已保存的历史记录重建上下文。旁聊可以恢复原来的原生会话。详见 [Kimi Code CLI 参考](../reference/runtimes.md#kimi-code-cli)。

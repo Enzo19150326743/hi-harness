@@ -242,6 +242,9 @@ export function createSubagentResults(options: {
                 wake: 'now',
                 displayText: '',
                 sourceRef: `subagent:${record.activity.childThreadId}:${result.nativeId}`,
+                ...(record.activity.parentRunId
+                  ? { parentRunId: record.activity.parentRunId }
+                  : {}),
                 trigger: {
                   kind: 'platform',
                   sourceId: id,

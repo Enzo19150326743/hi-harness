@@ -69,6 +69,7 @@ const promptTransformResult = z.strictObject({
 const capabilities: readonly PluginCapability[] = [
   'hooks:listen',
   'tools:register',
+  'devices:invoke',
   'events:read',
   'channels:deliver',
   'channels:invoke',
@@ -315,7 +316,24 @@ export function createPluginHost(deps: PluginHostDependencies): PluginHost {
         ? entry.trial.transaction(operation)
         : host.wrapStorage(deps.storage).transaction(context, operation);
     }
+    const openDevices = deps.devices;
+    let client: import('./api.js').PluginDeviceClient | undefined;
+    function devices() {
+      granted('devices:invoke');
+      const context = caller(entry);
+      if (context.delegationRef !== undefined || context.principalId !== context.scope.accountId)
+        throw new ApplicationError('forbidden', 'Device calls require the account owner');
+      return (client ??= openDevices!(context, manifest.id, generation.signal));
+    }
     const api: PluginHostContext = {
+      ...(openDevices &&
+        manifest.capabilities?.includes('devices:invoke') && {
+          devices: {
+            list: (options) => tracked(entry, () => devices().list(options)),
+            invoke: (id, action, signal) =>
+              tracked(entry, () => devices().invoke(id, action, signal)),
+          },
+        }),
       resources: activationResources(
         entry.cleanups,
         generation.signal,

@@ -70,7 +70,17 @@ export default {
 
 ### 声明 Runtime 兼容范围
 
-`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.1.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+`hhPlugin.runtimeApi` 接受 npm SemVer 范围，当前 Runtime 插件 API 版本为 `1.2.0`。根据插件调用的宿主 API 填写。桌面版本、npm SDK 版本和插件自身版本分别维护。旧包省略此字段可沿用已有行为。
+
+使用设备执行器的插件声明 Runtime API `^1.2.0`，并在包权限和清单能力中加入 `devices:invoke`。在插件激活期间，`context.devices?.list()` 仅返回当前账号和助手下、适配器名与插件 ID 一致的在线设备。将返回的临时 ID 传给 `context.devices.invoke(id, action, signal)`。重连后重新获取 ID。操作超时后先观察结果，避免重复执行。
+
+调用 `list({ includePaired: true })` 还可查看当前账号已配对、尚无匹配执行器连接的 Android 和 iOS 设备。这些条目的 `connected` 为 `false`，ID 仅用于展示。`online` 字段存在时表示手机是否连上 Runtime。向已连接的执行器发送只读的 `status` 请求不会占用设备。
+
+使用 `hi-cua` 1.4.0 和升级后的 Android 或 iOS 模拟器适配器时，发送 `{ type: 'observe' }` 查看当前屏幕，或发送 `{ type: 'windows' }` 只取窗口信息。观察结果或窗口条目会返回实际的 `appId`、`windowId`、`width` 和 `height`。输入操作带上这两个 ID。跨应用跳转后，先重新观察，再向新应用输入。定向观察仍需传入两个 ID，Mac 始终要求指定窗口。
+
+`open` 超时后先查看 `foregroundAppId` 和 `windows`。移动端可以直接发送 `{ type: 'key', key: 'home' }`，无需指定窗口。Android 还支持 `back` 和 `recents`。打开 `com.hiharness.mobile` 可以切回小嗨，禁止观察或操作小嗨内部界面。iOS 模拟器配置的应用白名单也适用于主屏幕。
+
+`hi-cua` 执行器支持在 `x`、`y` 处双击（`double_click`）和长按（`long_press`），也支持在已观察窗口内的两点间滑动（`swipe`）和拖拽（`drag`）。例如，`{ type: 'swipe', appId, windowId, fromX: 100, fromY: 300, toX: 100, toY: 80 }` 表示向上滑动，坐标以窗口左上角为原点，使用逻辑尺寸。在 Mac 上，这会让后台窗口向下滚动。插件按顺序逐个发送连续动作，每次确认结果后再发下一步。
 
 从 registry 安装或更新时，Runtime 在下载压缩包前检查版本元数据，并在导入 JavaScript 前复核包内声明。候选版本不兼容时，保留已装版本、配置和启停状态；首次安装则不会注册插件。`hh update --check` 返回 `incompatible_runtime`，附带要求的范围和当前宿主 API 版本。格式无效的范围也会被拒绝。
 
@@ -358,6 +368,6 @@ export const mount = mediaModelForm({
 });
 ```
 
-OpenAI 兼容网关可以直接使用默认模型发现和传输。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`；回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
+默认模型发现逻辑读取 OpenAI 兼容网关的 `data[].id` 或 Codex 目录的 `models[].slug`。两种列表同时存在时，优先使用 `data`。选择器会优先显示 `display_name`，请求仍使用模型 ID。目录接口不同时，在 `registerMediaModelSettings` 第四个参数传入 `{ discoverModels }`。回调接收 `baseUrl`、已解析的 `apiKey`、`kind` 和 `AbortSignal`，返回模型 ID（支持部署别名），或返回 `undefined` 回退到默认发现逻辑。
 
 私有语音协议可通过 `registerSpeechInput` 第三个参数注入 `sampleRate`、`supportsRealtime`、`openTranscription`、`transcribeFile`，通过 `registerSpeechOutput` 第三个参数的 `synthesizeSpeech` 适配 TTS 和设置内试听。适配器接收 `SpeechConnection` 与取消信号，流式实现返回 `TranscriptionStream`，必须响应取消。SDK 继续负责已认证路由、调用者隔离、分块限制和会话清理。图片生成保留在图片插件的 provider handler；Agent 工具也应复用同一套下游适配器。

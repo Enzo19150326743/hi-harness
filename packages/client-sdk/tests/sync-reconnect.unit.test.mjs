@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createSyncConnection } from '../dist/index.js';
+import { watchChat } from '../dist/chat-sync.js';
 
 const caughtUp = (cursor) => ({ type: 'caught_up', cursor });
 const failure = (code) => ({ type: 'error', code, message: 'Sync stopped', requestId: 'test' });
@@ -233,3 +234,71 @@ test('failed opens back off to five seconds and a ready frame resets the delay',
   await advance(t, 1);
   assert.equal(attempts.length, 8);
 });
+
+test('manual recovery replaces one socket, retaining only committed cursors and cancelling backoff', async (t) => {
+  const { attempts, connection, states } = fixture(t);
+  const first = attempts[0];
+  first.receiver.message(ready);
+  first.receiver.message(caughtUp('stream:2'));
+  await setImmediate();
+  first.receiver.close();
+  await setImmediate();
+  connection.reconnectNow();
+  assert.equal(first.closes, 1);
+  assert.equal(attempts[1].cursor, 'stream:2');
+  first.receiver.message(caughtUp('stream:99'));
+  attempts[1].receiver.message(ready);
+  await advance(t, 6000);
+  assert.equal(attempts.length, 2);
+  assert.equal(connection.cursor(), 'stream:2');
+  assert.equal(states.at(-1), 'connected');
+  connection.close();
+  connection.reconnectNow();
+  assert.equal(attempts.length, 2);
+});
+
+test('explicit retry can recover after an auth failure without scheduling automatic auth loops', async (t) => {
+  const { attempts, connection, states } = fixture(t);
+  attempts[0].receiver.message(failure('unauthenticated'));
+  await advance(t, 10000);
+  assert.equal(attempts.length, 1);
+  assert.equal(states.at(-1), 'disconnected');
+  connection.reconnectNow();
+  attempts[1].receiver.message(ready);
+  await setImmediate();
+  assert.equal(states.at(-1), 'connected');
+});
+
+for (const state of ['disconnected', 'reconnecting']) {
+  test(`reconnecting ignores a snapshot started before ${state}`, async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = Promise.withResolvers();
+    const seen = [];
+    let callbacks;
+    let reads = 0;
+    const watcher = watchChat(
+      {
+        connect(options) {
+          callbacks = options;
+          return { close() {} };
+        },
+      },
+      'chat',
+      {
+        onState() {},
+        onSnapshot(snapshot) {
+          seen.push(snapshot.cursor);
+        },
+      },
+      async () => (++reads === 1 ? first.promise : { cursor: 'new' }),
+    );
+    t.after(() => watcher.close());
+    watcher.refresh();
+    await advance(t, 25);
+    callbacks.onState(state);
+    callbacks.onState('connected');
+    first.resolve({ cursor: 'old' });
+    await advance(t, 25);
+    assert.deepEqual(seen, ['new']);
+  });
+}

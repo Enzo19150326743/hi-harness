@@ -24,6 +24,12 @@ v1.3.0 支持通过以下接口分别管理 Antigravity 和 Gemini CLI 的 Gemin
 
 旧版本可能在准备超时后结束轮次。这些失败消息会带有 `preparationTimedOut: true`，仍需执行时请手动重发。两种标记都不能作为交付结果不确定时重放请求的依据。
 
+## 登录 WorkBuddy
+
+通过 `GET /v1/harness-installations/workbuddy/status` 检查安装。安装或更新 CLI 时，本机管理员可调用 `POST /v1/harness-installations/workbuddy/install` 或客户端 SDK 的 `installHarness('workbuddy')`。每次安装都会解析 npm 的 `latest` 标签，成功后返回已验证的 CLI 版本。查询状态不会触发更新。服务在正式目录验证新入口后才切换版本，升级失败时保留原入口。另行通过 `POST /v1/harness-installations/workbuddy/configure` 发起登录。使用客户端 SDK 时调用 `startWorkBuddyLogin()`。已有有效登录态时，模型发现成功后返回 `completed`。收到 `started` 时，将返回的 `authorizationUrl` 显示为浏览器链接，轮询 `harnessSetupStatus('workbuddy')`，直到 `actionPending` 变为假。请勿将链接写入日志或持久化存储。调用 `cancelWorkBuddyLogin()` 可以取消正在进行的登录。登录状态只对应当前 CLI 入口。重启后读取状态会检查已有凭据，不会启动交互式登录。若无法验证旁聊保存的原生会话，聊天状态会报告 `runtime_session_validation_unavailable`，服务不会发送本轮提示。
+
+服务启动检测到的 CLI，通过带密码的本机回环 HTTP 连接。Runtime 重启后，主聊和 Goal 聊天从 hi harness 的历史消息重建上下文。只有旁聊（`purpose === 'history'`）会通过 ACP `session/load` 续接已保存的 `nativeSessionId`。驱动在发送消息前确认模型和推理强度。恢复失败时向调用方返回错误。连接中断后驱动不会自动重发消息。
+
 ## 发送聊天图片
 
 桌面端新建旁聊时，第一条消息可以只发图片。没有配文时，Runtime 用第一个附件的文件名作为标题。重试同一次发送时，沿用草稿和消息的 ID，并保留手动设置的标题。
@@ -214,3 +220,23 @@ const { draft } = await client.previewIdea(idea, crypto.randomUUID(), {}, 'zh-CN
 切换会保留会话 ID 和已保存的消息。如果最近的原生会话使用了其他配置或驱动，下一轮会新建原生会话，并附上最近最多 36,000 个字符的聊天记录。记录更长时，Runtime 还会在其数据目录下提供只读快照，最多保留最近 1,000,000 个字符。在其他配置上运行一轮后再切回，也会新建原生会话。
 
 当会话跨越多个 Runtime 时，单个原生会话无法核对完整记录，因此无法使用原生复制和分支操作。
+
+## 管理独立的 Linux Runtime
+
+本机使用时保留默认回环监听。独立部署时，可信私网可设置 `HH_GATEWAY_EXPOSURE=lan`，HTTPS 反向代理后可用 `trusted-proxy`。用 `HH_PUBLIC_URL` 指定完整源地址，并提供至少 32 个字符的随机管理员密钥。详见 [Linux 部署指南](https://github.com/hi-harness/hi-harness/tree/main/deploy/linux-sandbox)。
+
+如需出站代理，在启动 Compose 前设置以下变量。多实例示例同样适用，未配置时默认直连。
+
+```sh
+export HTTP_PROXY=http://proxy.example.com:3128
+export HTTPS_PROXY=http://proxy.example.com:3128
+export NO_PROXY=api.example.com
+```
+
+也支持小写变量，代理地址优先取大写。只设置一个地址时，HTTP 和 HTTPS 共用该地址。也可用 `HH_OUTBOUND_PROXY` 指定默认代理，设为 `off` 或 `none` 可关闭代理。启动脚本合并大小写两份绕过列表，始终让健康检查和登录回调直连回环地址。配置代理后，Runtime 的 fetch 会启用 Node 环境变量代理。修改后请重建容器。工具能读取这些变量，请勿在共享配置中写入凭据。
+
+从 `GET /v1/status` 读取 `codexBrowserAuth` 能力。管理员向 `POST /v1/harness-installations/codex/oauth` 提交 `start`，在浏览器授权后用同一 flowId 和授权码或完整回调地址提交 `complete`，或用 `cancel` 取消。设备会话和 Direct 连接不能管理主机。
+
+显示登录或注销入口前，请检查所选配置的 `browserAuthSupported`。复用宿主登录时，远端不能修改宿主账号或其快照目录中的账号。远端 Codex 历史默认使用当前配置的主目录，可通过 `codexHistoryHome` 单独指定。
+
+复用宿主登录必须显式指定 `codexHome`。只有开启 `reuseLocalCodexLogin: true` 时才能设置 `localCodexAccountKey`。宿主账号与绑定账号不匹配时，连接会被拒绝。

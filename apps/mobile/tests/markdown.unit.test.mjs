@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Lexer } from 'marked';
+import { codeRuns } from '@hi-harness/client-sdk/code';
 import {
   linkedArtifact,
   parseMarkdownBlocks,
@@ -8,6 +10,17 @@ import {
   tableColumns,
   sameBlock,
 } from '../dist/ui/markdown.js';
+
+test('mobile fences preserve nested code and leave other Marked lexers unchanged', () => {
+  const source = '> ~~~~md\n> a  \n> ~~~~`\n> \n> \t~~~~~\t\n> After';
+  const original = Lexer.lex(source);
+  const [quote] = parseMarkdownBlocks(source);
+  assert.deepEqual(quote.blocks, [
+    { type: 'code', language: 'md', code: 'a  \n~~~~`\n' },
+    { type: 'paragraph', text: 'After' },
+  ]);
+  assert.deepEqual(Lexer.lex(source), original);
+});
 
 test('tables interrupt prose, keep escaped and inline pipes, and align missing cells', () => {
   const [text, table] = parseMarkdownBlocks(
@@ -39,6 +52,29 @@ test('streamed code remains literal and complete Markdown blocks can be reused',
   assert.ok(sameBlock(before[1], after[1]));
   assert.equal(after[1].code, '  ![file](./image.png)\n|a|b|\n|---|---|');
   assert.equal(sameBlock(after[2], before[0]), false);
+});
+
+test('streamed code keeps indentation, blank lines and literal markup through highlighting', () => {
+  const code = '  const label = "<script>🧭 & 中文";  \n\n\t// *not bold*\n';
+  const opening = '~~~Ts title="demo.ts"\n';
+  const [partial] = parseMarkdownBlocks(opening + code.slice(0, 18));
+  const [complete] = parseMarkdownBlocks(opening + code + '\n~~~');
+  for (const block of [partial, complete]) {
+    const runs = codeRuns(block.language, block.code);
+    assert.equal(runs.map((run) => run.text).join(''), block.code);
+    assert.equal(runs.find((run) => run.text === 'const').tone, 'keyword');
+  }
+  assert.equal(complete.code, code);
+  assert.equal(codeRuns('ps1', 'Write-Output 42')[0].tone, 'name');
+  assert.equal(codeRuns('py', 'return 0')[0].tone, 'keyword');
+  assert.equal(codeRuns('diff', '+added\n-removed')[0].tone, 'string');
+});
+
+test('untagged, unknown and expensive code stays plain', () => {
+  for (const language of ['', '__proto__', 'custom', 'js'.repeat(500)])
+    assert.equal(codeRuns(language, 'const n = 1'), undefined);
+  assert.equal(codeRuns('js', 'const value = 1;'.repeat(120)), undefined);
+  assert.equal(codeRuns('js', 'const value = ' + 'x'.repeat(12_000)), undefined);
 });
 
 test('bold text preserves inline code and the text on both sides', () => {

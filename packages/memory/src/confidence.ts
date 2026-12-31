@@ -71,3 +71,8 @@ export function independentSources(previous: MemoryDocument, sources: readonly M
   const seen = new Set(previous.sources.flatMap(sourceKeys));
   return sources.filter((source) => !sourceKeys(source).some((key) => seen.has(key)));
 }
+
+export function unseenMessages(previous: MemoryDocument, sources: readonly MemorySource[]) {
+  const seen = new Set(previous.sources.flatMap((s) => [s.sourceId, s.sourceRef]));
+  return sources.filter((s) => !seen.has(s.sourceId) && (!s.sourceRef || !seen.has(s.sourceRef)));
+}

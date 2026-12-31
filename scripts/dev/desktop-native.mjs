@@ -13,6 +13,11 @@ import {
   watchFiles,
   watchSources,
 } from './watch.mjs';
+import {
+  computerUseSources,
+  computerUseHeader,
+  computerUseNotices,
+} from '../build/macos-computer-use.mjs';
 import { editionSource, nativeChannels } from '../build/macos-distribution.mjs';
 import { root } from './workspaces.mjs';
 import { distribution, distributionRoot } from './distribution.mjs';
@@ -26,12 +31,18 @@ const directory = join(root, '.runtime/desktop-dev');
 const app = join(directory, 'HHDevelopment.app');
 const staging = join(directory, 'staging/HHDevelopment.app');
 const binary = 'Contents/MacOS/HHCollector';
+// A hardened app needs a shared signing team to load a bundled third-party SDK.
+const signingIdentity = process.env.HH_DESKTOP_SIGN_IDENTITY?.trim() || '-';
 const configFile = join(directory, 'desktop.json');
 const hashFile = join(directory, 'native-build.sha256');
 const tsc = join(root, 'node_modules/typescript/bin/tsc');
 const nativeDirectories = ['apps/desktop/native'].map((path) => join(root, path));
 const brandingSources = ['apps/desktop/public/hh-app-icon.png'].map((path) => join(root, path));
 const nativeSources = [
+  ...computerUseSources,
+  computerUseHeader,
+  computerUseNotices,
+  'scripts/build/macos-computer-use.mjs',
   'apps/desktop/native/CollectorApp.swift',
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/CollectorQueue.swift',
@@ -124,6 +135,7 @@ const loop = createRestartLoop({
         catalogFile,
         ...brandingSources,
         join(root, 'scripts/build/macos-collector.mjs'),
+        join(root, 'scripts/build/macos-computer-use.mjs'),
       ],
       async (file) => {
         // The Runtime watcher applies Profile changes. Keep the window and its
@@ -179,7 +191,7 @@ const loop = createRestartLoop({
         .map(({ id }) => [id, resolve(dirname(settings.ingestionFile), ingestion[id].directory)]),
     );
     connectionDigest = createHash('sha256').update(text).digest('hex');
-    const hash = createHash('sha256');
+    const hash = createHash('sha256').update(signingIdentity);
     for (const file of nativeSources) {
       const content = await readFile(file);
       hash.update(content);
@@ -200,7 +212,7 @@ const loop = createRestartLoop({
       !(await runCommand(process.execPath, [
         'scripts/build/macos-collector.mjs',
         staging,
-        '-',
+        signingIdentity,
         '--development',
         '--dev-server',
       ]))
@@ -320,7 +332,7 @@ try {
     closeSourceWatch = watchSources(
       nativeDirectories,
       () => loop.request(),
-      (file) => file.endsWith('.swift'),
+      (file) => file.endsWith('.swift') || file.endsWith('.h'),
     );
     const settings = await devSettings();
     closeConfigWatch = watchFiles(
@@ -330,6 +342,7 @@ try {
         catalogFile,
         ...brandingSources,
         join(root, 'scripts/build/macos-collector.mjs'),
+        join(root, 'scripts/build/macos-computer-use.mjs'),
       ],
       () => loop.request(),
     );

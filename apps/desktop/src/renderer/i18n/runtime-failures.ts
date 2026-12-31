@@ -24,3 +24,12 @@ export const failureMessages: Record<RuntimeFailureReason, MessageKey> = {
   image_input_limit: 'desktop.chat.imageInputLimit',
   image_input_unsupported: 'desktop.chat.imageInputUnsupported',
 };
+
+export const workBuddyFailures: Partial<Record<RuntimeFailureReason, MessageKey>> = {
+  model_authorization_failed: 'desktop.chat.workBuddyAuth',
+  runtime_preparation_failed: 'desktop.chat.workBuddySetup',
+  runtime_session_validation_unavailable: 'desktop.chat.workBuddyHistory',
+  model_request_rejected: 'desktop.chat.workBuddyModel',
+  runtime_connection_lost: 'desktop.chat.workBuddyLost',
+  runtime_timeout: 'desktop.chat.workBuddyLost',
+};

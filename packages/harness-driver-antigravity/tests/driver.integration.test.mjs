@@ -43,6 +43,15 @@ function createScriptedHarness(overrides = {}) {
   });
 }
 
+test('signed-out ACP discovery returns an empty catalog without caching an error', async () => {
+  const harness = createScriptedHarness({ commandArgs: [fixture, 'acp', '--signed-out'] });
+  try {
+    assert.deepEqual(await harness.listModels(), []);
+  } finally {
+    await harness.dispose();
+  }
+});
+
 async function waitForEvent(handle, predicate) {
   for await (const event of handle.events()) {
     if (predicate(event)) return event;
@@ -1436,6 +1445,33 @@ for (const [target, reported, config, expected] of [
       assert.equal((await harness.run(session.id, 'Next')).status, 'completed');
   });
 }
+
+test('Antigravity rejects a disconnect during the before hook without leaving a pending run', async (t) => {
+  let client;
+  class DisconnectableDriver extends AntigravityDriver {
+    async launchClient(options) {
+      const started = await super.launchClient(options);
+      client = started.client;
+      return started;
+    }
+  }
+  const driver = new DisconnectableDriver({
+    cwd: process.cwd(),
+    command: process.execPath,
+    commandArgs: [fixture, 'acp'],
+  });
+  const harness = new Harness(driver);
+  t.after(() => harness.dispose());
+  harness.mount({
+    id: 'disconnect',
+    version: '1',
+    hooks: { 'run.before': () => client.stop() },
+  });
+  const session = await harness.createConversation();
+  await assert.rejects(harness.run(session.id, 'unsent'), /runtime_connection_lost/);
+  assert.equal(harness.getSession(session.id).outcomeUnknown, false);
+  await harness.closeSession(session.id);
+});
 
 test('A late stale-model rejection cannot retire a worker running another prompt', async (t) => {
   const gate = Promise.withResolvers();

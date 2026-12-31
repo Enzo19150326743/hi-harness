@@ -625,6 +625,32 @@ function applyEntityPut(
       const [tenantId, accountId, agentId] = requireDataScope(m.scope, 'memory_document');
       const memoryId = typeof s['memoryId'] === 'string' ? s['memoryId'] : keyString(m.key);
       const keywordVersion = s['keywordVersion'] != null ? String(s['keywordVersion']) : '';
+      // The planner verified an exact legacy fingerprint. Keep facts, vectors and review
+      // decisions in the same transaction as the document and job profile change.
+      if (typeof s['adoptGraphFrom'] === 'string') {
+        const from = s['adoptGraphFrom'];
+        const to = asString(s['graphProfile'], 'memory_document.graphProfile');
+        prepareCached(
+          db,
+          `UPDATE memory_graph SET profile=?
+          WHERE tenant=? AND account=? AND agent=? AND memory_id=? AND revision=? AND profile=?`,
+        ).run(
+          to,
+          tenantId,
+          accountId,
+          agentId,
+          memoryId,
+          asNumber(s['revision'], 'memory_document.revision'),
+          from,
+        );
+        if (s['adoptGraphLinks'] === true) {
+          for (const table of ['memory_entity_links', 'memory_fact_links'])
+            prepareCached(
+              db,
+              `UPDATE OR IGNORE ${table} SET profile=? WHERE tenant=? AND account=? AND agent=? AND profile=?`,
+            ).run(to, tenantId, accountId, agentId, from);
+        }
+      }
       prepareCached(
         db,
         `INSERT INTO memory_documents (

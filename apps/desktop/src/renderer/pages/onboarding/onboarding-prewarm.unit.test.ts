@@ -65,8 +65,11 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
     { kind: 'claude-code', desktopMain: undefined },
     { kind: 'antigravity', desktopMain: undefined },
     { kind: 'gemini', desktopMain: undefined },
+    { kind: 'workbuddy', desktopMain: undefined },
     { kind: 'dsh', desktopMain: undefined },
     { kind: 'qwen-code', desktopMain: undefined },
+    { kind: 'trae', desktopMain: undefined },
+    { kind: 'kimi', desktopMain: undefined },
   ];
   const calls: Array<{
     kind: RuntimeKind | undefined;
@@ -107,6 +110,27 @@ test('beginAgentScan batches /v1/runtime-profiles?view=selection and falls back 
   ]);
   assert.deepEqual(fallback.profiles, [codex]);
   assert.deepEqual(fallback.failedKinds, ['pi']);
+});
+
+test('beginAgentScan discovers Kimi when it is the only ready runtime', async () => {
+  const kimi = profile('kimi', 'kimi', 'ready');
+  const calls: Array<{
+    kind: RuntimeKind | undefined;
+    desktopMain: boolean | 'selection' | undefined;
+  }> = [];
+  const scan = beginAgentScan('scan-kimi-only', false, {
+    readProfiles: async (kind, desktopMain) => {
+      calls.push({ kind, desktopMain });
+      if (kind === 'kimi' || kind === undefined) return [kimi];
+      return [];
+    },
+    readInstallations: installations,
+  });
+  await Promise.all(scan.catalog.map(({ read }) => read));
+  await setImmediate();
+  assert.ok(calls.some((call) => call.kind === 'kimi' && call.desktopMain === undefined));
+  assert.deepEqual(scan.profiles, [kimi]);
+  assert.deepEqual(scan.failedKinds, []);
 });
 
 test('maybePrewarmStep2Codex gates and dedupes per identity', async () => {
@@ -238,4 +262,42 @@ test('resolveSetupProfile and prewarmSetupCodex follow selection precedence and 
     }),
     { didPrewarm: false, events: [] },
   );
+});
+
+test('remote onboarding keeps independent Codex profiles selectable when a sibling needs login', async () => {
+  window.__hhRemoteGateway = true;
+  try {
+    for (const ids of [
+      ['A', 'B'],
+      ['B', 'A'],
+    ]) {
+      const scan = beginAgentScan('remote', true, {
+        readProfiles: async (kind) => (kind ? [] : ids.map((id) => profile(id, 'codex'))),
+        readInstallations: installations,
+        readCodexStatus: async (profileId) => {
+          const signedIn = profileId === 'A';
+          return {
+            state: signedIn ? 'ready' : 'login',
+            signedIn,
+            detail: '',
+            version: '',
+            path: 'custom',
+            canInstall: false,
+            accountManageable: true,
+            usingLocalAccount: signedIn,
+            preferLocalAccount: false,
+            remoteStatus: {
+              cliAvailability: 'available',
+              loginStatus: signedIn ? 'localChatgpt' : 'signedOut',
+            } as import('@hi-harness/contracts').CodexInstallationStatus,
+          };
+        },
+      });
+      const statuses = await scan.codex;
+      assert.equal(statuses?.get('A')?.state, 'ready');
+      assert.equal(statuses?.get('B')?.state, 'login');
+    }
+  } finally {
+    delete window.__hhRemoteGateway;
+  }
 });

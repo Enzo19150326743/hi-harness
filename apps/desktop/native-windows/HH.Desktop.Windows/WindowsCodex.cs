@@ -37,18 +37,21 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
         job.Dispose();
     }
 
-    internal async Task<string?> Handle(string json, Action<JsonElement?> progress)
+    internal async Task<string?> Handle(string json, Action<JsonElement?> progress,
+        Func<string, string, CancellationToken, Task<bool>>? chooseCli)
     {
         using var input = JsonDocument.Parse(json);
         var value = input.RootElement;
         var method = value.GetProperty("method").GetString();
-        if (method is not ("changeCodexAccount" or "loginCodex" or "cancelCodexLogin")) throw new InvalidDataException();
+        if (method is not ("changeCodexAccount" or "loginCodex" or "cancelCodexLogin" or "chooseCodexCli"))
+            throw new InvalidDataException();
         using var scope = new CancellationTokenSource();
         void Reset() => scope.Cancel();
         ScopeChanged += Reset;
         bool acquired = false;
         try {
-            await requireIdentity(value.GetProperty("identity").GetString(), scope.Token);
+            var identity = value.GetProperty("identity").GetString() ?? throw new OperationCanceledException();
+            await requireIdentity(identity, scope.Token);
             if (method == "cancelCodexLogin") {
                 codexLogin?.Cancel();
                 return null;
@@ -56,6 +59,11 @@ internal sealed class WindowsCodex(string data, string resources, string node, s
             if (changingCodex) throw new InvalidOperationException("conflict");
             acquired = changingCodex = true;
             using var ready = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(data, "desktop-ready.json")));
+            if (method == "chooseCodexCli") {
+                if (chooseCli == null) throw new InvalidDataException();
+                var token = ready.RootElement.GetProperty("windowsCodexPickerToken").GetString() ?? throw new InvalidDataException();
+                return await chooseCli(identity, token, scope.Token) ? "true" : null;
+            }
             bool canApply = applyCodex != null && ready.RootElement.TryGetProperty("canApplyCodex", out var capability)
                 && capability.ValueKind == JsonValueKind.True;
             bool change = method == "changeCodexAccount";

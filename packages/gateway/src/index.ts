@@ -1,4 +1,5 @@
 export type * from './api.js';
+export { createDeviceExecutors } from './device-executors.js';
 export {
   directRootPath,
   isDirectAccessRouteAllowed,

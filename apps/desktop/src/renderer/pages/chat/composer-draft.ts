@@ -51,7 +51,7 @@ export class ConversationDrafts {
     return true;
   }
 
-  hasDraftOutside(id: string) {
+  hasDraftOutside(id?: string) {
     for (const [key, draft] of this.entries) {
       if (key !== id && hasVisibleDraft(draft)) return true;
     }
