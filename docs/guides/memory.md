@@ -30,7 +30,7 @@ Open **Memory → Memory library** to see the result. Forgetting a saved entry r
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
 
-If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
+If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. Moving the check to a different group counts as a change even if you keep the same wording. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
 
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
 

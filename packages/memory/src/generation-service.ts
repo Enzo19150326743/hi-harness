@@ -188,8 +188,13 @@ function recentUserSources(sources: readonly MemorySource[]): MemorySource[] {
 }
 
 // Ignore metadata-only edits and a repeated confirmation of the same criterion.
-export function eventCheckVersion(scope: string | undefined, text: string) {
-  return fingerprint([scope, text]);
+export function eventCheckVersion(
+  scope: string | undefined,
+  text: string,
+  group?: MemoryDocument['checkGroup'],
+) {
+  // Preserve existing unscoped fingerprints. A new group can reuse the exact same wording.
+  return fingerprint(group === undefined ? [scope, text] : [scope, text, group]);
 }
 
 function retiredCheck(state: MemoryState | undefined, id: string) {
@@ -233,7 +238,7 @@ export async function changedEventCheck(
     !!doc &&
     (doc.type !== 'user' ||
       !currentFollowup(doc, now) ||
-      eventCheckVersion(doc.checkScope, doc.content) !== version)
+      eventCheckVersion(doc.checkScope, doc.content, doc.checkGroup) !== version)
   );
 }
 

@@ -18,6 +18,7 @@ type RelatedInput = {
   messageId?: string;
   memoryId?: string;
   checkScope?: string;
+  followupGroup?: string;
   /** Confirms locator equality only. It does not verify the sender or approve an action. */
   matchedUserSource?: string;
 };
@@ -145,6 +146,7 @@ async function selectMainInputs(
                 : 'group',
             }),
           ...(checkScope ? { checkScope } : {}),
+          ...(checkScope && input.followupGroup ? { followupGroup: input.followupGroup } : {}),
           ...(memoryId ? { memoryId } : {}),
         },
       });
@@ -157,10 +159,10 @@ async function selectMainInputs(
 }
 
 // An observation cites its document. A project check cites only the user's
-// message in model input. Keep its document identity on the host.
+// message in model input. Keep document and group identities on the host.
 function visibleLead(input: RelatedInput) {
   if (!input.checkScope) return input;
-  const { memoryId: _document, ...visible } = input;
+  const { memoryId: _document, followupGroup: _group, ...visible } = input;
   return visible;
 }
 
@@ -202,18 +204,19 @@ export async function mainEventFollowup(
     },
   });
   const deliveryId = input.eventBatch.batch_id;
-  const eventChecks = related.flatMap(({ messageId, memoryId, request_id, checkScope, text }) =>
-    messageId && memoryId && checkScope
-      ? [
-          {
-            deliveryId,
-            messageId,
-            memoryId,
-            eventId: eventIdFromRequestId(request_id),
-            version: eventCheckVersion(checkScope, text),
-          },
-        ]
-      : [],
+  const eventChecks = related.flatMap(
+    ({ messageId, memoryId, request_id, checkScope, text, followupGroup }) =>
+      messageId && memoryId && checkScope
+        ? [
+            {
+              deliveryId,
+              messageId,
+              memoryId,
+              eventId: eventIdFromRequestId(request_id),
+              version: eventCheckVersion(checkScope, text, followupGroup),
+            },
+          ]
+        : [],
   );
   const query = actions
     .filter(({ event }) => related.some((match) => match.request_id === event.request_id))
