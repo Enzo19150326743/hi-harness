@@ -519,6 +519,37 @@ describe('TransactionRecorder conversation overlay order, joins, latestHumanAt, 
     });
   });
 
+  it('excludes cancelled preparations before the history anchor in both reads', async () => {
+    await withManager(async (manager, ctx) => {
+      const conversationId = 'cancelled-preparation';
+      const read = async (tx) =>
+        (
+          await tx.conversationRows({
+            kind: 'work',
+            conversationId,
+            historyExceptionsAfter: 'current',
+          })
+        ).map((row) => row.id);
+      const pending = await manager.transaction(ctx, async (tx) => {
+        for (const id of ['stopped', 'dispatched', 'current']) {
+          await tx.put('conversation-work', {
+            id,
+            expectedRevision: null,
+            value: {
+              phase: 'settled',
+              cancelRequested: id !== 'current',
+              ...(id === 'dispatched' ? { requestRef: 'sent' } : {}),
+              view: { conversationId, state: id === 'current' ? 'succeeded' : 'cancelled' },
+            },
+          });
+        }
+        return read(tx);
+      });
+      assert.deepEqual(pending, ['stopped']);
+      assert.deepEqual(await manager.transaction(ctx, read), pending);
+    });
+  });
+
   it('treats delete-and-reinsert conversation-work puts as appended insertions matching post-commit SQLite order', async () => {
     await withManager(async (manager, ctx) => {
       const convId = 'conv-work-reinsert';

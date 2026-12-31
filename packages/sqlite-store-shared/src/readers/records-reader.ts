@@ -292,8 +292,10 @@ function queryConversationRows(
         const exceptional = `json_extract(value,'$.background') IS NOT NULL OR json_extract(value,'$.outcomeUnconfirmed')=1 OR ${unfinished}`;
         add(`(${exceptional} OR json_extract(value,'$.view.state')='cancelled')`);
         index = 'records_chat_work_history_exceptions';
+        // A stopped preparation never advanced the accepted input cursor.
+        const stoppedBeforeDispatch = `json_extract(value,'$.cancelRequested')=1 AND json_extract(value,'$.requestRef') IS NULL`;
         add(
-          `(${exceptional} OR rowid>(
+          `(${exceptional} OR (${stoppedBeforeDispatch}) OR rowid>(
             SELECT rowid FROM ${table} WHERE ${OWNER} AND collection='conversation-work' AND id=?))`,
           ...scope,
           query.historyExceptionsAfter,
