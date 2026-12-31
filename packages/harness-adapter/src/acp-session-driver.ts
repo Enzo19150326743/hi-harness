@@ -1623,9 +1623,19 @@ export abstract class AcpSessionDriver implements DriverPort {
       }
       promptStart = text.length;
     };
-    const invoke: ToolInvoker = (...args) => {
+    const invoke: ToolInvoker = async (name, input, callId) => {
       replaySafe = false;
-      return callTool(...args);
+      // Some peers omit ACP tool updates. Only actual execution counts as progress,
+      // so rejected requests and cached replies cannot keep a stalled turn alive.
+      let started = false;
+      try {
+        return await callTool(name, input, callId, () => {
+          started = true;
+          if (!run.cancelled) run.activity();
+        });
+      } finally {
+        if (started && !run.cancelled) run.activity();
+      }
     };
     const activeNativeTools = new Map<string, { name: string }>();
 
