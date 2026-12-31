@@ -127,6 +127,20 @@ test('Gemini driver routes ACP permission requests and supports cancellation & l
   await harness2.closeSession(resumed.id);
 });
 
+test('Gemini reports a lost connection when stdout ends mid-reply before the process exits', async (t) => {
+  const harness = createScriptedHarness({ timeoutMs: 5000 });
+  t.after(() => harness.dispose());
+
+  const session = await harness.createConversation();
+  const result = await harness.run(session.id, 'TRUNCATED_REPLY');
+  assert.equal(result.status, 'unknown');
+  assert.equal(result.failureReason, 'runtime_connection_lost');
+  assert.match(result.text, /echo=TRUNCATED_REPLY$/);
+  assert.ok(result.nativeId);
+  assert.equal(harness.getSession(session.id).pendingRunId, result.nativeId);
+  await assert.rejects(harness.run(session.id, 'NEXT'), /reconciliation/);
+});
+
 test('Gemini driver quarantines session when cancellation times out', async (t) => {
   const harness = createScriptedHarness({ timeoutMs: 250 });
   t.after(() => harness.dispose());
