@@ -8,6 +8,7 @@ export interface RuntimeLaunchInput {
   env: Record<string, string>;
   memoryEnvironment: Record<string, string>;
   storageControlToken?: string;
+  windowsCodexPickerToken?: string;
   storageStartupOperationId?: string;
   codexLogin?: {
     isolatedCodexHome?: boolean | undefined;

@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/dist
+**/.runtime
+**/.data
+**/*.tsbuildinfo
+**/*.key
+**/*.pem
+**/.env*
+**/hh.json
+**/*.sqlite*
+**/.cache
+**/.pnpm-store

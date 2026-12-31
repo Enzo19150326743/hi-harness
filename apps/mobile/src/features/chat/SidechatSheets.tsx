@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type {
-  ChatProfile,
   MessageReference,
   SessionReferenceItem,
   SessionReferenceSource,
@@ -20,100 +19,8 @@ import {
   SearchField,
   TextField,
 } from '../../ui';
-import { harnessSubtitle, sanitizeReferenceTitle } from './chat-projection';
-
-export function NewSidechatSheet({
-  visible,
-  profiles,
-  onClose,
-  onCreate,
-}: {
-  visible: boolean;
-  profiles: readonly ChatProfile[];
-  onClose(): void;
-  onCreate(profileId: string): Promise<void>;
-}) {
-  const { theme } = useTheme();
-  const { t } = useLocale();
-  const [selectedId, setSelectedId] = useState<string>('');
-  const [creating, setCreating] = useState(false);
-  const [createError, setCreateError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (visible) {
-      const ready = profiles.find((p) => p.availability === 'ready') ?? profiles[0];
-      setSelectedId(ready?.profileId ?? '');
-      setCreateError(null);
-    }
-  }, [profiles, visible]);
-
-  const handleCreate = async () => {
-    if (!selectedId || creating) return;
-    setCreating(true);
-    setCreateError(null);
-    try {
-      await onCreate(selectedId);
-      onClose();
-    } catch (error) {
-      setCreateError(
-        error instanceof Error && error.message ? error.message : t('chat.sidechat.createFailed'),
-      );
-    } finally {
-      setCreating(false);
-    }
-  };
-
-  return (
-    <AppBottomSheet visible={visible} title={t('chat.sidechat.new')} onClose={onClose}>
-      <View style={styles.content}>
-        <Text style={[theme.typography.subtext, { color: theme.colors.inkMuted }]}>
-          {t('chat.sidechat.chooseHarness')}
-        </Text>
-        <View style={styles.listBox}>
-          {profiles.map((profile, idx) => (
-            <ListRow
-              key={profile.profileId}
-              title={profile.kind}
-              subtitle={harnessSubtitle(profile)}
-              icon="harness"
-              selected={selectedId === profile.profileId}
-              showDivider={idx < profiles.length - 1}
-              onPress={() => {
-                setSelectedId(profile.profileId);
-                setCreateError(null);
-              }}
-            />
-          ))}
-        </View>
-        {createError ? (
-          <View
-            style={[
-              styles.errorBanner,
-              {
-                backgroundColor: theme.colors.dangerSoft,
-                borderRadius: theme.radius.md,
-                padding: theme.spacing.sm,
-              },
-            ]}
-          >
-            <Text style={[theme.typography.meta, { color: theme.colors.danger }]}>
-              {createError}
-            </Text>
-          </View>
-        ) : null}
-        <View style={styles.footer}>
-          <Button
-            label={t('chat.sidechat.create')}
-            variant="primary"
-            fullWidth
-            disabled={!selectedId || creating}
-            onPress={() => void handleCreate()}
-          />
-        </View>
-      </View>
-    </AppBottomSheet>
-  );
-}
+import { folderPaths, folderLabel } from './sidechat-folders';
+import { sanitizeReferenceTitle } from './chat-projection';
 
 export function SidechatActionsSheet({
   session,
@@ -180,8 +87,8 @@ export function SidechatActionsSheet({
   const move = (folderId: string | null) =>
     runAction(() => onMoveToFolder(session.conversationId, folderId));
 
-  const currentFolderName =
-    folders.find((f) => f.id === session.folderId)?.name ?? t('chat.sidechat.rootFolder');
+  const paths = folderPaths(folders);
+  const currentFolderName = folderLabel(paths, session.folderId) ?? t('chat.sidechat.rootFolder');
 
   const sheetTitle =
     mode === 'rename'
@@ -191,7 +98,19 @@ export function SidechatActionsSheet({
         : session.title;
 
   return (
-    <AppBottomSheet visible title={sheetTitle} onClose={dismiss}>
+    <AppBottomSheet
+      visible
+      title={sheetTitle}
+      onClose={dismiss}
+      onBack={
+        mode === 'menu' || busy
+          ? undefined
+          : () => {
+              setFailed(false);
+              setMode('menu');
+            }
+      }
+    >
       {failed ? (
         <Text
           accessibilityRole="alert"
@@ -261,7 +180,7 @@ export function SidechatActionsSheet({
           {folders.map((folder, idx) => (
             <ListRow
               key={folder.id}
-              title={folder.name}
+              title={folderLabel(paths, folder.id) ?? folder.name}
               icon="folder"
               selected={session.folderId === folder.id}
               showDivider={idx < folders.length - 1}
@@ -456,7 +375,7 @@ export function ReferenceChatSheet({
             />
           </View>
         ) : null}
-        <ScrollView style={styles.refScroll}>
+        <ScrollView style={styles.refScroll} keyboardShouldPersistTaps="handled">
           {loading ? (
             <LoadingState />
           ) : loadError && items.length === 0 ? (
@@ -497,9 +416,6 @@ const styles = StyleSheet.create({
   },
   hint: {
     fontSize: 13.5,
-  },
-  listBox: {
-    marginHorizontal: -20,
   },
   footer: {
     marginTop: 6,

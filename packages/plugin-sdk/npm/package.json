@@ -1,6 +1,6 @@
 {
   "name": "@hi-harness/plugin-sdk",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Author extensions, channels and plugin UIs for hi harness.",
   "license": "Apache-2.0",
   "type": "module",

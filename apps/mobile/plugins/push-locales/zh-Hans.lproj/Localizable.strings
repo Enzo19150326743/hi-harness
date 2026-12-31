@@ -1,0 +1,4 @@
+"PUSH_SPEAK_BODY" = "小嗨发来一条提醒。";
+"PUSH_PROGRESS_BODY" = "你关注的目标有新进展。";
+"PUSH_TODO_BODY" = "你有一项新待办。";
+"PUSH_CUSTOM_BODY" = "你有一条新通知。";

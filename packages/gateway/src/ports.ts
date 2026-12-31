@@ -50,11 +50,30 @@ export interface GatewayServices {
   };
   harnessInstallations?: {
     canManage(context: RequestContext, bearer: string): Promise<boolean>;
+    cancelInstall?(
+      kind: import('@hi-harness/contracts').InstallableHarnessKind,
+      attemptId: string,
+    ): Promise<boolean>;
+    progress?(): import('@hi-harness/contracts').HarnessInstallProgress[];
     codexStatus(
       context: RequestContext,
       selectedOnly?: boolean,
+      profileId?: string,
     ): Promise<import('@hi-harness/contracts').CodexInstallationStatus>;
-    configureCodex(action: 'select' | 'update', value: string): Promise<void>;
+    configureCodex(action: 'select' | 'update', value: string, pickerToken?: string): Promise<void>;
+    codexOAuth?(
+      input: import('@hi-harness/contracts').CodexOAuthRequest,
+      owner: string,
+      context: RequestContext,
+      profileId?: string,
+    ): Promise<import('@hi-harness/contracts').CodexOAuthResult>;
+    logoutCodex?(
+      context: RequestContext,
+      profileId?: string,
+    ): Promise<{
+      ok: true;
+      loginStatus: import('@hi-harness/contracts').CodexLoginStatus;
+    }>;
     status(
       kind?: import('@hi-harness/contracts').InstallableHarnessKind,
       canManage?: boolean,
@@ -67,11 +86,20 @@ export interface GatewayServices {
       context: RequestContext,
     ): Promise<import('@hi-harness/contracts').OpenCodeSetupStatus>;
     setupStatus?(
-      kind: 'dsh' | 'gemini' | 'antigravity',
+      kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity',
       canManage: boolean,
     ): Promise<import('@hi-harness/contracts').NativeCliSetupStatus>;
-    startConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
-    cancelConfigure?(kind: 'dsh'): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    startConfigure?(
+      kind: 'dsh' | 'workbuddy' | 'kimi',
+      options?: { region?: import('@hi-harness/contracts').KimiLoginRegion },
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    cancelConfigure?(
+      kind: 'dsh' | 'workbuddy' | 'kimi',
+    ): Promise<import('@hi-harness/contracts').NativeCliActionResult>;
+    antigravityLogin?(
+      input: import('@hi-harness/contracts').AntigravityLoginRequest,
+      owner: string,
+    ): Promise<import('@hi-harness/contracts').AntigravityLoginResult>;
     configureGemini?(
       input: {
         apiKey?: string;
@@ -98,6 +126,12 @@ export interface GatewayServices {
   taskConfirmations?: import('@hi-harness/contracts').TaskConfirmationService;
   sessionReferences?: import('@hi-harness/contracts').SessionReferenceService;
   chatAttachments?: GatewayChatAttachments;
+  previewMessageFile?(
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+    offset: number,
+  ): Promise<import('@hi-harness/contracts').ArtifactPreview>;
   chatInlineImages?: {
     read(
       context: RequestContext,
@@ -132,7 +166,17 @@ export interface GatewayServices {
   updates?: import('@hi-harness/notifications').GoalUpdateService;
   /** Authenticated desktop edits, including source-labelled conversation updates. */
   goalEdits?: Pick<import('@hi-harness/tools').ToolService, 'invoke'>;
+  editGoalSchedule?(
+    context: RequestContext,
+    id: string,
+    body: unknown,
+  ): Promise<import('@hi-harness/contracts').Schedule | { upcoming: string[] }>;
   scheduler?: Pick<import('@hi-harness/scheduler').SchedulerService, 'list'>;
+  scheduleRuns?(
+    context: RequestContext,
+    scheduleId: string,
+    cursor?: string,
+  ): Promise<import('@hi-harness/contracts').Page<import('@hi-harness/contracts').GoalScheduleRun>>;
   runtimes?: import('@hi-harness/runtime').ConfiguredRuntimeHost;
   memory?: GatewayMemory;
   /** Searchable local resource memory, separate from AGENT.md / USER.md. */
@@ -177,7 +221,12 @@ export interface GatewayMemory {
   read(
     context: RequestContext,
     file: 'agent' | 'user',
-  ): Promise<{ text: string; updatedAt?: string; configuredSoul?: string }>;
+  ): Promise<{
+    text: string;
+    updatedAt?: string;
+    configuredSoul?: string;
+    profileEntries?: Array<{ memoryId: string; title: string; summary: string }>;
+  }>;
   write(
     context: RequestContext,
     file: 'agent' | 'user',

@@ -13,7 +13,7 @@ const value = z
   .trim()
   .min(1)
   .max(2048)
-  .regex(/^[^\u0000-\u001f\u007f]+$/u);
+  .regex(/^[^\x00-\x1f\x7f]+$/u);
 const page = { limit: z.number().int().min(1).max(50).default(20), cursor: value.optional() };
 const send = {
   text: z
@@ -21,10 +21,15 @@ const send = {
     .min(1)
     .max(32000)
     .regex(/\S/)
-    .regex(/^[^\0]+$/),
+    .regex(/^[^\x00]+$/),
   idempotencyKey: z.string().regex(/^[a-zA-Z0-9_-]{1,50}$/),
 };
-const addresses = z.array(z.email()).min(1).max(100);
+// Zod 4.1's default z.email() emits negative lookaheads unsupported by RE2 validators.
+const email = z.email({
+  pattern:
+    /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/,
+});
+const addresses = z.array(email).min(1).max(100);
 const schemas = {
   feishu_chat_list: z.strictObject(page),
   feishu_chat_messages: z.strictObject({ chatId: value.regex(/^oc_[\w-]+$/), ...page }),

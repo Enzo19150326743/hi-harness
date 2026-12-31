@@ -28,6 +28,11 @@ export interface DeviceAuthority {
   pair(code: string, device: DeviceRegistration, clientIp: string): Promise<boolean>;
   authorize(device: DeviceRegistration): Promise<void>;
 }
+type ExecutorIdentity = { adapter: string; name: string; platform: string };
+interface Upstream {
+  close(): void;
+  send?(message: string): void;
+}
 export interface HostOptions {
   authority: DeviceAuthority;
   hostIdentity: Identity;
@@ -36,13 +41,14 @@ export interface HostOptions {
     request: RawRequest & { raw?: boolean; body?: unknown; deviceId: string },
   ): Promise<unknown>;
   openUpstreamSync(options: {
+    executor?: ExecutorIdentity;
     cursor?: string;
     agentId?: string;
     mode?: 'invalidate';
     deviceId: string;
     onEvent(event: unknown): void;
     onClose(): void;
-  }): { close(): void };
+  }): Upstream;
 }
 export type SecureHost = Awaited<ReturnType<typeof createSecureHost>>;
 
@@ -304,7 +310,8 @@ export async function createSecureHost({
     clientIp?: string;
   }) {
     let streamSession: HostSession | undefined;
-    let upstream: { close(): void } | null = null;
+    let upstream: Upstream | null = null;
+    let response = '';
     let closed = false;
     const replay = new ReplayWindow(1);
 
@@ -410,13 +417,38 @@ export async function createSecureHost({
           expectedDeviceId: streamSession.deviceId,
           expectedDirection: 'c2s',
           replayWindow: replay,
-        })) as { type: string; cursor?: string; agentId?: string; mode?: 'invalidate' };
+        })) as {
+          type: string;
+          executor?: ExecutorIdentity;
+          part?: string;
+          end?: boolean;
+          cursor?: string;
+          agentId?: string;
+          mode?: 'invalidate';
+        };
         const device = authority.getDevice(streamSession.deviceId);
         if (!device) return cleanup();
+        if (msg.type === 'executor_data') {
+          if (
+            !upstream?.send ||
+            typeof msg.part !== 'string' ||
+            !msg.part ||
+            typeof msg.end !== 'boolean'
+          )
+            return cleanup();
+          response += msg.part;
+          if (response.length > 6 * 1024 * 1024) return cleanup();
+          if (!msg.end) return;
+          await authority.authorize(device);
+          if (!closed) upstream.send(response);
+          response = '';
+          return;
+        }
         await authority.authorize(device);
         if (closed) return;
         if (msg.type === 'auth' && !upstream) {
           upstream = openUpstreamSync({
+            ...(msg.executor && { executor: msg.executor }),
             ...(msg.cursor ? { cursor: msg.cursor } : {}),
             ...(typeof msg.agentId === 'string' ? { agentId: msg.agentId } : {}),
             ...(msg.mode === 'invalidate' ? { mode: msg.mode } : {}),

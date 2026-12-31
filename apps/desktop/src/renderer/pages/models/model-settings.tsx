@@ -1,5 +1,4 @@
 import { Button } from '@heroui/react/button';
-import { SidechatTitleModelSetting } from './sidechat-title-model.js';
 import { SettingsChoice } from '../settings/settings-choice.js';
 import { SettingsFormRow } from '../settings/settings-form-row.js';
 import { Input } from '@heroui/react/input';
@@ -12,8 +11,13 @@ import { SettingsFieldGroup } from '../settings/settings-field-group.js';
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../../ui/components.js';
 import { HoverPopover, useRowPopover } from '../../ui/hover-popover.js';
-import type { RuntimeModelConfiguration, RuntimeModelProtocol } from '@hi-harness/contracts';
+import type {
+  ModelCatalogEntry,
+  RuntimeModelConfiguration,
+  RuntimeModelProtocol,
+} from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
+import { windowsHost } from '../../host/desktop-bridge.js';
 import { GptModelImport } from './gpt-model-import.js';
 import { UiSelect } from '../../ui/ui-select.js';
 
@@ -30,7 +34,7 @@ const failure = (error: unknown) => {
           : t('settings.modelSettings.theActionIsUnconfirmedReopen');
 };
 export function RuntimeConversationModels({
-  title,
+  goalTitle,
   kind,
   onModelsChanged,
   label,
@@ -43,7 +47,7 @@ export function RuntimeConversationModels({
   nextRunNote,
   onSave,
 }: {
-  title: string;
+  goalTitle: string | undefined;
   kind: string;
   onModelsChanged(): void;
   label: string;
@@ -57,34 +61,38 @@ export function RuntimeConversationModels({
   onSave(key: string): Promise<boolean>;
 }) {
   const [editing, setEditing] = useState(false);
-  const [catalogRevision, setCatalogRevision] = useState(0);
   const { showToast, toast } = useResultToast();
-  const selected = options.find((option) => option.value === value);
+  const supportsCustomModels = kind === 'codex' || kind === 'pi';
+  if (!goalTitle && !supportsCustomModels) return null;
+  const selected = goalTitle && options.find((option) => option.value === value);
   const customTitle = t('settings.modelSettings.customModels');
   return (
     <SettingsFieldGroup
       title={t('settings.models.conversationGroup')}
       cardClassName="settings-form-group settings-rows-card runtime-conversation-models"
     >
-      <SettingsFormRow
-        label={title}
-        description={nextRunNote || t('settings.models.conversationHelp')}
-        action={
-          <SettingsChoice
-            label={label}
-            value={value}
-            options={options}
-            placeholder={placeholder}
-            disabled={disabled || busy || !options.some((option) => !option.disabled)}
-            leading={<SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />}
-            onChange={async (key) => {
-              if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
-            }}
-          />
-        }
-      />
-      <SidechatTitleModelSetting catalogRevision={catalogRevision} />
-      {(kind === 'codex' || kind === 'pi') && (
+      {goalTitle && (
+        <SettingsFormRow
+          label={goalTitle}
+          description={nextRunNote || t('settings.models.conversationHelp')}
+          action={
+            <SettingsChoice
+              label={label}
+              value={value}
+              options={options}
+              placeholder={placeholder}
+              disabled={disabled || busy || !options.some((option) => !option.disabled)}
+              leading={
+                <SetupModelCheck ready={Boolean(selected && !selected.disabled && !error)} />
+              }
+              onChange={async (key) => {
+                if (await onSave(key)) showToast(t('settings.modelSettings.modelSaved'));
+              }}
+            />
+          }
+        />
+      )}
+      {supportsCustomModels && (
         <Button
           variant="ghost"
           className="settings-navigation-row"
@@ -95,16 +103,13 @@ export function RuntimeConversationModels({
           <span className="settings-navigation-action">{t('settings.models.manage')}</span>
         </Button>
       )}
-      {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+      {goalTitle && error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       <OverlayPresence>
         {editing && (
           <SettingsFormDialog title={customTitle} onClose={() => setEditing(false)}>
             <ModelSettingsPanel
               protocols={kind === 'codex' ? ['responses'] : ['responses', 'chat-completions']}
-              onChanged={() => {
-                setCatalogRevision((revision) => revision + 1);
-                onModelsChanged();
-              }}
+              onChanged={onModelsChanged}
             />
           </SettingsFormDialog>
         )}
@@ -405,15 +410,17 @@ export function MaxOutputTokensField({
   );
 }
 
-function ModelForm({
+export function ModelForm({
+  direct = false,
   value,
   protocols,
   onSaved,
   onCancel,
 }: {
+  direct?: boolean;
   value: RuntimeModelConfiguration | null;
   protocols: readonly RuntimeModelProtocol[];
-  onSaved(): Promise<void>;
+  onSaved(configurationId: string): Promise<void>;
   onCancel(): void;
 }) {
   const [name, setName] = useState(value?.name ?? ''),
@@ -433,8 +440,11 @@ function ModelForm({
     { name: 'DeepSeek', url: 'https://api.deepseek.com/v1', protocol: 'chat-completions' },
     { name: 'SiliconFlow', url: 'https://api.siliconflow.cn/v1', protocol: 'chat-completions' },
   ].filter((p) => protocols.some((protocol) => protocol === p.protocol));
-  const [provider, setProvider] = useState(presets[0]?.url ?? 'custom');
-  const [ids, setIds] = useState<string[]>();
+  const [provider, setProvider] = useState(direct ? 'custom' : (presets[0]?.url ?? 'custom'));
+  const manual = provider === 'custom' && protocol === 'responses' && !value;
+  const canProbe = direct && !windowsHost();
+  const [verified, setVerified] = useState(false);
+  const [catalog, setCatalog] = useState<ModelCatalogEntry[]>();
   const url = provider === 'custom' ? baseUrl : provider;
   const [id] = useState(value?.id ?? crypto.randomUUID());
   const limitSupported = protocol === 'responses';
@@ -444,7 +454,7 @@ function ModelForm({
     setBusy(true);
     setError('');
     try {
-      await client.saveModelConfiguration({
+      await (direct ? client.saveModelProvider : client.saveModelConfiguration)({
         id,
         expectedRevision: value?.revision ?? null,
         name: name.trim(),
@@ -454,7 +464,7 @@ function ModelForm({
         maxOutputTokens: limitSupported ? (parseMaxOutputTokens(maxOutputTokens) ?? null) : null,
         ...(editingKey ? { apiKey: key.trim() || null } : {}),
       });
-      await onSaved();
+      await onSaved(id);
     } catch (e) {
       setError(failure(e));
     } finally {
@@ -468,15 +478,15 @@ function ModelForm({
         onClose={onCancel}
         busy={busy}
         onSubmit={async () => {
-          if (ids) {
+          if (catalog || manual) {
             await submit();
             return;
           }
           setBusy(true);
           setError('');
           try {
-            const catalog = await client.discoverGptModels({ baseUrl: url, apiKey: key.trim() });
-            if (catalog.length) setIds(catalog);
+            const models = await client.discoverModelCatalog({ baseUrl: url, apiKey: key.trim() });
+            if (models.length) setCatalog(models);
             else setError(t('settings.modelSettings.noAvailableModels'));
           } catch {
             setError(t('settings.modelSettings.gptDiscoveryFailed'));
@@ -484,9 +494,14 @@ function ModelForm({
             setBusy(false);
           }
         }}
-        submitDisabled={!key.trim() || !url.trim() || Boolean(ids && !model) || limitInvalid}
+        submitDisabled={
+          !key.trim() ||
+          !url.trim() ||
+          Boolean((catalog || manual) && !model.trim()) ||
+          limitInvalid
+        }
         submitLabel={
-          ids
+          catalog || manual
             ? t('settings.modelSettings.saveModel')
             : t('settings.modelSettings.verifyKeyAndGetModels')
         }
@@ -500,12 +515,13 @@ function ModelForm({
             { label: t('settings.modelSettings.customCompatibleService'), value: 'custom' },
           ]}
           onChange={(next) => {
+            setVerified(false);
             setProvider(next);
             setBaseUrl(next === 'custom' ? '' : next);
             setKey('');
             setModel('');
             setName('');
-            setIds(undefined);
+            setCatalog(undefined);
             setError('');
             setProtocol(
               (presets.find((p) => p.url === next)?.protocol as RuntimeModelProtocol) ??
@@ -535,10 +551,11 @@ function ModelForm({
             disabled={busy}
             value={key}
             onChange={(e) => {
+              setVerified(false);
               setKey(e.target.value);
               setEditingKey(true);
-              setIds(undefined);
-              setModel('');
+              setCatalog(undefined);
+              if (!manual) setModel('');
               setError('');
             }}
           />
@@ -555,9 +572,11 @@ function ModelForm({
                 disabled={busy}
                 value={baseUrl}
                 onChange={(e) => {
+                  setVerified(false);
+                  setError('');
                   setBaseUrl(e.target.value);
-                  setIds(undefined);
-                  setModel('');
+                  setCatalog(undefined);
+                  if (!manual) setModel('');
                 }}
               />
             </label>
@@ -567,20 +586,105 @@ function ModelForm({
                 value={protocol}
                 options={protocols.map((p) => ({ label: p, value: p }))}
                 disabled={busy}
-                onChange={(v) => setProtocol(v as RuntimeModelProtocol)}
+                onChange={(v) => {
+                  setVerified(false);
+                  setCatalog(undefined);
+                  setError('');
+                  setModel('');
+                  setProtocol(v as RuntimeModelProtocol);
+                }}
               />
             )}
           </>
         )}
-        {ids && (
+        {manual && (
+          <>
+            <label className="settings-form-field">
+              {t('settings.modelSettings.modelId')}
+              <Input
+                variant="secondary"
+                required
+                disabled={busy}
+                value={model}
+                placeholder="Model ID"
+                onChange={(e) => {
+                  setModel(e.target.value);
+                  setName(e.target.value);
+                  setVerified(false);
+                  setError('');
+                }}
+              />
+            </label>
+            {canProbe && (
+              <div className="cr-actions">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  isDisabled={busy || !url.trim() || !key.trim() || !model.trim()}
+                  onPress={async () => {
+                    setBusy(true);
+                    setError('');
+                    setVerified(false);
+                    try {
+                      const result = await client.testResponses({
+                        baseUrl: url.trim(),
+                        apiKey: key.trim(),
+                        model: model.trim(),
+                      });
+                      if (result.ok) setVerified(true);
+                      else
+                        setError(
+                          result.httpStatus
+                            ? 'HTTP ' +
+                                result.httpStatus +
+                                ' · ' +
+                                t(
+                                  [401, 403].includes(result.httpStatus)
+                                    ? 'settings.remote.keyRejected'
+                                    : 'settings.remote.checkEndpoint',
+                                )
+                            : t(
+                                result.reason === 'network'
+                                  ? 'settings.remote.network'
+                                  : 'settings.remote.protocol',
+                              ),
+                        );
+                    } catch {
+                      setError(t('settings.remote.testFailed'));
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t('settings.remote.test')}
+                </Button>
+                <span role="status">
+                  {error ? (
+                    <span role="alert" style={{ color: 'var(--danger)' }}>
+                      {error}
+                    </span>
+                  ) : (
+                    t(verified ? 'settings.remote.verified' : 'settings.remote.probe')
+                  )}
+                </span>
+              </div>
+            )}
+          </>
+        )}
+        {catalog && !manual && (
           <UiSelect
             label={t('settings.modelSettings.modelId')}
             value={model}
             disabled={busy}
-            options={ids.map((id) => ({ label: id, value: id }))}
+            options={catalog.map(({ id, name }) => ({
+              value: id,
+              label: name,
+              ...(name !== id && { detail: id }),
+            }))}
             onChange={(id) => {
               setModel(id);
-              setName(id);
+              setName(catalog.find((entry) => entry.id === id)?.name ?? id);
             }}
           />
         )}
@@ -590,7 +694,7 @@ function ModelForm({
           disabled={busy}
           onChange={setMaxOutputTokens}
         />
-        {error && <FeedbackToast tone="danger">{error}</FeedbackToast>}
+        {error && !(manual && canProbe) && <FeedbackToast tone="danger">{error}</FeedbackToast>}
       </SettingsFormDialog>
     );
   return (

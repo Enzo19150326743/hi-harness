@@ -36,6 +36,8 @@ export type MobileIconName =
   | 'spinner'
   | 'workbench'
   | 'scan'
+  | 'accessibility'
+  | 'wifi'
   | 'wifi-off'
   | 'eye'
   | 'eye-off'
@@ -54,6 +56,10 @@ export type MobileIconName =
   | 'clock'
   | 'share'
   | 'download'
+  | 'keyboard'
+  | 'microphone'
+  | 'rectangle'
+  | 'undo'
   | 'trash';
 
 export function MobileIcon({
@@ -336,6 +342,20 @@ export function MobileIcon({
           <Line x1="5" y1="12" x2="19" y2="12" {...stroke} />
         </Svg>
       );
+    case 'accessibility':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Circle cx="12" cy="4" r="2" {...stroke} />
+          <Path d="M3 8L12 9L21 8M12 9V14L7.5 22M12 14L16.5 22" {...stroke} />
+        </Svg>
+      );
+    case 'wifi':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="M2 8Q12 0 22 8M5.5 12Q12 6.5 18.5 12M9 15.5Q12 13 15 15.5" {...stroke} />
+          <Circle cx="12" cy="19" r="1" fill={color} />
+        </Svg>
+      );
     case 'wifi-off':
       return (
         <Svg width={size} height={size} viewBox="0 0 24 24">
@@ -484,6 +504,35 @@ export function MobileIcon({
           <Path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7" {...stroke} />
           <Polyline points="16 6 12 2 8 6" {...stroke} />
           <Line x1="12" y1="2" x2="12" y2="15" {...stroke} />
+        </Svg>
+      );
+    case 'keyboard':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x="2" y="5" width="20" height="14" rx="3" {...stroke} />
+          <Path
+            d="M6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15.5h8"
+            {...stroke}
+          />
+        </Svg>
+      );
+    case 'microphone':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x="9" y="2" width="6" height="12" rx="3" {...stroke} />
+          <Path d="M5 10v1a7 7 0 0 0 14 0v-1M12 18v4" {...stroke} />
+        </Svg>
+      );
+    case 'rectangle':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Rect x="3" y="5" width="18" height="14" rx="1.5" {...stroke} />
+        </Svg>
+      );
+    case 'undo':
+      return (
+        <Svg width={size} height={size} viewBox="0 0 24 24">
+          <Path d="m8 4-5 5 5 5M3 9h12a5 5 0 0 1 0 10H9" {...stroke} />
         </Svg>
       );
     case 'download':

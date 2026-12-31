@@ -33,6 +33,8 @@
   }
 }
 :root[data-native-titlebar='true'] .desktop-app > .rail {
+  /* Count the title bar toward the rail's minimum top spacing in full screen. */
+  padding-top: max(var(--sidebar-content-top), var(--hh-space-4) - var(--hh-native-titlebar-inset));
   padding-bottom: var(--hh-space-2);
 }
 :root[data-native-titlebar='true'] .desktop-app > .rail :is(nav, .rail-actions) {

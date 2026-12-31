@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import {
   chmod,
   lstat,
@@ -58,6 +58,20 @@ async function pathExists(target) {
     throw error;
   }
 }
+
+it('lets native plugins read their connection file without a SQLite runtime', () => {
+  execFileSync(
+    process.execPath,
+    [
+      '--no-experimental-sqlite',
+      '--input-type=module',
+      '--eval',
+      `import { readTextFile } from './index.js';
+       await readTextFile('../package.json');`,
+    ],
+    { cwd: new URL('../dist/', import.meta.url) },
+  );
+});
 
 describe('Private cleanup path overlap, stable fileKey, and race-free storage process lock', () => {
   it('detects component-aware containment for ..archive children in both directions', async () => {

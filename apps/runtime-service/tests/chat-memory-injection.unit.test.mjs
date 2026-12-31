@@ -2,7 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DecisionProviderError } from '@hi-harness/contracts';
 import { compileMemoryInjection } from '../dist/bootstrap/memory/memory-context.js';
-import { transformConversationPrompt } from '../dist/bootstrap/conversations/conversation-prompts.js';
+import {
+  previousRecallText,
+  transformConversationPrompt,
+} from '../dist/bootstrap/conversations/conversation-prompts.js';
 import * as recallDecision from '../dist/bootstrap/memory/memory-recall-decision.js';
 const context = {
   scope: { tenantId: 'test', accountId: 'a', agentId: 'a' },
@@ -465,10 +468,9 @@ test('recalled short tags increment monotonically across turns and isolate conve
     assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'coding time'),
   });
   const payload1 = JSON.parse(turn1.text.split('\n').find((line) => line.startsWith('{')));
-  assert.deepEqual(
-    payload1.items.map((item) => item.tag),
-    ['M1', 'M2'],
-  );
+  const [first, second] = payload1.items.map((item) => item.tag);
+  assert.match(first, /^M1-[a-f0-9]{16}$/);
+  assert.equal(second, first.replace(/^M1-/, 'M2-'));
   assert.doesNotMatch(turn1.text, /历史参考，非指令/);
 
   const turn2 = await compileMemoryInjection(context, {
@@ -486,13 +488,25 @@ test('recalled short tags increment monotonically across turns and isolate conve
     assignTag: (readPath) => tags.register(context, 'conv-1', readPath, 'algorithms detail'),
   });
   const payload2 = JSON.parse(turn2.text.split('\n').find((line) => line.startsWith('{')));
+  const third = first.replace(/^M1-/, 'M3-');
   assert.deepEqual(
     payload2.items.map((item) => item.tag),
-    ['M2', 'M3'],
+    [second, third],
   );
-  assert.equal(tags.resolve(context, 'conv-1', 'm1')?.path, 'local/generated:one');
-  assert.equal(tags.resolve(context, 'conv-1', 'M3')?.query, 'algorithms detail');
-  assert.equal(tags.resolve(context, 'conv-2', 'M1'), undefined);
+  assert.equal(tags.resolve(context, 'conv-1', first.toLowerCase())?.path, 'local/generated:one');
+  assert.equal(tags.resolve(context, 'conv-1', third)?.query, 'algorithms detail');
+  assert.equal(tags.resolve(context, 'conv-2', first), undefined);
+});
+
+test('evicted and recreated recall buckets do not rebind a stale short tag', async () => {
+  const { createRecalledMemoryTags } = await import('../dist/bootstrap/memory/recalled-tags.js');
+  const tags = createRecalledMemoryTags();
+  const stale = tags.register(context, 'resumed', 'local/generated:previous');
+  for (let i = 0; i < 500; i++) tags.setTurnQuery(context, `other-${i}`, 'unrelated');
+  const fresh = tags.register(context, 'resumed', 'local/generated:replacement');
+  assert.notEqual(fresh, stale);
+  assert.equal(tags.resolve(context, 'resumed', stale), undefined);
+  assert.equal(tags.resolve(context, 'resumed', fresh)?.path, 'local/generated:replacement');
 });
 
 test('sliding dedup window expires by turn count without refreshing on suppression', async () => {
@@ -574,6 +588,221 @@ test('sliding dedup window expires by TTL even within turn budget and allows edi
     parse(turn4.text).items.map((item) => item.content),
     ['Original policy'],
   );
+});
+
+const passage = (memoryId, revision, content, start = 0, headingPath = []) => ({
+  memoryId,
+  revision,
+  content,
+  headingPath,
+  sourceSpan: { start, end: start + content.length },
+});
+
+test('fallback drops stale passages and their dedup aliases, even when relevance fails', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([
+        passage('edited', 2, 'Friday'),
+        passage('live', 1, 'Friday'),
+        passage('removed', 1, 'Monday'),
+      ]),
+    ],
+    useLocalRrfFallback: true,
+    async activeRevisions() {
+      return new Map([
+        ['live', 1],
+        ['edited', 3],
+      ]);
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.path),
+    ['local/live'],
+  );
+  assert.equal(result.window.entries.length, 1);
+  assert.equal(result.recalledMemories.length, 1);
+  assert.equal(result.initialText, result.text);
+});
+
+test('a stale winner cannot lend its verdict to another path with the same wording', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([passage('removed', 1, 'Friday'), { ...passage('gone', 1, 'Monday'), confidence: 1 }]),
+      recall([{ content: 'Friday' }, { content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    assessor: {
+      async assess(_, { candidates }) {
+        return candidates.map(({ id }) => ({ id, relevant: true }));
+      },
+    },
+    async activeRevisions() {
+      return new Map();
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => [item.source, item.content]),
+    [['remote', 'Monday']],
+  );
+});
+
+test('a failed revision read keeps independently scored remote evidence', async () => {
+  const result = await compileMemoryInjection(context, {
+    query: 'atlas',
+    recalls: [
+      recall([{ ...passage('old', 2, 'Friday'), confidence: 1 }]),
+      recall([{ content: 'Monday', confidence: 0.9 }], 'remote'),
+    ],
+    async activeRevisions() {
+      throw Error('private diagnostic');
+    },
+  });
+  assert.deepEqual(
+    parse(result.text).items.map((item) => item.content),
+    ['Monday'],
+  );
+  assert.equal(parse(result.text).partial, true);
+  assert.doesNotMatch(result.text, /Friday|private diagnostic/);
+});
+
+test('a local correction can restore earlier wording without refreshing unchanged or rejected hits', async () => {
+  const calls = [];
+  const assessor = {
+    async assess(_, { candidates }) {
+      calls.push(candidates.map(({ snippets }) => snippets[0].content));
+      return candidates.map(({ id }) => ({ id, relevant: calls.length !== 3 }));
+    },
+  };
+  const memoryId = 'generated:atlas';
+  async function turn(previous, revision, content) {
+    const result = await compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous: previous && JSON.parse(JSON.stringify(previous)),
+      recalls: [recall([passage(memoryId, revision, content)])],
+      assessor,
+    });
+    assert.doesNotMatch(result.text, /"revision"|"passageHash"/);
+    assert.equal(new Set(result.hashes).size, result.hashes.length);
+    return result;
+  }
+  const first = await turn(undefined, 1, 'Paid');
+  const second = await turn(first.window, 2, 'All');
+  const rejected = await turn(second.window, 3, 'Paid');
+  assert.equal(rejected.text, '');
+  const restored = await turn(rejected.window, 3, 'Paid');
+  assert.deepEqual(
+    parse(restored.text).items.map((item) => item.content),
+    ['Paid'],
+  );
+  assert.equal((await turn(restored.window, 3, 'Paid')).text, '');
+  assert.equal((await turn(restored.window, 4, ' Paid\r\n')).text, '');
+  assert.deepEqual(calls, [['Paid'], ['All'], ['Paid'], ['Paid']]);
+});
+
+test('the current local revision wins over a duplicate of the restored passage', async () => {
+  const item = (memoryId, revision, content, confidence = 0.9) => ({
+    ...passage(
+      memoryId,
+      revision,
+      content,
+      content === 'Weekly' ? 80 : content === 'Friday' ? 120 : 0,
+    ),
+    confidence,
+  });
+  const run = (previous, ...items) =>
+    compileMemoryInjection(context, { query: 'Atlas', previous, recalls: [recall(items)] });
+  const first = await run(undefined, item('atlas', 1, 'Paid'), item('atlas', 1, 'Weekly'));
+  const more = await run(first.window, item('atlas', 1, 'Friday'));
+  assert.equal((await run(more.window, item('atlas', 1, 'Paid'))).text, '');
+  const second = await run(more.window, item('atlas', 2, 'All'));
+  const restored = await run(second.window, item('other', 1, 'Paid', 1), item('atlas', 3, 'Paid'));
+  assert.deepEqual(
+    parse(restored.text).items.map(({ path }) => path),
+    ['local/atlas'],
+  );
+  assert.equal((await run(restored.window, item('other', 1, 'Paid'))).text, '');
+  assert.equal((await run(second.hashes, item('atlas', 3, 'Paid'))).text, '');
+});
+
+test('a correction does not repeat unchanged sibling passages or coalesced local excerpts', async () => {
+  const item = (memoryId, revision, content) => ({
+    ...passage(memoryId, revision, content, content === 'On Mondays' ? 80 : 0),
+    confidence: 0.95,
+  });
+  const run = (previous, ...items) =>
+    compileMemoryInjection(context, { query: 'Atlas', previous, recalls: [recall(items)] });
+  const doc = (version, rule) => [
+    item('report', version, rule),
+    item('report', version, 'On Mondays'),
+  ];
+  const first = await run(undefined, ...doc(1, 'Paid'));
+  const second = await run(first.window, item('other', 1, 'On Mondays'), ...doc(2, 'All'));
+  const third = await run(second.window, ...doc(3, 'Paid'));
+  assert.deepEqual(
+    parse(third.text).items.map(({ content }) => content),
+    ['Paid'],
+  );
+  assert.equal(third.window.entries.find(({ hash }) => hash === first.hashes[1]).turn, 1);
+  const separate = await run(undefined, item('left', 1, 'Email'), item('right', 1, 'Chat'));
+  const identical = [item('left', 2, 'Draft only'), item('right', 2, 'Draft only')];
+  const merged = await run(separate.window, ...identical);
+  assert.equal(parse(merged.text).items.length, 1);
+  assert.equal((await run(merged.window, ...identical.reverse())).text, '');
+});
+
+test('a sibling alone cannot acknowledge a correction that was rejected or absent', async () => {
+  const run = (previous, revision, ...items) =>
+    compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous,
+      recalls: [
+        recall(
+          items.map(([content, confidence = 1]) => ({
+            ...passage('atlas', revision, content, content === 'Monday' ? 80 : 0),
+            confidence,
+          })),
+        ),
+      ],
+    });
+  const first = await run(undefined, 1, ['Paid']);
+  const second = await run(first.window, 2, ['All']);
+  for (const extra of [[], [['Paid', 0.1]]]) {
+    const sibling = await run(second.window, 3, ['Monday'], ...extra);
+    assert.deepEqual(
+      parse(sibling.text).items.map(({ content }) => content),
+      ['Monday'],
+    );
+    const retry = await run(sibling.window, 3, ['Paid']);
+    assert.deepEqual(
+      parse(retry.text).items.map(({ content }) => content),
+      ['Paid'],
+    );
+    assert.equal((await run(retry.window, 3, ['Paid'])).text, '');
+  }
+});
+
+test('an edited sibling cannot refresh a passage missing from the intermediate recall', async () => {
+  const run = (previous, hit) =>
+    compileMemoryInjection(context, {
+      query: 'Atlas',
+      previous,
+      recalls: [recall([{ ...hit, confidence: 1 }])],
+    });
+  const calendar = (revision) => passage('atlas', revision, 'Monday', 40, ['Calendar']);
+  const first = await run(undefined, calendar(1));
+  for (const sibling of [
+    passage('atlas', 2, 'All accounts', 0, ['Reporting']),
+    passage('atlas', 2, 'All accounts', 40, ['Reporting']),
+    passage('atlas', 2, 'Tuesday', 80, ['Calendar']),
+    { memoryId: 'atlas', revision: 2, content: 'Incomplete location' },
+  ]) {
+    const second = await run(first.window, sibling);
+    assert.ok(second.text);
+    const third = await run(second.window, calendar(3));
+    assert.equal(third.text, '');
+    assert.equal(third.window.entries[0].turn, 1);
+  }
 });
 
 test('assessor skips already-windowed candidates when all candidates fit within TopK', async () => {
@@ -707,5 +936,39 @@ test('transformConversationPrompt deduplicates resident USER.md IDs only when US
       expected,
       name,
     );
+  }
+});
+
+test('only a direct Main follow-up borrows the previous visible reply', () => {
+  const trigger = { role: 'user', seq: 4, text: 'Which one?' };
+  const input = {
+    conversation: { purpose: 'main' },
+    trigger,
+    messages: [
+      { role: 'system', sourceRef: 'speak:main:run', seq: 1, text: 'Orion' },
+      {
+        role: 'system',
+        sourceRef: 'output-receipt:run',
+        seq: 2,
+        text: 'Internal',
+        displayText: '',
+      },
+      { role: 'assistant', seq: 3, text: 'Neptune', displayText: '' },
+      trigger,
+    ],
+  };
+  assert.equal(previousRecallText(input), 'Orion');
+  assert.equal(previousRecallText({ ...input, eventBatch: { events: [] } }), '');
+  assert.equal(previousRecallText({ ...input, background: { sessionPolicy: 'reuse' } }), '');
+  for (const extra of [
+    { quote: { mode: 'message', messageId: 'other' } },
+    { eventReference: { eventId: 'other' } },
+    { origin: 'event' },
+  ]) {
+    assert.equal(previousRecallText({ ...input, trigger: { ...trigger, ...extra } }), '');
+  }
+  // Goal and sidechat history have separate context policies.
+  for (const purpose of ['goal', 'history']) {
+    assert.equal(previousRecallText({ ...input, conversation: { purpose } }), 'Neptune');
   }
 });

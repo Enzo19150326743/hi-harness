@@ -7,6 +7,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./code": {
+      "types": "./dist/code.d.ts",
+      "import": "./dist/code.js"
     }
   },
   "files": [
@@ -18,7 +22,8 @@
   },
   "dependencies": {
     "@hi-harness/contracts": "workspace:*",
-    "@hi-harness/plugin-sdk": "workspace:*"
+    "@hi-harness/plugin-sdk": "workspace:*",
+    "highlight.js": "11.11.2"
   },
   "devDependencies": {
     "@types/node": "22.20.5"

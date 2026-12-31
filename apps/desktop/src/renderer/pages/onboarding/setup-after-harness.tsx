@@ -1,3 +1,4 @@
+import { remoteGateway } from '../../host/gateway-state.js';
 import { Button } from '@heroui/react/button';
 import { Chip } from '@heroui/react/chip';
 import { FeedbackToast } from '../../ui/result-toast.js';
@@ -117,7 +118,7 @@ function AccessStep({
   const scroll = useSetupScrollFade();
   return (
     <div ref={scroll} className="setup-followup-scroll setup-access-scroll">
-      {desktopBridge() && <NotificationAccess />}
+      {desktopBridge() && !remoteGateway() && <NotificationAccess />}
       {pendingRuntime ? (
         <SettingsFormGroup className="setup-suite setup-enter-2">
           <SettingsFormLabel as="h3">{t('settings.nav.connections')}</SettingsFormLabel>

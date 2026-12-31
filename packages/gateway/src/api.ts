@@ -15,6 +15,7 @@ import type { PluginHost } from '@hi-harness/plugin-sdk';
 import type { AgentDirectory, AccountAuthentication } from '@hi-harness/identity';
 
 export interface GatewayOptions {
+  exposure?: 'loopback' | 'trusted-proxy' | 'lan';
   host: string;
   publicUrl?: string;
   tls?: { certFile: string; keyFile: string };
@@ -48,7 +49,17 @@ export interface DirectAccessGatewayPort {
 }
 
 export interface GatewayDependencies {
+  authenticateExecutor?(
+    token: string,
+    agentId: string,
+  ): Promise<{
+    context: RequestContext;
+    device: DeviceGrantView | null;
+  }>;
+  deviceExecutors?: ReturnType<typeof import('./device-executors.js').createDeviceExecutors>;
+  acceptsAccountToken?(token: string): boolean;
   outputs?: import('@hi-harness/contracts').OutputService;
+  voiceCalls?: import('@hi-harness/contracts').VoiceCallService;
   attentionReads?: Pick<
     ReturnType<typeof import('@hi-harness/notifications').createAttentionReadReceipts>,
     'annotate' | 'subscribe' | 'mark'
@@ -76,6 +87,28 @@ export interface GatewayDependencies {
   canManageHost?(credential: string): Promise<boolean>;
   /** Resolves the bound device grant (if any) for an authenticated bearer token. */
   sessionDevice?(token: string): Promise<DeviceGrantView | null>;
+  mobileReminders?: Pick<
+    ReturnType<typeof import('@hi-harness/notifications').createMobileReminders>,
+    'configure' | 'settings' | 'mark' | 'resolveNotices'
+  >;
+  testDevicePush?: (
+    ctx: RequestContext,
+    deviceId: string,
+  ) => Promise<{ traceId: string; muted: boolean }>;
+  iosPush?: {
+    register(
+      sessionHash: string,
+      deviceId: string,
+      registration: import('@hi-harness/contracts').PushRegistration,
+      context: RequestContext,
+    ): Promise<void>;
+    test(
+      context: RequestContext,
+      deviceId: string,
+      sessionHash?: string,
+    ): Promise<{ traceId: string; muted: boolean }>;
+    forgetSession(sessionHash: string): Promise<void>;
+  };
   /** Direct-access lifecycle, status, settings, and pairing ticket builder. */
   directAccess?: DirectAccessGatewayPort;
   encryptedRoutes?(): Promise<readonly import('@hi-harness/contracts').EncryptedRoute[]>;

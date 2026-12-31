@@ -11,7 +11,7 @@ import {
 import { AppState, Platform, type AppStateStatus } from 'react-native';
 import { modelName } from 'expo-device';
 import NetInfo from '@react-native-community/netinfo';
-import type { AgentView } from '@hi-harness/contracts';
+import type { AgentView, DeviceGrantSource } from '@hi-harness/contracts';
 import {
   GatewayClientError,
   createDeviceClient,
@@ -29,6 +29,9 @@ import {
 } from '../transport/direct-tls';
 import { parseMobilePairingUri, type Identity } from '@hi-harness/secure-transport/client';
 import { createMobileEncryptedTransport, pairEncryptedMobileDevice } from '../transport/encrypted';
+import type { MobileNoticeKind } from '@hi-harness/contracts';
+import { attachAndroidExecutor } from './android-executor';
+import { createIosPush, iosPushModule, type PushStatus } from './ios-push';
 import { clearLogin, commitLogin, loadCredential, retryIdentityCleanup } from '../storage/logins';
 import {
   bindEncryptedProfile,
@@ -86,6 +89,7 @@ export type ConnectionPhase =
 export interface ActiveSessionContext {
   readonly profile: SavedRuntimeProfile;
   readonly token?: string;
+  readonly grantSource?: DeviceGrantSource;
   readonly agentId: string;
   readonly agents: readonly AgentView[];
   readonly transport: MobileAuthenticatedTransport;
@@ -138,6 +142,15 @@ export interface ConnectionContextValue {
   readonly isOfflineBrowsing: boolean;
   readonly isNetworkOnline: boolean;
   readonly foregroundCount: number;
+  readonly iosPush:
+    | (PushStatus & {
+        enable(): void;
+        disable(): void;
+        sendTest(): void;
+        kinds: readonly MobileNoticeKind[];
+        setKind(kind: MobileNoticeKind, allowed: boolean): void;
+      })
+    | null;
 }
 
 const ConnectionContext = createContext<ConnectionContextValue | null>(null);
@@ -296,6 +309,11 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     },
     [session?.transport],
   );
+  useEffect(() => {
+    if (phase === 'connected' && isNetworkOnline && !isOfflineBrowsing && session?.transport)
+      return attachAndroidExecutor(session.transport, session.grantSource, modelName || 'Android');
+  }, [phase, isNetworkOnline, isOfflineBrowsing, session?.transport, session?.grantSource]);
+
   const reloadProfiles = useCallback(() => {
     const all = listSavedLogins();
     setProfiles(all);
@@ -432,6 +450,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
 
       setSession({
         profile: updatedProfile,
+        ...(sessionInfo.device ? { grantSource: sessionInfo.device.grantSource } : {}),
         ...(typeof credential === 'string' ? { token: credential } : {}),
         agentId: resolvedAgentId,
         agents,
@@ -992,6 +1011,49 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     return () => sub.remove();
   }, [handleAuthInvalidated, retryLastConnection]);
 
+  const [iosPush, setIosPush] = useState<ConnectionContextValue['iosPush']>(null);
+  const pushRef = useRef<ReturnType<typeof createIosPush> | null>(null);
+  useEffect(() => {
+    const native = Platform.OS === 'ios' && iosPushModule();
+    if (!session || !native || !('hostId' in session.profile)) {
+      setIosPush(null);
+      return;
+    }
+    const push = createIosPush(
+      native,
+      session.profile,
+      session.transport.gateway,
+      () => attemptIdRef.current === session.attempt,
+      (state) =>
+        setIosPush({
+          ...state,
+          enable: () => void push.register(true),
+          disable: push.disable,
+          sendTest: push.sendTest,
+          kinds: push.kinds(),
+          setKind: push.setKind,
+        }),
+      (error) => {
+        if (isAuthError(error)) void handleAuthInvalidated(session, error.message);
+      },
+      () => AppState.currentState === 'active' && networkOnlineRef.current,
+    );
+    pushRef.current = push;
+    void push.register(false);
+    return () => {
+      push.stop();
+      pushRef.current = null;
+    };
+  }, [session, handleAuthInvalidated]);
+
+  useEffect(() => {
+    void pushRef.current?.register(false);
+  }, [foregroundCount]);
+
+  useEffect(() => {
+    if (isNetworkOnline) pushRef.current?.retryIfNeeded();
+  }, [isNetworkOnline]);
+
   const value = useMemo<ConnectionContextValue>(
     () => ({
       phase,
@@ -1016,6 +1078,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       isOfflineBrowsing,
       isNetworkOnline,
       foregroundCount,
+      iosPush,
     }),
     [
       phase,
@@ -1039,6 +1102,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
       isOfflineBrowsing,
       isNetworkOnline,
       foregroundCount,
+      iosPush,
     ],
   );
 

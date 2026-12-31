@@ -15,6 +15,9 @@ export interface GeminiOptions {
   shellEnvironment?: ShellEnvironment;
 }
 
-export type HarnessConfiguration = GeminiOptions;
+export type HarnessConfiguration = GeminiOptions & {
+  /** Only read local session logs. Never start the CLI. */
+  historyOnly?: boolean;
+};
 export interface PluginOptions {}
 export interface PluginResults {}

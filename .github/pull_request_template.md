@@ -1,3 +1,5 @@
+<!-- Set the base branch to main. -->
+
 ## Related issue
 
 <!-- Use “Closes #123” when this PR resolves the issue, or “#123” for partial work.

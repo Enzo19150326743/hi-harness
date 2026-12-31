@@ -3,13 +3,30 @@ import { createRoot } from 'react-dom/client';
 import { initializeLanguage, t } from '../src/renderer/i18n/locale.js';
 import { PluginsPanel } from '../src/renderer/pages/plugins/plugins.js';
 import { usePluginUpdates } from '../src/renderer/pages/plugins/plugin-updates.js';
+import { SettingsDialog } from '../src/renderer/pages/settings/settings.js';
+import { SettingsDetailContext } from '../src/renderer/ui/components.js';
 import { DesktopToastLayer } from '../src/renderer/ui/result-toast.js';
 import { verifyLocalTrial } from './local-plugin-trial-acceptance.jsx';
+
+const noop = () => {};
+const activeForm = () => document.querySelector('.settings-form-dialog[open]');
 
 function Session({ open = true, scope = 'test' }) {
   const pluginUpdates = usePluginUpdates(scope);
   return open ? (
-    <PluginsPanel key={scope} pluginUpdates={pluginUpdates} onConnections={() => {}} />
+    <SettingsDetailContext.Provider value={{ host: null, closeSettings: noop }}>
+      <SettingsDialog
+        page="plugins"
+        onNavigate={noop}
+        onClose={noop}
+        extraPages={[]}
+        storageSpaceAvailable={false}
+        runtimeCountRef={noop}
+        detailHostRef={noop}
+      >
+        <PluginsPanel key={scope} pluginUpdates={pluginUpdates} onConnections={noop} />
+      </SettingsDialog>
+    </SettingsDetailContext.Provider>
   ) : null;
 }
 
@@ -151,12 +168,12 @@ async function verify(language, nativeBridge) {
   const root = createRoot(document.querySelector('#root'));
   async function requestInstall() {
     await click('plugins.install');
-    const input = document.querySelector('dialog input');
+    const input = activeForm().querySelector('input');
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, name);
       input.dispatchEvent(new Event('input', { bubbles: true }));
     });
-    await click('plugins.installSubmit', document.querySelector('dialog'));
+    await click('plugins.installSubmit', activeForm());
   }
   async function checkProgress(operation, run) {
     pendingCommand = Promise.withResolvers();
@@ -164,7 +181,7 @@ async function verify(language, nativeBridge) {
       await run();
       const installing = operation === 'install';
       const button = installing
-        ? findButton('plugins.installing', document.querySelector('dialog[open]'))
+        ? findButton('plugins.installing', activeForm())
         : findButton('plugins.update');
       if (
         !button?.disabled ||
@@ -180,7 +197,7 @@ async function verify(language, nativeBridge) {
       throw new Error('Progress did not clear after ' + operation);
   }
   function review(version) {
-    const dialog = document.querySelector('dialog[open]');
+    const dialog = activeForm();
     if (
       !dialog?.textContent.includes(name + '@' + version) ||
       !dialog.textContent.includes(t('plugins.trustedCode')) ||
@@ -193,7 +210,7 @@ async function verify(language, nativeBridge) {
   async function uninstall(purge, cancel = false) {
     const before = posts.length;
     await click('plugins.uninstall');
-    const dialog = document.querySelector('dialog[open]');
+    const dialog = activeForm();
     const checkbox = dialog.querySelector('input[type="checkbox"]');
     if (
       !checkbox ||
@@ -226,7 +243,7 @@ async function verify(language, nativeBridge) {
       );
   }
   async function retryRefresh() {
-    if (!findButton('plugins.install')?.disabled)
+    if (!findButton('plugins.install')?.disabled || !findButton('plugins.trial.open')?.disabled)
       throw new Error('A stale plugin list must block further changes');
     const before = posts.length;
     failRefresh = false;
@@ -245,6 +262,16 @@ async function verify(language, nativeBridge) {
     );
     expectToast('plugins.loadError');
     await retryRefresh();
+    const header = document.querySelector('.settings-heading');
+    const trial = findButton('plugins.trial.open', header);
+    if (!trial || !findButton('plugins.install', header)) throw new Error('Missing plugin actions');
+    trial.focus();
+    await click('plugins.trial.open', header);
+    if (!activeForm()?.textContent.includes(t('plugins.trial.directory')))
+      throw new Error('Expected the local build picker');
+    await click('desktop.action.cancel', activeForm());
+    if (document.activeElement !== trial || activeForm())
+      throw new Error('Closing the picker should return focus to the trial button');
     for (const operation of ['install', 'update']) {
       const request = operation === 'install' ? requestInstall : () => click('plugins.update');
       const version = operation === 'install' ? '1.0.0' : '2.0.0';
@@ -252,7 +279,7 @@ async function verify(language, nativeBridge) {
       const before = posts.length;
       if (posts.at(-1).allow) throw new Error('Request granted permissions before confirmation');
       await click('desktop.action.cancel', review(version));
-      if (document.querySelector('dialog[open]') || posts.length !== before)
+      if (activeForm() || posts.length !== before)
         throw new Error('Cancel should dismiss the dialog without retrying');
       await request();
       failRefresh = operation === 'install';
@@ -266,7 +293,7 @@ async function verify(language, nativeBridge) {
         installed !== version ||
         posts.length !== before + 2 ||
         JSON.stringify(posts.at(-1).allow) !== JSON.stringify(requiredPermissions) ||
-        document.querySelector('dialog[open]')
+        activeForm()
       )
         throw new Error('Confirmation should apply the displayed permissions exactly once');
       if (failRefresh) {
@@ -305,10 +332,9 @@ async function verify(language, nativeBridge) {
     await uninstall(true, true);
     replaced = true;
     await click('plugins.uninstall');
-    await click('plugins.confirmUninstall', document.querySelector('dialog[open]'));
+    await click('plugins.confirmUninstall', activeForm());
     expectToast('plugins.installationChanged');
-    if (!installed || document.querySelector('dialog[open]'))
-      throw new Error('Discard stale confirmation and refresh');
+    if (!installed || activeForm()) throw new Error('Discard stale confirmation and refresh');
     replaced = false;
     await uninstall(false);
     for (const [result, key] of [
@@ -320,21 +346,20 @@ async function verify(language, nativeBridge) {
       failure = result;
       await requestInstall();
       expectToast(key, params);
-      await click('desktop.action.cancel', document.querySelector('dialog[open]'));
+      await click('desktop.action.cancel', activeForm());
     }
     failure = undefined;
     await requestInstall();
     deny = true;
     await click('plugins.installGrantSubmit', review('1.0.0'));
     expectToast('plugins.permissionDenied');
-    if (document.querySelector('dialog[open]') || installed)
-      throw new Error('A denied grant must close the review');
+    if (activeForm() || installed) throw new Error('A denied grant must close the review');
     deny = false;
     await requestInstall();
     loseReply = true;
     await click('plugins.installGrantSubmit', review('1.0.0'));
     expectToast('plugins.actionUnconfirmed');
-    if (document.querySelector('dialog[open]') || !findButton('plugins.uninstall'))
+    if (activeForm() || !findButton('plugins.uninstall'))
       throw new Error('Reconcile a lost install reply before allowing a retry');
     await uninstall(true);
   } finally {
@@ -471,7 +496,7 @@ async function verifyManagement(nativeBridge) {
   };
   if (nativeBridge) installBridge();
   const root = createRoot(document.querySelector('#root'));
-  const dialog = () => document.querySelector('dialog[open]');
+  const dialog = activeForm;
   const rows = () => document.querySelectorAll('.plugin-list > li');
   const hint = () => document.querySelector('.plugin-update-hint');
   const render = (open = true, scope = 'target') =>

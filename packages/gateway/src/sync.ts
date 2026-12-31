@@ -36,6 +36,7 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
     let cursor = '';
     let announcedCursor = '';
     let authenticating = false;
+    let ready = false;
     let busy = false;
     let alive = true;
     let disconnectReason = 'peer_close';
@@ -154,11 +155,17 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
           } catch {
             throw new ApplicationError('invalid_request', 'Invalid WS message');
           }
+          if (ready && input['type'] === 'ping') {
+            send({ type: 'pong' });
+            return;
+          }
           if (!context) {
             if (authenticating || input['type'] !== 'auth' || typeof input['token'] !== 'string')
               throw new ApplicationError('unauthenticated', 'Authenticate first');
             authenticating = true;
             token = input['token'];
+            if (deps.acceptsAccountToken && !deps.acceptsAccountToken(token))
+              throw new ApplicationError('unauthenticated', 'Invalid account token');
             if (input['agentId'] !== undefined && typeof input['agentId'] !== 'string')
               throw new ApplicationError('invalid_request', 'Invalid agentId');
             const authenticatedContext = await authenticated(
@@ -179,6 +186,9 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
               accountId: authenticatedContext.scope.accountId,
               agentId: authenticatedContext.scope.agentId,
             });
+            // Heartbeats may arrive before the first cursor or snapshot is available.
+            clearTimeout(authTimeout);
+            ready = true;
             send({
               type: 'ready',
               protocolVersion: 1,
@@ -205,11 +215,9 @@ export function createSyncHandler(options: GatewayOptions, deps: GatewayDependen
               if (typeof input['cursor'] === 'string')
                 send({ type: 'invalidate', cursor, conversationIds: [] });
             }
-            clearTimeout(authTimeout);
             await deps.conversations.resume(context);
             await pump();
-          } else if (input['type'] === 'ping') send({ type: 'pong' });
-          else throw new ApplicationError('invalid_request', 'Unsupported WS message');
+          } else throw new ApplicationError('invalid_request', 'Unsupported WS message');
         })(),
       );
     });

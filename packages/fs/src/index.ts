@@ -28,6 +28,7 @@ export {
   canonicalWorkspaceRoot,
   resolveWorkspaceFile,
   statWorkspaceFile,
+  fingerprintWorkspaceFile,
   readWorkspaceText,
   readWorkspaceBytes,
   readWorkspaceFileWithMeta,
@@ -45,6 +46,7 @@ export {
   retainPrivateSnapshot,
   expirePrivateSnapshot,
   ensurePrivateDirectory,
+  writeReadOnlySnapshot,
   writePrivateExecutable,
   archivePrivateFiles,
   assertExistingPrivateFile,
@@ -128,3 +130,4 @@ export {
   type VerifyAndCleanupPrivateFileOptions,
   type PrivateDirectoryCleanupResult,
 } from './private-cleanup.js';
+export { removeMatchingLocalFile } from './open-regular.js';

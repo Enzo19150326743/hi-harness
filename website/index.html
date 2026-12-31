@@ -159,7 +159,7 @@
                   loading="lazy"
                   decoding="async"
                   alt="{{runtimeAlt}}"
-                  src="/assets/{{artDir}}runtime.webp"
+                  src="/assets/harnesses.webp"
                 />
               </button>
             </div>
@@ -304,9 +304,14 @@
                   <strong>Android</strong><span>{{apkDownload}}</span>
                   <svg class="icon" aria-hidden="true"><use href="#icon-download"></use></svg>
                 </a>
-                <a data-os="ios" href="{{docsUrl}}install.html#ios" data-hint="{{iosStatus}}">
+                <a
+                  data-os="ios"
+                  href="https://testflight.apple.com/join/NKF5XE3n"
+                  data-label="{{iosDownload}}"
+                  data-hint="{{iosStatus}}"
+                >
                   <svg class="os-glyph" aria-hidden="true"><use href="#os-ios"></use></svg>
-                  <strong>iOS</strong><span>{{iosStatus}}</span>
+                  <strong>iOS</strong><span>{{iosDownload}}</span>
                   <svg class="icon" aria-hidden="true"><use href="#os-open"></use></svg>
                 </a>
                 <a data-os="web" href="https://web.hi-harness.com/">

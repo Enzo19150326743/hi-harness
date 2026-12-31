@@ -84,6 +84,26 @@ test('attention reports completed human replies, not tool steps, raw events or a
   assert.equal(result.items[0].systemNotification, true);
 });
 
+test('human and automatic reply summaries stop at a complete character within 240 UTF-16 units', () => {
+  for (const size of [238, 239, 240]) {
+    const s = fixture();
+    const prefix = '字'.repeat(size);
+    const answer = prefix + '😀more';
+    run(s, { answer });
+    run(s, { id: 'event', trigger: { kind: 'event', sourceId: 'batch' } });
+    s.messages.push({
+      messageId: 'spoken',
+      conversationId: 'main',
+      sourceRef: 'speak:main:event',
+      seq: 3,
+      text: answer,
+    });
+    const items = projectAttention(s).items;
+    assert.equal(items.length, 2);
+    for (const item of items) assert.equal(item.summary, size === 238 ? prefix + '😀' : prefix);
+  }
+});
+
 test('a hidden final blocks raw text fallback but still allows a visible speak message', () => {
   const s = fixture();
   run(s, { answer: 'Internal draft' });

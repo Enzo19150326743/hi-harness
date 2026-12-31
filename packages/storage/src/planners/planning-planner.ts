@@ -13,29 +13,35 @@ import {
   type Task,
   type TaskConfirmationReceipt,
 } from '@hi-harness/contracts';
-import type {
-  AppendGoalProgressInput,
-  AppendGoalProgressResult,
-  CreateStoredGoalInput,
-  CreateStoredTaskInput,
-  DeleteStoredTaskInput,
-  FeedProgressV2Query,
-  FeedProgressV2Result,
-  GoalProgressQuota,
-  GoalProgressStore,
-  GoalRecord,
-  GoalStorageScope,
-  GoalStore,
-  GoalUpdateResult,
-  ListStoredGoalsQuery,
-  ListStoredTasksQuery,
-  ProgressRecordWithMeta,
-  TaskCreateResult,
-  TaskDeleteResult,
-  TaskEditResult,
-  TaskStore,
-  UpdateStoredGoalInput,
-  UpdateStoredTaskInput,
+import {
+  HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+  HUMAN_TASK_NOTICES_COLLECTION,
+  HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+  type AppendGoalProgressInput,
+  type AppendGoalProgressResult,
+  type CreateStoredGoalInput,
+  type CreateStoredTaskInput,
+  type DeleteStoredTaskInput,
+  type FeedProgressV2Query,
+  type FeedProgressV2Result,
+  type GoalProgressQuota,
+  type GoalProgressStore,
+  type GoalRecord,
+  type GoalStorageScope,
+  type GoalStore,
+  type GoalUpdateResult,
+  type HumanTaskCreationReceipt,
+  type HumanTaskNoticeRecord,
+  type ListStoredGoalsQuery,
+  type ListStoredTasksQuery,
+  type PendingHumanTaskNoticeMarker,
+  type ProgressRecordWithMeta,
+  type TaskCreateResult,
+  type TaskDeleteResult,
+  type TaskEditResult,
+  type TaskStore,
+  type UpdateStoredGoalInput,
+  type UpdateStoredTaskInput,
 } from '../api.js';
 import type { MonotonicIdAllocator } from '../core/monotonic-id.js';
 import type { LogicalMutation, LogicalMutationBatch } from '../core/mutations.js';
@@ -195,19 +201,56 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
   const { readGateway, locks, multiWrite, monotonicIds, versionTracker } = deps;
   const nowIso = deps.now ?? (() => new Date().toISOString());
 
+  const taskRevision = (scope: DataScope, goalId: string) =>
+    readGateway.reader.records.get<string>(scope, 'goal-task-revisions', goalId);
+
   async function commitMain(
     scope: DataScope,
     mutations: readonly LogicalMutation[],
     committedAt = nowIso(),
+    deletedTaskGoal?: string | null,
   ): Promise<void> {
     if (mutations.length === 0) return;
+    // A task batch affects one goal, even when deletion also unlinks dependents.
+    // Keep a revision after the last task disappears, independent of wall time.
+    const batchId = randomUUID();
+    const task = mutations.find((m) => m.op === 'entity.put' && m.entityType === 'task');
+    const goalId = deletedTaskGoal ?? (task?.op === 'entity.put' ? task.state['goalId'] : null);
+    if (typeof goalId === 'string') {
+      const previous = await taskRevision(scope, goalId);
+      mutations = [
+        ...mutations,
+        {
+          op: 'record.put',
+          scope,
+          streamDomain: 'main',
+          collection: 'goal-task-revisions',
+          id: goalId,
+          // Independent task writers can read the same counter. The committed
+          // batch identity is the revision used for evidence, not the counter.
+          revision: (previous?.revision ?? 0) + 1,
+          value: batchId,
+        },
+      ];
+    }
     const batch: LogicalMutationBatch = {
-      batchId: randomUUID(),
+      batchId,
       streamKey: agentStreamKey(scope, 'planning'),
       committedAt,
       mutations,
     };
     await multiWrite.commit(batch, { lockHeld: true });
+  }
+
+  async function goalTaskStatus(scope: DataScope, goalId: string) {
+    const reader = readGateway.reader.planning;
+    if (reader.goalTaskStatus) return reader.goalTaskStatus(scope, goalId);
+    let lastChange: string | null = null;
+    for (const task of await reader.listGoalTasksAll(scope, goalId)) {
+      if (task.state !== 'done' && task.state !== 'closed') return { unfinished: true, lastChange };
+      if (lastChange === null || task.updatedAt > lastChange) lastChange = task.updatedAt;
+    }
+    return { unfinished: false, lastChange };
   }
 
   async function resolveTaskOwnerPrincipal(
@@ -387,9 +430,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         const doneWhen = patch.doneWhen
           ? applyStringListEdits(current.doneWhen, patch.doneWhen)
           : current.doneWhen;
-        const rules = patch.rules
-          ? applyStringListEdits(current.rules, patch.rules)
-          : current.rules;
+        const rules = !patch.rules
+          ? current.rules
+          : 'set' in patch.rules
+            ? patch.rules.set
+            : applyStringListEdits(current.rules, patch.rules);
         if (!doneWhen || !rules) return { status: 'invalid_item_number' };
 
         const domain = patch.domain === undefined ? current.domain : patch.domain;
@@ -406,6 +451,41 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
 
         if (!semanticChange && title === current.title && state === current.state) {
           return { status: 'updated', goal: current };
+        }
+
+        let completionProgressId: string | undefined;
+        if (input.requireCompletionEvidence && state === 'achieved' && current.state !== state) {
+          if (semanticChange || title !== current.title)
+            return { status: 'invalid_transition', reason: 'definition_changed' };
+          const reader = readGateway.reader.planning;
+          const tasks = await goalTaskStatus(scope, current.goalId);
+          if (tasks.unfinished) return { status: 'invalid_transition', reason: 'unfinished_tasks' };
+          const [latest] = (
+            await reader.listProgress(scope, { type: 'goal', id: current.goalId }, { limit: 1 })
+          ).items;
+          if (
+            input.checkedReport !== undefined &&
+            (latest?.progressId ?? null) !== input.checkedReport
+          )
+            return { status: 'conflict' };
+          if (
+            !latest ||
+            latest.kind !== 'update' ||
+            latest.recordedAt < current.updatedAt ||
+            (tasks.lastChange !== null && latest.recordedAt < tasks.lastChange)
+          )
+            return { status: 'invalid_transition', reason: 'update_required' };
+          const recorded = await readGateway.reader.records.get<{
+            goalRevision?: number;
+            taskRevision?: string;
+          }>(scope, 'progress-meta', latest.progressId);
+          if (
+            recorded?.value.goalRevision !== current.revision ||
+            recorded.value.taskRevision !==
+              ((await taskRevision(scope, current.goalId))?.value ?? 'initial')
+          )
+            return { status: 'invalid_transition', reason: 'update_required' };
+          completionProgressId = latest.progressId;
         }
 
         const now = nowIso();
@@ -430,7 +510,10 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
               entityType: 'goal',
               scope,
               key: updatedGoal.goalId,
-              state: toGoalState(updatedGoal),
+              state: {
+                ...toGoalState(updatedGoal),
+                ...(completionProgressId && { completionProgressId }),
+              },
             },
           ],
           now,
@@ -454,6 +537,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
     countOpen(scope, principalId, worker, owner) {
       assertDataScope(scope);
       return readGateway.reader.planning.countOpenTasks(scope, principalId, worker, owner);
+    },
+
+    getConfirmationReceipt(scope, confirmationId, principalId) {
+      assertDataScope(scope);
+      return readGateway.reader.planning.getConfirmationReceipt(scope, confirmationId, principalId);
     },
 
     pendingConfirmations(scope, principalId) {
@@ -509,6 +597,14 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
         }
         if (task.state !== 'awaiting_confirmation') {
           return { status: 'invalid_transition' };
+        }
+        // Check the goal under the same planning lock as the write, after idempotent replays.
+        if (task.goalId) {
+          const goal = await reader.getGoal(scope, task.goalId);
+          if (!goal || goal.ownerPrincipalId !== input.principalId) return { status: 'not_found' };
+          if (goal.state !== 'active' && goal.state !== 'paused') {
+            return { status: 'invalid_transition' };
+          }
         }
         if (task.confirmation.inputPrompt && !input.feedback.trim()) {
           return { status: 'invalid_input' };
@@ -707,6 +803,65 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           key: task.taskId,
           state: toTaskState(scope, task, ownerPrincipalId),
         });
+        if (input.pendingNotice && task.worker === 'human') {
+          const key = `task-created:${task.taskId}`;
+          const notice: HumanTaskNoticeRecord = {
+            taskId: task.taskId,
+            principalId: input.pendingNotice.principalId,
+            conversationId: input.pendingNotice.conversationId,
+            messageKey: key,
+            sourceRef: key,
+            text: input.pendingNotice.text,
+            status: 'pending',
+            createdAt: now,
+          };
+          const marker: PendingHumanTaskNoticeMarker = {
+            taskId: task.taskId,
+            principalId: input.pendingNotice.principalId,
+            createdAt: now,
+          };
+          mutations.push(
+            {
+              op: 'record.put',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_COLLECTION,
+              id: task.taskId,
+              revision: 1,
+              expectedRevision: null,
+              value: notice as unknown as JsonValue,
+            },
+            {
+              op: 'record.put',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: task.taskId,
+              revision: 1,
+              expectedRevision: null,
+              value: marker as unknown as JsonValue,
+            },
+          );
+        }
+        if (input.creationReceipt && task.worker === 'human') {
+          const receipt: HumanTaskCreationReceipt = {
+            taskId: task.taskId,
+            principalId: input.creationReceipt.principalId,
+            conversationId: input.creationReceipt.conversationId,
+            runId: input.creationReceipt.runId,
+            createdAt: now,
+          };
+          mutations.push({
+            op: 'record.put',
+            scope,
+            streamDomain: 'main',
+            collection: HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+            id: task.taskId,
+            revision: 1,
+            expectedRevision: null,
+            value: receipt as unknown as JsonValue,
+          });
+        }
         try {
           await commitMain(scope, mutations, now);
         } catch (error) {
@@ -768,9 +923,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
               }
             : (current.confirmation ?? null);
 
-        const doneWhenList = patch.doneWhen
-          ? applyStringListEdits(current.doneWhen, patch.doneWhen)
-          : current.doneWhen;
+        const doneWhenList = !patch.doneWhen
+          ? current.doneWhen
+          : 'set' in patch.doneWhen
+            ? patch.doneWhen.set
+            : applyStringListEdits(current.doneWhen, patch.doneWhen);
         if (!doneWhenList) return { status: 'invalid_item_number' };
 
         const dependsOnList = patch.dependsOn ?? current.dependsOn;
@@ -823,19 +980,51 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           current.goalId,
           callingPrincipal,
         );
-        await commitMain(
-          scope,
-          [
-            {
-              op: 'entity.put',
-              entityType: 'task',
+        const mutations: LogicalMutation[] = [
+          {
+            op: 'entity.put',
+            entityType: 'task',
+            scope,
+            key: updatedTask.taskId,
+            state: toTaskState(scope, updatedTask, ownerPrincipalId),
+          },
+        ];
+        if (
+          current.worker === 'human' &&
+          (updatedTask.worker !== 'human' ||
+            updatedTask.state === 'done' ||
+            updatedTask.state === 'closed')
+        ) {
+          const pendingRev = await readGateway.reader.records.getRevision(
+            scope,
+            HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+            input.taskId,
+          );
+          if (pendingRev !== null) {
+            const noticeRow = await readGateway.reader.records.get<HumanTaskNoticeRecord>(
               scope,
-              key: updatedTask.taskId,
-              state: toTaskState(scope, updatedTask, ownerPrincipalId),
-            },
-          ],
-          now,
-        );
+              HUMAN_TASK_NOTICES_COLLECTION,
+              input.taskId,
+            );
+            if (noticeRow?.value.status === 'pending') {
+              mutations.push({
+                op: 'record.delete',
+                scope,
+                streamDomain: 'main',
+                collection: HUMAN_TASK_NOTICES_COLLECTION,
+                id: input.taskId,
+              });
+            }
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: input.taskId,
+            });
+          }
+        }
+        await commitMain(scope, mutations, now);
         return { status: 'updated', task: updatedTask };
       });
     },
@@ -899,8 +1088,54 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
           target: { kind: 'key', key: input.taskId },
           ...(ownerPrincipalId !== undefined ? { ownerPrincipalId } : {}),
         });
+        if (current.worker === 'human') {
+          const [noticeRev, pendingRev, receiptRev] = await Promise.all([
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_NOTICES_COLLECTION,
+              input.taskId,
+            ),
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              input.taskId,
+            ),
+            readGateway.reader.records.getRevision(
+              scope,
+              HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+              input.taskId,
+            ),
+          ]);
+          if (noticeRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_COLLECTION,
+              id: input.taskId,
+            });
+          }
+          if (pendingRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_NOTICES_PENDING_COLLECTION,
+              id: input.taskId,
+            });
+          }
+          if (receiptRev !== null) {
+            mutations.push({
+              op: 'record.delete',
+              scope,
+              streamDomain: 'main',
+              collection: HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
+              id: input.taskId,
+            });
+          }
+        }
 
-        await commitMain(scope, mutations, now);
+        await commitMain(scope, mutations, now, current.goalId);
         return {
           status: 'deleted',
           ...(dependents !== undefined ? { dependents } : {}),
@@ -1135,7 +1370,11 @@ export function createPlanningPlanners(deps: PlanningPlannerDeps): PlannedPlanni
             id: progressId,
             revision: 1,
             expectedRevision: null,
-            value: normalizedMeta as unknown as JsonValue,
+            value: {
+              ...normalizedMeta,
+              goalRevision: goal.revision,
+              taskRevision: (await taskRevision(scope, goal.goalId))?.value ?? 'initial',
+            } as unknown as JsonValue,
           });
         }
 

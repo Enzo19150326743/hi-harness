@@ -242,6 +242,12 @@ export interface MemoryModel {
   }>;
 }
 export interface MemoryService {
+  /** Coordinate the host's locked USER.md write with pending projections. */
+  saveUserProfile(context: RequestContext, write: () => Promise<void>): Promise<void>;
+  profileEntries(
+    context: RequestContext,
+    profile: string,
+  ): Promise<Array<{ memoryId: string; title: string; summary: string }>>;
   flushProfileProjections(context: RequestContext, allowOrganization?: boolean): Promise<void>;
   /** Direct Main inputs, current personal checks and confirmed external observations. */
   recentFollowupSources(

@@ -21,19 +21,32 @@ async function fixture() {
 test('packaged npm shares a single verified download across concurrent installs and permission review', async () => {
   const { bytes, digest } = await fixture();
   let downloads = 0;
-  const bootstrap = createNpmBootstrap(digest, async () => {
+  const bootstrap = createNpmBootstrap(digest, async (_, report) => {
     downloads++;
+    report(1);
+    await Promise.resolve();
+    report(bytes.length);
     return bytes;
   });
   const first = await testDirectory('review-');
   const second = await testDirectory('concurrent-');
-  const [review, other] = await Promise.all([bootstrap(first), bootstrap(second)]);
+  const reports = [[], []];
+  const [review, other] = await Promise.all([
+    bootstrap(first, (count) => reports[0].push(count)),
+    bootstrap(second, (count) => reports[1].push(count)),
+  ]);
+  assert.deepEqual(reports, [
+    [1, bytes.length],
+    [1, bytes.length],
+  ]);
   assert.equal(downloads, 1);
   assert.equal(await readFile(review, 'utf8'), 'fixture');
   await writeFile(review, 'changed');
   assert.equal(await readFile(other, 'utf8'), 'fixture');
   await rm(first, { recursive: true });
-  const approved = await bootstrap(await testDirectory('approved-'));
+  const approved = await bootstrap(await testDirectory('approved-'), () =>
+    assert.fail('cached download'),
+  );
   assert.equal(await readFile(approved, 'utf8'), 'fixture');
   assert.equal(downloads, 1);
 });

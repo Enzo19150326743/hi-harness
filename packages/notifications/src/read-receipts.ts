@@ -4,13 +4,17 @@ import {
   type MessageView,
   type RequestContext,
 } from '@hi-harness/contracts';
+import { reportedSidechatRunIds } from '@hi-harness/conversations';
 import type { StorageService } from '@hi-harness/storage';
 
 const collection = 'attention-read-receipts';
 const receipt = (ctx: RequestContext, conversationId: string, messageId: string) =>
   JSON.stringify([ctx.principalId, conversationId, messageId]);
 
-export function createAttentionReadReceipts(storage: StorageService) {
+export function createAttentionReadReceipts(
+  storage: StorageService,
+  onRead?: (ctx: RequestContext, conversationId: string, ids: string[]) => Promise<void>,
+) {
   const listeners = new Map<string, Set<() => void>>();
   const scope = (ctx: RequestContext) => JSON.stringify([dataScopeKey(ctx.scope), ctx.principalId]);
   return {
@@ -35,7 +39,7 @@ export function createAttentionReadReceipts(storage: StorageService) {
           ).map((row) => row.id),
         );
         const missing = ids.filter((id) => !existing.has(receipt(ctx, conversationId, id)));
-        if (!missing.length) return false;
+        if (!missing.length) return [];
         const rows = await tx.conversationRows<MessageView>({
           kind: 'messages',
           conversationId,
@@ -68,9 +72,12 @@ export function createAttentionReadReceipts(storage: StorageService) {
             expectedRevision: null,
             value: true,
           });
-        return visible.size > 0;
+        return [...visible];
       });
-      if (changed) for (const notify of listeners.get(scope(ctx)) ?? []) notify();
+      if (changed.length) {
+        for (const notify of listeners.get(scope(ctx)) ?? []) notify();
+        await onRead?.(ctx, conversationId, changed);
+      }
     },
     async annotate(ctx: RequestContext, snapshot: AttentionSnapshot): Promise<AttentionSnapshot> {
       const candidates = snapshot.items.filter(
@@ -78,14 +85,55 @@ export function createAttentionReadReceipts(storage: StorageService) {
       );
       if (!candidates.length) return snapshot;
       const keys = candidates.map((item) => receipt(ctx, item.conversationId, item.messageId!));
-      const rows = await storage.transaction(ctx, (tx) => tx.getMany<boolean>(collection, keys));
-      if (!rows.length) return snapshot;
-      const seen = new Set(rows.map((row) => row.id));
-      const read = new Set(candidates.filter((_, i) => seen.has(keys[i]!)).map((item) => item.key));
+      const sidechatIds = [
+        ...new Set(
+          candidates
+            .filter((item) => item.conversationPurpose === 'history' && item.runId)
+            .map((item) => item.conversationId),
+        ),
+      ];
+      const { seen, reportedRuns } = await storage.transaction(ctx, async (tx) => {
+        const rows = await tx.getMany<boolean>(collection, keys);
+        const reportedRuns = sidechatIds.length
+          ? await reportedSidechatRunIds(tx, sidechatIds)
+          : new Map<string, string>();
+        return { seen: new Set(rows.map((row) => row.id)), reportedRuns };
+      });
+      const read = new Set(
+        candidates
+          .filter(
+            (item, i) =>
+              seen.has(keys[i]!) ||
+              (item.conversationPurpose === 'history' &&
+                !!item.runId &&
+                reportedRuns.get(item.conversationId) === item.runId),
+          )
+          .map((item) => item.key),
+      );
+      if (!read.size) return snapshot;
       return {
         ...snapshot,
         items: snapshot.items.map((item) => (read.has(item.key) ? { ...item, seen: true } : item)),
       };
     },
   };
+}
+
+export async function hasAttentionReceipt(
+  tx: import('@hi-harness/storage').StorageTransaction,
+  ctx: RequestContext,
+  conversationId: string,
+  messageId: string,
+) {
+  if ((await tx.get<boolean>(collection, receipt(ctx, conversationId, messageId)))?.value)
+    return true;
+  const reportedRunId = (await reportedSidechatRunIds(tx, [conversationId])).get(conversationId);
+  if (!reportedRunId) return false;
+  if (messageId === 'assistant-' + reportedRunId) return true;
+  const [row] = await tx.conversationRows<MessageView>({
+    kind: 'messages',
+    conversationId,
+    messageIds: [messageId],
+  });
+  return row?.value.originRunId === reportedRunId;
 }

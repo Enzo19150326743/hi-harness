@@ -340,7 +340,7 @@ Thanks for reading. If you found this useful, we’d love a star on [GitHub](htt
 
 [Visit hi harness](https://hi-harness.com/) · [Explore the source code](https://github.com/hi-harness/hi-harness)
 
-![hi harness supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity, and DeepSeek Harness.](/docs/assets/readme/hero-en.webp)
+![hi bot and the harnesses you can use for Main Chat.](/docs/assets/readme/hero-en.webp)
 
 ## References
 

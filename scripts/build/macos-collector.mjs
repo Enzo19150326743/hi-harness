@@ -3,6 +3,11 @@ import { spawnSync } from 'node:child_process';
 import { resolve, join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { root } from '../dev/workspaces.mjs';
+import {
+  computerUseSources,
+  computerUseHeader,
+  installComputerUseDriver,
+} from './macos-computer-use.mjs';
 import { distribution } from '../dev/distribution.mjs';
 import {
   analyticsInfoPlist,
@@ -97,16 +102,22 @@ ${devServer ? '' : analyticsInfoPlist}
 </dict></plist>`,
 );
 const sources = [
+  ...computerUseSources,
   'apps/desktop/native/NotificationSource.swift',
   'apps/desktop/native/NotificationSubscriptions.swift',
   'apps/desktop/native/CollectorQueue.swift',
   'apps/desktop/native/CollectorApp.swift',
   'apps/desktop/native/DesktopCollector.swift',
   'apps/desktop/native/DesktopWindow.swift',
+  'apps/desktop/native/DesktopPreview.swift',
+  'apps/desktop/native/DesktopDeviceAccess.swift',
   'apps/desktop/native/DesktopWebContentRecovery.swift',
   'apps/desktop/native/DesktopLanguage.swift',
   'apps/desktop/native/DesktopAttachments.swift',
   'apps/desktop/native/CompanionState.swift',
+  'apps/desktop/native/CompanionChat.swift',
+  'apps/desktop/native/CompanionAttention.swift',
+  'apps/desktop/native/CompanionDelivery.swift',
   'apps/desktop/native/CompanionUsage.swift',
   'apps/desktop/native/DesktopCompanion.swift',
   'apps/desktop/native/CompanionView.swift',
@@ -115,6 +126,7 @@ const sources = [
   'apps/desktop/native/DesktopPets.swift',
   'apps/desktop/native/PetAppLink.swift',
   'apps/desktop/native/DesktopIdentity.swift',
+  'apps/desktop/native/DesktopGateways.swift',
   'apps/desktop/native/DesktopAccounts.swift',
   'apps/desktop/native/DesktopSync.swift',
   'apps/desktop/native/DesktopLocation.swift',
@@ -153,6 +165,7 @@ typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]
     process.env.HH_MACOS_ARCH === 'universal'
       ? ['arm64', 'x86_64']
       : [process.arch === 'arm64' ? 'arm64' : 'x86_64'];
+  await installComputerUseDriver(contents, architectures, dirname(nativeRegistry), identity);
   const slices = [];
   for (const arch of architectures) {
     const output = architectures.length === 1 ? executable : join(dirname(nativeRegistry), arch);
@@ -162,6 +175,8 @@ typealias DesktopChannelAction = @MainActor (DesktopWindow, String, [String:Any]
       arch + '-apple-macos14.0',
       ...(standalone ? ['-D', 'HH_STANDALONE_CLIENT'] : []),
       ...(devServer ? ['-D', 'HH_DESKTOP_DEV', '-g', '-Onone'] : []),
+      '-import-objc-header',
+      join(root, computerUseHeader),
       ...sources,
       '-o',
       output,

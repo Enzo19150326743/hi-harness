@@ -38,7 +38,13 @@ struct CompanionItem: Codable, Identifiable, Equatable {
     var conversationPurpose: String? = nil
     var outputRequestId: String? = nil
     var outputChannels: [String]? = nil
+    var outputOffer: Int? = nil
     var presentation: CompanionPresentation? = nil
+    var isMainChat: Bool {
+        if let presentation { return presentation.source == "main" }
+        // Legacy attention uses the same goal and history markers as the unread ledger.
+        return goalId == nil && conversationPurpose != "history"
+    }
     var displaySource: String {
         guard let presentation else { return sourceLabel ?? (goalId == nil ? DesktopLanguage.text("主聊", "Main Chat") : "Goal") }
         let name = presentation.conversationTitle ?? ""
@@ -67,9 +73,52 @@ struct CompanionItem: Codable, Identifiable, Equatable {
         default: return summary
         }
     }
+    var timestamp: Date {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: createdAt.contains("."))
+        return (try? format.parse(createdAt)) ?? .distantPast
+    }
     var id: String { key }
-    var systemKey: String { "system:" + key }
+    // Reading is per message. Only a server-issued replacement offer permits another attempt.
+    var systemKey: String { "system:" + key + (outputOffer.map { ":offer:\($0)" } ?? "") }
     var canDismiss: Bool { kind == "failed" || kind == "unknown" }
+    // The list also contains muted and deferred replies, independent of bubble eligibility.
+    var replyTitle: String? {
+        guard !isMainChat else { return nil }
+        let name = presentation?.conversationTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let line = (name.flatMap { $0.isEmpty ? nil : $0 } ?? displayTitle).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return line.isEmpty ? nil : line.count > 20 ? String(line.prefix(19)) + "…" : line
+    }
+    var replyExcerpt: String {
+        let line = displaySummary.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // The entire row opens the conversation. Keep link text without spending
+        // the preview on a long destination or turning the link into a nested button.
+        var result = ""
+        var cursor = line.startIndex
+        while let link = line.range(of: #"\[[^\[\]]+\]\(https?://"#, options: .regularExpression,
+                                    range: cursor..<line.endIndex) {
+            let label = line.index(after: link.lowerBound)
+            let end = line[label..<link.upperBound].firstIndex(of: "]")!
+            result += line[cursor..<link.lowerBound] + line[label..<end]
+            cursor = link.upperBound
+            // A server excerpt can end inside a URL. Consume only its destination.
+            var depth = 1
+            var escaped = false
+            while cursor < line.endIndex, depth > 0, !line[cursor].isWhitespace {
+                let character = line[cursor]
+                if !escaped {
+                    if character == "(" { depth += 1 }
+                    if character == ")" { depth -= 1 }
+                }
+                escaped = !escaped && character == "\\"
+                cursor = line.index(after: cursor)
+            }
+        }
+        return result + line[cursor...]
+    }
+    var canShowBubble: Bool {
+        (requiresAction ? systemNotification : kind == "result") &&
+            (outputChannels?.contains("companion_bubble") ?? true)
+    }
     var symbol: String {
         switch kind {
         case "approval": return "hand.raised"
@@ -135,6 +184,7 @@ extension CompanionItem {
 struct CompanionNavigation {
     enum Target {
         case attention(CompanionItem?)
+        case petSettings
         case budget
     }
 
@@ -142,14 +192,28 @@ struct CompanionNavigation {
     var ready = false
     private var pending: Target?
     private var inFlight: UUID?
+    // Keep the last dispatch ID after acknowledgement. A visibility report
+    // may already be on the bridge when the next navigation covers its chat.
+    private var contextDeliveryId: UUID?
+    private(set) var visibleConversationId: String?
+
+    mutating func reportConversation(_ id: String?, deliveryId: String?) {
+        guard ready, pending == nil || inFlight != nil,
+              deliveryId == contextDeliveryId?.uuidString else { return }
+        visibleConversationId = id
+    }
 
     mutating func pageEnded() {
         page = UUID()
+        contextDeliveryId = nil
+        visibleConversationId = nil
         ready = false
         inFlight = nil
     }
 
     mutating func enqueue(_ target: Target) {
+        // Activation can synchronously mark the foreground conversation as read.
+        visibleConversationId = nil
         pending = target
         inFlight = nil
     }
@@ -158,14 +222,16 @@ struct CompanionNavigation {
         guard ready, let pending, inFlight == nil else { return nil }
         let id = UUID()
         inFlight = id
+        contextDeliveryId = id
         return (id, pending)
     }
 
     mutating func dispatched(_ id: UUID, succeeded: Bool) {
         guard inFlight == id else { return }
         // Dispatch is synchronous, but resolving a side chat or goal is not.
-        if !succeeded { inFlight = nil }
-        else if case .budget = pending { acknowledge(id) }
+        guard succeeded else { inFlight = nil; return }
+        if case .attention = pending { return }
+        acknowledge(id)
     }
 
     mutating func acknowledge(_ id: UUID) {
@@ -226,35 +292,65 @@ struct CompanionUnreadPublisher {
 
 struct CompanionSpeech: Equatable {
     let items: [CompanionItem]
+    let lead: CompanionItem
+
     init?(_ candidates: [CompanionItem]) {
         var keys: Set<String> = []
-        items = candidates.filter { (($0.requiresAction && $0.systemNotification) || ($0.kind == "result" && ($0.outputChannels == nil || $0.outputChannels!.contains("companion_bubble")))) && keys.insert($0.key).inserted }
-            .sorted { $0.requiresAction && !$1.requiresAction }
-        if items.isEmpty { return nil }
-    }
-    var title: String {
-        if items.count > 1 { return DesktopLanguage.text("有 \(items.count) 条新消息，想请你看看", "You have \(items.count) new messages") }
-        switch items[0].kind {
-        case "approval": return DesktopLanguage.text("有件事，想请你确认一下", "Something needs your approval")
-        case "unknown": return DesktopLanguage.text("有个执行结果，需要一起核对", "An outcome needs your review")
-        case "result": return DesktopLanguage.text("有个新结果，准备好啦", "A new result is ready")
-        default: return DesktopLanguage.text("有件事没能完成，想告诉你", "A task could not be completed")
+        items = candidates.filter { $0.canShowBubble && keys.insert($0.key).inserted }
+        guard let first = items.first else { return nil }
+        // A claim can finish after a newer reply. Arrival order only breaks timestamp ties.
+        lead = items.dropFirst().reduce(first) { current, next in
+            if current.requiresAction != next.requiresAction { return next.requiresAction ? next : current }
+            return next.timestamp >= current.timestamp ? next : current
         }
     }
-    func body(previews: Bool) -> String? {
-        if items.count > 1 { return nil }
-        let item = items[0]
-        if previews { return String(item.displaySummary.prefix(120)) }
-        switch item.kind {
-        case "approval": return DesktopLanguage.text("请求正在等你确认。你来决定，我再接着做。", "This request needs your approval. I’ll continue once you decide.")
-        case "unknown": return DesktopLanguage.text("结果还没有确认，核对前我不会重复执行。", "The outcome is unconfirmed. I’ll wait for verification before trying again.")
-        case "result": return DesktopLanguage.text("结果已留在会话里，方便时来看看。", "The result is in the conversation. Open it when you’re ready.")
-        default: return DesktopLanguage.text("这次请求未能完成，详细情况留在会话里。", "The request could not be completed. Details are in the conversation.")
+
+    var groupLabel: String? {
+        items.count > 1 ? DesktopLanguage.text("有 \(items.count) 条新消息", "\(items.count) new messages") : nil
+    }
+
+    func headline(previews: Bool) -> String? {
+        if previews && lead.kind == "result" {
+            if let title = lead.replyTitle { return title }
+            if !lead.replyExcerpt.isEmpty { return nil }
+        }
+        if let groupLabel { return groupLabel }
+        switch lead.kind {
+        case "approval": return DesktopLanguage.text("有一项请求等你确认", "Approval required")
+        case "unknown": return DesktopLanguage.text("有一项结果需要核对", "Review the outcome")
+        case "result": return DesktopLanguage.text("收到了新回复", "New reply")
+        default: return DesktopLanguage.text("有一项任务未完成", "A task could not be completed")
         }
     }
+    func detail(previews: Bool) -> String {
+        if previews && lead.kind == "result" {
+            let summary = lead.replyExcerpt
+            if !summary.isEmpty { return String(summary.prefix(120)) }
+        }
+        return items.count > 1 ? DesktopLanguage.text("查看全部消息", "View all messages") : DesktopLanguage.text("打开会话查看详情", "Open conversation")
+    }
+    // Resolve navigation and approvals against the live feed. A claim can have
+    // removed stale actions from the preview before that feed catches up.
+    func expanded(in live: [CompanionItem]) -> [CompanionItem] {
+        let members = Dictionary(uniqueKeysWithValues: items.map { ($0.key, $0) })
+        return live.compactMap { current in
+            guard let held = members[current.key], held.outputRequestId == current.outputRequestId,
+                  held.outputOffer == current.outputOffer else { return nil }
+            var row = current
+            if held.outputRequestId != nil { row.summary = held.summary }
+            return row
+        }
+    }
+
     func retaining(_ live: [CompanionItem], seen: Set<String>) -> CompanionSpeech? {
-        let keys = Set(items.map(\.key))
-        return CompanionSpeech(live.filter { keys.contains($0.key) && !seen.contains($0.key) })
+        CompanionSpeech(items.compactMap { item in
+            guard !seen.contains(item.key), let current = live.first(where: {
+                $0.key == item.key && $0.outputRequestId == item.outputRequestId && $0.outputOffer == item.outputOffer
+            }), current.seen != true else { return nil }
+            // A Goal report can move to Main Chat under the same key. Only a
+            // claimed output keeps its approved preview after the offer disappears.
+            return item.outputRequestId == nil ? current : item
+        })
     }
 }
 
@@ -265,17 +361,20 @@ struct CompanionLedger {
     private(set) var attempted: Set<String>
     private(set) var delivered: Set<String>
     private(set) var dismissed: Set<String>
-    private var baseline = true
     init(seen: [String] = [], attempted: [String] = [], delivered: [String] = [], dismissed: [String] = []) {
         self.seen = Set(seen); self.attempted = Set(attempted); self.delivered = Set(delivered)
         self.dismissed = Set(dismissed)
     }
+    private var needsBaseline = true
+    mutating func disconnected() { needsBaseline = true }
+
     mutating func receive(_ items: [CompanionItem]) -> [CompanionItem] {
         for item in items where item.kind == "result" && !item.requiresAction && item.seen == true { markSeen(item.key) }
         let candidates = items.filter { $0.systemNotification || ($0.kind == "result" && ($0.outputChannels == nil || !$0.outputChannels!.isEmpty)) }
-        let fresh = baseline ? [] : candidates.filter { !attempted.contains($0.systemKey) && !seen.contains($0.key) }
-        // Restart suppresses historical banners without marking unread content as read.
-        attempted.formUnion(candidates.map(\.systemKey)); baseline = false
+        let fresh = needsBaseline ? [] : candidates.filter { !attempted.contains($0.systemKey) && !seen.contains($0.key) }
+        // Initial and reconnect snapshots suppress banners without marking unread content as read.
+        attempted.formUnion(candidates.map(\.systemKey))
+        needsBaseline = false
         return fresh
     }
     mutating func markSeen(_ key: String) { seen.insert(key) }

@@ -3,7 +3,7 @@ import Foundation
 @main struct NativeSyncCheck {
     @MainActor static func main() async throws {
         let transport = LocalTransport()
-        let sync = DesktopSync(session: transport.session)
+        let sync = DesktopSync(transport: transport)
         let url = URL(string: CommandLine.arguments[1])!
         var step = 0
         var done = false

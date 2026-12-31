@@ -105,14 +105,14 @@ export class ClaudeCodeClient {
     requestId: string,
     request: Record<string, unknown>,
   ) => Promise<Record<string, unknown>>;
-  onExit?: (error: ClaudeTransportError) => void;
+  onProcessExit?: () => void;
+  onDisconnect?: (error: ClaudeTransportError) => void;
 
   private readonly pending = new Map<string, PendingControlRequest>();
   private buffer = '';
   private stderrText = '';
   private startupError?: string;
-  private closed = false;
-  private stopping = false;
+  private shutdown?: Promise<void>;
   private readonly exitPromise: Promise<void>;
 
   private constructor(
@@ -121,36 +121,40 @@ export class ClaudeCodeClient {
   ) {
     if (onControlRequest) this.onControlRequest = onControlRequest;
 
+    // Process exit stops writes, but stdout may still contain a complete result.
     this.exitPromise = new Promise<void>((resolve) => {
-      const finish = (reason: RunFailureReason, detail: string) => {
-        if (this.closed) return;
-        this.closed = true;
-        const message = this.startupError || detail;
-        const error = new ClaudeTransportError(reason, message);
-        this.rejectAll(error);
-        this.onExit?.(error);
+      child.once('exit', () => {
         resolve();
-      };
-
+        if (this.shutdown) return;
+        if (this.pending.size) this.rejectAll(this.transportError('runtime_connection_lost'));
+        this.onProcessExit?.();
+      });
+      child.once('close', () => {
+        resolve();
+        this.finish('runtime_connection_lost');
+      });
       child.once('error', (error) => {
-        finish('runtime_connection_lost', `Failed to launch Claude Code CLI: ${error.message}`);
-      });
-
-      child.once('exit', (code, signal) => {
-        const detail = this.stderrText.trim()
-          ? `Claude Code CLI exited (${code ?? signal ?? 'unknown'}): ${this.stderrText.trim()}`
-          : `Claude Code CLI exited (${code ?? signal ?? 'unknown'})`;
-        finish('runtime_connection_lost', detail);
-      });
-
-      child.stdin.on('error', (error) => {
-        if (this.stopping || this.closed) return;
-        finish('runtime_connection_lost', `Claude Code stdin error: ${error.message}`);
+        resolve();
+        this.finish(
+          'runtime_connection_lost',
+          `Failed to launch Claude Code CLI: ${error.message}`,
+        );
       });
     });
 
+    child.stdin.on('error', (error) => {
+      if (this.processRunning) {
+        this.finish('runtime_connection_lost', `Claude Code stdin error: ${error.message}`);
+      }
+    });
     child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (chunk: string) => this.consume(chunk));
+    child.stdout.on('data', (chunk: string) => {
+      if (!this.shutdown) this.consume(chunk);
+    });
+    child.stdout.once('end', () => this.finish('runtime_connection_lost'));
+    child.stdout.on('error', (error) => {
+      this.finish('runtime_connection_lost', `Claude Code stdout error: ${error.message}`);
+    });
 
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', (chunk: string) => {
@@ -159,8 +163,30 @@ export class ClaudeCodeClient {
     });
   }
 
+  private get processRunning(): boolean {
+    return this.child.exitCode === null && this.child.signalCode === null;
+  }
+
   get alive(): boolean {
-    return !this.closed && this.child.exitCode === null && !this.child.killed;
+    return !this.shutdown && this.processRunning && !this.child.killed && this.child.stdin.writable;
+  }
+
+  private transportError(reason: RunFailureReason, detail?: string): ClaudeTransportError {
+    const status = this.child.exitCode ?? this.child.signalCode;
+    const stderr = this.stderrText.trim();
+    const message =
+      this.startupError ||
+      detail ||
+      (status === null ? 'Claude Code stdout ended' : `Claude Code CLI exited (${status})`);
+    return new ClaudeTransportError(reason, stderr ? `${message}: ${stderr}` : message);
+  }
+
+  private finish(reason: RunFailureReason, detail?: string): void {
+    if (this.shutdown) return;
+    this.shutdown = Promise.resolve().then(() => this.terminate());
+    const error = this.transportError(reason, detail);
+    this.rejectAll(error);
+    this.onDisconnect?.(error);
   }
 
   static async start(
@@ -207,6 +233,7 @@ export class ClaudeCodeClient {
   }
 
   private handleMessage(message: ClaudeStreamMessage): void {
+    if (message.type === 'control_request' && !this.alive) return;
     if (message.type === 'control_response' && message.response) {
       const response = message.response;
       const requestId = typeof response.request_id === 'string' ? response.request_id : '';
@@ -270,7 +297,7 @@ export class ClaudeCodeClient {
   }
 
   private writeLine(payload: Record<string, unknown>): void {
-    if (!this.alive || this.child.stdin.destroyed) {
+    if (!this.alive) {
       throw new ClaudeTransportError('runtime_connection_lost', 'Claude Code process is closed');
     }
     this.child.stdin.write(JSON.stringify(payload) + '\n');
@@ -316,7 +343,7 @@ export class ClaudeCodeClient {
   }
 
   respondControl(requestId: string, response: Record<string, unknown>): void {
-    if (!this.alive || this.child.stdin.destroyed) return;
+    if (!this.alive) return;
     try {
       this.writeLine({
         type: 'control_response',
@@ -332,7 +359,7 @@ export class ClaudeCodeClient {
   }
 
   respondControlError(requestId: string, error: string): void {
-    if (!this.alive || this.child.stdin.destroyed) return;
+    if (!this.alive) return;
     try {
       this.writeLine({
         type: 'control_response',
@@ -367,44 +394,44 @@ export class ClaudeCodeClient {
   }
 
   async stop(reason: RunFailureReason = 'runtime_connection_lost'): Promise<void> {
-    if (this.closed) {
-      await this.exitPromise;
-      return;
-    }
-    this.stopping = true;
-    this.rejectAll(new ClaudeTransportError(reason, `Claude Code stopped (${reason})`));
+    this.finish(reason, `Claude Code stopped (${reason})`);
+    await this.shutdown;
+  }
+
+  private async waitForExit(): Promise<boolean> {
+    if (!this.processRunning) return true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      if (!this.child.stdin.destroyed) this.child.stdin.end();
+      return await Promise.race([
+        this.exitPromise.then(() => true),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), 1_500).unref();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async terminate(): Promise<void> {
+    const { stdin, stdout, stderr } = this.child;
+    try {
+      if (stdin.writable) stdin.end();
     } catch {
       // Ignore stdin close races during shutdown.
     }
-
-    const exitedCleanly = await Promise.race([
-      this.exitPromise.then(() => true),
-      new Promise<boolean>((resolve) => {
-        setTimeout(() => resolve(false), 1_500).unref();
-      }),
-    ]);
-    if (!exitedCleanly && this.child.exitCode === null) {
+    for (const signal of ['SIGTERM', 'SIGKILL'] as const) {
+      if (await this.waitForExit()) break;
       try {
-        this.child.kill('SIGTERM');
+        this.child.kill(signal);
       } catch {
         // Process already exited.
       }
-      const exitedTerm = await Promise.race([
-        this.exitPromise.then(() => true),
-        new Promise<boolean>((resolve) => {
-          setTimeout(() => resolve(false), 1_500).unref();
-        }),
-      ]);
-      if (!exitedTerm && this.child.exitCode === null) {
-        try {
-          this.child.kill('SIGKILL');
-        } catch {
-          // Process already exited.
-        }
-      }
     }
-    await this.exitPromise;
+    await this.waitForExit();
+    // Descendants can keep the pipes open even after the CLI has exited.
+    stdin.destroy();
+    stdout.destroy();
+    stderr.destroy();
   }
 }

@@ -11,20 +11,27 @@ const owner = {
 const codex = { profileId: 'native', kind: 'codex' };
 const pi = { profileId: 'custom', kind: 'pi' };
 const input = { harness: 'codex', title: 'Check the build', prompt: 'Run the tests' };
-const invocation = { name: 'sidechat_dispatch', callId: 'dispatch', runId: 'main', input };
+const invocation = {
+  name: 'sidechat_dispatch',
+  callId: 'dispatch',
+  runId: 'main',
+  origin: { conversationId: 'main', runId: 'main', permission: 'auto' },
+  input,
+};
 
 function fixture(overrides = {}) {
   const calls = [];
   const service = createSidechatDispatchToolService({
+    mainConversation: async () => ({ conversationId: 'main' }),
     async historySources(context) {
       assert.deepEqual(context, owner);
       return [pi, codex];
     },
-    async createDraft(context, profileId, id) {
+    async createDraft(context, profileId, id, permission) {
       assert.deepEqual(context, owner);
       assert.ok(id);
       calls.push(['draft', profileId]);
-      return { conversationId: 'worker', profileId };
+      return { conversationId: 'worker', profileId, permission };
     },
     async rename(context, id, title) {
       assert.deepEqual(context, owner);
@@ -98,7 +105,7 @@ test('a failed rename or rejected enqueue cannot return a successful dispatch re
   }
 });
 
-test('sidechat_list bounds the request and reports managed and external threads without archives', async () => {
+test('sidechat_list bounds the request and excludes archived and external threads', async () => {
   const { service } = fixture({
     async sidechats(context, page) {
       assert.deepEqual(context, owner);
@@ -120,7 +127,7 @@ test('sidechat_list bounds the request and reports managed and external threads 
             status: 'attention',
             toolCount: 3,
           },
-          { conversationId: 'older' },
+          { conversationId: 'older', status: 'review', toolCount: 4 },
         ],
       };
     },
@@ -131,14 +138,15 @@ test('sidechat_list bounds the request and reports managed and external threads 
     input: { limit: 2 },
   });
   assert.equal(result.output.count, 2);
-  const [worker, cli] = result.output.threads;
+  const [worker, older] = result.output.threads;
   assert.equal(worker.conversationId, 'worker');
   assert.equal(worker.title, input.title);
   assert.equal(worker.harness, 'codex');
   assert.equal(worker.status, 'running');
-  assert.equal(cli.external, true);
-  assert.equal(cli.status, 'attention');
-  assert.equal(cli.toolCount, 3);
+  assert.equal(older.conversationId, 'older');
+  assert.equal(older.external, false);
+  assert.equal(older.status, 'review');
+  assert.equal(older.toolCount, 4);
 });
 
 test('dispatched worker completing after 10 minutes still notifies Main Chat once terminal delivery succeeds', async (t) => {
@@ -151,8 +159,8 @@ test('dispatched worker completing after 10 minutes still notifies Main Chat onc
     async getSnapshot() {
       return {
         status,
-        messages:
-          status === 'idle' ? [{ role: 'assistant', text: 'Long run finished cleanly.' }] : [],
+        turnId: 'turn',
+        replyText: status === 'idle' ? 'Long run finished cleanly.' : '',
       };
     },
     async notifyMainOnComplete(_context, info) {
@@ -187,17 +195,18 @@ test('dispatched worker completing after 10 minutes still notifies Main Chat onc
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].replyText, 'Long run finished cleanly.');
   assert.equal(notifications[0].harness, 'codex');
+  assert.equal(notifications[0].turnId, 'turn');
 });
 
 test('awaiting_approval does not prematurely trigger Main Chat completion until worker reaches a terminal state', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
   const notifications = [];
   let status = 'running';
-  let messages = [];
+  let replyText = '';
 
   const { service } = fixture({
     async getSnapshot() {
-      return { status, messages };
+      return { status, turnId: 'turn', replyText };
     },
     async notifyMainOnComplete(_context, info) {
       notifications.push(info);
@@ -223,11 +232,38 @@ test('awaiting_approval does not prematurely trigger Main Chat completion until 
 
   // Worker finishes cleanly — now Main Chat is notified with the final reply.
   status = 'succeeded';
-  messages = [{ role: 'assistant', text: 'Approved and completed.' }];
+  replyText = 'Approved and completed.';
   t.mock.timers.tick(2_000);
   await Promise.resolve();
   await Promise.resolve();
   assert.equal(notifications.length, 1);
   assert.equal(notifications[0].replyText, 'Approved and completed.');
   assert.equal(notifications[0].status, 'succeeded');
+});
+
+test('dispatch rejects unverified origins and never queues on permission failure', async () => {
+  const { service, calls } = fixture();
+  for (const origin of [
+    undefined,
+    { ...invocation.origin, permission: undefined },
+    { ...invocation.origin, runId: 'other' },
+    { ...invocation.origin, conversationId: 'other' },
+  ]) {
+    await assert.rejects(service.invoke(owner, { ...invocation, origin }), { code: 'unavailable' });
+  }
+  assert.deepEqual(calls, []);
+  for (const createDraft of [
+    async () => {
+      throw new Error('write failed');
+    },
+    async () => ({ conversationId: 'worker', permission: 'full' }),
+    async () => ({ conversationId: 'worker' }),
+  ]) {
+    const worker = fixture({ createDraft });
+    await assert.rejects(
+      worker.service.invoke(owner, invocation),
+      /write failed|permission was not confirmed/,
+    );
+    assert.deepEqual(worker.calls, []);
+  }
 });

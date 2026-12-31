@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { createHash, generateKeyPairSync, randomBytes, X509Certificate } from 'node:crypto';
+import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
 import { createRequire } from 'node:module';
@@ -8,6 +8,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createLocalCaAndLeafCert } from '../support/local-cert.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { pairWithTicket, parsePairingUri } from '../../packages/client-sdk/dist/index.js';
@@ -16,11 +17,7 @@ import { createDebugExecution, debugContext } from '../../packages/conversations
 const gatewayRequire = createRequire(
   new URL('../../packages/gateway/package.json', import.meta.url),
 );
-const runtimeRequire = createRequire(
-  new URL('../../apps/runtime-service/package.json', import.meta.url),
-);
 const { WebSocket: WsClient } = gatewayRequire('ws');
-const forge = runtimeRequire('node-forge');
 
 function spkiFingerprintFromRawCert(raw) {
   const cert = new X509Certificate(raw);
@@ -855,60 +852,6 @@ async function reserveFreePort() {
   });
 }
 
-function createLocalCaAndLeafCert() {
-  const caPair = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-  });
-  const leafPair = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-  });
-  const now = Date.now();
-  const caCert = forge.pki.createCertificate();
-  caCert.publicKey = forge.pki.publicKeyFromPem(caPair.publicKey);
-  caCert.serialNumber = '01' + randomBytes(15).toString('hex');
-  caCert.validity.notBefore = new Date(now - 60_000);
-  caCert.validity.notAfter = new Date(now + 365 * 24 * 60 * 60 * 1000);
-  const caAttrs = [{ name: 'commonName', value: 'hi-harness-test-root-ca' }];
-  caCert.setSubject(caAttrs);
-  caCert.setIssuer(caAttrs);
-  caCert.setExtensions([
-    { name: 'basicConstraints', cA: true, critical: true },
-    { name: 'keyUsage', keyCertSign: true, cRLSign: true, critical: true },
-  ]);
-  caCert.sign(forge.pki.privateKeyFromPem(caPair.privateKey), forge.md.sha256.create());
-
-  const leafCert = forge.pki.createCertificate();
-  leafCert.publicKey = forge.pki.publicKeyFromPem(leafPair.publicKey);
-  leafCert.serialNumber = '01' + randomBytes(15).toString('hex');
-  leafCert.validity.notBefore = new Date(now - 60_000);
-  leafCert.validity.notAfter = new Date(now + 365 * 24 * 60 * 60 * 1000);
-  leafCert.setSubject([{ name: 'commonName', value: 'localhost' }]);
-  leafCert.setIssuer(caAttrs);
-  leafCert.setExtensions([
-    { name: 'basicConstraints', cA: false, critical: true },
-    { name: 'keyUsage', digitalSignature: true, keyEncipherment: true, critical: true },
-    { name: 'extKeyUsage', serverAuth: true },
-    {
-      name: 'subjectAltName',
-      altNames: [
-        { type: 2, value: 'localhost' },
-        { type: 7, ip: '127.0.0.1' },
-      ],
-    },
-  ]);
-  leafCert.sign(forge.pki.privateKeyFromPem(caPair.privateKey), forge.md.sha256.create());
-
-  return {
-    caPem: forge.pki.certificateToPem(caCert),
-    leafCertPem: forge.pki.certificateToPem(leafCert),
-    leafKeyPem: leafPair.privateKey,
-  };
-}
-
 test('LAN IP change before regenerating a pairing ticket resyncs cert SAN and Host allowlist with identical fingerprint', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'hh-ip-change-'));
   const hostToken = randomBytes(32).toString('base64url');
@@ -1624,6 +1567,13 @@ test('direct_access allows sidechat draft creation while blocking host history d
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sources'), false);
   assert.equal(isDirectAccessRouteAllowed('GET', '/v1/chat/history-sessions'), false);
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/chat/history-sessions/resume'), false);
+  assert.equal(isDirectAccessRouteAllowed('POST', '/v1/devices/push/resolve'), true);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/devices/push/resolve'), false);
+  assert.equal(isDirectAccessRouteAllowed('GET', '/v1/goal-updates/v2/items/demo'), true);
+  assert.equal(
+    isDirectAccessRouteAllowed('GET', '/v1/goal-updates/v2/items/demo/attachments/ref/preview'),
+    false,
+  );
   // B6: notification read receipt route allowed
   assert.equal(isDirectAccessRouteAllowed('POST', '/v1/notifications/read'), true);
 

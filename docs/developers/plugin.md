@@ -62,13 +62,25 @@ After installation, ask the assistant to use the clock. Even existing sessions c
 
 The first unpinned install resolves the latest version. The Runtime restores the installed version on restart. If the first activation fails, the Runtime removes the staged files. Installing the same package again reuses the installed version and enables it for the selected assistant. To switch versions, run `hh install @example/clock@1.2.3` with the exact version you want. The Runtime keeps the configuration and activates the requested version before replacing the installed copy. If activation fails while switching a disabled plugin, the old version and its disabled state survive the failure and a Runtime restart. Conflicting plugin IDs and downgrades of the plugin’s private data schema are rejected.
 
-In **Settings → Plugins**, use **Install plugin** or **Update**. When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
+In **Settings → Plugins**, select **Install plugin** (+) in the title bar to install an npm package, or **Try local plugin** (folder) to test a local build. These actions stay visible as you scroll. To update an installed plugin, choose **Update** in its row.
+
+When the package requests additional permissions, the dialog lists the exact package version and permissions. Select **Grant & install** or **Grant & update** to approve that version, or cancel to leave the plugin as it was. Updating a disabled plugin keeps it disabled.
 
 When you edit settings or enable or disable an npm plugin or a local trial, the desktop targets the instance you selected. If another client replaces it, revokes a permission or restarts the Runtime, reopen the current plugin before trying again. A draft from the old instance cannot overwrite the replacement’s configuration.
 
 ### Runtime compatibility
 
-`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.0.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+`hhPlugin.runtimeApi` is an optional npm SemVer range. The current Runtime plugin API is `1.2.0`. Choose the range for the host APIs your plugin uses. The desktop release, npm SDK version and plugin's own version are independent. Packages that omit the field keep their existing behavior.
+
+Plugins that call device executors require Runtime API `^1.2.0` and `devices:invoke` in both package permissions and manifest capabilities. During activation, `context.devices?.list()` lists online devices for this account and agent whose adapter matches the plugin ID. Pass the returned ID to `context.devices.invoke(id, action, signal)`. Rediscover IDs after reconnecting. Observe the outcome after a timeout before repeating an action.
+
+Use `list({ includePaired: true })` to also show the owner's paired Android and iOS devices without a matching connection. These entries have `connected: false` and a display-only ID. When available, `online` reports the phone's connection to the Runtime. A connected executor can answer a read-only `status` request without reserving the device.
+
+With `hi-cua` 1.4.0 and updated Android or iOS Simulator adapters, send `{ type: 'observe' }` to read the current screen or `{ type: 'windows' }` for metadata only. The frame or window entry supplies the actual `appId`, `windowId`, `width` and `height`. Use those IDs for input. After a handoff, read the screen again before sending input to the new app. For a targeted observation, include both IDs as before. Mac requires a window target.
+
+If `open` times out, inspect `foregroundAppId` and `windows`. Send `{ type: 'key', key: 'home' }` without a window target on mobile. Android also accepts `back` and `recents`. Opening `com.hiharness.mobile` can return the user to hi harness. Its UI cannot be observed or controlled. The iOS Simulator enforces its configured app allowlist, including for the Home Screen.
+
+The `hi-cua` adapters accept `double_click` and `long_press` at `x`, `y`, and `swipe` and `drag` between two points in the observed window. For example, an upward swipe uses `{ type: 'swipe', appId, windowId, fromX: 100, fromY: 300, toX: 100, toY: 80 }`. Use logical coordinates from the top left. On Mac this scrolls down in the background. The plugin sends each action in a sequence separately and checks the result before continuing.
 
 For registry installs and updates the Runtime checks the release metadata before downloading the archive, then checks the installed package before importing its JavaScript. An incompatible candidate leaves the installed version, configuration and enablement in place. An incompatible first install leaves the plugin uninstalled. `hh update --check` reports `incompatible_runtime` with the required range and the host API version. An invalid range is rejected.
 
@@ -226,9 +238,33 @@ Declare `"hhPlugin": { "kind": "channel", "entry": "index.js" }`. Export a `Pack
 
 Run `hh install @example/news --allow=channel:register`, open **Settings → Connections → Add connection** and select the source. Authorization and connection are separate from installation. Disabling hides the channel and releases the adapter. Enabling or updating restores a previously connected source. Explicit disconnection persists. See `tests/plugins/npm-lifecycle.integration.test.mjs` for a working channel and upgrade fixtures.
 
+### Configure a channel in Connections
+
+Channels that only need `create` keep their existing flow. With SDK 0.2.0 and Runtime API `^1.1.0`, a channel can instead define `setup({ config, signal, secrets, http })`. It runs once per assistant activation and returns `{ create, authorization? }`. Use the setup signal for registration lifetime and the adapter signal for a single connection.
+
+- Keep `channel:register` in `hhPlugin.permissions`. Include each additional grant you use (`http:register`, `secrets:manage`) in both that array and `manifest.capabilities`.
+- Register plugin HTTP handlers in setup. Validate changes in the POST handler. Use `secrets.read/write/delete` for credentials. A restoring channel may read its saved credentials during activation. Writes and deletes require an enabled plugin. Return only public settings and authorization state to the UI.
+- Set `presentation.setupBeforeConnect: true` to open details before sign-in. In `hhPlugin.ui.contributions`, append a slot targeting your own manifest ID. A negative order puts the tab before Details. For a plugin named `news`, use this entry.
+
+```json
+{
+  "id": "access",
+  "kind": "slot",
+  "target": "connections.detail.news",
+  "mode": "append",
+  "label": "Access",
+  "labels": { "zh-CN": "访问权限" },
+  "order": -1
+}
+```
+
+Use the desktop entry and file hashes described below. The entry's `mount(element, context)` returns an object with `unmount()`. Use `context.client.request('GET', '/profile')` and `context.client.request('POST', '/profile', changes)` from the tab. The same tab remains available after connecting. The host owns Connect and Disconnect. Implement `authorization.revoke` to clear the local grant. For polling diagnostics, declare `syncGroups` and report progress using the adapter context's `reportSyncStatus(status, 'poll')`.
+
+For a channel with `setupBeforeConnect`, put the form in the first plugin tab and return an async `beforeSubmit()` alongside `unmount()`. The desktop keeps this tab mounted while the user reads **Details**. When the user selects **Connect**, the desktop waits for the hook before starting authorization. Validate and save the form in the hook. If validation or saving fails, show the error with `context.showFeedback` and reject the promise. The form stays open for correction. Plugins without this hook can still save settings separately.
+
 ### Add a desktop settings page
 
-The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. Only settings pages with `kind: "page"`, `target: "app.navigation"` and `mode: "append"` are supported. Only install trusted UI code, as it runs in the desktop WebView.
+The repository includes an unpublished local test package in `tests/fixtures/clock`. In `package.json`, declare `contractVersion: 1`, `entries.desktop`, `files` and `contributions` under `hhPlugin.ui`. The browser JS entry exports `mount(element, context)`. List each file with its `path` relative to the package's `ui/` directory and its hex `sha256` digest. Update the digests when editing files. To add a settings page, use `kind: "page"`, `target: "app.navigation"` and `mode: "append"`. Only install trusted UI code, as it runs in the desktop WebView.
 
 After installing the local fixture, open **Settings → Test clock**. The page reads the time, account and assistant ID from the plugin's `GET /status`. Switch between local time and UTC or sync manually. Disabling the plugin removes the page and revokes its asset URLs. Run `node --import ./scripts/dev/distribution.mjs --test tests/plugins/npm-install.integration.test.mjs` from the repository root to test installation and asset retrieval against a temporary local npm registry.
 
@@ -263,6 +299,8 @@ A channel plugin has a different boundary. It converts an upstream item into an 
 The Composio channel installs its CLI on first connection. It supports Windows x64, macOS arm64 and x64, and Linux arm64 and x64.
 
 The public distribution connects Gmail through Composio. For example, a search for Gmail in `GET /v1/channel-applications?search=gmail` returns the Gmail toolkit with `pluginId` set to `composio` and `applicationId` set to `gmail`.
+
+To show applications before remote images arrive, request `GET /v1/channel-applications?logos=deferred&search=gmail`. A plugin can return a cached `presentation.logo` and a `logoKey` of 64 lowercase hexadecimal characters. If the image is missing or unreadable, resolve that key with `GET /v1/channel-applications/{pluginId}/logos/{key}`. The plugin's optional `applicationLogo(context, key)` supplies the response's `logo` field, an image data URL or an empty string if unavailable. Clients that omit `logos` retain the original behavior.
 
 The installed Windows desktop app offers **Windows notifications** during setup when paired with a local Runtime. The native picker merges apps from `shell:AppsFolder`, saved selections and, when access is granted, sources visible in Notification Center. It matches apps by AppUserModelID (AUMID), so users can choose a registered app before its first notification. Saving a nonempty selection requests access if needed. The catalog stays on the device. Only new notification previews from selected apps can reach the channel.
 
@@ -326,6 +364,6 @@ export const mount = mediaModelForm({
 });
 ```
 
-OpenAI-compatible gateways can use the standard model discovery and transport. For a different catalog, pass `{ discoverModels }` as the fourth argument to `registerMediaModelSettings`; it receives `baseUrl`, the resolved `apiKey`, `kind` and an `AbortSignal`. Return model IDs, including deployment aliases, or `undefined` to fall back to standard discovery.
+Standard model discovery reads `data[].id` from OpenAI-compatible gateways or `models[].slug` from Codex catalogs. If both lists are present, `data` takes precedence. The picker uses `display_name` when available and keeps the ID for requests. For a different catalog, pass `{ discoverModels }` as the fourth argument to `registerMediaModelSettings`. It receives `baseUrl`, the resolved `apiKey`, `kind` and an `AbortSignal`. Return model IDs, including deployment aliases, or `undefined` to fall back to standard discovery.
 
 For a private speech protocol, pass an optional third argument to `registerSpeechInput` with `sampleRate`, `supportsRealtime`, `openTranscription` and/or `transcribeFile`. Pass `{ synthesizeSpeech }` to `registerSpeechOutput` for custom TTS, including settings previews. Adapters receive `SpeechConnection` and cancellation signals; streaming implementations return `TranscriptionStream`. They must honor cancellation. The SDK retains authenticated routes, caller ownership, chunk limits and cleanup. Image generation remains in the image plugin's provider handler. Keep any Agent tools delegated to the same downstream adapters.

@@ -1,0 +1,3 @@
+<resources>
+  <string name="hh_computer_use_description">Allow your connected assistant to read and operate foreground app windows on this unlocked device. Turn this service off to stop access.</string>
+</resources>

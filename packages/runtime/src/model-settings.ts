@@ -12,6 +12,7 @@ import { z } from 'zod';
 import {
   ApplicationError,
   dataScopeKey,
+  parseModelCatalog,
   requireInferenceModel,
   type OutputService,
   type RequestContext,
@@ -228,7 +229,47 @@ export function createRuntimeModelSettings(options: {
     return key;
   }
   const api: RuntimeModelSettings = {
+    async testResponses(input) {
+      const parsed = credentialSchema.options[0]
+        .extend({ baseUrl: inputSchema.shape.baseUrl, model: text })
+        .safeParse(input);
+      if (!parsed.success)
+        throw new ApplicationError('invalid_request', 'Invalid Responses provider');
+      const { baseUrl, apiKey, model } = parsed.data;
+      const response = await fetch(baseUrl.replace(/\/+$/, '') + '/responses', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(12000),
+        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          input: [{ role: 'user', content: 'Reply OK.' }],
+          store: false,
+          max_output_tokens: 32,
+        }),
+      }).catch(() => null);
+      if (!response) return { ok: false, reason: 'network' };
+      if (!response.ok) {
+        await response.body?.cancel();
+        return { ok: false, httpStatus: response.status };
+      }
+      const result = z
+        .object({ status: z.literal('completed'), output: z.array(z.unknown()) })
+        .safeParse(await response.json().catch(() => null));
+      const message = z.object({
+        type: z.literal('message'),
+        content: z
+          .array(z.object({ type: z.literal('output_text'), text: z.string().min(1) }))
+          .min(1),
+      });
+      return result.success && result.data.output.some((item) => message.safeParse(item).success)
+        ? { ok: true }
+        : { ok: false, reason: 'protocol' };
+    },
     async discoverGptModels(context, input) {
+      return (await api.discoverModelCatalog(context, input)).map(({ id }) => id);
+    },
+    async discoverModelCatalog(context, input) {
       const parsed = z
         .union([
           credentialSchema,
@@ -255,18 +296,8 @@ export function createRuntimeModelSettings(options: {
               : 'unavailable';
         throw new ApplicationError(code, 'OpenAI model catalog request failed');
       }
-      const catalog = z
-        .object({ data: z.array(z.object({ id: z.string() })) })
-        .safeParse(await response.json().catch(() => null));
-      if (!catalog.success)
-        throw new ApplicationError('unavailable', 'Invalid OpenAI model catalog');
-      return [
-        ...new Set(
-          catalog.data.data
-            .map((m) => m.id)
-            .filter((id) => text.safeParse(id).success && (base !== openAiUrl || isGptModel(id))),
-        ),
-      ].sort();
+      const catalog = parseModelCatalog(await response.json().catch(() => null));
+      return base === openAiUrl ? catalog.filter(({ id }) => isGptModel(id)) : catalog;
     },
     async importGptModels(context, input) {
       const parsed = z

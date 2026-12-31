@@ -17,6 +17,8 @@ import {
 import type { SyncServerMessage } from '@hi-harness/contracts';
 import type { Frame, DeviceIdentity, Session } from './crypto.js';
 import type { WireChannel } from './wire-channel.js';
+import { createExecutorReceiver, type ExecutorOptions } from './executor.js';
+export * from './executor.js';
 export interface RawRequest {
   method: 'GET' | 'POST';
   path: string;
@@ -186,7 +188,11 @@ export async function createSecureTransport({
   /** @hi-harness/client-sdk SyncTransport implementation over E2EE stream frames. */
   const connections = new Set<ReturnType<typeof createSyncConnection>>();
   function forAgent(agentId?: string) {
-    const sync: SyncTransport = (cursor, receiver) => {
+    function openStream(
+      cursor: string | undefined,
+      receiver: Parameters<SyncTransport>[1] | undefined,
+      executor?: ExecutorOptions,
+    ) {
       if (closed) throw new Error('transport_closed');
       let streamClosed = false;
       let waitingForPong = false;
@@ -200,8 +206,8 @@ export async function createSecureTransport({
       function fail(err: unknown) {
         if (streamClosed) return;
         handle.close();
-        receiver.error(err instanceof Error ? err : new Error('sync_failed'));
-        receiver.close();
+        receiver?.error(err instanceof Error ? err : new Error('sync_failed'));
+        receiver?.close();
       }
       let sendQueue = Promise.resolve();
       const sendEncrypted = (payload: unknown) => {
@@ -225,6 +231,28 @@ export async function createSecureTransport({
         return sendQueue;
       };
 
+      // Direct encrypted sockets accept 16 KiB including the sealed envelope.
+      const device =
+        executor &&
+        createExecutorReceiver(
+          {
+            ...executor,
+            onClose() {
+              handle.close();
+              executor.onClose();
+            },
+          },
+          (frame) => {
+            const data = JSON.stringify(frame);
+            for (let offset = 0; offset < data.length; ) {
+              let part = data.slice(offset, offset + 8000);
+              while (new TextEncoder().encode(JSON.stringify(part)).length > 10500)
+                part = part.slice(0, part.length >> 1);
+              offset += part.length;
+              void sendEncrypted({ type: 'executor_data', part, end: offset === data.length });
+            }
+          },
+        );
       let recvQueue = Promise.resolve();
       const handleStreamFrame = async (frame: Frame) => {
         if (streamClosed) return;
@@ -243,20 +271,30 @@ export async function createSecureTransport({
             await sendEncrypted({
               type: 'auth',
               ...(agentId ? { agentId } : {}),
-              ...(syncMode ? { mode: syncMode } : {}),
+              ...(executor
+                ? {
+                    executor: {
+                      adapter: executor.adapter,
+                      platform: executor.platform,
+                      name: executor.name,
+                    },
+                  }
+                : syncMode
+                  ? { mode: syncMode }
+                  : {}),
               ...(cursor ? { cursor } : {}),
             });
             return;
           }
           if (!streamKeys && frame.type === 'error') {
-            receiver.message({
+            receiver?.message({
               type: 'error',
               code: frame.code === 'untrusted_device' ? 'device_revoked' : 'unauthenticated',
               message: 'Sync authentication failed',
               requestId: deviceIdentity.id,
             });
             handle.close();
-            receiver.close();
+            receiver?.close();
             return;
           }
           if (!streamKeys || frame.type !== 'sync_frame') throw new Error('sync_auth_failed');
@@ -273,7 +311,9 @@ export async function createSecureTransport({
           if (streamClosed) return;
           const message = event as SyncServerMessage;
           if (message.type === 'pong') waitingForPong = false;
-          receiver.message(message);
+          if (device) {
+            if (message.type !== 'pong') device.message(message);
+          } else receiver?.message(message);
         } catch (err) {
           fail(err);
         }
@@ -301,7 +341,8 @@ export async function createSecureTransport({
               streamClosed = true;
               clearInterval(heartbeat);
               activeStreams.delete(handle);
-              receiver.close();
+              device?.close();
+              receiver?.close();
             }
           });
         },
@@ -317,6 +358,7 @@ export async function createSecureTransport({
           clearInterval(heartbeat);
           activeStreams.delete(handle);
           rawStream.close();
+          device?.close();
         },
       };
       heartbeat = setInterval(() => {
@@ -326,8 +368,12 @@ export async function createSecureTransport({
       }, 15000);
       activeStreams.add(handle);
       return handle;
-    };
+    }
 
+    const sync: SyncTransport = (cursor, receiver) => openStream(cursor, receiver);
+    function openExecutor(options: ExecutorOptions) {
+      return openStream(undefined, undefined, options);
+    }
     const chat: ChatTransport = {
       request: (path, method = 'GET', body) =>
         rpc({ path, method, body, ...(agentId ? { headers: { 'X-Agent-Id': agentId } } : {}) }),
@@ -344,7 +390,7 @@ export async function createSecureTransport({
         return connection;
       },
     };
-    return { chat, sync };
+    return { chat, sync, openExecutor };
   }
   const { chat, sync } = forAgent(agentId);
   return {

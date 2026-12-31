@@ -1,6 +1,8 @@
 import test from 'node:test';
+import { attachAndroidExecutor } from '../dist/session/android-executor.js';
 import assert from 'node:assert/strict';
 import {
+  createAuthenticatedTransportWithNative,
   createDirectE2eeChannel,
   DirectTlsError,
   assertSecureDirectUrl,
@@ -241,4 +243,114 @@ test('Direct E2EE applies the same trust to native RPC and unwrapped sync frames
     emit('onSocketMessage', { socketId, data: '{}' });
     assert.deepEqual(frames, [{ type: 'server_hello' }]);
   }
+});
+
+test('a paired Android executor stays connected across changes in system availability', async (t) => {
+  const { nativeModule, calls, emit } = createMockNative();
+  const config = {
+    baseUrl: 'https://runtime.example:8443/',
+    token: 'test-session',
+    agentId: 'agent-1',
+    trust: { trustMode: 'pin', tlsFingerprintSha256: VALID_PIN },
+  };
+  const create = (options = {}) =>
+    createAuthenticatedTransportWithNative(nativeModule, { ...config, ...options });
+  assert.equal(attachAndroidExecutor(create(), 'pairing', 'Phone'), undefined);
+  let accessibility = false;
+  let reset = false;
+  const screen = { appId: 'org.example.launcher', windowId: 0, width: 1080, height: 2400 };
+  const frame = { ...screen, tree: 'Home', image: { mimeType: 'image/jpeg', data: 'AA==' } };
+  const blocked = {
+    ok: false,
+    error: 'App did not receive focus',
+    foregroundAppId: screen.appId,
+    windows: [screen],
+  };
+  const executor = {
+    async execute(action) {
+      const command = JSON.parse(action);
+      if (command.type === 'status')
+        return JSON.stringify({ ok: true, accessibility, unlocked: true });
+      if (!accessibility) return JSON.stringify({ ok: false, error: 'accessibility_required' });
+      if (command.type === 'open') return JSON.stringify(blocked);
+      if (command.type === 'key') {
+        assert.deepEqual(command, { type: 'key', key: 'home' });
+        return JSON.stringify({ ok: true });
+      }
+      if (command.type === 'observe') {
+        assert.deepEqual(command, { type: 'observe' });
+        return JSON.stringify({ ok: true, ...frame });
+      }
+      assert.deepEqual(command, { type: 'apps' });
+      return JSON.stringify({ ok: true, apps: [] });
+    },
+    reset() {
+      reset = true;
+    },
+  };
+  const previous = globalThis.expo;
+  globalThis.expo = { modules: { HhComputerUse: executor } };
+  t.after(() => {
+    globalThis.expo = previous;
+  });
+  assert.equal(attachAndroidExecutor(create(), 'password', 'Phone'), undefined);
+  assert.equal(attachAndroidExecutor(create(), undefined, 'Phone'), undefined);
+  assert.equal(create({ agentId: undefined }).openExecutor, undefined);
+  assert.equal(
+    create({ baseUrl: 'http://127.0.0.1', allowInsecureLoopbackHttp: true }).openExecutor,
+    undefined,
+  );
+  const stop = attachAndroidExecutor(create(), 'pairing', 'Phone');
+  assert.equal(calls.openedSockets.length, 1);
+  const { socketId, url, trustMode, pinnedFingerprint } = calls.openedSockets[0];
+  assert.equal(url, 'wss://runtime.example:8443/v1/devices/executor');
+  assert.equal(trustMode, 'pin');
+  assert.equal(pinnedFingerprint, VALID_PIN);
+  emit('onSocketOpen', { socketId });
+  assert.deepEqual(JSON.parse(calls.sentFrames[0].text), {
+    version: 1,
+    type: 'auth',
+    token: config.token,
+    agentId: config.agentId,
+    adapter: 'hi-cua',
+    platform: 'android',
+    name: 'Phone',
+  });
+  const receive = (frame) => emit('onSocketMessage', { socketId, data: JSON.stringify(frame) });
+  receive({ version: 1, type: 'ready' });
+  const request = async (type, result, fields = {}) => {
+    const id = String(calls.sentFrames.length);
+    receive({ version: 1, id, action: { type, ...fields } });
+    await new Promise(setImmediate);
+    assert.deepEqual(JSON.parse(calls.sentFrames.at(-1).text), { version: 1, id, result });
+  };
+  await request('status', { ok: true, accessibility: false, unlocked: true });
+  await request('apps', { ok: false, error: 'accessibility_required' });
+  accessibility = true;
+  await request('apps', { ok: true, apps: [] });
+  await request('open', blocked, { appId: 'org.example.test' });
+  await request('key', { ok: true }, { key: 'home' });
+  await request('observe', { ok: true, ...frame });
+  assert.equal(calls.openedSockets.length, 1);
+  assert.equal(reset, false);
+  stop();
+  assert.equal(reset, true);
+  assert.equal(calls.closedSockets[0].socketId, socketId);
+
+  const stopCa = attachAndroidExecutor(create({ trust: { trustMode: 'ca' } }), 'pairing', 'Phone');
+  assert.equal(calls.openedSockets[1].trustMode, 'ca');
+  assert.equal(Object.hasOwn(calls.openedSockets[1], 'pinnedFingerprint'), false);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  emit('onSocketClose', { socketId: calls.openedSockets[1].socketId, code: 1006 });
+  t.mock.timers.tick(1000);
+  assert.equal(calls.openedSockets.length, 3);
+  emit('onSocketClose', { socketId: calls.openedSockets[2].socketId, code: 1008 });
+  t.mock.timers.tick(60_000);
+  assert.equal(calls.openedSockets.length, 3);
+  stopCa();
+  const stopRetry = attachAndroidExecutor(create(), 'pairing', 'Phone');
+  emit('onSocketClose', { socketId: calls.openedSockets[3].socketId, code: 1006 });
+  stopRetry();
+  t.mock.timers.tick(60_000);
+  assert.equal(calls.openedSockets.length, 4);
 });

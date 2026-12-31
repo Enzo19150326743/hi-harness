@@ -20,7 +20,15 @@ for (const [entry, source] of [
       plugins:
         suffix === 'd.ts'
           ? [dts({ respectExternal: true, tsconfig: file('../tsconfig.json') })]
-          : [],
+          : [
+              {
+                name: 'channel-contract',
+                resolveId(id) {
+                  if (id === '@hi-harness/contracts/channel')
+                    return { id: fileURLToPath(import.meta.resolve(id)), moduleSideEffects: false };
+                },
+              },
+            ],
       onwarn(warning, report) {
         if (warning.code === 'UNRESOLVED_IMPORT') throw new Error(warning.message);
         report(warning);

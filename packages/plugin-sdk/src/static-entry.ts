@@ -123,7 +123,7 @@ export function parseModule(
 }
 
 // Inspect literal definitions only. Never evaluate the module, getters or arbitrary calls.
-export function staticManifest(program: Program, name: string) {
+export function staticManifest(program: Program, name: string, kind?: string) {
   const bindings = new Map<string, Node>();
   let definition: Node | undefined;
   let forwarded = false;
@@ -231,9 +231,10 @@ export function staticManifest(program: Program, name: string) {
   if (plugin?.type === 'Literal') throw new Error('Expected a plugin definition');
   const properties = fields(plugin);
   if (!properties) return;
-  if (!properties.has('create') || resolve(properties.get('create'))?.type === 'Literal')
-    throw new Error('Missing plugin factory: create');
   const manifest = properties.get('manifest');
+  const key = kind === 'channel' && !properties.has('create') ? 'setup' : 'create';
+  if (!properties.has(key) || resolve(properties.get(key))?.type === 'Literal')
+    throw new Error('Missing plugin factory: ' + key);
   if (!manifest) throw new Error('Missing plugin manifest');
   return literal(manifest, 0);
 }

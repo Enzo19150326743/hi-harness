@@ -765,7 +765,15 @@ export class ClaudeCodeDriver implements DriverPort {
       run.pendingSdkTools.add(callId);
       run.activity();
       try {
-        const value = await run.callTool(name, args, callId);
+        const value = await run.callTool(name, args, callId, () => {
+          // The CLI may exit while the host is authorizing the tool.
+          if (!session.client.alive) {
+            throw new ClaudeTransportError(
+              'runtime_connection_lost',
+              'Claude Code process is closed',
+            );
+          }
+        });
         return {
           mcp_response: {
             jsonrpc: '2.0',
@@ -1035,6 +1043,19 @@ export class ClaudeCodeDriver implements DriverPort {
     // Observe early rejections (e.g., process exit during pre-turn setup) before `await turnDone` is reached.
     turnDone.catch(() => {});
 
+    const waitingForHost = () =>
+      run.approvals.size > 0 || run.userInputs.size > 0 || run.pendingSdkTools.size > 0;
+    const expirePrompts = () => {
+      for (const id of run.approvals) execution?.expireApproval(id);
+      for (const id of run.userInputs) execution?.expireUserInput(id);
+      run.approvals.clear();
+      run.userInputs.clear();
+    };
+    const stopSession = (reason: RunFailureReason) => {
+      activeSession.quarantined = true;
+      void activeSession.client.stop(reason).catch(() => {});
+    };
+
     const run: ActiveTurn = {
       id: randomUUID(),
       cancelled: false,
@@ -1047,38 +1068,30 @@ export class ClaudeCodeDriver implements DriverPort {
       ...(execution ? { execution } : {}),
       activity() {
         clearTimeout(idleTimer);
-        if (
-          !run.finished &&
-          (run.cancelled ||
-            (run.approvals.size === 0 &&
-              run.userInputs.size === 0 &&
-              run.pendingSdkTools.size === 0))
-        ) {
-          idleTimer = setTimeout(() => {
-            activeSession.quarantined = true;
-            void activeSession.client.stop('runtime_timeout').catch(() => {});
-          }, idleTimeoutMs);
+        if (!run.finished && (run.cancelled || !waitingForHost())) {
+          idleTimer = setTimeout(() => stopSession('runtime_timeout'), idleTimeoutMs);
         }
       },
       requestAbort() {
         if (run.finished || run.cancelled) return;
         run.cancelled = true;
-        for (const id of run.approvals) execution?.expireApproval(id);
-        for (const id of run.userInputs) execution?.expireUserInput(id);
+        expirePrompts();
+        if (!activeSession.client.alive) return stopSession('runtime_connection_lost');
         run.activity();
         cancelTimer = setTimeout(() => {
           if (run.finished) return;
-          activeSession.quarantined = true;
-          void activeSession.client.stop('runtime_timeout').catch(() => {});
+          stopSession('runtime_timeout');
         }, cancelTimeoutMs);
         void activeSession.client.request('interrupt', {}, cancelTimeoutMs).catch(() => {});
       },
       settle(message: ClaudeStreamMessage) {
         if (run.finished) return;
+        run.finished = true;
         resolveResult(message);
       },
       fail(error: Error) {
         if (run.finished) return;
+        run.finished = true;
         rejectResult(error);
       },
     };
@@ -1101,9 +1114,17 @@ export class ClaudeCodeDriver implements DriverPort {
       execution?.emit({ type: 'run.retrying', active: false });
     };
 
-    activeSession.client.onExit = (error) => {
-      run.fail(error);
+    activeSession.client.onProcessExit = () => {
+      if (run.finished) return;
+      if (run.cancelled) return stopSession('runtime_connection_lost');
+      if (!waitingForHost()) return;
+      // No control response can reach the CLI. Resume the idle timeout while draining stdout.
+      expirePrompts();
+      run.pendingSdkTools.clear();
+      run.activity();
     };
+
+    activeSession.client.onDisconnect = run.fail;
 
     activeSession.client.onMessage = (message) => {
       if (run.finished) return;
@@ -1280,11 +1301,11 @@ export class ClaudeCodeDriver implements DriverPort {
         return { nativeId: run.id, status: 'cancelled', text: '' };
       }
 
+      activeSession.client.sendUserMessage(buildUserContent(input, inputBlocks), nativeId);
       dispatched = true;
       execution?.admitted(run.id);
       execution?.started(run.id);
       run.activity();
-      activeSession.client.sendUserMessage(buildUserContent(input, inputBlocks), nativeId);
       const resultMessage = await turnDone;
 
       const resultText =
@@ -1351,11 +1372,11 @@ export class ClaudeCodeDriver implements DriverPort {
       clearRetrying();
       clearTimeout(idleTimer);
       clearTimeout(cancelTimer);
-      for (const id of run.approvals) execution?.expireApproval(id);
-      for (const id of run.userInputs) execution?.expireUserInput(id);
+      expirePrompts();
       signal?.removeEventListener('abort', onAbort);
       delete activeSession.client.onMessage;
-      delete activeSession.client.onExit;
+      delete activeSession.client.onProcessExit;
+      delete activeSession.client.onDisconnect;
       delete activeSession.run;
       if (activeSession.quarantined || !activeSession.client.alive) {
         this.sessions.delete(nativeId);

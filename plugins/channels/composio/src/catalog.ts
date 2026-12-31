@@ -34,14 +34,18 @@ const pageSize = 18;
 const publicUrl = 'https://docs.composio.dev/data/toolkits.json';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const pendingImages = new Map<string, Promise<string>>();
-async function brandLogo(root: string, url: string | null | undefined) {
-  if (!url || !/^https:\/\/(logos|assets)\.composio\.dev\//.test(url)) return '';
+function isLogo(url: string | null | undefined): url is string {
+  return !!url && /^https:\/\/(logos|assets)\.composio\.dev\//.test(url);
+}
+async function brandLogo(root: string, url: string, refresh = false) {
   const path = join(root, 'logos', hash(url));
   const current = pendingImages.get(path);
   if (current) return current;
   const work = (async () => {
-    const saved = await readOptionalTextFile(path);
-    if (saved) return saved;
+    if (!refresh) {
+      const saved = await readOptionalTextFile(path);
+      if (saved) return saved;
+    }
     const reply = await fetch(url, { signal: AbortSignal.timeout(4500) });
     const mime = reply.headers.get('content-type')?.split(';')[0]?.trim();
     if (
@@ -97,6 +101,24 @@ type Card = {
   website?: string | null | undefined;
 };
 export function applicationCatalog(root: string, pluginId: string) {
+  // Only resolve addresses the catalog issued for this account. The desktop
+  // never supplies a URL, and saved connections still get their inline logo.
+  const deferred = new Map<string, { directory: string; url: string }>();
+  async function logo(directory: string, key: string) {
+    const target = deferred.get(key);
+    // Deferred pages already include the disk cache. A new request means
+    // the image was missing or the client could not decode the cached bytes.
+    return target?.directory === directory ? brandLogo(root, target.url, true) : '';
+  }
+  async function publicLogo(directory: string, url: string, defer: boolean) {
+    if (!defer) return { image: await brandLogo(root, url) };
+    const saved = await readOptionalTextFile(join(root, 'logos', hash(url))).catch(() => null);
+    const key = hash(JSON.stringify([directory, url]));
+    deferred.delete(key);
+    deferred.set(key, { directory, url });
+    if (deferred.size > 512) deferred.delete(deferred.keys().next().value!);
+    return { image: saved ?? '', key };
+  }
   const publicCache = join(root, 'public.json');
   type Snapshot = { items: z.infer<typeof item>[]; etag: string; checked: number };
   let snapshot: Promise<Snapshot> | undefined;
@@ -230,20 +252,26 @@ export function applicationCatalog(root: string, pluginId: string) {
       if (offset + pageSize < filtered.length) next = String(offset + pageSize);
     }
     const applications = await Promise.all(
-      cards.map(async (a, index) => ({
-        ...(!q.cursor && !q.search && !q.category && index < 6 ? { popular: true } : {}),
-        applicationId: a.slug.toLowerCase(),
-        pluginId,
-        presentation: presentation(
-          a.name,
-          a.description ?? '',
-          await brandLogo(root, a.logo),
-          a.categories,
-          a.website ?? undefined,
-        ),
-      })),
+      cards.map(async (a, index) => {
+        const icon = isLogo(a.logo)
+          ? await publicLogo(directory, a.logo, q.logos === 'deferred' && !q.applicationId)
+          : { image: '' };
+        return {
+          ...(!q.cursor && !q.search && !q.category && index < 6 ? { popular: true } : {}),
+          applicationId: a.slug.toLowerCase(),
+          pluginId,
+          ...(icon.key ? { logoKey: icon.key } : {}),
+          presentation: presentation(
+            a.name,
+            a.description ?? '',
+            icon.image,
+            a.categories,
+            a.website ?? undefined,
+          ),
+        };
+      }),
     );
     return { applications, categories, ...(next ? { nextCursor: next } : {}) };
   }
-  return page;
+  return { page, logo };
 }

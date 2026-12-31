@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createChatClient, createGatewayClient } from '../../packages/client-sdk/dist/index.js';
-import { loadInstalledPlugins } from '../../packages/plugin-sdk/dist/index.js';
+import {
+  createPluginRegistry,
+  loadInstalledPlugins,
+} from '../../packages/plugin-sdk/dist/index.js';
 import { manifest, apps } from '../fixtures/channel-applications.mjs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -194,6 +197,74 @@ test('an unknown plugin discovers apps and independently manages connections thr
   assert.equal(calendarView.supportsAdditionalAccounts, true);
   assert.equal(calendarView.presentation.name, 'Test calendar');
   assert.equal(await host.execute(context, docs, 'docs_read', {}), docs);
+});
+
+test('catalog logos resolve separately through the same authorized plugin', async (t) => {
+  const context = { principalId: 'user', scope: { tenantId: 't', accountId: 'a', agentId: 'pa' } };
+  const key = 'a'.repeat(64);
+  const logo = 'data:image/svg+xml;base64,PHN2Zy8+';
+  const deployment = {
+    manifest,
+    async applications(_context, query) {
+      const deferred = query.logos === 'deferred';
+      return {
+        applications: [
+          {
+            pluginId: manifest.id,
+            applicationId: 'calendar',
+            presentation: { name: 'Calendar', logo: deferred ? '' : logo },
+            ...(deferred &&
+            query.search === 'cal' &&
+            query.category === 'work' &&
+            query.cursor === '2'
+              ? { logoKey: key }
+              : {}),
+          },
+        ],
+        categories: ['work'],
+      };
+    },
+    async applicationLogo(request, value) {
+      assert.equal(request.principalId, context.principalId);
+      return value === key ? logo : '';
+    },
+    async close() {},
+  };
+  const host = createChannelHost({
+    channels: [],
+    registry: createPluginRegistry({ disabled: { enabled: false } }),
+    deployments: [deployment, { ...deployment, manifest: { ...manifest, id: 'disabled' } }],
+  });
+  const gateway = await startGateway(
+    { host: '127.0.0.1', port: 0 },
+    { authenticate: async () => context, channels: host, events: {} },
+  );
+  t.after(async () => {
+    await gateway.close();
+    await host.close();
+  });
+  const client = createGatewayClient({ baseUrl: gateway.url, token: 'test' });
+  const chat = createChatClient({
+    request: (path, method, body) => client.request(method, path, body),
+  });
+  const [inline] = (await chat.channelApplications()).applications;
+  assert.equal(inline.presentation.logo, logo);
+  const page = await chat.channelApplications({
+    category: 'work',
+    search: 'cal',
+    cursor: JSON.stringify({ [manifest.id]: '2' }),
+    logos: 'deferred',
+  });
+  const [app] = page.applications;
+  assert.equal(app.logoKey, key);
+  assert.equal(app.presentation.logo, '');
+  assert.deepEqual(await chat.channelApplicationLogo(app.pluginId, app.logoKey), { logo });
+  assert.deepEqual(await chat.channelApplicationLogo(app.pluginId, 'b'.repeat(64)), { logo: '' });
+  await assert.rejects(chat.channelApplicationLogo('disabled', key), { status: 401 });
+  await assert.rejects(chat.channelApplicationLogo('Invalid', key), { status: 400 });
+  await assert.rejects(chat.channelApplicationLogo(app.pluginId, key.toUpperCase()), {
+    status: 400,
+  });
 });
 
 test('Direct keeps the registered schema and scopes execution to the selected active account', async (t) => {

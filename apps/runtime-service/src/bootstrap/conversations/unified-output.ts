@@ -4,6 +4,7 @@ import {
   ApplicationError,
   outputReviewCategories,
   type OutputGateObserver,
+  type OutputInput,
   goalContactDenial,
   type JsonValue,
   type RequestContext,
@@ -11,13 +12,14 @@ import {
 import { createOutputService, builtinOutputDeclarations } from '@hi-harness/notifications';
 import { deliverCard, presentArtifactsInput } from '@hi-harness/tools';
 import { createPromptService } from '@hi-harness/prompts';
-import type { ConversationService } from '@hi-harness/conversations';
+import { readRunEventChecks, type ConversationService } from '@hi-harness/conversations';
+import { changedEventCheck } from '@hi-harness/memory/generation';
 import type { SqliteStorageHandle } from '@hi-harness/storage';
 import type { ConfiguredRuntimeHost } from '@hi-harness/runtime';
 import type { SchedulerService } from '@hi-harness/scheduler';
 import { artifactItems } from '../artifacts.js';
 
-const reviewPromptVersion = '1.5.0';
+const reviewPromptVersion = '1.6.0';
 const verdict = z.object({
   decision: z.enum(['inapp', 'digest', 'now', 'suppress']),
   reason: z.string().min(1).max(240),
@@ -26,6 +28,12 @@ const verdict = z.object({
   quote: z.string().min(1).max(480).optional(),
 });
 export function createUnifiedOutput(options: {
+  onMessageWritten?(
+    context: RequestContext,
+    conversationId: string,
+    messageId: string,
+    reason: OutputInput['reason'],
+  ): Promise<void>;
   readOutputReplies?: import('@hi-harness/channel-host').ChannelHost['readOutputReplies'];
   onOutputGate?: OutputGateObserver;
   storage: SqliteStorageHandle;
@@ -37,6 +45,7 @@ export function createUnifiedOutput(options: {
   ) => Promise<import('@hi-harness/contracts').OutputChannel[]>;
   reviewModelPriority?: readonly string[];
   models?: ReturnType<typeof import('@hi-harness/runtime').createRuntimeModelSettings>;
+  now?: () => Date;
 }) {
   const { storage, conversations, runtimes } = options;
   const priority = [...(options.reviewModelPriority ?? []), 'deepseek-flash', 'gpt-6-luna'];
@@ -156,8 +165,22 @@ export function createUnifiedOutput(options: {
       options.readOutputReplies!(context, candidates[0]!, input.recheck?.messageId, signal);
     return { read, eventAt: candidates[0]!.timestamp };
   }
+  const onOutputError = () =>
+    console.warn('Output processing failed; persisted request retained for reconciliation');
   const outputs = createOutputService({
+    digest: {
+      main: async (context) => (await conversations.main(context)).conversationId,
+      append: (context, conversationId, messageKey, text, beforeCommit) =>
+        conversations.appendExternalMessage(context, {
+          beforeCommit,
+          conversationId,
+          messageKey,
+          text,
+          sourceRef: `output-digest:${messageKey}`,
+        }),
+    },
     ...(options.onOutputGate && { onOutputGate: options.onOutputGate }),
+    ...(options.now && { now: options.now }),
     async reviewModels(context) {
       return catalog(context, (await conversations.main(context)).runtimeProfileId);
     },
@@ -196,6 +219,35 @@ export function createUnifiedOutput(options: {
         );
         direct ||= original?.trigger.kind === 'human';
       }
+      // A Main event check cites its source message first. The citation alone
+      // is not proof: the host must have offered the check to this very run.
+      const ref = input.evidenceRefs?.[0];
+      const trigger = origin.trigger;
+      if (
+        !direct &&
+        ref &&
+        trigger?.kind === 'event' &&
+        (conversation.purpose ?? 'main') === 'main' &&
+        input.reason === 'update' &&
+        input.content.type === 'text' &&
+        !input.actions &&
+        (!input.itemRef || input.itemRef.type === 'event')
+      ) {
+        const stale = await storage.transaction(context, async (tx) => {
+          const checks = await readRunEventChecks(tx, context, origin.runId);
+          const matches = checks?.filter(
+            (check) =>
+              check.deliveryId === trigger.sourceId &&
+              check.messageId === ref &&
+              (!input.itemRef || check.eventId === input.itemRef.id) &&
+              (!input.recheck?.eventId || input.recheck.eventId === check.eventId),
+          );
+          if (matches?.length !== 1) return false;
+          const { memoryId, version } = matches[0]!;
+          return changedEventCheck(tx, memoryId, version, options.now?.().getTime() ?? Date.now());
+        });
+        if (stale) return { direct, valid: false, reason: 'item_changed', evidence: null };
+      }
       let goalId = conversation.goalId;
       let deadline: string | undefined;
       let sourceKey: string | undefined;
@@ -208,6 +260,7 @@ export function createUnifiedOutput(options: {
         ]);
       }
       let obligationKey: string | undefined;
+      let taskWorker: 'human' | 'agent' | undefined;
       let evidence: JsonValue = { trigger: (origin.trigger as unknown as JsonValue) ?? null };
       if (input.itemRef) {
         const item = input.itemRef;
@@ -223,6 +276,7 @@ export function createUnifiedOutput(options: {
             return { direct, valid: false, reason: 'item_not_found', evidence: null };
           if (!direct && task.state === 'closed')
             return { direct, valid: false, reason: 'task_resolved', evidence: null };
+          taskWorker = task.worker;
           goalId = task.goalId ?? goalId;
           if (
             input.reason === 'task_followup' ||
@@ -275,6 +329,7 @@ export function createUnifiedOutput(options: {
         ...(goalId ? { goalId } : {}),
         ...(deadline ? { deadline } : {}),
         ...(obligationKey ? { obligationKey } : {}),
+        ...(taskWorker ? { taskWorker } : {}),
       };
     },
     messages: (context, query) => conversations.outputMessages(context, query),
@@ -355,11 +410,23 @@ export function createUnifiedOutput(options: {
       signal.throwIfAborted();
       return JSON.stringify(await source.read()) === JSON.stringify(evidence);
     },
-    async answeredMention(context, input, origin, signal) {
+    async answeredMention(context, input, origin, signal, explicitOnly) {
       const source = await replySource(context, input, origin, signal);
       if (!source) return null;
       const evidence = await source.read();
       if (!evidence?.subsequent.some((m) => m.self)) return null;
+      if (explicitOnly) {
+        // A scheduled digest may use explicit channel reply metadata, never a second inference.
+        const reply = evidence.subsequent.find(
+          (m) =>
+            m.self &&
+            m.replyTo === evidence.question.id &&
+            (!evidence.eligibleReplyIds || evidence.eligibleReplyIds.includes(m.id)),
+        );
+        if (!reply) return null;
+        signal.throwIfAborted();
+        return JSON.stringify(await source.read()) === JSON.stringify(evidence) ? reply.id : null;
+      }
       const reviewer = await selectReviewer(context);
       const prompt = await createPromptService().render({
         id: 'output.mention-recheck',
@@ -511,16 +578,19 @@ export function createUnifiedOutput(options: {
     },
     changed: (context, origin) =>
       conversations.notifyRunUpdated(context, origin.conversationId, origin.runId),
+    // The shared 8-slot SchedulerClock wakes due outputs; release its slot as soon as the timer
+    // fires so background output reviews only contend on OutputService's own fair review slots.
     schedule(context, key, at, callback) {
       const scheduler = options.scheduler();
       if (!scheduler) throw new ApplicationError('unavailable', 'Output scheduling unavailable');
-      scheduler.clock.schedule(context, key, Date.parse(at), callback);
+      scheduler.clock.schedule(context, key, Date.parse(at), async () => {
+        void callback().catch(onOutputError);
+      });
     },
     cancel(context, key) {
       options.scheduler()?.clock.cancel(context, key);
     },
-    onError: () =>
-      console.warn('Output processing failed; persisted request retained for reconciliation'),
+    onError: onOutputError,
   });
   for (const declaration of builtinOutputDeclarations)
     outputs.register({
@@ -541,7 +611,14 @@ export function createUnifiedOutput(options: {
             messageKey: call.deliveryId,
             text: content.text,
             sourceRef: `speak:${call.origin.conversationId}:${call.origin.runId}`,
+            ...(input.evidenceRefs?.length ? { evidenceRefs: input.evidenceRefs } : {}),
           });
+          await options.onMessageWritten?.(
+            context,
+            call.origin.conversationId,
+            message.messageId,
+            input.reason,
+          );
           return { state: 'written', messageId: message.messageId };
         }
         if (content.type === 'artifacts') {

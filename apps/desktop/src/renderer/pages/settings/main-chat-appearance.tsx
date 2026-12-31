@@ -1,3 +1,4 @@
+import { commitInput } from '../../ui/commit-input.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { Input } from '@heroui/react/input';
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from 'react';
@@ -73,7 +74,8 @@ export function MainChatAppearanceSettings({
   const titleId = useId();
   const normalizedColor = color.toLowerCase();
   const inputColor = normalizedColor === defaultMainChatColor ? defaultColorInput : normalizedColor;
-  const presetColor = normalizedColor;
+  const [picked, setPicked] = useState<string>();
+  const presetColor = picked ?? normalizedColor;
   const [draft, setDraft] = useState(inputColor.toUpperCase());
   const [error, setError] = useState('');
   useEffect(() => setDraft(inputColor.toUpperCase()), [inputColor]);
@@ -113,7 +115,7 @@ export function MainChatAppearanceSettings({
       <div className="main-chat-appearance-body">
         <div
           className="main-chat-color-preview"
-          style={mainChatColorStyle(color)}
+          style={mainChatColorStyle(presetColor)}
           role="group"
           aria-label={t('settings.appearance.preview')}
         >
@@ -159,9 +161,13 @@ export function MainChatAppearanceSettings({
             <label>
               <input
                 type="color"
-                value={inputColor}
+                value={picked ?? inputColor}
                 aria-label={t('settings.appearance.custom')}
-                onChange={(event) => change(event.target.value)}
+                onInput={(event) => setPicked(event.currentTarget.value)}
+                ref={commitInput((field) => {
+                  setPicked(undefined);
+                  change(field.value);
+                })}
               />
               <span>{t('settings.appearance.custom')}</span>
             </label>
@@ -172,7 +178,7 @@ export function MainChatAppearanceSettings({
               aria-label={t('settings.appearance.hex')}
               aria-invalid={Boolean(error)}
               aria-describedby={error ? 'main-chat-color-error' : undefined}
-              value={draft}
+              value={picked?.toUpperCase() ?? draft}
               maxLength={7}
               spellCheck={false}
               onChange={(event) => setDraft(event.target.value)}

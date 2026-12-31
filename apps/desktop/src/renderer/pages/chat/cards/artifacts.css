@@ -212,3 +212,29 @@
   background: transparent;
   cursor: zoom-in;
 }
+
+.artifact-preview > header a {
+  margin-inline-start: auto;
+  margin-inline-end: 12px;
+  white-space: nowrap;
+  color: var(--blue);
+  font-size: 13px;
+}
+.artifact-preview > header > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.artifact-preview-body .artifact-location.message-markdown {
+  margin-bottom: 16px;
+}
+.native-preview {
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  place-items: center;
+  padding: 20px;
+  color: var(--muted);
+  text-align: center;
+  font-size: 13px;
+}

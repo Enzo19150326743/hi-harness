@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
+  <title>TRAE CLI</title>
+  <rect width="24" height="24" rx="6" fill="url(#trae-bg)"/>
+  <path d="M6.5 7.5h11v2.4h-4.2V17h-2.6V9.9H6.5V7.5z" fill="#fff"/>
+  <defs>
+    <linearGradient id="trae-bg" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#FF6B4A"/>
+      <stop offset="1" stop-color="#D92D20"/>
+    </linearGradient>
+  </defs>
+</svg>

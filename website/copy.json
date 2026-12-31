@@ -168,20 +168,20 @@
     "zh": "交付有风险时马上提醒，日常更新汇总成一份摘要。"
   },
   "zoomRuntime": {
-    "en": "Enlarge Harness settings",
-    "zh": "放大查看 Harness 设置"
+    "en": "Enlarge the list of supported harnesses",
+    "zh": "放大查看支持的 Harness"
   },
   "runtimeAlt": {
-    "en": "The settings screen shows seven Harness options, including Codex and Claude Code.",
-    "zh": "设置页列出了 Codex、Claude Code 等七种可选的 Harness。"
+    "en": "Codex, Claude Code, OpenClaw, OpenCode, Pi CLI, Google Antigravity CLI, DeepSeek Harness, and Gemini CLI.",
+    "zh": "主聊支持 Codex、Claude Code、OpenClaw、OpenCode、Pi CLI、Google Antigravity CLI、DeepSeek Harness 和 Gemini CLI。"
   },
   "runtimeTitle": {
     "en": "Connect your Harness.",
     "zh": "接入你常用的 Harness"
   },
   "runtimeBody": {
-    "en": "hi harness 1.2.0 supports Codex, Claude Code, OpenCode, OpenClaw, Pi, Antigravity and DeepSeek Harness.",
-    "zh": "hi harness 1.2.0 支持 Codex、Claude Code、OpenCode、OpenClaw、Pi、Antigravity 和 DeepSeek Harness。"
+    "en": "Main Chat supports eight harnesses, including Gemini CLI. In a side chat, you can ask Codex to analyze a problem and switch to Claude Code for the next message.",
+    "zh": "主聊支持 Gemini CLI 等八种 Harness。在旁聊里，可以先让 Codex 分析问题，下一轮切换到 Claude Code 接着聊。"
   },
   "zoomCompanion": {
     "en": "Enlarge image: Your desktop companion",
@@ -200,8 +200,8 @@
     "zh": "桌面伙伴"
   },
   "companionBody": {
-    "en": "Check progress at a glance or pause updates for a quiet hour.",
-    "zh": "抬眼就能看到进展。想专心时，可以暂停提醒一小时。"
+    "en": "Click hi bot to chat without opening the main window. Click the bell to check unread messages and to-dos.",
+    "zh": "点击小嗨就能直接聊天，无需打开主窗口。点铃铛可以查看未读消息和待办。"
   },
   "closeImage": {
     "en": "Close image",
@@ -224,8 +224,8 @@
     "zh": "需要先安装 Codex 吗？"
   },
   "faqInstallAnswer": {
-    "en": "Only if you choose Codex. Install it and sign in before connecting it to hi harness. You can also choose another supported Harness.",
-    "zh": "只有选用 Codex 时，才需要先安装并登录 Codex。你也可以直接接入其他受支持的 Harness。"
+    "en": "No. Choose a harness you already use. On a local desktop, an administrator can also install Codex or Claude Code in the app. Sign in when prompted.",
+    "zh": "不用。选择你已经在用的 Harness 就行。本机管理员也可以在桌面端安装 Codex 或 Claude Code，再按提示登录。"
   },
   "faqStorage": {
     "en": "Where does hi harness store my data?",
@@ -256,8 +256,8 @@
     "zh": "hi harness 什么时候会提醒我？"
   },
   "faqNotifyAnswer": {
-    "en": "Delivery risks and decisions can trigger an immediate alert. Routine updates can wait for a digest. You choose what matters and when to hear about it.",
-    "zh": "交付风险和需要你决定的事可以即时提醒，日常更新可以留到摘要。你可以决定关注什么，以及什么时候接收提醒。"
+    "en": "Choose which updates need an immediate alert and which can wait for a digest. A paired iPhone can alert you to unread messages from hi bot, goal updates, and new to-dos. Regular chat replies stay in the app.",
+    "zh": "你可以选择立即提醒或稍后看摘要。配对 iPhone 后，小嗨主动发来的未读消息、目标进展和新分配给你的待办都能触发提醒。普通聊天回复只在应用内显示。"
   },
   "faqWindow": {
     "en": "Can I close the main window?",
@@ -312,12 +312,16 @@
     "zh": "下载 APK"
   },
   "androidSystem": {
-    "en": "Android 7.0+, ARM64 or ARMv7",
-    "zh": "Android 7.0 及以上，ARM64 或 ARMv7"
+    "en": "Android 7.0+, ARM64, ARMv7, or x86_64. Pair with your computer.",
+    "zh": "Android 7.0 及以上，ARM64、ARMv7 或 x86_64，需与电脑配对。"
+  },
+  "iosDownload": {
+    "en": "Join TestFlight",
+    "zh": "加入 TestFlight"
   },
   "iosStatus": {
-    "en": "TestFlight not open yet",
-    "zh": "TestFlight 筹备中"
+    "en": "iPhone beta. Install TestFlight and pair with your computer.",
+    "zh": "iPhone 测试版，需安装 TestFlight 并与电脑配对。"
   },
   "openWeb": {
     "en": "Open Web app",

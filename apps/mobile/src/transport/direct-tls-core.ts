@@ -1,5 +1,7 @@
 import {
   createHubRelayChannel,
+  createExecutorReceiver,
+  type ExecutorOptions,
   type Frame,
   type WireChannel,
 } from '@hi-harness/secure-transport/client';
@@ -474,7 +476,7 @@ function openNativeSocket<T>(
     onOpen(): void;
     onFrame(frame: T): void;
     onError(error: Error): void;
-    onClose(): void;
+    onClose(code?: number): void;
   },
   allowInsecureLoopbackHttp = false,
 ) {
@@ -517,7 +519,7 @@ function openNativeSocket<T>(
     closed = true;
     opened = false;
     cleanupListeners();
-    receiver.onClose();
+    receiver.onClose(typeof event.code === 'number' ? event.code : undefined);
   });
 
   void nativeModule
@@ -556,10 +558,15 @@ function openNativeSocket<T>(
   };
 }
 
+interface MobileExecutorOptions extends ExecutorOptions {
+  onClose(retryable?: boolean): void;
+}
+
 export interface MobileAuthenticatedTransport extends ChatTransport {
   readonly baseUrl: string;
   readonly transportKind: 'direct' | 'hub' | 'direct-e2ee';
   readonly trust?: DirectTlsTrust;
+  openExecutor?(options: MobileExecutorOptions): { close(): void };
   close?(): void;
   readonly gateway: GatewayClient;
   readonly fetch: typeof fetch;
@@ -683,6 +690,47 @@ export function createAuthenticatedTransportWithNative(
     baseUrl: origin,
     transportKind: 'direct',
     trust: config.trust,
+    ...(config.agentId && origin.startsWith('https://')
+      ? {
+          openExecutor(options: MobileExecutorOptions) {
+            let retryable = true;
+            const receiver = createExecutorReceiver(
+              {
+                ...options,
+                onClose() {
+                  socket.close();
+                  options.onClose(retryable);
+                },
+              },
+              (frame) => socket.send(frame),
+            );
+            const socket = openNativeSocket(
+              nativeModule,
+              origin.replace(/^https:/, 'wss:') + '/v1/devices/executor',
+              config.trust,
+              {
+                onOpen: () =>
+                  socket.send({
+                    type: 'auth',
+                    version: 1,
+                    token: config.token,
+                    agentId: config.agentId,
+                    adapter: options.adapter,
+                    platform: options.platform,
+                    name: options.name,
+                  }),
+                onFrame: receiver.message,
+                onError: receiver.close,
+                onClose(code) {
+                  retryable = code !== 1008;
+                  receiver.close();
+                },
+              },
+            );
+            return receiver;
+          },
+        }
+      : {}),
     gateway,
     fetch: pinnedFetch,
     request: (path, method = 'GET', body) => gateway.request(method, path, body),

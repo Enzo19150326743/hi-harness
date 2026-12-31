@@ -311,7 +311,14 @@ async function main(
       log.warn('runtime.codex_bundle_unavailable'),
     );
     const bundledResources = launch?.resources ?? env['HH_DEV_HARNESS_RESOURCES'] ?? resources;
-    const installations = createHarnessInstallations(directory, resources, launch?.codexLogin);
+    const installations = createHarnessInstallations(directory, resources, launch?.codexLogin, {
+      ...(process.platform === 'win32' &&
+        !config.gateway.publicUrl &&
+        config.gateway.host === '127.0.0.1' &&
+        launch?.windowsCodexPickerToken && {
+          windowsCodexPickerToken: launch.windowsCodexPickerToken,
+        }),
+    });
     harnesses = createManagedHarnesses(directory, bundledResources, installations);
     startupPhase('codex_provision');
     monitoring = supervised ? startRuntimeMonitoring() : undefined;

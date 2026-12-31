@@ -118,3 +118,35 @@ test('multiple default models never overflow a section quota and keep the active
     ['multi-0', 'multi-1', 'multi-5'],
   );
 });
+
+test('dynamic model-specific efforts order off/on and never carry unsupported effort across models', () => {
+  const tiered = {
+    ...model('kimi-tiered'),
+    reasoningEfforts: ['max', 'low', 'high'],
+    defaultReasoningEffort: 'high',
+  };
+  const binary = {
+    ...model('kimi-binary'),
+    reasoningEfforts: ['on', 'off'],
+    defaultReasoningEffort: 'off',
+  };
+  const binaryNoDefault = {
+    ...model('kimi-binary-nodefault'),
+    reasoningEfforts: ['on', 'off'],
+  };
+  const binaryLevels = resolvePickerLevels({ id: 'g', models: [binary] }, undefined);
+  assert.deepEqual(
+    binaryLevels.map((level) => [level.model.reasoningEffort, level.selected]),
+    [
+      ['off', true],
+      ['on', false],
+    ],
+  );
+  // Switching from 'max' on a tiered model to an off/on model must not carry 'max'.
+  assert.equal(resolveEffectiveEffort(binary, { id: tiered.id, reasoningEffort: 'max' }), 'off');
+  assert.equal(
+    resolveEffectiveEffort(binaryNoDefault, { id: tiered.id, reasoningEffort: 'max' }),
+    undefined,
+  );
+  assert.equal(resolveEffectiveEffort(binary, { id: tiered.id, reasoningEffort: 'on' }), 'on');
+});

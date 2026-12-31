@@ -57,6 +57,10 @@ export class GeminiDriver extends AcpSessionDriver {
     return args;
   }
 
+  protected override selectsModelAtLaunch(): boolean {
+    return true;
+  }
+
   protected override mcpBridgeOptions(): AcpMcpBridgeOptions {
     return {
       serverName: 'hi-harness-gemini',

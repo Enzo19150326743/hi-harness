@@ -103,7 +103,7 @@
   justify-content: flex-end;
 }
 /* Let HeroUI variants supply the button styles that the desktop reset clears. */
-:is(.cr-groups, .cr-actions) .button:not(.cr-catalog) {
+:is(.cr-groups, .cr-actions, .cr-kimi-guidance) .button:not(.cr-catalog, .cr-kimi-region-btn) {
   background-color: revert-layer;
   border: revert-layer;
   border-radius: revert-layer;
@@ -111,6 +111,9 @@
   font: revert-layer;
 }
 .cr-groups .cr-navigation {
+  --hh-hover-overlay: transparent;
+  --hh-pressed-overlay: transparent;
+  background-color: transparent;
   display: flex;
   align-items: center;
   width: 100%;
@@ -127,12 +130,12 @@
   outline: none;
   box-shadow: none;
 }
-.cr-groups .cr-navigation[data-focus-visible] > span {
+.cr-groups .cr-navigation:is(:focus-visible, [data-focus-visible]) > span:first-child {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.cr-groups .cr-navigation:is([data-hovered], [data-focus-visible]) {
-  background-color: var(--list-row-hover);
+.cr-groups .cr-navigation:is([data-hovered], [data-pressed]) {
+  --muted: var(--foreground);
 }
 .cr-groups .cr-catalog,
 .cr-advanced > [data-slot='disclosure-heading'] {
@@ -163,46 +166,285 @@
   overflow-wrap: anywhere;
 }
 dialog.cr-model-dialog {
-  width: min(540px, calc(100vw - 32px));
+  width: min(460px, calc(100vw - 32px));
 }
-.cr-model-dialog .runtime-model-group + .runtime-model-group {
-  margin-top: 0;
+.cr-model-dialog .settings-form-layout {
+  height: min(74dvh, 564px);
 }
-.cr-model-dialog .runtime-model-list {
-  padding-inline: 12px;
-  border-radius: 10px;
-  background: var(--subtle);
+.cr-model-dialog .settings-form-body {
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+  gap: 12px;
+}
+.cr-model-dialog .cr-model-results {
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-height: 0;
+  scrollbar-gutter: stable;
+}
+.cr-model-dialog .runtime-model-group > .runtime-model-source {
+  font-size: 12px;
+  padding-block-end: 4px;
 }
 .cr-model-dialog .runtime-model-item {
-  min-height: 40px;
+  min-height: 46px;
+  padding-block: 8px;
+}
+.cr-model-dialog .runtime-model-item + .runtime-model-item {
+  border-top-style: solid;
+  border-color: var(--line);
+}
+.runtime-model-levels {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 14px;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 3px;
+}
+.runtime-model-levels [aria-current] {
+  padding: 1px 7px;
+  font-weight: 600;
+}
+.cr-gemini-method {
+  color: var(--muted);
+  font-size: 13px;
 }
 .cr-gemini-form {
-  width: 100%;
-  margin-top: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+  padding-bottom: 12px;
 }
-.cr-gemini-form .settings-form-field {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  width: 100%;
+.cr-gemini-form .settings-key-link {
+  margin-inline-end: auto;
+  font-size: 12px;
+  color: var(--muted);
 }
-.cr-gemini-form .settings-key-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  width: 100%;
+.cr-gemini-form .settings-key-link:hover {
+  color: var(--foreground);
+  text-decoration: underline;
 }
-.cr-gemini-key-guide {
+.cr-gemini-form .cr-gemini-key-guide {
   margin: 0;
   font-size: 12px;
   line-height: 1.5;
   color: var(--muted-foreground);
 }
 .cr-gemini-form .cr-actions {
+  margin-top: 0;
+}
+.cr-kimi-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.cr-kimi-guidance .cr-copy {
+  flex: none;
+}
+.cr-kimi-guidance p {
+  margin: 0;
+}
+.cr-kimi-note,
+.cr-kimi-docs {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.runtime-inspector .channel-detail-scroll .cr-groups .cr-section.cr-kimi-guidance {
+  gap: 10px;
+}
+.runtime-inspector .channel-detail-scroll .cr-groups .cr-section.cr-kimi-guidance > .cr-copy {
+  flex: none;
+}
+.runtime-inspector .channel-detail-scroll .cr-groups .cr-kimi-signed {
+  border-bottom: var(--hh-divider-width) solid var(--separator);
+}
+.runtime-inspector .channel-detail-scroll .cr-groups .cr-signed .cr-section.cr-kimi-signed-body {
+  padding: 4px 0 14px;
+  border-bottom: 0;
+  gap: 10px;
+}
+.cr-kimi-command,
+.cr-kimi-login-actions,
+.cr-kimi-device-row {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+}
+.cr-kimi-pending {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-region {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px 10px;
+}
+.cr-kimi-region-label {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-region-options {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--subtle);
+  border: var(--hh-card-border-width, 0.5px) solid var(--border);
+}
+.cr-kimi-guidance .cr-kimi-region-options .button.cr-kimi-region-btn {
+  flex: none;
+  width: auto;
+  min-height: 26px;
+  height: auto;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+.cr-kimi-guidance
+  .cr-kimi-region-options
+  .button.cr-kimi-region-btn:not([aria-pressed='true'], :disabled, [data-disabled]):hover {
+  color: var(--foreground);
+  background: var(--hh-hover-overlay, color-mix(in srgb, var(--foreground) 4%, transparent));
+}
+.cr-kimi-guidance .cr-kimi-region-options .button.cr-kimi-region-btn[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--ink-selected);
+  font-weight: 500;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--foreground) 8%, transparent);
+}
+.cr-kimi-guidance
+  .cr-kimi-region-options
+  .button.cr-kimi-region-btn:is(:focus-visible, [data-focus-visible]) {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.cr-kimi-device {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: var(--hh-card-border-width, 0.5px) solid var(--border);
+  border-radius: 10px;
+}
+.cr-kimi-device-row {
+  gap: 10px;
+}
+.cr-kimi-device-code {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.cr-kimi-command .cli-code {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.cr-kimi-command .button {
+  flex: none;
+}
+.cr-kimi-guidance a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.agy-login-step,
+.agy-login-step > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agy-login-step {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+.cr-groups .agy-login-paste {
+  margin-block: 10px 6px;
+}
+.cr-groups .agy-login-error {
+  color: var(--danger);
+  margin-block: 6px 8px;
+  overflow-wrap: anywhere;
+}
+.remote-setup {
+  background: var(--surface);
+  color: var(--foreground);
+  border: 1px solid var(--separator);
+  border-radius: 16px;
+  padding: 12px 18px 0;
+  width: min(100%, 610px);
+  margin: 12px auto;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.remote-setup .cr-section {
+  border-top: 1px solid var(--separator);
+  margin-top: 10px;
+}
+.remote-setup h3 {
+  font-size: 15px;
+  margin: 0;
+}
+.remote-setup p,
+.remote-setup summary {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 4px 0;
+}
+.remote-setup summary {
+  cursor: pointer;
+}
+.remote-setup .cr-actions {
+  justify-content: flex-start;
+}
+.remote-setup [role='alert'] {
+  color: var(--danger);
+}
+
+/* Keep setup inside the space between the floating header and composer. */
+.chat-messages-track:has(> .remote-setup) {
+  min-height: 0;
+  flex: 1;
+}
+.chat-messages-track > .remote-setup {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scroll-padding-block: 12px;
+}
+@media (max-height: 720px) {
+  .chat-view .messages:has(.remote-setup) {
+    padding-block: var(--chat-header-height, var(--chat-header-space))
+      var(--chat-footer-height, 0px);
+  }
+  .chat-messages-track > .remote-setup {
+    margin-block: 0;
+    padding-top: 6px;
+  }
+  .remote-setup .cr-section {
+    padding-block: 8px;
+    margin-top: 4px;
+  }
+  .remote-setup .cr-prompt {
+    margin-top: 4px;
+    padding-top: 0;
+  }
 }

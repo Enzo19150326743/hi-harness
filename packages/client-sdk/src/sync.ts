@@ -29,10 +29,11 @@ export type SyncTransport = (cursor: string | undefined, receiver: SyncReceiver)
 export function createSyncConnection(
   transport: SyncTransport,
   options: SyncOptions,
-): SyncConnection {
+): SyncConnection & { reconnectNow(): void } {
   let cursor = options.cursor;
   let socket: SyncSocket | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   let stopped = false;
   let generation = 0;
   let retry = 0;
@@ -125,7 +126,17 @@ export function createSyncConnection(
   }
   open();
   return {
+    reconnectNow() {
+      if (closed) return;
+      generation++;
+      clearTimeout(timer);
+      releaseSocket();
+      stopped = false;
+      retry = 1;
+      open();
+    },
     close() {
+      closed = true;
       if (stopped && !socket) return;
       stopped = true;
       generation++;

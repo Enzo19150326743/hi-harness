@@ -266,7 +266,12 @@ export async function recallMemory(
   const readFacts = () =>
     (factRead ??= graphProfile
       ? Promise.all([
-          options.storage.graphCandidates(context.scope, graphProfile, filter, 5000),
+          options.storage.graphCandidates(
+            context.scope,
+            graphProfile,
+            { ...filter, includePreviousGraph: true },
+            5000,
+          ),
           options.storage.memoryLinks(context.scope, graphProfile),
         ]).then(([hits, links]) => applyGroundedGraphLinks(hits, links))
       : Promise.resolve([]));

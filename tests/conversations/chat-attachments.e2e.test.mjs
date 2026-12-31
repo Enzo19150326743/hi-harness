@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID, X509Certificate } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import https from 'node:https';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { desktopAccounts } from '../../apps/desktop/dev/accounts.mjs';
 import { readConfig, startRuntimeService } from '../../apps/runtime-service/dist/index.js';
 import {
   chatAttachmentContentPath,
@@ -414,12 +416,9 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.equal(reuse.status, 403);
 
   // Loopback Desktop still gets full attachmentMarkdown + structured attachments
-  const desktopSnap = await localApi(
-    `/v1/chat/conversations/${encodeURIComponent(conversationId)}`,
-    {
-      bearer: tokenA,
-    },
-  );
+  const readDesktop = () =>
+    localApi(`/v1/chat/conversations/${encodeURIComponent(conversationId)}`, { bearer: tokenA });
+  const desktopSnap = await readDesktop();
   assert.equal(desktopSnap.status, 200);
   const userDesktopMsg = desktopSnap.json.messages.find(
     (m) => m.clientMessageId === 'attach-msg-1',
@@ -427,6 +426,29 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   assert.ok(userDesktopMsg);
   assert.ok(userDesktopMsg.text.includes('/.hh-attachments/' + imageUpload.json.attachmentId));
   assert.equal(userDesktopMsg.attachments?.length, 2);
+
+  // Follow the desktop transport with the ID from the paired phone's message.
+  const accounts = desktopAccounts({ url: service.url, token: tokenA }, directory);
+  const proxy = createServer(
+    accounts.handler(
+      () => origin,
+      () => {},
+    ),
+  );
+  await new Promise((resolve) => proxy.listen(0, '127.0.0.1', resolve));
+  t.after(() => proxy.close());
+  const origin = 'http://127.0.0.1:' + proxy.address().port;
+  const { revision } = await (await fetch(origin + '/hh-account/session')).json();
+  const preview = (id, identity = revision) =>
+    fetch(origin + '/hh-api' + chatAttachmentContentPath(id), {
+      headers: { 'x-hh-identity': identity },
+    });
+  const desktopImage = await preview(userDesktopMsg.attachments[0].attachmentId);
+  assert.equal(desktopImage.status, 200);
+  assert.equal(await desktopImage.json(), 'data:image/png;base64,' + TINY_PNG.toString('base64'));
+  assert.equal((await preview(imageUpload.json.attachmentId, 'stale')).status, 409);
+  assert.equal((await preview(docUpload.json.attachmentId)).status, 400);
+  assert.equal((await preview('not-an-id')).status, 403);
 
   // 7. Download attachment bytes over direct_access with safe security headers
   const downloaded = await pinnedHttpsRaw(
@@ -448,6 +470,15 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   // 8. Desktop-to-Mobile interop: file placed directly in <agentWorkspace>/.hh-attachments/<uuid>/
   const wsRes = await localApi('/v1/me/workspace', { bearer: tokenA });
   assert.equal(wsRes.status, 200);
+  // The Mac bridge saves uppercase UUIDs without a database record. Its draft and
+  // stored bubble use the same content route as the phone upload.
+  const draftId = randomUUID().toUpperCase();
+  const draftDir = join(wsRes.json.workspace, '.hh-attachments', draftId);
+  await mkdir(draftDir, { recursive: true });
+  await writeFile(join(draftDir, '图 A.png'), TINY_PNG);
+  const draft = await preview(draftId);
+  assert.equal(draft.status, 200);
+  assert.equal(await draft.json(), 'data:image/png;base64,' + TINY_PNG.toString('base64'));
   const desktopUuid = randomUUID();
   const desktopDir = join(wsRes.json.workspace, '.hh-attachments', desktopUuid);
   await mkdir(desktopDir, { recursive: true });
@@ -464,6 +495,17 @@ test('Generic Runtime chat attachments: upload, magic bytes, 20 MiB cap, isolati
   );
   assert.equal(desktopInteropRead.status, 200);
   assert.equal(desktopInteropRead.buffer.toString('utf8'), 'Written by Desktop native bridge');
+
+  // Both sends can return before execution finishes. Avoid racing shutdown with the second turn.
+  await t.waitFor(
+    async () => {
+      const current = await readDesktop();
+      assert.equal(current.status, 200);
+      assert.equal(current.json.turnMessageId, userDesktopMsg.id);
+      assert.equal(current.json.status, 'succeeded');
+    },
+    { timeout: 15_000 },
+  );
 });
 
 test('B8: orphan attachment cleanup deletes disk before SQLite index and retries after transient disk errors', async (t) => {

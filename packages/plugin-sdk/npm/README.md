@@ -27,6 +27,8 @@ Set `hhPlugin.kind` to `extension` and `hhPlugin.entry` to the compiled JavaScri
 
 Set the optional `hhPlugin.runtimeApi` range (for example `^1.0.0`) for the Runtime plugin API your package supports. From a hi harness source checkout, use `pnpm runtime:dev --local-plugin <directory-or-.tgz>` to test it before publishing.
 
+For channel configuration in Connections, target Runtime API `^1.1.0`. A channel may provide `setup({ config, signal, secrets, http })` returning `{ create, authorization? }`. Declare `channel:register` in package permissions and request any needed `secrets:manage` and `http:register` grants in both package permissions and manifest capabilities. Use `presentation.setupBeforeConnect` and append a desktop slot to `connections.detail.<your-plugin-id>`. Existing channels can keep their top-level `create`.
+
 Before publishing, run `hh plugin validate .` in your built plugin directory, then run `hh plugin validate <file.tgz>` on the result of `npm pack`. The host CLI checks the files offline without executing your plugin. Use only the SDK root and `/browser` for hi harness APIs. Test dynamic definitions and side effects in a development Runtime. Trial records and credentials are cleared when that Runtime restarts.
 
 See the [plugin author guide](https://github.com/hi-harness/hi-harness/blob/main/docs/developers/plugin.md) for installation, permissions and lifecycle examples.

@@ -73,7 +73,10 @@ export interface AccountAuthentication {
     key: Omit<DeviceKeySession, 'sessionId'>;
     clientKey?: string;
   }): Promise<{ owner: AccountRequestContext; device: DeviceGrantView; sessionId: string }>;
-  authenticateDeviceKey(key: DeviceKeySession): Promise<AuthenticatedSession>;
+  authenticateDeviceKey(
+    key: DeviceKeySession,
+    options?: { touch: boolean },
+  ): Promise<AuthenticatedSession>;
   logoutDeviceKey(key: DeviceKeySession): Promise<void>;
   clearPairing(context: AccountRequestContext): Promise<void>;
   exchangePairing(input: {

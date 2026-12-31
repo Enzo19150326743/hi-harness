@@ -75,6 +75,19 @@ function eventTargetKey(target: { type: string; id: string }): string {
   return JSON.stringify([target.type, target.id]);
 }
 
+const upgradedDecisionIndexDbs = new WeakSet<DatabaseSync>();
+
+function hasTaskCreatedDecisionIndex(db: DatabaseSync): boolean {
+  if (upgradedDecisionIndexDbs.has(db)) return true;
+  const row = prepareCached(
+    db,
+    "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = 'records_chat_message_decision'",
+  ).get() as { sql?: unknown } | undefined;
+  const ready = typeof row?.sql === 'string' && row.sql.includes("'task-created:*'");
+  if (ready) upgradedDecisionIndexDbs.add(db);
+  return ready;
+}
+
 function queryConversationRows(
   db: DatabaseSync,
   table: string,
@@ -89,7 +102,7 @@ function queryConversationRows(
     `CASE WHEN ${field} GLOB '[0-9]*' THEN julianday(${field}) END`;
   const human = "json_extract(value,'$.role')='user' AND json_extract(value,'$.origin') IS NULL";
   const decision = `(json_extract(value,'$.role')<>'system' OR json_extract(value,'$.sourceRef') GLOB 'goal:*'
-  OR json_extract(value,'$.sourceRef') GLOB 'speak:*')`;
+  OR json_extract(value,'$.sourceRef') GLOB 'speak:*' OR json_extract(value,'$.sourceRef') GLOB 'task-created:*')`;
   const workConversation = "json_extract(value,'$.view.conversationId')";
   const workMessage = "json_extract(value,'$.view.messageId')";
   const workRun = "json_extract(value,'$.view.runId')";
@@ -177,11 +190,21 @@ function queryConversationRows(
         latest = true;
         limit = 1;
       }
-      if (query.eventDecision || query.excludeTranscriptOnly)
+      if (query.eventDecision || query.outputReview || query.excludeTranscriptOnly)
         add("json_extract(value,'$.transcriptOnly') IS NOT 1");
-      if (query.eventDecision) {
+      if (query.outputReview) {
+        add('(' + decision + " OR json_extract(value,'$.sourceRef') GLOB 'output-digest:*')");
+      } else if (query.eventDecision) {
         add(decision);
-        if (query.conversationId && query.latest) index = 'records_chat_message_decision';
+        // Count delivered replies, not a hidden native final behind the same turn.
+        add(
+          "(json_extract(value,'$.role')<>'assistant' OR json_extract(value,'$.displayText') IS NOT '')",
+        );
+        if (query.conversationId && query.latest) {
+          index = hasTaskCreatedDecisionIndex(db)
+            ? 'records_chat_message_decision'
+            : 'records_chat_message_seq';
+        }
       }
       if (query.cardResponses) {
         add("json_extract(value,'$.cardResponse') IS NOT NULL");
@@ -274,6 +297,17 @@ function queryConversationRows(
             SELECT rowid FROM ${table} WHERE ${OWNER} AND collection='conversation-work' AND id=?))`,
           ...scope,
           query.historyExceptionsAfter,
+        );
+      }
+      if (query.schedule) {
+        const key = "json_extract(value,'$.clientMessageId')";
+        const prefix = 'schedule:' + query.schedule.id + ':';
+        index = 'records_chat_work_client';
+        order = key;
+        add(key + '>=? AND ' + key + '<?', prefix, prefix + (query.schedule.before ?? '~'));
+        add(
+          "json_extract(value,'$.background') IS NOT NULL AND json_extract(value,'$.trigger.kind')='platform' AND json_extract(value,'$.trigger.sourceId')=" +
+            key,
         );
       }
       if (query.clientMessageId !== undefined) {
@@ -523,7 +557,14 @@ export function createSqliteRecordsReader(
       ${timing ? '' : "AND coalesce(json_extract(value, '$.deleted'), 0)=0"}
       ${query.cursor ? `AND ${afterCursor}` : ''}
       ${query.state && query.state !== 'all' ? "AND json_extract(value, '$.state')=?" : ''}
-      ${query.goalId ? "AND json_extract(value, '$.source.goalId')=?" : ''}
+      ${
+        query.goalId
+          ? `AND CASE json_extract(value,'$.target.type')
+            WHEN 'goal_session' THEN (SELECT goal_id FROM goal_sessions WHERE goal_session_id=json_extract(value,'$.target.id'))
+            ELSE CASE WHEN json_extract(value,'$.target.type') IS NULL THEN json_extract(value,'$.source.goalId') END
+          END = ?`
+          : ''
+      }
       ORDER BY ${grouped ? 'schedule_group DESC, ' : ''}${timing ? 'id' : `${createdAt} DESC, id DESC`} LIMIT ?`,
     ).all(
       ...ownerArgs,
@@ -853,6 +894,15 @@ export function createSqliteRecordsReader(
       if (!db) return [];
       const scopeVals = scopeTuple(scope);
       ensureOutputIndex(db, scopeVals);
+      if (query.kind === 'textByRun') {
+        if (!query.runIds.length) return [];
+        return prepareCached(
+          db,
+          'SELECT id AS value FROM output_index WHERE tenant=? AND account=? AND agent=? AND principal=? AND text=1 AND merged IS NULL AND run IN (SELECT value FROM json_each(?))',
+        )
+          .all(...scopeVals, principal, JSON.stringify(query.runIds))
+          .map((row) => String(row['value']));
+      }
       let clause: string;
       const args: string[] = [];
       const index = {
@@ -860,6 +910,7 @@ export function createSqliteRecordsReader(
         history: 'output_history',
         children: 'output_children',
         attention: 'output_attention',
+        pendingText: 'output_resume',
         resume: 'output_resume',
       }[query.kind];
       switch (query.kind) {
@@ -881,6 +932,19 @@ export function createSqliteRecordsReader(
           break;
         case 'attention':
           clause = "status='written' AND merged IS NULL AND text=1 ORDER BY created DESC LIMIT 100";
+          break;
+        case 'pendingText':
+          // Apply the recent window to confirmed conversation copies only. An
+          // arbitrarily long queue of unwritten requests must not consume it.
+          clause = `outstanding=1 AND status IN ('deferred','reviewing','accepted','unknown_outcome')
+            AND text=1 AND merged IS NULL AND EXISTS (
+              SELECT 1 FROM ${table} AS r, json_each(r.value, '$.deliveries') AS d
+              WHERE r.tenant=output_index.tenant AND r.account=output_index.account
+                AND r.agent=output_index.agent AND r.collection='output-requests' AND r.id=output_index.id
+                AND json_extract(d.value, '$.channelId')='conversation'
+                AND json_extract(d.value, '$.state')='written'
+                AND json_extract(d.value, '$.messageId')<>''
+            ) ORDER BY created DESC, id LIMIT 100`;
           break;
         case 'resume':
           clause = 'outstanding=1 AND id>? ORDER BY id LIMIT 100';

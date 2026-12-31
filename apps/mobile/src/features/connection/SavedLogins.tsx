@@ -17,13 +17,7 @@ export function methodLabel(profile: SavedRuntimeProfile, format: 'full' | 'shor
   return 'connect.directTls';
 }
 
-export function SavedLogins({
-  onReturnToChat,
-  syncState,
-}: {
-  syncState: SyncState | undefined;
-  onReturnToChat: (() => void) | undefined;
-}) {
+export function SavedLogins({ syncState }: { syncState?: SyncState }) {
   const { t } = useLocale();
   const { theme } = useTheme();
   const openRow = useRef<SwipeableMethods | null>(null);
@@ -61,9 +55,7 @@ export function SavedLogins({
                 profile={profile}
                 accountTitle={title}
                 state={current && loginId(profile) === loginId(current) ? remoteState : undefined}
-                onOpenCurrent={
-                  current && loginId(profile) === loginId(current) ? onReturnToChat : undefined
-                }
+                selected={!!current && loginId(profile) === loginId(current)}
                 openRow={openRow}
               />
             ))}
@@ -78,20 +70,19 @@ function SavedMethod({
   profile,
   accountTitle,
   state,
-  onOpenCurrent,
+  selected,
   openRow,
 }: {
   profile: SavedRuntimeProfile;
   accountTitle: string;
   state: SyncState | undefined;
-  onOpenCurrent: (() => void) | undefined;
+  selected: boolean;
   openRow: RefObject<SwipeableMethods | null>;
 }) {
   const { t } = useLocale();
   const { theme } = useTheme();
   const { switchProfile, removeProfile } = useConnection();
   const row = useRef<SwipeableMethods>(null);
-  const selected = !!onOpenCurrent;
   const method = t(methodLabel(profile, 'short'));
   const title = selected ? t('connect.currentMethod', { method }) : method;
   const label = [accountTitle, method, profile.endpoint].join('\n');
@@ -113,8 +104,7 @@ function SavedMethod({
       openRow.current.close();
       if (openRow.current === row.current) return;
     }
-    if (onOpenCurrent) onOpenCurrent();
-    else void switchProfile(loginId(profile));
+    if (!selected) void switchProfile(loginId(profile));
   };
   return (
     <Swipeable
@@ -160,7 +150,8 @@ function SavedMethod({
           leading={<RemoteStatusDot state={state} />}
           title={title}
           subtitle={profile.endpoint}
-          showChevron
+          selected={selected}
+          showChevron={!selected}
           onPress={select}
         />
       </View>

@@ -1,0 +1,114 @@
+.voice-call-settings {
+  display: grid;
+  gap: 20px;
+}
+
+.voice-call-inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+.voice-call-fields {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+}
+
+.voice-call-field {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.voice-call-input {
+  min-width: 200px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--hh-field-radius, 12px);
+  border: 1px solid var(--field-border);
+  background: var(--hh-settings-field-surface, var(--surface));
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+}
+
+.voice-call-input:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.voice-call-input-code {
+  min-width: 120px;
+  width: 130px;
+  letter-spacing: 0.14em;
+  font-variant-numeric: tabular-nums;
+}
+
+.voice-call-status-ok {
+  color: var(--hh-success-ink, #22764d);
+  font-weight: 500;
+}
+
+.voice-call-status-muted {
+  color: var(--muted);
+}
+
+.voice-call-status-danger {
+  color: var(--danger);
+}
+
+.voice-call-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.voice-call-history-list {
+  display: grid;
+}
+
+.voice-call-history-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 12px 16px;
+  border-top: var(--hh-divider-width, 0.5px) dashed var(--border);
+}
+
+.voice-call-history-row:first-child {
+  border-top: none;
+}
+
+.voice-call-history-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.voice-call-history-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.voice-call-history-meta {
+  font-size: 12px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.voice-call-history-empty {
+  padding: 14px 16px;
+  font-size: 13px;
+  color: var(--muted);
+}

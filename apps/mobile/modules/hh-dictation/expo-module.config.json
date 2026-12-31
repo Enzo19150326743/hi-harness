@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "android": {
+    "modules": ["com.hiharness.dictation.HhDictationModule"]
+  },
+  "apple": {
+    "modules": ["HhDictationModule"]
+  }
+}

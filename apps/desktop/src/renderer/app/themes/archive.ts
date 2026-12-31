@@ -1,7 +1,7 @@
 import { desktopIdentity } from '../../host/account-client.js';
 import { desktopBridge } from '../../host/desktop-bridge.js';
 import { Unzip, UnzipInflate, strToU8, zipSync } from 'fflate';
-import type { Skin } from './catalog.js';
+import { ThemeSizeError, type Skin } from './catalog.js';
 import { themeResources, themeSchema } from './theme.js';
 
 import {
@@ -111,14 +111,18 @@ async function pack(
   const entries: Record<string, Uint8Array> = {
     [name]: strToU8(JSON.stringify(manifest, null, 2)),
   };
-  let size = entries[name]!.length;
-  if (size > 65536) invalid();
-  for (const path of paths) {
+  if (entries[name]!.length > 65536) invalid();
+  // Stored ZIP: end record plus one local and one central header per ASCII path.
+  const assets = [...paths];
+  let size = 22 + 76 + 2 * name.length + entries[name]!.length;
+  for (const path of assets) {
     const blob = files[path];
     if (!blob?.size) invalid();
-    size += blob.size;
-    if (size > limit) invalid();
-    entries[path] = new Uint8Array(await blob.arrayBuffer());
+    size += 76 + 2 * path.length + blob.size;
+  }
+  if (size > limit) throw new ThemeSizeError(size - limit);
+  for (const path of assets) {
+    entries[path] = new Uint8Array(await files[path]!.arrayBuffer());
   }
   const bytes = zipSync(entries, { level: 0 });
   if (bytes.length > limit) invalid();

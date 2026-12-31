@@ -69,6 +69,8 @@ export interface StoreMemoryInput {
   graphNotRequested: boolean;
 }
 export interface MemorySearchFilter {
+  /** Internal read-only compatibility for a same-revision graph refresh. */
+  includePreviousGraph?: boolean;
   goalId?: string;
   sourceKinds?: readonly string[];
   excludeSourceKinds?: readonly string[];
@@ -205,7 +207,11 @@ export interface MemoryStore {
     filter: MemorySearchFilter,
     limit: number,
   ): Promise<readonly StoredMemoryHit[]>;
-  configureProfiles(profiles: { vector: string | null; graph: string | null }): Promise<void>;
+  configureProfiles(profiles: {
+    vector: string | null;
+    graph: string | null;
+    legacyGraph?: string;
+  }): Promise<void>;
   graphEnabled(scope: DataScope, defaultEnabled: boolean): Promise<boolean>;
   setGraphEnabled(scope: DataScope, enabled: boolean): Promise<void>;
   recoverJobs(): Promise<void>;

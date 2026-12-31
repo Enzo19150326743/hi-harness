@@ -47,3 +47,8 @@ export async function getWorkRequest(
 
 export const deleteWorkRequest = (tx: StorageTransaction, turnId: string) =>
   tx.delete(collection, turnId);
+
+// The planning store changes the batch id even when the last task is deleted.
+export async function goalTaskRevision(tx: StorageTransaction, goalId: string) {
+  return (await tx.get<string>('goal-task-revisions', goalId))?.value ?? null;
+}

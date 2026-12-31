@@ -8,7 +8,13 @@ export const mailCheckpoint = watermark.extend({
   mailboxes: z.record(z.string(), z.number().int()).default({}),
 });
 
-export const mailbox = z.email().max(254);
+// Zod 4.1's default z.email() emits negative lookaheads unsupported by RE2 validators.
+export const mailbox = z
+  .email({
+    pattern:
+      /^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$/,
+  })
+  .max(254);
 const accepted = z.union([z.literal(true), z.literal('true')]);
 const addresses = z.object({
   success: accepted,
@@ -111,7 +117,7 @@ export const mailSendSchema = z.strictObject({
     .trim()
     .min(1)
     .max(998)
-    .regex(/^[^\u0000-\u001f\u007f]+$/u),
+    .regex(/^[^\x00-\x1f\x7f]+$/u),
   text: z.string().min(1).max(64000),
   idempotencyKey: z
     .string()

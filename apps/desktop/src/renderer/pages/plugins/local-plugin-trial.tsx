@@ -4,6 +4,7 @@ import { Label } from '@heroui/react/label';
 import type { PluginTrialInput, PluginTrialReview } from '@hi-harness/contracts';
 import { client } from '../../host/chat-client.js';
 import { t } from '../../i18n/locale.js';
+import { Icon } from '../../ui/components.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { SettingsFormDialog } from '../settings/settings-form-dialog.js';
 import { readTrialFiles } from './trial-files.js';
@@ -95,7 +96,10 @@ export function LocalPluginTrial({
     <>
       <button
         type="button"
-        className="settings-row-action"
+        className="pill plugin-trial"
+        aria-haspopup="dialog"
+        aria-label={t('plugins.trial.open')}
+        data-ui-tooltip={t('plugins.trial.hint')}
         disabled={disabled || busy}
         onClick={() => {
           setError('');
@@ -103,7 +107,8 @@ export function LocalPluginTrial({
           setOpen(true);
         }}
       >
-        {t('plugins.trial.open')}
+        <Icon name="folder" />
+        <span>{t('plugins.trial.open')}</span>
       </button>
       {!open && feedback}
       {notice && <FeedbackToast tone="default">{notice}</FeedbackToast>}

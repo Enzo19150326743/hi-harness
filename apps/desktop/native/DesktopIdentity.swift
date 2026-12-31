@@ -66,6 +66,14 @@ private struct SavedDesktopIdentity: Codable {
         loaded = true
         return selected
     }
+    // A late 401 must not clear a replacement login or the Gateway's own token.
+    func invalidateExpired(_ expired: DesktopCredential) throws {
+        guard !expired.local, selected?.token == expired.token else { return }
+        loaded = false
+        if let persisted = try current(), !persisted.local, persisted.token == expired.token {
+            try save(nil)
+        }
+    }
     func save(_ credential: DesktopCredential?) throws {
         let saved = SavedDesktopIdentity(token: credential?.local == false ? credential?.token : nil, agentId: credential?.agentId ?? "default", local: credential?.local ?? false)
         let data = try JSONEncoder().encode(saved)

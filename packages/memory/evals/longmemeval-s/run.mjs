@@ -269,6 +269,7 @@ function createMeteredGraphExtractor(usageSink) {
   const base = createGraphExtractor(makeGraphConfig());
   return {
     profile: base.profile,
+    legacyProfile: base.legacyProfile,
     async extract(job, input) {
       usageSink.graphCalls++;
       usageSink.graphInputTokensEst +=
@@ -1003,18 +1004,24 @@ async function processOne({ entry, idx }) {
     if (wantArm('arm6_gen_graph') || wantArm('arm7_product')) {
       const { gService, gConfig, st: graphStatus } = await g.openWithGraph();
       const graphMetaPath = join(STORES_DIR, `${qid}_graph.meta.json`);
-      if (!existsSync(graphMetaPath)) {
-        writeFileSync(
-          graphMetaPath,
-          JSON.stringify({
-            graphCalls: g.usage.graphCalls,
-            graphInputTokensEst: g.usage.graphInputTokensEst,
-            readyDocuments: graphStatus.graph.readyDocuments ?? 0,
-            failedJobs: graphStatus.graph.failedJobs ?? 0,
-          }),
-        );
-      }
-      writeStats[qid].graph = JSON.parse(readFileSync(graphMetaPath, 'utf8'));
+      // Preserve the first build record. Its coverage can become stale after a profile switch.
+      const current = {
+        indexVersion: graphStatus.graph.indexVersion,
+        graphCalls: g.usage.graphCalls,
+        graphInputTokensEst: g.usage.graphInputTokensEst,
+        readyDocuments: graphStatus.graph.readyDocuments ?? 0,
+        failedJobs: graphStatus.graph.failedJobs ?? 0,
+      };
+      if (!existsSync(graphMetaPath)) writeFileSync(graphMetaPath, JSON.stringify(current));
+      const initial = JSON.parse(readFileSync(graphMetaPath, 'utf8'));
+      writeStats[qid].graph = {
+        ...current,
+        initialBuild: {
+          indexVersion: initial.indexVersion ?? null,
+          graphCalls: initial.graphCalls,
+          graphInputTokensEst: initial.graphInputTokensEst,
+        },
+      };
 
       if (wantArm('arm6_gen_graph')) {
         gConfig.retrieval.disableAgeWeight = true;

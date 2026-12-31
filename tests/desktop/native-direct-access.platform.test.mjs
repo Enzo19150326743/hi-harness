@@ -73,6 +73,7 @@ test(
         process.arch === 'arm64' ? 'arm64-apple-macos14.0' : 'x86_64-apple-macos14.0',
         'apps/desktop/native/DesktopIdentity.swift',
         'apps/desktop/native/DesktopAccounts.swift',
+        'apps/desktop/native/DesktopDeviceAccess.swift',
         'apps/desktop/native/DesktopSync.swift',
         'tests/desktop/native-direct-access.swift',
         '-o',

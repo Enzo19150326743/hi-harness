@@ -2,11 +2,17 @@ import { observePreparation, observePreparationSync } from '@hi-harness/observab
 import { trace, SpanStatusCode, type Span } from '@opentelemetry/api';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
-import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
+import { goalEventMaterial } from './event-material.js';
 import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
 import { enabledSkills, type Skill } from '@hi-harness/skills';
-import { ensureMemory, isCurrentAgentDefault, memoryFiles, memoryMaxChars } from './memory.js';
+import {
+  ensureMemory,
+  isCurrentAgentDefault,
+  memoryFiles,
+  memoryMaxChars,
+  readMemory,
+} from './memory.js';
 import { readEnterpriseContext } from './enterprise-context.js';
 import { restoredHistory, restoredHistoryMaxChars, writeTranscript } from './transcript.js';
 import { goalEditNotice } from './goal-edit-notice.js';
@@ -39,14 +45,6 @@ import {
   type RequestContext,
   type RunTrigger,
 } from '@hi-harness/contracts';
-
-export function goalEventMaterial(batch: DecidedEventsBatch & { summary?: string }): string {
-  const events = batch.events.map(({ event }) => ({
-    eventId: eventIdFromRequestId(event.request_id),
-    body: event.body,
-  }));
-  return JSON.stringify(batch.summary ? { summary: batch.summary, events } : events);
-}
 
 /** Compiles product history only. No native private reasoning is reused on handoff. */
 async function observeAction<T>(
@@ -112,9 +110,11 @@ export async function compileConversationContext(
     /** Trusted rules selected for the current user request only. */
     scopedPreferences?: readonly string[];
     eventBatch?: DecidedEventsBatch;
+    eventBatchText?: string;
     runs?: readonly ConversationRun[];
     /** Storage revisions in the same order as runs, used to reuse the archived prefix. */
     runRevisions?: readonly number[];
+    residentBackgroundRunIds?: readonly string[];
     /** Messages up to acceptedThroughSeq were already given to the bound native session. */
     binding?: { acceptedThroughSeq: number };
   },
@@ -144,7 +144,9 @@ export async function compileConversationContext(
         (m) =>
           !m.steering &&
           (m.origin ||
-            ['event:', 'goal:', 'session:'].some((prefix) => m.sourceRef?.startsWith(prefix))) &&
+            ['event:', 'goal:', 'session:', 'output-digest:'].some((prefix) =>
+              m.sourceRef?.startsWith(prefix),
+            )) &&
           m.seq > (input.binding?.acceptedThroughSeq ?? 0),
       );
       const pendingHuman = input.binding
@@ -323,7 +325,9 @@ export async function compileConversationContext(
               id: 'conversation.events',
               version: '1.3.0',
               variables: {
-                events: main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch),
+                events:
+                  input.eventBatchText ??
+                  (main ? JSON.stringify(eventBatch) : goalEventMaterial(eventBatch)),
               },
             }),
           )
@@ -809,15 +813,18 @@ export async function compileConversationContext(
     return { goalPrompt, goalContinuation };
   }
   async function restoreHistory() {
-    // Only used when the native session is new; a live session already holds this history.
-    const runs = input.runs ?? [];
+    // Archive the complete snapshot. Only the inline summary can skip work
+    // that already lives in a scheduled turn's retained native session.
+    const recorded = input.runs ?? [];
+    const resident = input.residentBackgroundRunIds;
+    const runs = resident ? recorded.filter((run) => !resident.includes(run.runId)) : recorded;
     const transcript =
-      runs.length && agent
+      recorded.length && agent
         ? await observeAction('restore_transcript', () =>
             writeTranscript(
               agent,
               input.conversation.conversationId,
-              runs,
+              recorded,
               input.runRevisions,
               input.truncatedHistory,
             ),
@@ -892,6 +899,17 @@ async function skillPrompt(skills: Skill[]) {
         .join('\n\n'),
     },
   });
+}
+
+// Use the same profile view as compilation, without creating workspace files.
+export async function isCurrentUserProfile(pack: ContextPack): Promise<boolean> {
+  const saved = pack.contextSnapshot?.['USER.md'];
+  const agent = pack.agentDefinition;
+  if (saved === undefined || !agent) return true;
+  const current = pack.goalContextSnapshot
+    ? await goalUserMemory(agent)
+    : (await readMemory(agent, 'user')).text.slice(0, memoryMaxChars).trim() || '（未填写）';
+  return current === saved;
 }
 
 /** Goal reads user memory but does not create or receive an unfilled template. */

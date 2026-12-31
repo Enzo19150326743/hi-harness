@@ -9,7 +9,11 @@ export const runtimeKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'workbuddy',
   'dsh',
+  'qwen-code',
+  'trae',
+  'kimi',
 ] as const;
 export const installableHarnessKinds = [
   'codex',
@@ -19,17 +23,73 @@ export const installableHarnessKinds = [
   'claude-code',
   'antigravity',
   'gemini',
+  'workbuddy',
   'dsh',
+  'qwen-code',
+  'trae',
+  'kimi',
 ] as const;
 export type InstallableHarnessKind = (typeof installableHarnessKinds)[number];
+/** Latest in-memory snapshot for one managed install or update on the Runtime host. */
+export interface HarnessInstallProgress {
+  kind: InstallableHarnessKind;
+  /** Changes on a new attempt, including a user-initiated retry. */
+  attemptId: string;
+  phase:
+    | 'preparing'
+    | 'downloading'
+    | 'installing'
+    | 'checking'
+    | 'succeeded'
+    | 'failed'
+    | 'cancelled';
+  cancellable?: boolean;
+  activity?:
+    | 'npm'
+    | 'node'
+    | 'package'
+    | 'dependencies'
+    | 'verifying'
+    | 'extracting'
+    | 'scripts'
+    | 'retrying';
+  /** Bytes for the current download only. A runtime dependency may download during preparation. */
+  download?: {
+    receivedBytes: number;
+    totalBytes?: number;
+    totalKind: 'exact' | 'estimated' | 'unknown';
+    bytesPerSecond?: number;
+  };
+  /** Sanitized failure code. Never include a command, URL or raw process output. */
+  errorCode?: string;
+}
 export interface OpenCodeSetupStatus {
   hasCredentials: boolean;
   /** Run on the Runtime host in the same OpenCode environment as the managed CLI. */
   command: string;
 }
+export interface HarnessInstallPlan {
+  /** May be a version range when the installer resolves a release on demand. */
+  version?: string;
+  /** Application and dependencies only. A private Node runtime downloads separately. */
+  estimatedBytes?: number;
+  privateNode?: boolean;
+}
 export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, boolean>> & {
+  /** Managed installation defaults on this host, returned by the full administrator query. */
+  installPlans?: Partial<Record<InstallableHarnessKind, HarnessInstallPlan>>;
   /** Only administrators receive the login command, which can include a private host path. */
   claudeCodeLoginCommand?: string;
+  /** Shell command that launches Qwen Code on the Runtime host for /auth sign-in. */
+  qwenCodeSignInCommand?: string;
+  /** Shell command that runs Kimi Code CLI device-code login on the Runtime host. */
+  kimiLoginCommand?: string;
+  /** Shell command that signs in to TRAE CLI on the Runtime host. */
+  traeSignInCommand?: string;
+  /** Local TRAE CLI login state on the Runtime host. */
+  traeLoginStatus?: 'signed_in' | 'signed_out' | 'unknown';
+  /** Whether the signed-in TRAE CLI account exposes at least one model. */
+  traeModelStatus?: 'available' | 'unavailable' | 'unknown';
   /** Usable default on the Runtime host, across supported transports. */
   openCodeVersion?: string;
   /** Version of a local OpenCode CLI with a verified ACP connection. */
@@ -37,8 +97,22 @@ export type HarnessInstallationStatus = Partial<Record<InstallableHarnessKind, b
   /** Only present when OpenCode was found but no CLI compatible with the local driver was found. */
   unsupportedOpenCode?: { version: string; managedVersion: string };
 };
+export type AntigravityLoginRequest =
+  | { action: 'check' | 'start' }
+  | { action: 'complete'; flowId: string; answer: string }
+  | { action: 'cancel' | 'status'; flowId: string };
+export type AntigravityLoginResult =
+  | { phase: 'waiting'; flowId: string; url: string }
+  | { phase: 'signedIn'; refreshFailed?: true }
+  | { phase: 'invalid'; reason?: 'format' | 'state' }
+  | {
+      phase: 'required' | 'unverified' | 'failed' | 'expired' | 'cancelled' | 'busy' | 'verifying';
+    };
+
+export type KimiLoginRegion = 'mainland-cn' | 'global';
 export interface NativeCliSetupStatus {
-  kind: 'dsh' | 'gemini' | 'antigravity';
+  kind: 'workbuddy' | 'kimi' | 'dsh' | 'gemini' | 'antigravity';
+  cliLogin?: 'required' | 'signedIn' | 'unverified';
   installed: boolean;
   /** Whether provider/credentials are configured in the Runtime environment. */
   providerConfigured?: boolean;
@@ -57,11 +131,20 @@ export interface NativeCliSetupStatus {
   savedCredentialUnreadable?: boolean;
   /** Safe setup or sign-in command hint for the Runtime host. */
   commandHint?: string;
+  /** Active device-code verification URL parsed from local CLI stderr while sign-in is pending. */
+  verificationUrl?: string;
+  /** Active device-code user verification code parsed from local CLI stderr while sign-in is pending. */
+  userCode?: string;
+  /** Active or detected Kimi login region (mainland-cn for kimi.com, global for kimi.ai). */
+  region?: KimiLoginRegion;
   canManage: boolean;
   localRuntime: boolean;
 }
 export interface NativeCliActionResult {
+  refreshFailed?: true;
   status: 'completed' | 'cancelled' | 'started' | 'failed';
+  /** One-time sign-in URL, returned only to the administrator initiating login. */
+  authorizationUrl?: string;
   setup: NativeCliSetupStatus;
 }
 export function isInstallableHarnessKind(
@@ -380,6 +463,7 @@ export function runtimeSessionConfigurationKey(
   return JSON.stringify([
     ...(includeSystemPrompt ? [value?.systemPrompt ?? ''] : []),
     value?.cwd ?? null,
+    ...(value?.managedWorkspace ? [{ managedWorkspace: true }] : []),
     value?.toolNames === undefined ? null : [...value.toolNames].sort(),
     ...(includeModel && value?.model ? [value.model.provider ?? null, value.model.id] : []),
     ...(includeModel && value?.model?.reasoningEffort
@@ -400,6 +484,7 @@ export interface CodexInstallationStatus {
   cliAvailability: CodexCliAvailability;
   loginStatus: CodexLoginStatus;
   accountManageable: boolean;
+  browserAuthSupported?: boolean;
   preferLocalAccount: boolean;
   localAccountKey?: string;
   recommendedVersion: string | null;

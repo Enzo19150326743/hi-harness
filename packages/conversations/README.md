@@ -40,7 +40,11 @@ After a restart, an unfinished user turn first checks the original run. If the r
 
 统一交付的追加异常经 `onError` 提供失败阶段、交付回执、会话/Run/消息标识及请求追踪标识，原始错误保留为 `cause`，不附带消息正文。诊断增强不改变交付策略：执行控制抛错仍记为 unknown，不自动重发；该回执不等同于确认已经发送，实际是否调用执行器以底层错误说明为准。
 
-准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文，也不改变原有超时、取消和迟到结果处理。
+准备超时保留 `Conversation preparation timed out` 原因，通过 Error cause 提供超时瞬间的步骤、总预算/总耗时/步骤耗时、会话/Turn/消息/已关联 Run 标识、已解析的运行配置及请求追踪标识。预算覆盖整个准备过程，不能将总耗时都归因于当前步骤；该错误发生在本次执行提交或核对前，不据此推断模型响应超时。诊断不包含消息正文。旁聊用户输入在未冻结请求、未创建 Run 时遇到准备超时，原轮次保持 queued 并记录 sidechat_preparation_retry。下一次调度重新鉴权和编译，首次尝试的迟到结果不提交。重试期间不再按相同期限启动新尝试，取消会结束轮次，暂停调度或关闭服务会保留待处理轮次。已结束的历史输入、交付结果未知的请求均不自动重放。
+
+可信宿主通过 `deliver` 的 `sidechatDispatch` 在入队时记下派发轮次。轮询只取该轮自己的回复，之后的追问不会替换原结果。`sidechatResult` 在主聊保存消息的同一事务中记录接收状态，clientMessageId 固定为 `sidechatResultRef(turnId)`。只有写入主聊的输出在 `evidenceRefs` 中明确引用了该轮，才标记已汇报。`sidechatHandoff` 与旁聊列表读取同一条记录，只表示主聊已接收或已写入汇报，不表示桌面送达或用户已读。升级前派发的旁聊没有该记录，不再按标题推断。
+
+For an event accepted through `deliver`, the managed runtime checks the native ledger on restart. A prepared event with no run record returns to the queue under its original turn ID. It uses the original batch and message boundary, rereads eligible context, and keeps the original runtime selection. Prompt transforms may run again. Later held inputs remain pending. Submitted runs, user replies and uncertain steering receipts keep their existing recovery paths.
 
 事件交付保留完整材料，不应用普通文本消息的 32K 输入上限；来源权限及 Event 入站校验仍由事件链路负责。交付不改变原 Run 的身份、工具或配置；追加要求需通过原主体、scope 和委托校验，消息保留人类、事件或会话来源。原生已接纳不等于模型已经消费。原生调用在事务和执行 lane 外完成，避免跨会话工具汇报持锁等待。历史 Work / steering / external 记录保持原语义；相同旧命令重投返回原回执，不因升级重新交付。新增交付字段可缺省，不增加 SQLite 表结构或批量重写历史；降级至旧程序的执行语义不作保证。
 
@@ -62,6 +66,8 @@ Run 正文（run、session、events）存于 conversation-run-details，原生�
 
 会话历史与回复投影只提交成功 Run 的最终回答；人工、事件和会话任务触发的回答均保留在所属会话，过程文本保留在 Run 详情。Goal 的最终回答不自动通知主聊，主聊通知由 goals_notify 单独发出。核对恢复的完整回答先持久化，再结清 Run；重复核对不会追加第二条回复或重复过程事件。
 
+桌面端展开旁聊历史时，每次最多读取 200 条原生消息。Pi 会话沿用绑定时的标题。会话服务在本地存储中按账号、主体、委托、会话和版本索引助手链接和图片所在页，保存来源、游标和页大小，不保存正文或授权结果。预览与快照使用相同的历史读取与可见性检查。来自主聊或目标会话的 OpenCode 续聊内容按原会话记录读取，文件沿用原执行目录。常规查找最多读取 8 页。OpenCode 追加消息导致游标失效时，最多从头重试两次，每次最多读取 9 页，以覆盖被新增消息挤到下一页的回复。持续更新导致重试耗尽时返回不可用。桌面文件操作按消息、产物或执行 ID 核验所属会话和原始目录，旁聊本地保存的三类记录均按原执行核验主体与委托。
+
 旁聊快照合并原生历史时，按角色和原生 Run 标识去重，匹配到 hi harness 执行记录的原生消息携带对应 Run 标识，供桌面打开执行详情。
 
 快照补齐旧 Run 的最终回答时使用其完成时间，与已有消息按时间稳定排列；不会把旧回答追加到最新回复之后，同一时间保留原有顺序。
@@ -73,6 +79,8 @@ ContextPack.runtime 的 systemPrompt、toolNames、cwd 随请求冻结。主聊�
 Goal 会话的工具列表排除 goals_create 和 goals_advance，适用于默认目录及显式配置；保留 goals_notify 等其他已配置工具。跨目标协作通过 goals_notify 交主聊协调，工具隐藏不替代业务权限校验。相关回归见[conversation-runtime.integration.test.mjs](../../tests/conversations/conversation-runtime.integration.test.mjs)。
 
 Runtime 配置按 PA 统一保存。切换时已准备的请求和运行中的 Run 保留原配置，下一次派发按最新设置重建所需的底层 Session；业务原文保留，不复用私有推理。派发时若绑定的原生会话仍在且会话上下文未变，发送 Context 的 continuation，否则发送完整 instruction；编译输入附带本会话的 Run 记录，供 Context 恢复历史。当前编译器尚无自动摘要、检查点压缩。PA AgentDefinition、Prompt transforms 随请求冻结，Runtime 校验其 scope 与绑定一致；PA workspace 不作为底层会话工作目录的绑定条件。
+
+The managed runtime can prepare an enqueued background turn again until its first native ledger entry. It rechecks the target Goal, its task batch, the user profile and background admission. An edit allows one refresh. A second edit during preparation cancels that occurrence. On restart a prepared background turn without a ledger entry returns to the queue. Prompt transforms can run again on the original input. The target, instructions and runtime settings stay pinned. A newly required approval still applies. A change of workspace or enterprise context cancels the pending turn. An existing ledger entry always uses the original request for reconciliation.
 
 ChatService.mainConversation 返回同一持久主聊的元数据和已选 Runtime，供桌面在切页或重新打开时恢复选择；该查询不打开底层 Session。
 
@@ -201,3 +209,5 @@ Event receiver 使用 eventDeliveryAdmission 只读判断目标是否空闲或�
 `wake: next` 的 held 状态通知不会自动启动 Run，也不能追加到运行中的用户 Run；后续请求仍可读取已保存状态作为历史上下文。真正需要执行的后台事件使用 `wake: now`，独立调度并接受后台预算检查。
 
 预算提醒的最近已接纳阶段持久化到会话作用域，跨Run/重启保留。初次输入以 started（或无 started 的成功终态）为依据，追加以 accepted 回执为依据；拒绝或未知回执不推进状态，用户输入不覆盖后台状态。恢复输入被接纳后记为 abundant，后续不重复解除提醒。
+
+`sessionPolicy: 'fresh'` 的隔离后台任务在独立原生 Session 车道运行，不持有主绑定会话车道，在途期间不阻塞同一会话后续的人工或主会话输入（`reuse` 后台任务仍与主会话串行）。`runtime_wake_interrupted` 自动续跑按中断链限制最多重试 `maxWakeContinueAttempts` 次（默认 `3` 次）；无人工介入的跨会话 `session`（`goals_advance` / `goals_notify`）及 `subagent:` 自动 `wake: 'now'` 唤醒链追踪持久跳数 `automationDepth`，超出 `maxAutomationHops`（默认 `6` 跳）时自动降级为 `held`（`wake: 'next'`），由下一次人工或计划轮次读取，阻断死循环乒乓且不丢消息。

@@ -39,6 +39,7 @@ export function IconButton({
 
 export function AppBar({
   title,
+  subtitle,
   titleLeading,
   titleDropdown = false,
   onTitlePress,
@@ -47,6 +48,7 @@ export function AppBar({
   showDivider = true,
 }: {
   title: string;
+  subtitle?: string | undefined;
   titleLeading?: ReactNode;
   titleDropdown?: boolean;
   onTitlePress?: () => void;
@@ -55,12 +57,33 @@ export function AppBar({
   showDivider?: boolean;
 }) {
   const { theme } = useTheme();
+  const heading = (
+    <View style={{ flex: 1, alignItems: 'center', paddingVertical: 4 }}>
+      <View style={{ flexDirection: 'row', gap: 4, alignItems: 'center' }}>
+        {titleLeading}
+        <Text
+          numberOfLines={1}
+          style={[theme.typography.title, { color: theme.colors.inkStrong, flexShrink: 1 }]}
+        >
+          {title}
+        </Text>
+        {titleDropdown && (
+          <MobileIcon name="chevron-down" size={14} color={theme.colors.inkMuted} />
+        )}
+      </View>
+      {subtitle && (
+        <Text numberOfLines={1} style={[theme.typography.meta, { color: theme.colors.inkMuted }]}>
+          {subtitle}
+        </Text>
+      )}
+    </View>
+  );
   return (
     <View
       style={[
         styles.bar,
         {
-          height: theme.metrics.headerHeight,
+          minHeight: theme.metrics.headerHeight,
           backgroundColor: theme.colors.canvas,
           borderBottomWidth: showDivider ? theme.metrics.hairline : 0,
           borderBottomColor: theme.colors.border,
@@ -74,27 +97,10 @@ export function AppBar({
           onPress={onTitlePress}
           style={({ pressed }) => [styles.titleButton, pressed && { opacity: 0.65 }]}
         >
-          {titleLeading}
-          <Text
-            numberOfLines={1}
-            style={[theme.typography.title, { color: theme.colors.inkStrong, flexShrink: 1 }]}
-          >
-            {title}
-          </Text>
-          {titleDropdown && (
-            <MobileIcon name="chevron-down" size={14} color={theme.colors.inkMuted} />
-          )}
+          {heading}
         </Pressable>
       ) : (
-        <View style={styles.titleButton}>
-          {titleLeading}
-          <Text
-            numberOfLines={1}
-            style={[theme.typography.title, { color: theme.colors.inkStrong, flexShrink: 1 }]}
-          >
-            {title}
-          </Text>
-        </View>
+        <View style={styles.titleButton}>{heading}</View>
       )}
       <View style={[styles.side, styles.sideRight]}>{right}</View>
     </View>

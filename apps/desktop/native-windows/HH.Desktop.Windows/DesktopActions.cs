@@ -79,6 +79,24 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
         if (!current()) throw new OperationCanceledException();
     }
 
+    private async Task<bool> ChooseCodexCli(string identity, string pickerToken,
+        System.Threading.CancellationToken token, Func<bool> current)
+    {
+        if (runtime?.OwnsLocalRuntime != true || !current()) throw new OperationCanceledException();
+        token.ThrowIfCancellationRequested();
+        var picker = new OpenFileDialog { Filter = "Codex CLI (*.exe)|*.exe", FileName = "codex.exe" };
+        if (picker.ShowDialog(owner) != true) return false;
+        var path = picker.FileName;
+        if (!Path.IsPathFullyQualified(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException();
+        await runtime.RequireIdentity(identity, token);
+        if (!current()) throw new OperationCanceledException();
+        // Only the native dialog supplies the path. Keep the launch credential out of WebView.
+        await runtime.Request("/hh-api/v1/harness-installations/codex/select", identity,
+            new { value = path, pickerToken }, token);
+        return true;
+    }
+
     private async Task<string> ExportDiagnostics(string value, Func<bool> current)
     {
         using var input = JsonDocument.Parse(value);
@@ -122,6 +140,7 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
     public void OnNavigation()
     {
         documentGeneration++;
+        owner.Preview?.Close();
         storagePreview = null;
         if (runtime == null) owner.Codex?.Reset(false);
         notifications?.ClearContext();
@@ -222,8 +241,12 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                     else error = "identity_changed";
                 } catch (Exception ex) when (ex is IOException or InvalidOperationException or OperationCanceledException or HttpRequestException) { error = "runtime_unavailable"; }
                 break;
+            case "chatPreview" when value != null && owner.Preview is { } preview:
+                try { await preview.Handle(value, runtime, Current); }
+                catch (Exception ex) { Console.Error.WriteLine("chat_preview: " + ex.GetType().Name); error = "preview_unavailable"; }
+                break;
             case "windowsFile" when runtime != null && value != null:
-                try { await WindowsChatFiles.Act(runtime, value, () => generation == documentGeneration && owner.IsLoaded); }
+                try { result = await WindowsChatFiles.Act(runtime, value, Current, owner); }
                 catch (Exception ex) { Console.Error.WriteLine("windows_file: " + ex.GetType().Name); error = "file_unavailable"; }
                 break;
             case "configureNotificationSources" when notifications != null && value != null:
@@ -245,8 +268,13 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
                     using var context = JsonDocument.Parse(value);
                     var payload = context.RootElement;
                     if (payload.ValueKind != JsonValueKind.Object) { error = "invalid_request"; break; }
-                    if (ReadString(payload, "method") == "companionContext")
-                        owner.SetCompanionConversation(ReadString(payload, "identity"), ReadString(payload, "conversationId"));
+                    if (ReadString(payload, "method") == "companionNavigationHandled") {
+                        owner.AcknowledgeCompanionNavigation(ReadString(payload, "identity"), ReadString(payload, "deliveryId"));
+                        break;
+                    }
+                    if (ReadString(payload, "method") == "companionContext"
+                        && !owner.SetCompanionConversation(ReadString(payload, "identity"),
+                            ReadString(payload, "conversationId"), ReadString(payload, "deliveryId"))) break;
                     notifications?.SetContext(payload);
                 } catch (JsonException) { error = "invalid_request"; }
                 break;
@@ -273,7 +301,9 @@ internal sealed class DesktopActions(DesktopWindow owner, Uri entry, InstalledRu
             case "windowsCodex" when owner.Codex is { } codex && value != null:
                 try { result = await codex.Handle(value, p => {
                     if (generation == documentGeneration && owner.IsLoaded) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { codexProgress = p }));
-                }); }
+                }, runtime?.OwnsLocalRuntime == true
+                    ? (identity, pickerToken, token) => ChooseCodexCli(identity, pickerToken, token, Current)
+                    : null); }
                 catch (OperationCanceledException) { error = "identity_changed"; }
                 catch (InvalidOperationException ex) when (ex.Message == "conflict") { error = "conflict"; }
                 catch (Exception ex) { Console.Error.WriteLine("windows_codex: " + ex.GetType().Name); error = "codex_failed"; }

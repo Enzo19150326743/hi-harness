@@ -17,6 +17,7 @@ import { desktopLanguage, t } from '../../i18n/locale.js';
 import { LoadingLabel } from '../../ui/loading.js';
 import { SettingsFormRow } from './settings-form-row.js';
 import { SettingsTimeSelect } from './settings-time-select.js';
+import { VoiceCallSettings } from './voice-call-settings.js';
 
 const cooldownPresets = [0, 5, 10, 15, 30, 60, 120];
 
@@ -85,36 +86,26 @@ export function OutputRulesSettings() {
       active = false;
     };
   }, [attempt]);
-  if (loadFailed)
-    return (
-      <FeedbackToast
-        tone="danger"
-        timeout={0}
-        action={{
-          children: t('settings.connections.retry'),
-          onPress: () => setAttempt(attempt + 1),
-        }}
-      >
-        {t('settings.output.loadFailed')}
-      </FeedbackToast>
-    );
-  if (!settings) return <LoadingLabel>{t('settings.memory.loading')}</LoadingLabel>;
-  const quiet = invalidHours ?? quietHours(settings);
-  const start = quiet.quietStart * 60 + quiet.quietStartMinute;
-  const end = quiet.quietEnd * 60 + quiet.quietEndMinute;
-  const quietHoursAreDefault =
-    start === defaultOutputQuietHours.quietStart * 60 + defaultOutputQuietHours.quietStartMinute &&
-    end === defaultOutputQuietHours.quietEnd * 60 + defaultOutputQuietHours.quietEndMinute;
-  const modelKey = outputReviewModelKey(settings.reviewModel);
+  const quiet = settings ? (invalidHours ?? quietHours(settings)) : undefined;
+  const start = quiet ? quiet.quietStart * 60 + quiet.quietStartMinute : 0;
+  const end = quiet ? quiet.quietEnd * 60 + quiet.quietEndMinute : 0;
+  const quietHoursAreDefault = quiet
+    ? start ===
+        defaultOutputQuietHours.quietStart * 60 + defaultOutputQuietHours.quietStartMinute &&
+      end === defaultOutputQuietHours.quietEnd * 60 + defaultOutputQuietHours.quietEndMinute
+    : true;
+  const modelKey = settings ? outputReviewModelKey(settings.reviewModel) : 'auto';
   const modelChoices = models.map(({ selection, label }) => ({
     value: outputReviewModelKey(selection),
     label,
   }));
-  if (settings.reviewModel && !modelChoices.some((item) => item.value === modelKey))
+  if (settings?.reviewModel && !modelChoices.some((item) => item.value === modelKey))
     modelChoices.push({ value: modelKey, label: settings.reviewModel.model });
-  const cooldownChoices = cooldownPresets.includes(settings.cooldownMinutes)
-    ? cooldownPresets
-    : [...cooldownPresets, settings.cooldownMinutes].sort((a, b) => a - b);
+  const cooldownChoices = settings
+    ? cooldownPresets.includes(settings.cooldownMinutes)
+      ? cooldownPresets
+      : [...cooldownPresets, settings.cooldownMinutes].sort((a, b) => a - b)
+    : cooldownPresets;
 
   async function apply(change: Partial<OutputSettings>) {
     setSettings((current) => current && { ...current, ...change });
@@ -148,6 +139,7 @@ export function OutputRulesSettings() {
     }
   }
   function changeQuiet(change: Partial<QuietHours>) {
+    if (!quiet) return;
     const next = { ...quiet, ...change };
     if (
       next.quietEnabled &&
@@ -162,146 +154,173 @@ export function OutputRulesSettings() {
   }
   return (
     <div className="output-rules-settings grouped-settings">
-      <SettingsFieldGroup
-        title={t('settings.output.scheduleGroup')}
-        cardClassName="settings-form-group settings-rows-card"
-      >
-        <SettingsFormRow
-          label={t('settings.output.quiet')}
-          description={<span id="output-quiet-hint">{t('settings.output.hint')}</span>}
-          action={
-            <Switch
-              aria-label={t('settings.output.quiet')}
-              isSelected={quiet.quietEnabled}
-              aria-describedby="output-quiet-hint"
-              onChange={(quietEnabled) => changeQuiet({ quietEnabled })}
-            >
-              <Switch.Content>
-                <Switch.Control>
-                  <Switch.Thumb />
-                </Switch.Control>
-              </Switch.Content>
-            </Switch>
-          }
-        />
-        <I18nProvider locale={desktopLanguage()}>
-          <SettingsFormRow
-            label={t('settings.output.start')}
-            description={<span id="output-zone">{t('settings.output.zone')}</span>}
-            action={
-              <SettingsTimeSelect
-                label={t('settings.output.start')}
-                hideLabel
-                hour={quiet.quietStart}
-                minute={quiet.quietStartMinute}
-                disabled={!quiet.quietEnabled}
-                descriptionId="output-zone"
-                errorId={invalidHours ? quietErrorId : undefined}
-                onTime={(quietStart, quietStartMinute) =>
-                  changeQuiet({ quietStart, quietStartMinute })
-                }
-              />
-            }
-          />
-          <SettingsFormRow
-            label={t('settings.output.end')}
-            action={
-              <div className="settings-inline-actions">
-                {quiet.quietEnabled && end < start && (
-                  <small className="settings-form-description" id="output-next-day">
-                    {t('settings.output.nextDay')}
-                  </small>
-                )}
-                <SettingsTimeSelect
-                  label={t('settings.output.end')}
-                  hideLabel
-                  hour={quiet.quietEnd}
-                  minute={quiet.quietEndMinute}
-                  disabled={!quiet.quietEnabled}
-                  descriptionId={
-                    quiet.quietEnabled && end < start
-                      ? 'output-zone output-next-day'
-                      : 'output-zone'
-                  }
-                  errorId={invalidHours ? quietErrorId : undefined}
-                  onTime={(quietEnd, quietEndMinute) => changeQuiet({ quietEnd, quietEndMinute })}
-                />
-              </div>
-            }
-          />
-        </I18nProvider>
-        {!quietHoursAreDefault && (
-          <div className="output-rule-footer">
-            <Button size="sm" variant="ghost" onPress={() => changeQuiet(defaultOutputQuietHours)}>
-              {t('settings.output.resetHours')}
-            </Button>
-          </div>
-        )}
-        {invalidHours && (
-          <FeedbackToast tone="danger" id={quietErrorId}>
-            {t('settings.output.invalid')}
-          </FeedbackToast>
-        )}
-      </SettingsFieldGroup>
-      <SettingsFieldGroup
-        title={t('settings.output.remindersGroup')}
-        cardClassName="settings-form-group settings-rows-card"
-      >
-        <SettingsFormRow
-          className="output-cooldown"
-          label={t('settings.output.cooldown')}
-          description={t('settings.output.cooldownHint')}
-          action={
-            <SettingsChoice
-              label={t('settings.output.cooldown')}
-              value={String(settings.cooldownMinutes)}
-              options={cooldownChoices.map((minutes) => ({
-                value: String(minutes),
-                label:
-                  minutes === 0
-                    ? t('settings.output.noCooldown')
-                    : t('settings.output.minutes', { minutes }),
-              }))}
-              onChange={(value) => void apply({ cooldownMinutes: Number(value) })}
-            />
-          }
-        />
-        <SettingsFormRow
-          className="output-cooldown"
-          label={t('settings.output.reviewModel')}
-          description={t('settings.output.reviewModelHint')}
-          action={
-            <SettingsChoice
-              label={t('settings.output.reviewModel')}
-              value={modelKey}
-              options={[{ value: 'auto', label: t('settings.output.autoModel') }, ...modelChoices]}
-              onChange={(key) =>
-                void apply({
-                  reviewModel:
-                    models.find((item) => outputReviewModelKey(item.selection) === key)
-                      ?.selection ?? null,
-                })
+      {loadFailed ? (
+        <FeedbackToast
+          tone="danger"
+          timeout={0}
+          action={{
+            children: t('settings.connections.retry'),
+            onPress: () => setAttempt(attempt + 1),
+          }}
+        >
+          {t('settings.output.loadFailed')}
+        </FeedbackToast>
+      ) : !settings || !quiet ? (
+        <LoadingLabel>{t('settings.memory.loading')}</LoadingLabel>
+      ) : (
+        <>
+          <SettingsFieldGroup
+            title={t('settings.output.scheduleGroup')}
+            cardClassName="settings-form-group settings-rows-card"
+          >
+            <SettingsFormRow
+              label={t('settings.output.quiet')}
+              description={<span id="output-quiet-hint">{t('settings.output.hint')}</span>}
+              action={
+                <Switch
+                  aria-label={t('settings.output.quiet')}
+                  isSelected={quiet.quietEnabled}
+                  aria-describedby="output-quiet-hint"
+                  onChange={(quietEnabled) => changeQuiet({ quietEnabled })}
+                >
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                  </Switch.Content>
+                </Switch>
               }
             />
-          }
-        >
-          {catalogFailed && (
-            <FeedbackToast
-              tone="danger"
-              timeout={0}
-              action={{
-                children: t('settings.connections.retry'),
-                onPress: () => setCatalogAttempt(catalogAttempt + 1),
-              }}
+            <I18nProvider locale={desktopLanguage()}>
+              <SettingsFormRow
+                label={t('settings.output.start')}
+                description={<span id="output-zone">{t('settings.output.zone')}</span>}
+                action={
+                  <SettingsTimeSelect
+                    label={t('settings.output.start')}
+                    hideLabel
+                    hour={quiet.quietStart}
+                    minute={quiet.quietStartMinute}
+                    disabled={!quiet.quietEnabled}
+                    descriptionId="output-zone"
+                    errorId={invalidHours ? quietErrorId : undefined}
+                    onTime={(quietStart, quietStartMinute) =>
+                      changeQuiet({ quietStart, quietStartMinute })
+                    }
+                  />
+                }
+              />
+              <SettingsFormRow
+                label={t('settings.output.end')}
+                action={
+                  <div className="settings-inline-actions">
+                    {quiet.quietEnabled && end < start && (
+                      <small className="settings-form-description" id="output-next-day">
+                        {t('settings.output.nextDay')}
+                      </small>
+                    )}
+                    <SettingsTimeSelect
+                      label={t('settings.output.end')}
+                      hideLabel
+                      hour={quiet.quietEnd}
+                      minute={quiet.quietEndMinute}
+                      disabled={!quiet.quietEnabled}
+                      descriptionId={
+                        quiet.quietEnabled && end < start
+                          ? 'output-zone output-next-day'
+                          : 'output-zone'
+                      }
+                      errorId={invalidHours ? quietErrorId : undefined}
+                      onTime={(quietEnd, quietEndMinute) =>
+                        changeQuiet({ quietEnd, quietEndMinute })
+                      }
+                    />
+                  </div>
+                }
+              />
+            </I18nProvider>
+            {!quietHoursAreDefault && (
+              <div className="output-rule-footer">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => changeQuiet(defaultOutputQuietHours)}
+                >
+                  {t('settings.output.resetHours')}
+                </Button>
+              </div>
+            )}
+            {invalidHours && (
+              <FeedbackToast tone="danger" id={quietErrorId}>
+                {t('settings.output.invalid')}
+              </FeedbackToast>
+            )}
+          </SettingsFieldGroup>
+          <SettingsFieldGroup
+            title={t('settings.output.remindersGroup')}
+            cardClassName="settings-form-group settings-rows-card"
+          >
+            <SettingsFormRow
+              className="output-cooldown"
+              label={t('settings.output.cooldown')}
+              description={t('settings.output.cooldownHint')}
+              action={
+                <SettingsChoice
+                  label={t('settings.output.cooldown')}
+                  value={String(settings.cooldownMinutes)}
+                  options={cooldownChoices.map((minutes) => ({
+                    value: String(minutes),
+                    label:
+                      minutes === 0
+                        ? t('settings.output.noCooldown')
+                        : t('settings.output.minutes', { minutes }),
+                  }))}
+                  onChange={(value) => void apply({ cooldownMinutes: Number(value) })}
+                />
+              }
+            />
+            <SettingsFormRow
+              className="output-cooldown"
+              label={t('settings.output.reviewModel')}
+              description={t('settings.output.reviewModelHint')}
+              action={
+                <SettingsChoice
+                  label={t('settings.output.reviewModel')}
+                  value={modelKey}
+                  options={[
+                    { value: 'auto', label: t('settings.output.autoModel') },
+                    ...modelChoices,
+                  ]}
+                  onChange={(key) =>
+                    void apply({
+                      reviewModel:
+                        models.find((item) => outputReviewModelKey(item.selection) === key)
+                          ?.selection ?? null,
+                    })
+                  }
+                />
+              }
             >
-              {t('settings.output.modelsFailed')}
-            </FeedbackToast>
+              {catalogFailed && (
+                <FeedbackToast
+                  tone="danger"
+                  timeout={0}
+                  action={{
+                    children: t('settings.connections.retry'),
+                    onPress: () => setCatalogAttempt(catalogAttempt + 1),
+                  }}
+                >
+                  {t('settings.output.modelsFailed')}
+                </FeedbackToast>
+              )}
+            </SettingsFormRow>
+          </SettingsFieldGroup>
+          {saveUnconfirmed && (
+            <FeedbackToast tone="danger">{t('settings.output.changeUnconfirmed')}</FeedbackToast>
           )}
-        </SettingsFormRow>
-      </SettingsFieldGroup>
-      {saveUnconfirmed && (
-        <FeedbackToast tone="danger">{t('settings.output.changeUnconfirmed')}</FeedbackToast>
+        </>
       )}
+      <VoiceCallSettings />
     </div>
   );
 }

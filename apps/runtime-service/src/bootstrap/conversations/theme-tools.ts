@@ -16,30 +16,22 @@ import {
 } from '@hi-harness/fs';
 import { themeManifestArchive, type ThemeCatalogPort } from '@hi-harness/plugin-sdk';
 
-const userText = z.string().trim().min(1).max(4096);
-const quote = userText.describe(
-  "Quote the user's import or switch instruction from this turn. Creating a theme alone does not authorize installation.",
-);
 const inputs = {
   theme_list: z.strictObject({}).transform(() => ({ action: 'list' as const })),
   theme_import: z
     .strictObject({
       path: z.string().min(1).max(4096),
       apply: z.boolean().default(true),
-      userQuote: quote,
     })
     .transform((input) => ({ ...input, action: 'import' as const })),
   theme_delete: z
     .strictObject({
       id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
       contentDigest: z.string().regex(/^[a-f0-9]{64}$/),
-      userQuote: userText.describe(
-        'Copy the entire current user message verbatim, including short follow-ups such as “delete this theme” or “try again”. No theme name or ID is required in the message. Do not append one.',
-      ),
     })
     .transform((input) => ({ ...input, action: 'delete' as const })),
   theme_apply: z
-    .strictObject({ id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/), userQuote: quote })
+    .strictObject({ id: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/) })
     .transform((input) => ({ ...input, action: 'apply' as const })),
 };
 const descriptions = {
@@ -99,13 +91,7 @@ export function createThemeTools(
           });
         }
         const messages = await store.humanInputsForRun(ctx, origin.conversationId, origin.runId);
-        const instruction = messages.some((m) => {
-          const text = m.displayText ?? m.text;
-          return args.action === 'delete'
-            ? text.trim() === args.userQuote
-            : text.includes(args.userQuote);
-        });
-        if (!instruction) return result({ error: 'direct_user_instruction_required' }, true);
+        if (!messages.length) return result({ error: 'direct_user_instruction_required' }, true);
         let item;
         if (args.action === 'import') {
           const workspaceRoot = await workspace(ctx);

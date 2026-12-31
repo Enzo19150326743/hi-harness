@@ -139,7 +139,26 @@ export interface PluginNotifications {
   conversation: import('@hi-harness/contracts').ConversationChange;
   event: Event;
 }
+export interface PluginDeviceClient {
+  /** Active connections for this assistant and plugin. Paired phones without a connection are display-only. */
+  list(options?: { includePaired?: boolean }): Promise<
+    readonly {
+      id: string;
+      name: string;
+      platform: string;
+      connected?: false;
+      online?: boolean;
+    }[]
+  >;
+  invoke(
+    id: string,
+    action: Record<string, JsonValue>,
+    signal?: AbortSignal,
+  ): Promise<Record<string, JsonValue>>;
+}
+
 export interface PluginHostContext {
+  readonly devices?: PluginDeviceClient;
   hooks: {
     /** Receive committed records only. Errors cannot change the original transaction. */
     on<K extends keyof PluginNotifications>(
@@ -278,7 +297,15 @@ export type { DesktopDecisionContribution } from '@hi-harness/contracts';
 export interface PackageChannel extends ChannelPluginDefinition {
   presentation: ChannelPresentation;
   authorization?: import('./channel-deployment.js').ChannelAuthorization;
+  syncGroups?: NonNullable<import('./channel-deployment.js').ChannelRegistration['syncGroups']>;
 }
+export type ChannelSetupContext = Pick<PluginHostContext, 'config' | 'signal' | 'secrets' | 'http'>;
+
+/** Set up per assistant at activation, before authorization or adapter creation. */
+export interface ConfigurableChannel extends Omit<PackageChannel, 'authorization' | 'create'> {
+  setup(context: ChannelSetupContext): Pick<PackageChannel, 'authorization' | 'create'>;
+}
+
 export type PluginMigration = (
   value: JsonValue,
   from: number,
@@ -289,7 +316,7 @@ export interface PluginRegistration {
   toolExposure?: 'discovery';
   /** A dev launch owns these settings only for its lifetime. */
   developmentTrial?: { sourceFingerprint: string; removable?: boolean };
-  loadChannel?(): Promise<PackageChannel>;
+  loadChannel?(context: ChannelSetupContext): Promise<PackageChannel>;
   migrate?: PluginMigration;
   definition: PluginDefinition;
   /** Host-controlled grants, independent of requested capabilities. */

@@ -47,6 +47,8 @@ export async function prepareLocalLaunch(
   const env: Record<string, string> = { HH_CONFIG: configFile };
   if (port !== undefined) env['HH_PORT'] = port;
   for (const name of [
+    'HH_PUSH_SERVICE_URL',
+    'HH_PUSH_AUTO_DELIVERY',
     'HH_MEMORY_SWEEP_SECONDS',
     'HH_MEMORY_IDLE_SECONDS',
     'HH_MEMORY_EVENT_SECONDS',
@@ -80,6 +82,9 @@ export async function prepareLocalLaunch(
     resources,
     env,
     codexLogin,
+    ...(!setup && process.platform === 'win32'
+      ? { windowsCodexPickerToken: randomBytes(32).toString('hex') }
+      : {}),
     ...(!setup ? { storageControlToken: randomBytes(32).toString('hex') } : {}),
     memoryEnvironment: selectedMemoryEnvironment(selected.memory, process.env),
     diagnostics: {
@@ -110,6 +115,7 @@ export async function prepareLocalLaunch(
           workerPid,
           hostPid: process.pid,
           canApplyCodex: info.canRestart,
+          windowsCodexPickerToken: input.windowsCodexPickerToken,
           warnings,
           ...(info.storageControlAvailable && input.storageControlToken
             ? { storageControlToken: input.storageControlToken }

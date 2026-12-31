@@ -18,7 +18,12 @@ export const outputInput = z.strictObject({
     z.strictObject({
       type: z.literal('text'),
       text: z.string().trim().min(1).max(4000),
-      purpose: z.literal('human_task_proposal').optional(),
+      purpose: z
+        .literal('human_task_created')
+        .optional()
+        .describe(
+          'Set to human_task_created in a Main background turn when briefly notifying the user about a human Task created directly in this turn; also pass itemRef={type:"task", id:<taskId>} for that saved task (at most one notice per created task).',
+        ),
     }),
     z.strictObject({ type: z.literal('questionnaire'), data: askUserInputSchema }),
     z.strictObject({ type: z.literal('form'), data: formCardInput }),

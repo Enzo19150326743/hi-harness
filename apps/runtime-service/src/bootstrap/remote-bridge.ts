@@ -62,21 +62,35 @@ export function bridge(
       if (!response.ok) throw Object.assign(new Error('gateway_http_' + status), { status });
       return text ? JSON.parse(text) : null;
     },
-    openUpstreamSync({ deviceId, cursor, agentId, mode, onEvent, onClose }) {
+    openUpstreamSync({ executor, deviceId, cursor, agentId, mode, onEvent, onClose }) {
       const token = credential(deviceId);
-      const socket = new WebSocket(origin.replace(/^http/, 'ws') + '/v1/sync');
-      socket.onopen = () =>
-        socket.send(JSON.stringify({ type: 'auth', token, cursor, agentId, mode }));
+      const path = executor ? '/v1/devices/executor' : '/v1/sync';
+      const socket = new WebSocket(origin.replace(/^http/, 'ws') + path);
+      socket.onopen = () => {
+        const fields = executor
+          ? {
+              version: 1,
+              adapter: executor.adapter,
+              platform: executor.platform,
+              name: executor.name,
+            }
+          : { cursor, mode };
+        socket.send(JSON.stringify({ type: 'auth', token, agentId, ...fields }));
+      };
       socket.onmessage = (event) => {
         try {
-          onEvent(redactDevicePayload(JSON.parse(String(event.data))));
+          const frame = JSON.parse(String(event.data));
+          onEvent(executor ? frame : redactDevicePayload(frame));
         } catch {
           socket.close();
         }
       };
       socket.onclose = onClose;
       socket.onerror = onClose;
-      return { close: () => socket.close() };
+      return {
+        close: () => socket.close(),
+        ...(executor && { send: (message: string) => socket.send(message) }),
+      };
     },
   };
 }

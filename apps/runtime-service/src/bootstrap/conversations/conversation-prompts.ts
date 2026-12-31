@@ -46,9 +46,14 @@ function withCurrentTime(
 }
 
 /** Apply outer-conversation recall after event material has been resolved. */
+export interface LocalMemoryRecall extends PromptMemoryRecall {
+  activeRevisions?: (ids: readonly string[]) => Promise<ReadonlyMap<string, number>>;
+}
+
 export interface ResidentMemorySnapshot {
   ids: readonly string[];
   managedBlock: string;
+  customizedIds: readonly string[];
 }
 
 function readManagedBlock(profile: string) {
@@ -61,6 +66,40 @@ function readManagedBlock(profile: string) {
   return profile.slice(start, finish + end.length);
 }
 
+// Retrieval and relevance assessment must use the same preceding message.
+// A Main event or explicit reference already has its own context.
+export function previousRecallText(input: Parameters<ConversationContextPort['compile']>[1]) {
+  const { trigger, conversation } = input;
+  const main = (conversation.purpose ?? 'main') === 'main';
+  if (
+    main &&
+    (input.background ||
+      input.eventBatch ||
+      trigger.role !== 'user' ||
+      trigger.origin ||
+      trigger.quote ||
+      trigger.eventReference)
+  )
+    return '';
+  for (let i = input.messages.length - 1; i >= 0; i--) {
+    const message = input.messages[i]!;
+    if (message.seq >= trigger.seq) continue;
+    if (main) {
+      if (message.displayText === '' || message.transcriptOnly) continue;
+      const visible =
+        (message.role === 'user' && !message.origin) ||
+        message.role === 'assistant' ||
+        message.sourceRef?.startsWith('speak:') ||
+        message.sourceRef?.startsWith('goal:') ||
+        message.sourceRef?.startsWith('task-created:');
+      if (!visible) continue;
+    }
+    const text = main ? (message.displayText ?? message.text) : message.text;
+    return Array.from(text.trim()).slice(-300).join('');
+  }
+  return '';
+}
+
 export async function transformConversationPrompt(
   plugins: Pick<PluginHost, 'transformPrompt'>,
   context: RequestContext,
@@ -68,7 +107,7 @@ export async function transformConversationPrompt(
   pack: ContextPack,
   memory: {
     followup?: { query: string; reminder: string } | undefined;
-    local?: PromptMemoryRecall | Promise<PromptMemoryRecall | undefined> | undefined;
+    local?: LocalMemoryRecall | Promise<LocalMemoryRecall | undefined> | undefined;
     residentMemory?:
       | ResidentMemorySnapshot
       | Promise<ResidentMemorySnapshot | undefined>
@@ -82,8 +121,7 @@ export async function transformConversationPrompt(
   const prompts = createPromptService();
   const feedback = await backgroundFeedback(context, input, readBudgetPolicy);
   pack = { ...pack, ...(feedback.stage ? { backgroundBudgetStage: feedback.stage } : {}) };
-  const previous = input.messages.filter((message) => message.seq < input.trigger.seq).at(-1);
-  const recent = previous ? Array.from(previous.text.trim()).slice(-300).join('') : '';
+  const recent = previousRecallText(input);
   const recallQuery = input.eventBatch
     ? input.eventBatch.events
         .map(({ event }) =>
@@ -94,14 +132,15 @@ export async function transformConversationPrompt(
   const injectMemory = async (pluginRecalls: readonly PromptMemoryRecall[] = []) => {
     const [local, resident] = await Promise.all([memory.local, memory.residentMemory]);
     const userProfile = pack.contextSnapshot?.['USER.md'] ?? '';
-    const excludeMemoryIds =
-      resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock
-        ? new Set(resident.ids)
-        : undefined;
+    // A profile edit retires the old guidance even after its managed block disappears.
+    const excludeMemoryIds = new Set(resident?.customizedIds);
+    if (resident?.ids.length && readManagedBlock(userProfile) === resident.managedBlock) {
+      for (const id of resident.ids) excludeMemoryIds.add(id);
+    }
     const dedupedLocal = local
       ? {
           ...local,
-          items: (excludeMemoryIds
+          items: (excludeMemoryIds.size
             ? local.items.filter((item) => !item.memoryId || !excludeMemoryIds.has(item.memoryId))
             : local.items
           ).slice(0, memoryInjectionTopK),
@@ -117,7 +156,7 @@ export async function transformConversationPrompt(
         query: effectiveQuery,
         now: input.trigger.createdAt,
         recalls: [...(dedupedLocal ? [dedupedLocal] : []), ...pluginRecalls],
-        ...(excludeMemoryIds ? { excludeMemoryIds } : {}),
+        excludeMemoryIds,
         ...(recent ? { context: recent } : {}),
         ...(previousMemory ? { previous: previousMemory } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),
@@ -132,6 +171,7 @@ export async function transformConversationPrompt(
                 ),
             }
           : {}),
+        ...(local?.activeRevisions ? { activeRevisions: local.activeRevisions } : {}),
         useLocalRrfFallback: !!local,
       }),
     );

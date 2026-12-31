@@ -13,6 +13,9 @@ export interface ClaudeCodeOptions {
   shellEnvironment?: ShellEnvironment;
 }
 
-export type HarnessConfiguration = ClaudeCodeOptions;
+export type HarnessConfiguration = ClaudeCodeOptions & {
+  /** Only read local session logs. Never start the CLI. */
+  historyOnly?: boolean;
+};
 export interface PluginOptions {}
 export interface PluginResults {}

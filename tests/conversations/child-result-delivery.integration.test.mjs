@@ -674,21 +674,25 @@ test('a newer completion cannot evict an older persisted result awaiting admissi
   const f = await fixture(t);
   const original = f.queue.deliver.bind(f.queue);
   const delivered = [];
+  t.mock.method(f.queue, 'getRun', async () => ({ state: 'running' }));
   let unavailable = true;
   t.mock.method(f.queue, 'deliver', async (ctx, input) => {
     if (unavailable) throw new Error('queue offline');
     const receipt = await original(ctx, input);
-    delivered.push(input.sourceRef);
+    delivered.push([input.sourceRef, input.parentRunId]);
     return receipt;
   });
   f.setResult(childAnswer('one'));
-  await f.bridge.observe(context, completed(f, 'activity-1'));
+  await f.bridge.observe(context, { ...completed(f, 'activity-1'), parentRunId: 'parent-1' });
   await f.restart();
   f.setResult(childAnswer('two'));
   unavailable = false;
-  await f.bridge.observe(context, completed(f, 'activity-2'));
+  await f.bridge.observe(context, { ...completed(f, 'activity-2'), parentRunId: 'parent-2' });
   await recoverChild(f);
-  assert.deepEqual(delivered, ['subagent:child:one', 'subagent:child:two']);
+  assert.deepEqual(delivered, [
+    ['subagent:child:one', 'parent-1'],
+    ['subagent:child:two', 'parent-2'],
+  ]);
   assert.equal((await f.queue.snapshot(context)).turns.length, 2);
   assert.equal(f.bridge.isIdle(), true);
 });

@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createPrivateKey, sign, randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import {
   ApplicationError,
@@ -15,18 +15,21 @@ import {
   type Identity,
   type DeviceRegistration,
 } from '@hi-harness/secure-transport';
+import { pushScope, type createPushRegistry, type PushTarget } from './push-registry.js';
 import { bridge } from './remote-bridge.js';
 
 interface Binding {
   tenantId: string;
   accountId: string;
   grantId: string;
+  push?: PushTarget;
   sessionId: string;
   device: DeviceRegistration & { alias?: string };
 }
 
 export interface RemoteHostOptions {
   accounts: AccountAuthentication;
+  pushRegistry?: Pick<ReturnType<typeof createPushRegistry>, 'attach' | 'detach' | 'forgetDevice'>;
   checkDeviceSession(
     session: AuthenticatedSession,
   ): Promise<{ account: AccountRequestContext; device: { deviceId: string } | null }>;
@@ -116,6 +119,13 @@ async function bindingStore(directory: string) {
 export async function createRemoteHost(directory: string, options: RemoteHostOptions) {
   const { accounts } = options;
   const store = await bindingStore(directory);
+  const signingKey = createPrivateKey({ key: store.identity.signPrivateJwk, format: 'jwk' });
+  const signer = {
+    publicKey: store.identity.signPublic,
+    sign(message: string) {
+      return sign(null, Buffer.from('hh-push-v1\n' + message), signingKey).toString('base64url');
+    },
+  };
   const bindings = new Map<string, Binding>();
   // Private Gateway handles are random, local to this host and never written to disk.
   const handles = new Map<string, string>();
@@ -126,10 +136,41 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     bindings.set(id, binding);
     handles.set(id, handle);
     byHandle.set(handle, id);
+    if (displayPlatform(binding.device) === 'ios')
+      options.pushRegistry?.attach(handle, {
+        signer,
+        belongsTo: (ctx) => sameOwner(binding, ctx),
+        deviceId: binding.grantId,
+        read: () => (handles.get(id) === handle ? bindings.get(id)?.push : undefined),
+        async isActive() {
+          const current = fromHandle(handle);
+          const verified = await verify(current, false);
+          const session = await options.checkDeviceSession(verified);
+          return (
+            verified.device?.platform === 'ios' &&
+            session.device?.deviceId === current.grantId &&
+            handles.get(id) === handle
+          );
+        },
+        save(next, expected) {
+          return serialize(async () => {
+            const current = fromHandle(handle);
+            if (expected && current.push !== expected) return;
+            if (next) await verify(current, false);
+            if (!next && !current.push) return;
+            const updated = { ...current };
+            if (next) updated.push = next;
+            else delete updated.push;
+            await store.save(new Map(bindings).set(id, updated));
+            bindings.set(id, updated);
+          });
+        },
+      });
   }
   function remove(binding: Binding) {
     const id = binding.device.deviceId;
     bindings.delete(id);
+    options.pushRegistry?.detach(handles.get(id)!);
     byHandle.delete(handles.get(id)!);
     handles.delete(id);
   }
@@ -149,9 +190,9 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     );
     return result;
   }
-  async function verify(binding: Binding) {
+  async function verify(binding: Binding, touch = true) {
     if (!binding.sessionId) denied();
-    const session = await accounts.authenticateDeviceKey(sessionOf(binding));
+    const session = await accounts.authenticateDeviceKey(sessionOf(binding), { touch });
     const { context, device } = session;
     if (
       stopped ||
@@ -164,7 +205,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   }
   async function activeBinding(binding: Binding) {
     try {
-      await verify(binding);
+      await verify(binding, false);
       return true;
     } catch (error) {
       if (error instanceof ApplicationError && error.code === 'unauthenticated' && !stopped)
@@ -284,6 +325,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
               // Logout or expiry invalidates a session without removing its device grant.
               // Retire it only after a new single-use pairing, before publishing replacement keys.
               await accounts.revokeDevice(owner, previous.grantId);
+              await options.pushRegistry?.forgetDevice(previous.grantId);
               remove(previous);
               host.disconnectDevice(device.deviceId);
             }
@@ -303,10 +345,15 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     await gateway.close();
     throw error;
   });
-  function deviceProfile(binding: Binding) {
+  function deviceProfile(binding: Binding, owner: RequestContext) {
+    const registration = binding.push?.registration;
+    const registered = binding.push?.scope === pushScope(owner) && !!registration;
+    const kinds = registered && 'v' in registration ? registration.kinds : undefined;
     const { deviceName, deviceId, alias, deviceModel } = binding.device;
     return {
       deviceId: binding.grantId,
+      ...(registered ? { mobilePushRegistered: true } : {}),
+      ...(kinds ? { mobileReminderKinds: [...kinds] } : {}),
       deviceName,
       online: host.isOnline(deviceId),
       ...(alias !== undefined ? { alias } : {}),
@@ -327,6 +374,16 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
   return {
     host,
     forget,
+    async isPairedOwner(owner: AccountRequestContext) {
+      // Pairing requires both an account and the local host credential. Shared hosts
+      // cannot infer a single owner from bindings for different accounts.
+      const paired = [...bindings.values()];
+      if (!paired.every((binding) => sameOwner(binding, owner))) return false;
+      for (const binding of paired) {
+        if (await activeBinding(binding)) return true;
+      }
+      return false;
+    },
     invite(owner: RequestContext, input: Parameters<typeof host.createPairInvite>[0]) {
       return serialize(async () => {
         if (stopped) denied();
@@ -337,7 +394,7 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
     profiles(owner: RequestContext) {
       const profiles = new Map<string, ReturnType<typeof deviceProfile>>();
       for (const binding of bindings.values()) {
-        if (sameOwner(binding, owner)) profiles.set(binding.grantId, deviceProfile(binding));
+        if (sameOwner(binding, owner)) profiles.set(binding.grantId, deviceProfile(binding, owner));
       }
       return profiles;
     },
@@ -347,10 +404,11 @@ export async function createRemoteHost(directory: string, options: RemoteHostOpt
       );
       if (!binding) return false;
       const updated = await updateProfile(binding, { alias: cleanLabel(alias) });
-      return deviceProfile(updated);
+      return deviceProfile(updated, owner);
     },
     async close() {
       stopped = true;
+      for (const handle of byHandle.keys()) options.pushRegistry?.detach(handle);
       byHandle.clear();
       handles.clear();
       host.closeAll();

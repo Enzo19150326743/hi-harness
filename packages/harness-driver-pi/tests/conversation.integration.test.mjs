@@ -387,6 +387,7 @@ test('Pi continues a session written by the former embedded SDK', async (t) => {
   const listed = await driver.listHistorySessions({ query: 'Old input' });
   assert.equal(listed.items[0].nativeSessionId, id);
   const page = await driver.readHistorySession(id);
+  assert.equal(page.session.cwd, cwd);
   assert.deepEqual(
     page.messages.map((m) => [m.id, m.nativeRunId, m.text]),
     [
@@ -440,4 +441,187 @@ test('Pi sends one provider request when the model service returns 429', async (
   assert.equal(result.status, 'failed');
   assert.equal(result.failureReason, 'model_rate_limited');
   assert.equal(requests, 1);
+});
+
+test('Pi advertises imageInput and forwards image and resource_link prompt blocks over chat-completions and responses', async (t) => {
+  const cwd = await mkdtemp(join(tmpdir(), 'hh-pi-image-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const pngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=';
+  const requests = [];
+  const server = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    requests.push({ url: req.url, body });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    if (req.url?.includes('/responses')) {
+      const item = {
+        type: 'message',
+        id: 'msg-' + requests.length,
+        role: 'assistant',
+        status: 'completed',
+        content: [{ type: 'output_text', text: 'saw responses image' }],
+      };
+      const response = {
+        id: 'resp-' + requests.length,
+        object: 'response',
+        status: 'completed',
+        output: [item],
+        usage: { input_tokens: 10, output_tokens: 4, total_tokens: 14 },
+      };
+      res.write(
+        'event: response.output_item.added\ndata: ' +
+          JSON.stringify({
+            type: 'response.output_item.added',
+            output_index: 0,
+            item: { ...item, status: 'in_progress', content: [] },
+          }) +
+          '\n\n',
+      );
+      res.write(
+        'event: response.output_text.delta\ndata: ' +
+          JSON.stringify({
+            type: 'response.output_text.delta',
+            item_id: item.id,
+            output_index: 0,
+            content_index: 0,
+            delta: 'saw responses image',
+          }) +
+          '\n\n',
+      );
+      res.write(
+        'event: response.output_item.done\ndata: ' +
+          JSON.stringify({ type: 'response.output_item.done', output_index: 0, item }) +
+          '\n\n',
+      );
+      res.write(
+        'event: response.completed\ndata: ' +
+          JSON.stringify({ type: 'response.completed', response }) +
+          '\n\n',
+      );
+      res.end();
+      return;
+    }
+    const chunk = {
+      id: 'chat-' + requests.length,
+      object: 'chat.completion.chunk',
+      created: 1,
+      model: 'vision-chat',
+      choices: [
+        { index: 0, delta: { role: 'assistant', content: 'saw chat image' }, finish_reason: null },
+      ],
+    };
+    res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+    res.write(
+      'data: ' +
+        JSON.stringify({
+          ...chunk,
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 10, completion_tokens: 4, total_tokens: 14 },
+        }) +
+        '\n\n',
+    );
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const baseUrl = `http://127.0.0.1:${server.address().port}/v1`;
+  const chatModel = {
+    id: 'vision-chat',
+    provider: 'hh-vision-chat',
+    protocol: 'chat-completions',
+    baseUrl,
+  };
+  const responsesModel = {
+    id: 'vision-responses',
+    provider: 'hh-vision-responses',
+    protocol: 'responses',
+    baseUrl,
+  };
+  const sdk = new Harness(new PiDriver({ ...cli, cwd, customModels: [chatModel, responsesModel] }));
+  t.after(() => sdk.dispose());
+
+  const info = await sdk.describe();
+  assert.equal(info.capabilities.imageInput, true);
+
+  // 1. Chat Completions: text + image + resource_link blocks
+  const chatSession = await sdk.createConversation({
+    model: { id: chatModel.id, provider: chatModel.provider },
+  });
+  const chatResult = await sdk.run(chatSession.id, 'fallback text', {
+    inputBlocks: [
+      { type: 'text', text: 'Describe this screenshot.' },
+      { type: 'image', data: pngBase64, mimeType: 'image/png' },
+      {
+        type: 'resource_link',
+        uri: 'file:///tmp/spec.md',
+        name: 'spec.md',
+        title: 'Spec Document',
+      },
+    ],
+  });
+  assert.equal(chatResult.status, 'completed');
+  assert.equal(chatResult.text, 'saw chat image');
+  const chatUserMsg = requests[0].body.messages.find((m) => m.role === 'user');
+  assert.ok(Array.isArray(chatUserMsg.content), 'chat user message should be multimodal array');
+  assert.ok(
+    chatUserMsg.content.some(
+      (part) =>
+        part.type === 'text' &&
+        part.text.includes('Describe this screenshot.') &&
+        part.text.includes('Spec Document (file:///tmp/spec.md)'),
+    ),
+  );
+  assert.ok(
+    chatUserMsg.content.some(
+      (part) =>
+        part.type === 'image_url' && part.image_url?.url === `data:image/png;base64,${pngBase64}`,
+    ),
+    `unexpected chatUserMsg.content: ${JSON.stringify(chatUserMsg.content)}`,
+  );
+
+  // 2. Responses API: image-only prompt (no text block, must not leak fallback markdown input)
+  const responsesSession = await sdk.createConversation({
+    model: { id: responsesModel.id, provider: responsesModel.provider },
+  });
+  const responsesResult = await sdk.run(responsesSession.id, '![shot](file:///tmp/shot.png)', {
+    inputBlocks: [{ type: 'image', data: pngBase64, mimeType: 'image/png' }],
+  });
+  assert.equal(responsesResult.status, 'completed');
+  assert.equal(responsesResult.text, 'saw responses image');
+  const responsesUserMsg = requests[1].body.input.find((m) => m.role === 'user');
+  assert.ok(Array.isArray(responsesUserMsg.content), 'responses user message should be array');
+  assert.ok(
+    !responsesUserMsg.content.some(
+      (part) => typeof part.text === 'string' && part.text.includes('![shot]'),
+    ),
+    'image-only prompt must not leak fallback markdown input',
+  );
+  assert.ok(
+    responsesUserMsg.content.some(
+      (part) =>
+        part.type === 'input_image' && part.image_url === `data:image/png;base64,${pngBase64}`,
+    ),
+  );
+
+  // 3. Combined encoded-size budget: multi-image payload exceeding 60 MiB is rejected before dispatch without disconnecting Pi
+  const largeChunk = 'A'.repeat(21 * 1024 * 1024);
+  const oversized = await sdk.run(chatSession.id, 'Too many large images', {
+    inputBlocks: [
+      { type: 'text', text: 'Compare these three large images.' },
+      { type: 'image', data: largeChunk, mimeType: 'image/png' },
+      { type: 'image', data: largeChunk, mimeType: 'image/png' },
+      { type: 'image', data: largeChunk, mimeType: 'image/png' },
+    ],
+  });
+  assert.equal(oversized.status, 'failed');
+  assert.equal(oversized.failureReason, 'image_input_unsupported');
+  assert.equal(requests.length, 2, 'oversized multi-image prompt must not reach the model');
+
+  // The same Pi session remains connected and handles subsequent turns normally.
+  const followup = await sdk.run(chatSession.id, 'Session still alive?');
+  assert.equal(followup.status, 'completed');
+  assert.equal(followup.text, 'saw chat image');
+  assert.equal(requests.length, 3);
 });

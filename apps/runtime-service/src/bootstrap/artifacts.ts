@@ -1,12 +1,15 @@
+import { createHash } from 'node:crypto';
 import { prepareProgressArtifact } from '@hi-harness/conversations';
 import path from 'node:path';
 import {
   ApplicationError,
+  localPreviewPolicy,
   type ArtifactPreview,
   type ConversationArtifactInput,
   type JsonValue,
   type ProgressAttachmentMeta,
   type ProgressCoverMeta,
+  type ProgressMetaV1,
   type RequestContext,
   type ToolOrigin,
 } from '@hi-harness/contracts';
@@ -16,7 +19,7 @@ import {
   readWorkspaceBytes,
   readWorkspaceFileWithMeta,
   sniffSafeImageMimeType,
-  statWorkspaceFile,
+  fingerprintWorkspaceFile,
   toAuthorizedRelativePath,
   WorkspaceReadError,
 } from '@hi-harness/fs';
@@ -82,39 +85,6 @@ export function artifactItems(input: PresentArtifactsInput): ConversationArtifac
   });
 }
 
-const images: Record<string, string> = {
-  png: 'image/png',
-  jpg: 'image/jpeg',
-  jpeg: 'image/jpeg',
-  gif: 'image/gif',
-  webp: 'image/webp',
-  svg: 'image/svg+xml',
-};
-const textExtensions = new Set([
-  'txt',
-  'csv',
-  'tsv',
-  'json',
-  'yaml',
-  'yml',
-  'xml',
-  'log',
-  'sql',
-  'py',
-  'js',
-  'ts',
-  'jsx',
-  'tsx',
-  'sh',
-  'css',
-  'go',
-  'rs',
-  'java',
-  'c',
-  'h',
-  'cpp',
-]);
-
 export type GeneratedImages = { codexHome: string; historyHome?: string; threadId: string };
 export async function resolveGeneratedImagePath(
   filename: string,
@@ -146,26 +116,15 @@ export async function previewArtifactFile(
   filename: string,
   generatedImages?: GeneratedImages,
 ): Promise<ArtifactPreview> {
-  const subtype = path.extname(filename).slice(1).toLowerCase();
-  const kind =
-    subtype === 'wav'
-      ? 'audio'
-      : images[subtype]
-        ? 'image'
-        : ['md', 'markdown'].includes(subtype)
-          ? 'markdown'
-          : ['html', 'htm'].includes(subtype)
-            ? 'html'
-            : textExtensions.has(subtype)
-              ? 'text'
-              : undefined;
-  if (!kind)
+  const policy = localPreviewPolicy(filename);
+  if (!policy)
     return {
       kind: 'unavailable',
       reasonCode: 'unsupported_type',
       reason: 'Preview is not available for this file format.',
     };
   try {
+    const { kind, suffix } = policy;
     let relative = path.relative(root, filename);
     if (relative.startsWith('..' + path.sep) || relative === '..') {
       const canonicalRoot = await canonicalWorkspaceRoot(root).catch((e: unknown) => {
@@ -184,19 +143,24 @@ export async function previewArtifactFile(
       const resolved = await resolveGeneratedImagePath(filename, generatedImages);
       if (resolved) ({ root, relative } = resolved);
     }
-    const bytes = await readWorkspaceBytes(
-      root,
-      relative,
-      kind === 'audio' || kind === 'image' ? 16 * 1024 * 1024 : 1024 * 1024,
-    );
-    if (kind === 'audio')
-      return { kind, mimeType: 'audio/wav', base64: Buffer.from(bytes).toString('base64') };
-    if (kind === 'image')
-      return {
-        kind,
-        mimeType: images[subtype]!,
-        base64: Buffer.from(bytes).toString('base64'),
-      };
+    const bytes = await readWorkspaceBytes(root, relative, policy.maxBytes);
+    const invalid = {
+      kind: 'unavailable',
+      reasonCode: 'unsupported_type',
+      reason: 'File contents do not match the preview format.',
+    } as const;
+    if (kind === 'image' || kind === 'audio') {
+      const data = Buffer.from(bytes);
+      if (kind === 'audio') {
+        if (data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WAVE')
+          return invalid;
+        return { kind, mimeType: 'audio/wav', base64: data.toString('base64') };
+      }
+      const mimeType = sniffSafeImageMimeType(bytes);
+      if (!mimeType || mimeType !== 'image/' + (suffix === 'jpg' ? 'jpeg' : suffix)) return invalid;
+      return { kind, mimeType, base64: data.toString('base64') };
+    }
+    if (bytes.includes(0)) return invalid;
     let content: string;
     try {
       content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
@@ -274,6 +238,7 @@ export async function resolveProgressMediaForOrigin(
     | {
         kind: 'existing';
         role: 'attachment' | 'cover';
+        sha256?: string;
         artifactId: string;
         name: string;
         mediaType?: string;
@@ -283,6 +248,7 @@ export async function resolveProgressMediaForOrigin(
     | {
         kind: 'register';
         role: 'attachment' | 'cover';
+        sha256?: string;
         artifactInput: ConversationArtifactInput;
         name: string;
         mediaType?: string;
@@ -309,6 +275,7 @@ export async function resolveProgressMediaForOrigin(
       );
     }
     let sizeBytes: number | undefined;
+    let sha256: string | undefined;
     const ext = (row.subtype || (row.path ? path.extname(row.path).slice(1) : '')).toLowerCase();
     let mediaType = mediaTypesByExt[ext];
     if (role === 'cover') {
@@ -331,6 +298,7 @@ export async function resolveProgressMediaForOrigin(
         }
         mediaType = sniffed;
         sizeBytes = bytes.byteLength;
+        sha256 = createHash('sha256').update(bytes).digest('hex');
       } catch (error) {
         if (error instanceof WorkspaceReadError) {
           throw new ApplicationError('invalid_request', `Cover image unavailable: ${error.code}`);
@@ -341,8 +309,9 @@ export async function resolveProgressMediaForOrigin(
       const rel = toAuthorizedRelativePath(row.fileRoot, row.path);
       if (!rel) throw new ApplicationError('invalid_request', 'Attachment path is not authorized');
       try {
-        const st = await statWorkspaceFile(row.fileRoot, rel);
+        const st = await fingerprintWorkspaceFile(row.fileRoot, rel);
         sizeBytes = st.sizeBytes;
+        sha256 = st.sha256;
       } catch (error) {
         if (error instanceof WorkspaceReadError) {
           throw new ApplicationError('invalid_request', `Attachment unavailable: ${error.code}`);
@@ -353,6 +322,7 @@ export async function resolveProgressMediaForOrigin(
     const name = row.title?.trim() || (row.path ? path.basename(row.path) : artifactId);
     return {
       kind: 'existing',
+      ...(sha256 && { sha256 }),
       role,
       artifactId,
       name,
@@ -399,6 +369,7 @@ export async function resolveProgressMediaForOrigin(
     }
     let resolvedPath: string;
     let sizeBytes: number;
+    let sha256: string;
     let mediaType: string | undefined;
     try {
       if (role === 'cover') {
@@ -416,11 +387,13 @@ export async function resolveProgressMediaForOrigin(
         }
         resolvedPath = targetPath;
         sizeBytes = bytes.byteLength;
+        sha256 = createHash('sha256').update(bytes).digest('hex');
         mediaType = sniffed;
       } else {
-        const st = await statWorkspaceFile(canonicalRoot, rel);
+        const st = await fingerprintWorkspaceFile(canonicalRoot, rel);
         resolvedPath = st.resolvedPath;
         sizeBytes = st.sizeBytes;
+        sha256 = st.sha256;
       }
     } catch (error) {
       if (error instanceof WorkspaceReadError) {
@@ -435,6 +408,7 @@ export async function resolveProgressMediaForOrigin(
     const artifactType = extensions[subtype] ?? (role === 'cover' ? 'image' : 'doc');
     return {
       kind: 'register',
+      sha256,
       role,
       name: displayName,
       ...(mediaType ? { mediaType } : {}),
@@ -493,11 +467,16 @@ export async function resolveProgressMediaForOrigin(
     }
     const source = { conversationId: origin.conversationId, artifactId };
     if (slot.role === 'cover') {
-      resolvedCover = { source, ...(slot.alt ? { alt: slot.alt } : {}) };
+      resolvedCover = {
+        source,
+        ...(slot.sha256 && { sha256: slot.sha256 }),
+        ...(slot.alt ? { alt: slot.alt } : {}),
+      };
     } else {
       resolvedAttachments.push({
         ref: `att-${resolvedAttachments.length}`,
         name: slot.name,
+        ...(slot.sha256 && { sha256: slot.sha256 }),
         ...(slot.mediaType ? { mediaType: slot.mediaType } : {}),
         ...(slot.sizeBytes !== undefined ? { sizeBytes: slot.sizeBytes } : {}),
         source,
@@ -510,4 +489,34 @@ export async function resolveProgressMediaForOrigin(
     ...(resolvedCover ? { cover: resolvedCover } : {}),
     ...(pendingArtifacts.length > 0 ? { pendingArtifacts } : {}),
   };
+}
+
+/** Reopen only host-registered sources. Neither the path nor the digest comes from the completion request. */
+export async function verifyProgressMedia(
+  context: RequestContext,
+  meta: ProgressMetaV1,
+  conversations: Pick<ConversationService, 'getArtifactSource'>,
+) {
+  const unavailable = () =>
+    new ApplicationError(
+      'invalid_request',
+      'A reported file is missing, changed, or unverifiable. Restore it or publish a new update with the verified files.',
+    );
+  for (const item of [...(meta.attachments ?? []), ...(meta.cover ? [meta.cover] : [])]) {
+    const { conversationId, artifactId } = item.source;
+    const row = await conversations.getArtifactSource(context, conversationId, artifactId);
+    if (!row) throw unavailable();
+    // URLs and application references have no local contents. Never fetch a link.
+    if (!row.path && !item.sha256) continue;
+    if (!row.path || !row.fileRoot || !item.sha256) throw unavailable();
+    const relative = toAuthorizedRelativePath(row.fileRoot, row.path);
+    if (!relative) throw unavailable();
+    try {
+      const current = await fingerprintWorkspaceFile(row.fileRoot, relative);
+      if (current.sha256 !== item.sha256) throw unavailable();
+    } catch (error) {
+      if (error instanceof WorkspaceReadError) throw unavailable();
+      throw error;
+    }
+  }
 }

@@ -1,3 +1,6 @@
+import * as Popover from '@radix-ui/react-popover';
+import type { NavigationIntentGuard } from './conversation-search.js';
+import { useSidechatFork } from './sidechat-fork.js';
 import { FeedbackToast } from '../../ui/result-toast.js';
 import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Input } from '@heroui/react/input';
@@ -15,7 +18,7 @@ import { UiSelect } from '../../ui/ui-select.js';
 import { UiSearchField } from '../../ui/ui-search-field.js';
 import { UiEmptyState } from '../../ui/ui-empty-state.js';
 import { sidechatEmptyCopy } from './sidechat-empty-copy.js';
-import { sidechatDisplayTitle } from './chat-timeline.js';
+import { sidechatDisplayTitle, unreadQuestion, type SeenMessage } from './chat-timeline.js';
 import { SidechatCreateMenu } from './sidechat-create-menu.js';
 import {
   ProjectSwitcherPopover,
@@ -119,11 +122,14 @@ export function SidechatRuntimePlaceholder({ onConfigure }: { onConfigure?: () =
 
 export function Sidechats({
   client,
+  scopeKey,
+  navigationGuard,
   visible,
   query,
   onQueryChange,
   onOpenSearch,
   selectedId,
+  seenMessages,
   onOpen,
   onNewSidechat,
   onArchived,
@@ -131,12 +137,15 @@ export function Sidechats({
   children,
 }: {
   client: Client;
+  scopeKey?: string;
+  navigationGuard: NavigationIntentGuard;
   visible: boolean;
   query: string;
   onQueryChange(value: string): void;
   onOpenSearch?(): void;
   selectedId?: string | undefined;
-  onOpen(chat: ChatSnapshot): void;
+  seenMessages: ReadonlyMap<string, SeenMessage>;
+  onOpen(chat: ChatSnapshot, unreadId?: string): void;
   onNewSidechat?(draft: {
     projectId: string | null;
     projectName?: string | undefined;
@@ -165,12 +174,29 @@ export function Sidechats({
   >(undefined);
   const createVersion = useRef(0);
   const [edit, setEdit] = useState<Edit>();
+  const [menu, setMenu] = useState<{
+    session: SidechatSummary;
+    anchor: HTMLButtonElement;
+    point: DOMRect;
+  }>();
+  const fork = useSidechatFork(
+    client,
+    (chat) => {
+      onQueryChange('');
+      setShowArchived(false);
+      onOpen(chat);
+    },
+    scopeKey,
+    navigationGuard,
+  );
+  useEffect(() => {
+    if (!visible) setMenu(undefined);
+  }, [visible]);
   const [collapsed, setCollapsed] = useState(new Set<string>());
   const [showArchived, setShowArchived] = useState(false);
   const [workingOpen, setWorkingOpen] = useState(true);
   const [settledOpen, setSettledOpen] = useState(true);
   const [settledLimit, setSettledLimit] = useState(15);
-  const [externalOpen, setExternalOpen] = useState(false);
   const [inbox, setInbox] = useState(new Map<string, InboxEntry>());
   const selected = useRef(selectedId);
 
@@ -196,12 +222,6 @@ export function Sidechats({
       return {};
     }
   });
-  const [settleToast, setSettleToast] = useState<{
-    id: string;
-    prev: boolean | undefined;
-    title: string;
-  }>();
-
   function saveSettledOverrides(next: Record<string, boolean>) {
     setSettledOverrides(next);
     try {
@@ -210,33 +230,24 @@ export function Sidechats({
       console.warn('Could not save settled side chats', error);
     }
   }
-
-  function settleSession(session: SidechatSummary) {
-    const prev = settledOverrides[session.conversationId];
-    saveSettledOverrides({ ...settledOverrides, [session.conversationId]: true });
-    setSettleToast({
-      id: session.conversationId,
-      prev,
-      title: sidechatDisplayTitle(session.title).slice(0, 18),
-    });
-  }
-
-  function undoSettle() {
-    if (!settleToast) return;
-    const next = { ...settledOverrides };
-    if (settleToast.prev === undefined) delete next[settleToast.id];
-    else next[settleToast.id] = settleToast.prev;
-    saveSettledOverrides(next);
-    setSettleToast(undefined);
+  function markResultsRead(conversationId: string) {
+    void Promise.resolve()
+      .then(() => client.get(conversationId, 40))
+      .then((chat) => {
+        const ids = [
+          ...new Set(
+            chat.messages
+              .filter((message) => message.role !== 'user' && message.text.trim())
+              .map((message) => message.id),
+          ),
+        ].slice(-100);
+        if (ids.length) return client.markNotificationsRead(conversationId, ids);
+      })
+      .catch(() => {});
   }
 
   function isSessionSettled(session: SidechatSummary): boolean {
-    if (
-      session.archived ||
-      session.external ||
-      session.status === 'running' ||
-      session.status === 'attention'
-    )
+    if (session.archived || session.status === 'running' || session.status === 'attention')
       return false;
     const override = settledOverrides[session.conversationId];
     if (override !== undefined) return override;
@@ -370,16 +381,17 @@ export function Sidechats({
     };
   }, [visible, client]);
 
-  async function open(id: string) {
+  async function open(id: string, unread = false) {
     const seq = ++openVersion.current;
     setError(undefined);
     const cached = snapshotCache.current.get(id);
     const entry = inbox.get(id);
     const hasUnseen = Boolean(entry && !entry.seen);
-    if (cached && !hasUnseen) {
+    if (cached && !hasUnseen && !unread) {
       // T3-style instant switch for already-read chats: show cached snapshot
       // immediately (0ms), then silently sync in background if messages changed.
       onOpen(cached);
+      const refreshIntent = navigationGuard.capture();
       void client
         .get(id)
         .then((fresh) => {
@@ -392,6 +404,7 @@ export function Sidechats({
             changed &&
             mounted.current &&
             seq === openVersion.current &&
+            navigationGuard.isCurrent(refreshIntent) &&
             selected.current === id
           ) {
             onOpen(fresh);
@@ -400,24 +413,61 @@ export function Sidechats({
         .catch(() => {});
       return;
     }
+    const intent = navigationGuard.beginLookup();
+    const current = () =>
+      mounted.current && seq === openVersion.current && navigationGuard.isCurrent(intent);
     setOpening(true);
     try {
-      const chat = await client.get(id);
+      const chat = unread ? await client.get(id, 200, { paged: true }) : await client.get(id);
+      if (!current()) return;
       snapshotCache.current.set(id, chat);
-      if (mounted.current && seq === openVersion.current) {
-        onOpen(chat);
+      const lastSeen = unread ? seenMessages.get(id) : undefined;
+      let anchor = unread ? unreadQuestion(chat, lastSeen) : undefined;
+      let view = chat;
+      if (anchor === null) {
+        // Bound automatic backfill to one adjacent page, even for a stale read marker.
+        const nativeCursor = chat.nativeWindow?.next;
+        const beforeSeq = chat.messageWindow?.firstSeq;
+        const beforeMessageId = chat.messages[0]?.id;
+        const cursor = nativeCursor
+          ? { nativeCursor }
+          : beforeSeq
+            ? { beforeSeq }
+            : beforeMessageId
+              ? { beforeMessageId }
+              : undefined;
+        if (cursor) {
+          try {
+            const older = await client.get(id, 200, { paged: true, ...cursor });
+            if (!current()) return;
+            const combined = {
+              ...chat,
+              messages: [...older.messages, ...chat.messages],
+              runs: [...(older.runs ?? []), ...(chat.runs ?? [])],
+              hasEarlier: !!older.hasEarlier,
+            };
+            anchor = unreadQuestion(combined, lastSeen);
+            if (anchor) view = combined;
+          } catch {
+            // An expired history cursor must not prevent opening the newest page.
+          }
+        }
+      }
+      if (current()) {
+        onOpen(view, anchor ?? undefined);
         markSeen(id);
       }
     } catch {
-      if (mounted.current && seq === openVersion.current) {
+      if (current()) {
         setError({ kind: 'open', message: t('desktop.sidechats.openFailed') });
       }
     } finally {
+      navigationGuard.endLookup(intent);
       if (mounted.current && seq === openVersion.current) setOpening(false);
     }
   }
 
-  function created(chat: ChatSnapshot) {
+  function created(chat: ChatSnapshot, intent: number) {
     if (!mounted.current) return;
     snapshotCache.current.set(chat.conversationId, chat);
     const assignedProjectId =
@@ -448,6 +498,7 @@ export function Sidechats({
         folderId: assignedProjectId,
       }).catch(() => {});
     }
+    if (!navigationGuard.isCurrent(intent)) return;
     onQueryChange('');
     setShowArchived(false);
     onOpen(chat);
@@ -455,6 +506,7 @@ export function Sidechats({
 
   async function createChat(anchor: HTMLButtonElement, id?: string) {
     if (creatingRef.current) return;
+    const intent = navigationGuard.advance();
     const request = ++createVersion.current;
     const currentRequest = () => mounted.current && request === createVersion.current;
     creatingRef.current = request;
@@ -519,7 +571,7 @@ export function Sidechats({
           pendingDraft.current = undefined;
           if (currentRequest()) {
             setEdit(undefined);
-            created(chat);
+            created(chat, intent);
           } else if (mounted.current) {
             void refresh(true);
           }
@@ -578,6 +630,7 @@ export function Sidechats({
   }
 
   async function manage(command: SidechatCommand) {
+    const selection = navigationGuard.capture();
     await client.manageSidechats(command);
     if (!mounted.current) return;
     // The confirmed write wins over a list request that started before it.
@@ -631,16 +684,37 @@ export function Sidechats({
         }),
       };
     });
-    if (command.action === 'folder-create') onQueryChange('');
-    if (command.action === 'rename' && selectedId === command.conversationId)
-      await open(command.conversationId);
-    if (command.action === 'archive' && command.archived) onArchived(command.conversationId);
+    // Renaming updates data only. Reopening the row would start another
+    // selection and could acknowledge a reminder that is still loading.
+    if (command.action === 'rename') {
+      const cached = snapshotCache.current.get(command.conversationId);
+      if (cached)
+        snapshotCache.current.set(command.conversationId, { ...cached, title: command.name });
+      return;
+    }
+    if (command.action === 'folder-create' && navigationGuard.isCurrent(selection))
+      onQueryChange('');
+    if (command.action === 'archive' && command.conversationId === selectedId) {
+      // Restoring the same chat also withdraws a deferred return to Main Chat.
+      navigationGuard.redirectWhenIdle(
+        selection,
+        command.archived
+          ? () => {
+              if (mounted.current && selected.current === command.conversationId)
+                onArchived(command.conversationId);
+            }
+          : undefined,
+      );
+    }
   }
 
   const needle = query.trim().toLocaleLowerCase();
   const matches = (title: string) =>
     sidechatDisplayTitle(title).toLocaleLowerCase().includes(needle);
-  const sessions = workspace?.sessions.filter((session) => session.archived === showArchived) ?? [];
+  const sessions =
+    workspace?.sessions.filter(
+      (session) => !session.external && session.archived === showArchived,
+    ) ?? [];
   const folders = workspace?.folders ?? [];
   const listEmpty =
     !sessions.some((session) => matches(session.title)) &&
@@ -668,7 +742,7 @@ export function Sidechats({
       for (const ancestor of folderAncestors(foldersById, session.folderId))
         visibleFolders.add(ancestor.id);
 
-  const canDrag = !creating && !edit && !moving && !moveUnconfirmed;
+  const canDrag = !fork.busy && !creating && !edit && !moving && !moveUnconfirmed;
   const createDisabled = !canDrag || Boolean(dragged);
 
   function finishDrag() {
@@ -768,7 +842,6 @@ export function Sidechats({
   const activeItems: SidechatSummary[] = [];
   const workingItems: SidechatSummary[] = [];
   const settledItems: SidechatSummary[] = [];
-  const externalItems: SidechatSummary[] = [];
   const returnAt = (session: SidechatSummary) =>
     inbox.get(session.conversationId)?.inboxReturnAt ?? 0;
   const sessionStatusKind = (session: SidechatSummary) => {
@@ -831,7 +904,6 @@ export function Sidechats({
     if (!matches(session.title)) continue;
     const settled = !showArchived && isSessionSettled(session);
     if (showArchived) activeItems.push(session);
-    else if (session.external) externalItems.push(session);
     else if (session.status === 'running') workingItems.push(session);
     else if (settled) settledItems.push(session);
     else activeItems.push(session);
@@ -881,14 +953,14 @@ export function Sidechats({
 
       return (
         <div
-          className={`sidechat-row sidechat-t3-card${hasCodeMeta ? ' is-rich' : ' is-compact'}${session.external ? ' is-external' : ''}${settled ? ' is-settled' : ''}`}
+          className={`sidechat-row sidechat-t3-card${hasCodeMeta ? ' is-rich' : ' is-compact'}${settled ? ' is-settled' : ''}`}
           data-status={statusKind}
           key={session.conversationId}
         >
           <button
             type="button"
             className="sidechat-open"
-            draggable={canDrag && !session.external}
+            draggable={canDrag}
             data-dragging={
               (dragged?.kind === 'session' && dragged.id === session.conversationId) || undefined
             }
@@ -904,7 +976,29 @@ export function Sidechats({
                 : sidechatDisplayTitle(session.title)
             }
             disabled={opening}
-            onClick={() => void open(session.conversationId)}
+            onContextMenu={(event) => {
+              if (!canDrag) return;
+              event.preventDefault();
+              const anchor = event.currentTarget;
+              const rect = anchor.getBoundingClientRect();
+              const point =
+                event.clientX || event.clientY
+                  ? new DOMRect(event.clientX, event.clientY)
+                  : new DOMRect(rect.left, rect.bottom);
+              setMenu({ session, anchor, point });
+            }}
+            onKeyDown={(event) => {
+              if (
+                !canDrag ||
+                !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+              )
+                return;
+              event.preventDefault();
+              const anchor = event.currentTarget;
+              const rect = anchor.getBoundingClientRect();
+              setMenu({ session, anchor, point: new DOMRect(rect.left, rect.bottom) });
+            }}
+            onClick={() => void open(session.conversationId, statusKind === 'review')}
           >
             {hasCodeMeta ? (
               <span className="sidechat-row-body">
@@ -980,43 +1074,50 @@ export function Sidechats({
               </span>
             )}
           </button>
-          {!session.external && (
-            <div className="sidechat-row-actions-group">
-              {!settled &&
-                !session.archived &&
-                session.status !== 'running' &&
-                session.status !== 'attention' && (
-                  <button
-                    type="button"
-                    className="icon-button sidechat-row-settle"
-                    aria-label={t('desktop.sidechats.settle')}
-                    data-ui-tooltip={t('desktop.sidechats.settle')}
-                    onClick={() => settleSession(session)}
-                  >
-                    <Icon name="check" />
-                  </button>
-                )}
-              <button
-                type="button"
-                className="icon-button sidechat-row-actions"
-                aria-label={t('desktop.sidechats.manageSession', {
-                  title: sidechatDisplayTitle(session.title),
-                })}
-                disabled={!canDrag}
-                onClick={(event) =>
-                  setEdit({ kind: 'session', session, anchor: event.currentTarget })
-                }
-              >
-                <Icon name="more" />
-              </button>
-            </div>
-          )}
+          <div className="sidechat-row-actions-group">
+            {!session.archived &&
+              session.status !== 'running' &&
+              session.status !== 'attention' && (
+                <button
+                  type="button"
+                  className="icon-button sidechat-row-settle"
+                  aria-label={t(settled ? 'desktop.sidechats.undo' : 'desktop.sidechats.settle')}
+                  data-ui-tooltip={settled ? t('desktop.sidechats.undo') : undefined}
+                  onClick={() => {
+                    const nextSettled = !settled;
+                    saveSettledOverrides({
+                      ...settledOverrides,
+                      [session.conversationId]: nextSettled,
+                    });
+                    if (nextSettled) {
+                      markSeen(session.conversationId);
+                      markResultsRead(session.conversationId);
+                    }
+                  }}
+                >
+                  <Icon name={settled ? 'reset' : 'check'} />
+                </button>
+              )}
+            <button
+              type="button"
+              className="icon-button sidechat-row-actions"
+              aria-label={t('desktop.sidechats.manageSession', {
+                title: sidechatDisplayTitle(session.title),
+              })}
+              disabled={!canDrag}
+              onClick={(event) =>
+                setEdit({ kind: 'session', session, anchor: event.currentTarget })
+              }
+            >
+              <Icon name="more" />
+            </button>
+          </div>
         </div>
       );
     });
 
   function section(
-    kind: 'working' | 'settled' | 'externalCli',
+    kind: 'working' | 'settled',
     items: SidechatSummary[],
     open: boolean,
     setOpen: (value: boolean) => void,
@@ -1181,7 +1282,7 @@ export function Sidechats({
             />
           </div>
         </div>
-        {(creating || moving) && (
+        {(creating || moving || fork.busy) && (
           <p role="status">
             <LoadingLabel>{t('desktop.sidechats.saving')}</LoadingLabel>
           </p>
@@ -1191,7 +1292,7 @@ export function Sidechats({
             tone="danger"
             timeout={0}
             action={{
-              children: t('first.retry'),
+              children: t('desktop.sidechats.refreshList'),
               onPress: () => void refresh(),
             }}
           >
@@ -1224,20 +1325,7 @@ export function Sidechats({
               >
                 {section('working', workingItems, workingOpen, setWorkingOpen)}
                 {section('settled', settledItems, settledOpen, setSettledOpen)}
-                {section('externalCli', externalItems, externalOpen, setExternalOpen)}
               </div>
-            )}
-            {settleToast && (
-              <FeedbackToast
-                event={settleToast}
-                onDismiss={() => setSettleToast(undefined)}
-                action={{
-                  children: t('desktop.sidechats.undo'),
-                  onPress: undoSettle,
-                }}
-              >
-                {t('desktop.sidechats.settledToast', { title: settleToast.title })}
-              </FeedbackToast>
             )}
             {showListEmptyState && (
               <UiEmptyState
@@ -1277,6 +1365,18 @@ export function Sidechats({
           </>
         )}
       </section>
+      {fork.feedback}
+      {menu && visible && (
+        <SidechatMenu
+          key={menu.session.conversationId}
+          session={menu.session}
+          point={menu.point}
+          anchor={menu.anchor}
+          close={() => setMenu(undefined)}
+          manage={() => setEdit({ kind: 'session', session: menu.session, anchor: menu.anchor })}
+          copy={() => void fork.create(menu.session.conversationId)}
+        />
+      )}
       {edit && (
         <SidechatEditor
           key={
@@ -1303,16 +1403,96 @@ export function Sidechats({
             closeEditor();
             onConfigureRuntime();
           }}
-          client={client}
           manage={manage}
           onClose={() => {
             closeEditor();
             void refresh();
           }}
-          onCreated={created}
+          onCreate={async (profileId, id) => {
+            const intent = navigationGuard.advance();
+            created(await createSidechatDraft(client, profileId, id), intent);
+          }}
         />
       )}
     </>
+  );
+}
+
+function SidechatMenu({
+  session,
+  anchor,
+  point,
+  close,
+  manage,
+  copy,
+}: {
+  session: SidechatSummary;
+  anchor: HTMLButtonElement;
+  point: DOMRect;
+  close(): void;
+  manage(): void;
+  copy(): void;
+}) {
+  return (
+    <Popover.Root
+      open
+      onOpenChange={(open) => {
+        if (!open) close();
+      }}
+    >
+      <Popover.Anchor virtualRef={{ current: { getBoundingClientRect: () => point } }} />
+      <Popover.Portal>
+        <Popover.Content
+          role="menu"
+          className="sidechat-create-menu sidechat-context-menu"
+          aria-label={sidechatDisplayTitle(session.title)}
+          align="start"
+          collisionPadding={8}
+          onCloseAutoFocus={(event) => event.preventDefault()}
+          onEscapeKeyDown={(event) => {
+            event.stopPropagation();
+            anchor.focus({ preventScroll: true });
+          }}
+          onKeyDown={(event) => {
+            if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const buttons = Array.from(event.currentTarget.querySelectorAll('button'));
+            const last =
+              event.key === 'End' ||
+              (event.key.startsWith('Arrow') && document.activeElement === buttons[0]);
+            buttons.at(last ? -1 : 0)?.focus();
+          }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              close();
+              manage();
+            }}
+          >
+            <Icon name="edit" />
+            {t('desktop.sidechats.editChat')}
+          </button>
+          {session.canCopy && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  close();
+                  copy();
+                }}
+              >
+                <Icon name="copy" />
+                {t('desktop.chat.copyCurrent')}
+              </button>
+              <p>{t('desktop.chat.forkDescription')}</p>
+            </>
+          )}
+        </Popover.Content>
+      </Popover.Portal>
+    </Popover.Root>
   );
 }
 
@@ -1322,20 +1502,18 @@ function SidechatEditor({
   runtimeStatus,
   onRetry,
   onConfigureRuntime,
-  client,
   manage,
   onClose,
-  onCreated,
+  onCreate,
 }: {
   edit: Edit;
   workspace: SidechatWorkspace | undefined;
   runtimeStatus: RuntimeStatus;
   onRetry(): void;
   onConfigureRuntime(): void;
-  client: Client;
   manage(command: SidechatCommand): Promise<void>;
   onClose(): void;
-  onCreated(chat: ChatSnapshot): void;
+  onCreate(profileId: string, id: string): Promise<void>;
 }) {
   const [name, setName] = useState(
     edit.kind === 'folder' ? edit.folder.name : edit.kind === 'session' ? edit.session.title : '',
@@ -1425,7 +1603,7 @@ function SidechatEditor({
     if (pending || saveError || (edit.kind === 'create' && !canCreateChat)) return;
     return run(async () => {
       if (edit.kind === 'create') {
-        onCreated(await createSidechatDraft(client, profileId, edit.id));
+        await onCreate(profileId, edit.id);
       } else if (edit.kind === 'folder-create') {
         await manage({
           action: 'folder-create',

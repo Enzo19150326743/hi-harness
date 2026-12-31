@@ -19,6 +19,11 @@ export interface RunRecord {
 
 export function summarize(run: ConversationRun): ConversationRunSummary {
   const calls = run.messages.flatMap((m) => m.content);
+  const firstReplyAt =
+    run.firstReplyAt ??
+    run.messages.find(
+      (m) => m.role === 'assistant' && m.content.some((part) => part.type === 'text'),
+    )?.createdAt;
   return {
     runId: run.runId,
     sessionId: run.sessionId,
@@ -26,6 +31,7 @@ export function summarize(run: ConversationRun): ConversationRunSummary {
     status: run.status,
     startedAt: run.startedAt,
     ...(run.endedAt ? { endedAt: run.endedAt } : {}),
+    ...(firstReplyAt ? { firstReplyAt } : {}),
     ...(run.tokenUsage ? { tokenUsage: structuredClone(run.tokenUsage) } : {}),
     toolCalls: calls.filter((c) => c.type === 'tool_call').length,
     failedToolCalls: calls.filter((c) => c.type === 'tool_result' && c.isError).length,
@@ -71,6 +77,7 @@ export function applyEvent(
     if (!message) {
       message = push('assistant', [{ type: 'text', text: '' }], 'agent');
       record.items[event.itemId] = message.id;
+      run.firstReplyAt ??= now;
     }
     const part = message.content[0] as { type: 'text'; text: string };
     part.text = event.mode === 'append' ? part.text + event.text : event.text;

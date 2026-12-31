@@ -70,6 +70,109 @@ async function startClient(t, root, profiles, harnessInstallations, sessions) {
   };
 }
 
+const antigravityMock = fileURLToPath(
+  new URL('../../packages/harness-driver-antigravity/tests/fixtures/mock-acp.mjs', import.meta.url),
+);
+
+test('Antigravity recovers on the next user turn after exhausting model recovery', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-agy-recovery-'));
+  const log = join(root, 'prompts');
+  await writeFile(log + '.state', 'up');
+  const kind = 'antigravity';
+  const client = await startClient(
+    t,
+    root,
+    [
+      {
+        profileId: kind,
+        kind,
+        cwd: root,
+        command: process.execPath,
+        commandArgs: [antigravityMock, 'acp', '--recovery-log', log],
+      },
+    ],
+    undefined,
+    { main: { toolNames: [] } },
+  );
+  const { conversationId } = await client.main(kind);
+  async function turn(text, status) {
+    const sent = await client.send(conversationId, 'recovery:' + text, 'turn-' + text);
+    const result = await t.waitFor(
+      async () => {
+        const chat = await client.get(conversationId);
+        assert.equal(chat.turnMessageId, sent.turnMessageId);
+        assert.ok(['succeeded', 'failed'].includes(chat.status));
+        return chat;
+      },
+      { timeout: 12000 },
+    );
+    assert.equal(result.status, status, text + ' ' + result.failureReason);
+    return result.nativeSessionId;
+  }
+  const id = await turn('One', 'succeeded');
+  assert.ok(id);
+  assert.equal(await turn('Hello', 'failed'), id);
+  await writeFile(log + '.state', 'down');
+  assert.equal(await turn('Unavailable', 'failed'), id);
+  await writeFile(log + '.state', 'up');
+  assert.equal(await turn('Two', 'succeeded'), id);
+  assert.equal(await turn('Three', 'succeeded'), id);
+  const prompts = (await readFile(log, 'utf8')).trim().split('\n').map(JSON.parse);
+  assert.deepEqual(
+    prompts.map((p) => p.text),
+    ['One', 'Hello', 'Hello', 'Two', 'Three'],
+  );
+  assert.ok(prompts.every((p) => p.sid === id));
+  assert.deepEqual((await readFile(log + '.resumes', 'utf8')).trim().split('\n'), [id, id, id]);
+  assert.notEqual(prompts[1].pid, prompts[2].pid);
+  assert.notEqual(prompts[2].pid, prompts[3].pid);
+});
+
+for (const scope of ['main', 'goal', 'custom']) {
+  test(`Runtime scopes Antigravity subagent hooks to managed directories (${scope})`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'hh-agy-conversation-'));
+    const kind = 'antigravity';
+    const log = join(root, 'activity.json');
+    const client = await startClient(
+      t,
+      root,
+      [
+        {
+          profileId: kind,
+          kind,
+          cwd: root,
+          command: process.execPath,
+          commandArgs: [antigravityMock, 'acp', '--activity-log', log],
+        },
+      ],
+      undefined,
+      {
+        main: { toolNames: [], ...(scope === 'custom' && { cwd: root }) },
+        goal: { toolNames: [] },
+      },
+    );
+    const goal =
+      scope === 'goal'
+        ? await client.followGoal({ title: 'Hook fixture', description: 'Read a file', rules: [] })
+        : undefined;
+    const chat = goal ? await client.goalConversation(goal.goalId, kind) : await client.main(kind);
+    await client.send(chat.conversationId, 'Read a file', 'test-activity');
+    await t.waitFor(
+      async () => assert.equal((await client.get(chat.conversationId)).status, 'succeeded'),
+      { timeout: 12000 },
+    );
+    const expected = goal
+      ? client.goalDirectory(goal.goalId)
+      : scope === 'main'
+        ? join(await client.workspace(), 'main')
+        : root;
+    assert.deepEqual(JSON.parse(await readFile(log, 'utf8')), {
+      cwd: expected,
+      observer: scope !== 'custom',
+    });
+  });
+}
+
 for (const [kind, name] of [['dsh', 'deepseek-harness-acp']]) {
   test(`the chat client runs ${kind} on its connected Runtime Service`, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'hh-acp-chat-'));
@@ -518,20 +621,8 @@ test('DSH references freeze visible text from a different project without resumi
     },
   ]);
   const chat = await client.main('my-dsh');
-  const [source] = await client.referenceSources();
-  assert.deepEqual(
-    (await client.referenceSources()).map((item) => item.id),
-    ['dsh:my-dsh'],
-  );
-  assert.equal(source.profileId, 'my-dsh');
-  const first = await client.referenceSessions({ sourceId: source.id });
-  assert.deepEqual(first.items[0].project, { id: '/projects/current', name: 'current' });
-  assert.equal(first.nextCursor, 'page-2');
-  const second = await client.referenceSessions({ sourceId: source.id, cursor: first.nextCursor });
-  assert.equal(second.items[0].project.name, 'archive');
-  const filtered = await client.referenceSessions({ sourceId: source.id, query: 'archive' });
-  assert.deepEqual(filtered, second);
-  const id = second.items[0].id;
+  assert.deepEqual(await client.referenceSources(), []);
+  const id = 'history-page-2-session';
   const directory = join(root, 'sessions', '--projects-archive--', id);
   await mkdir(directory, { recursive: true });
   const path = join(directory, 'session.v4.jsonl');
@@ -556,6 +647,20 @@ test('DSH references freeze visible text from a different project without resumi
     },
   ];
   await writeFile(path, rows.map((row) => JSON.stringify(row)).join('\n') + '\n');
+  const [source] = await client.referenceSources();
+  assert.deepEqual(
+    (await client.referenceSources()).map((item) => item.id),
+    ['dsh:my-dsh'],
+  );
+  assert.equal(source.profileId, 'my-dsh');
+  const first = await client.referenceSessions({ sourceId: source.id });
+  assert.deepEqual(first.items[0].project, { id: '/projects/current', name: 'current' });
+  assert.equal(first.nextCursor, 'page-2');
+  const second = await client.referenceSessions({ sourceId: source.id, cursor: first.nextCursor });
+  assert.equal(second.items[0].project.name, 'archive');
+  const filtered = await client.referenceSessions({ sourceId: source.id, query: 'archive' });
+  assert.deepEqual(filtered, second);
+  assert.equal(second.items[0].id, id);
   const ref = await client.prepareReference({ sourceId: source.id, id });
   const frozen = '用户：\nThe original question.\n\n助手：\n' + reply;
   await rm(path);
@@ -648,12 +753,15 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
   await t.waitFor(
     async () => {
       const snap = await client.get(conversationId);
+      // request_output can deliver the reply before the ACP turn releases the session.
+      assert.equal(snap.status, 'succeeded');
       const reply = snap.messages.filter((m) => m.role === 'assistant').at(-1);
       assert.ok(reply);
       const parsed = JSON.parse(reply.text);
       nativeId = parsed.sessionId;
       assert.equal(parsed.model, 'fixture-default');
       assert.equal(parsed.reasoningEffort, 'high');
+      assert.equal(snap.status, 'succeeded');
     },
     { timeout: 12000, interval: 60 },
   );
@@ -666,12 +774,14 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
   await t.waitFor(
     async () => {
       const snap = await client.get(conversationId);
+      assert.equal(snap.status, 'succeeded');
       const replies = snap.messages.filter((m) => m.role === 'assistant');
       assert.equal(replies.length, 2);
       const parsed = JSON.parse(replies[1].text);
       assert.equal(parsed.sessionId, nativeId);
       assert.equal(parsed.model, 'fixture-alternate');
       assert.equal(parsed.reasoningEffort, 'low');
+      assert.equal(snap.status, 'succeeded');
     },
     { timeout: 12000, interval: 60 },
   );
@@ -779,6 +889,85 @@ test('DSH switches model and reasoning effort in-session, discovers paginated hi
   }
 });
 
+for (const [supported, caption] of [
+  [true, 'Inspect screenshot'],
+  [true, ''],
+  [false, ''],
+]) {
+  test(
+    'side chat opening image: ' +
+      (supported ? 'supported' : 'unsupported') +
+      ' ' +
+      (caption ? 'with caption' : 'alone'),
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'hh-opening-image-'));
+      const wire = join(root, 'opening.jsonl');
+      const previous = process.env.ACP_FIXTURE_IMAGE;
+      if (supported) process.env.ACP_FIXTURE_IMAGE = '1';
+      else delete process.env.ACP_FIXTURE_IMAGE;
+      t.after(() => {
+        if (previous === undefined) delete process.env.ACP_FIXTURE_IMAGE;
+        else process.env.ACP_FIXTURE_IMAGE = previous;
+      });
+      const profileId = 'host-dsh-image';
+      const client = await startClient(t, root, [
+        {
+          profileId,
+          kind: 'dsh',
+          cwd: root,
+          command: process.execPath,
+          commandArgs: [
+            peer,
+            'deepseek-harness-acp',
+            ...(supported ? [wire] : ['--disallowedTools', 'read_image']),
+          ],
+        },
+      ]);
+      const { conversationId } = await client.createHistoryDraft(profileId, 'opening-image');
+      const dir = join(await client.workspace(), '.hh-attachments', 'sample');
+      await mkdir(dir, { recursive: true });
+      const path = join(dir, 'demo.png');
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+        'base64',
+      );
+      await writeFile(path, bytes);
+      const input = [caption, attachmentMarkdown({ path, name: 'demo.png', kind: 'image' })]
+        .filter(Boolean)
+        .join('\n\n');
+      await client.send(conversationId, input, 'first-image', { response: 'receipt' });
+      await t.waitFor(
+        async () => {
+          const snap = await client.get(conversationId);
+          if (!supported) {
+            assert.equal(snap.failureReason, 'image_input_unsupported');
+            return;
+          }
+          const reply = snap.messages.find((m) => m.role === 'assistant');
+          const [image] = JSON.parse(reply.text);
+          assert.equal(image.type, 'image');
+          assert.equal(image.mimeType, 'image/png');
+          assert.equal(image.bytes, bytes.toString('base64').length);
+        },
+        { timeout: 12000, interval: 60 },
+      );
+      if (supported) {
+        const prompts = (await readFile(wire, 'utf8'))
+          .trim()
+          .split('\n')
+          .flatMap((line) => JSON.parse(line));
+        const images = prompts.filter((block) => block.type === 'image');
+        assert.deepEqual(
+          images.map((block) => block.data),
+          [bytes.toString('base64')],
+        );
+      }
+      const { title } = await client.get(conversationId);
+      if (!caption) assert.equal(title, 'demo.png');
+      else assert.doesNotMatch(title, /\.hh-attachments/);
+    },
+  );
+}
 test('DSH rejects image attachments when read_image is disabled and inline imageInput is unavailable', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'hh-dsh-no-read-image-'));
   const profileId = 'host-dsh-restricted';
@@ -1008,3 +1197,318 @@ test('OpenCode ACP configuration resolves scoped homes and rechecks only the man
   assert.equal((await client.harnessInstallation('opencode')).openCodeAcpVersion, '2.4.6');
   assert.deepEqual(await availability(), { 'managed-acp': 'ready', 'pinned-acp': 'ready' });
 });
+
+test('WorkBuddy side chat uses the verified original CLI after a history miss and fails closed on an account change', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-workbuddy-switch-'));
+  const kind = 'workbuddy';
+  const script = fileURLToPath(
+    new URL(
+      '../../packages/harness-driver-workbuddy/tests/fixtures/codebuddy.mjs',
+      import.meta.url,
+    ),
+  );
+  const entry = (scenario) => ({
+    command: process.execPath,
+    args: [script, root, scenario],
+    version: '2.191.0',
+  });
+  const original = entry('normal');
+  let selected = original;
+  let fallback = original;
+  let lookups = 0;
+  const installations = {
+    discover: async (name) => (name === kind ? selected : undefined),
+    install: async () => (selected = entry('no-history')),
+    findWorkBuddySource: async () => {
+      lookups++;
+      return fallback;
+    },
+  };
+  const client = await startClient(t, root, [{ profileId: kind, kind, cwd: root }], installations, {
+    main: { toolNames: [] },
+  });
+  const { conversationId } = await client.createHistoryDraft(kind, 'workbuddy-upgrade');
+  async function turn(label, status) {
+    await client.send(conversationId, label, label);
+    return t.waitFor(
+      async () => {
+        const chat = await client.get(conversationId);
+        assert.equal(chat.status, status);
+        assert.equal(chat.messages.filter((m) => m.role === 'user').at(-1).text, label);
+        return chat;
+      },
+      { timeout: 12000 },
+    );
+  }
+  const first = await turn('original', 'succeeded');
+  assert.ok(first.nativeSessionId);
+  await client.installHarness(kind);
+  assert.equal((await turn('upgrade', 'succeeded')).nativeSessionId, first.nativeSessionId);
+  await client.restart();
+  assert.equal((await turn('restart', 'succeeded')).nativeSessionId, first.nativeSessionId);
+  assert.equal(lookups, 2);
+  fallback = undefined;
+  await client.restart();
+  const unavailable = await turn('missing', 'failed');
+  assert.equal(unavailable.failureReason, 'runtime_session_validation_unavailable');
+  assert.equal(unavailable.nativeSessionId, first.nativeSessionId);
+  assert.equal(unavailable.messages.filter((m) => m.role === 'assistant').length, 3);
+  selected = entry('other-account');
+  fallback = original;
+  await client.restart();
+  assert.equal(
+    (await turn('wrong-account', 'failed')).failureReason,
+    'runtime_session_validation_unavailable',
+  );
+  assert.equal(lookups, 3);
+  selected = original;
+  await client.restart();
+  assert.equal((await turn('restored', 'succeeded')).nativeSessionId, first.nativeSessionId);
+  const methods = (await readFile(join(root, 'methods'), 'utf8')).split('\n');
+  assert.equal(methods.filter((m) => m === 'session/prompt').length, 4);
+});
+
+test('WorkBuddy reports a model revoked after selection without dispatching or switching to a paid variant', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-workbuddy-flash-'));
+  const kind = 'workbuddy';
+  const script = fileURLToPath(
+    new URL(
+      '../../packages/harness-driver-workbuddy/tests/fixtures/codebuddy.mjs',
+      import.meta.url,
+    ),
+  );
+  const client = await startClient(
+    t,
+    root,
+    [{ profileId: kind, kind, cwd: root }],
+    {
+      discover: async (name) =>
+        name === kind
+          ? { command: process.execPath, args: [script, root, 'flash'], version: '2.185.0' }
+          : undefined,
+    },
+    { main: { toolNames: [] } },
+  );
+  const main = await client.main(kind);
+  assert.equal(main.model.id, 'fast');
+  const model = { id: 'hy4.1-flash' };
+  await client.selectRuntime(main.conversationId, { profileId: kind, model });
+  await writeFile(join(root, 'revoke-flash'), '');
+  await client.send(main.conversationId, 'hello', 'flash-disabled');
+  const failed = await t.waitFor(
+    async () => {
+      const chat = await client.get(main.conversationId);
+      assert.equal(chat.status, 'failed');
+      return chat;
+    },
+    { timeout: 12000 },
+  );
+  assert.equal(failed.failureReason, 'model_request_rejected');
+  assert.equal(failed.model.id, model.id);
+  assert.ok(!(await readFile(join(root, 'methods'), 'utf8')).includes('session/prompt'));
+});
+
+test('WorkBuddy rebuilds Main and Goal from hi harness history and resumes only the native side chat after restart', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'hh-workbuddy-chat-'));
+  const kind = 'workbuddy';
+  const script = fileURLToPath(
+    new URL(
+      '../../packages/harness-driver-workbuddy/tests/fixtures/codebuddy.mjs',
+      import.meta.url,
+    ),
+  );
+  let scenario = 'login-wait';
+  const installations = {
+    discover: async (name) =>
+      name === kind
+        ? { command: process.execPath, args: [script, root, scenario], version: '2.185.0' }
+        : undefined,
+  };
+  const client = await startClient(t, root, [{ profileId: kind, kind, cwd: root }], installations, {
+    main: { toolNames: [] },
+    goal: { toolNames: ['goals_publish_progress', 'goals_edit'] },
+  });
+  assert.equal((await client.harnessInstallation(kind)).workbuddy, true);
+  assert.deepEqual(await client.referenceSources(), []);
+  assert.equal((await client.profiles(kind))[0].availability, 'unavailable');
+  assert.equal((await client.startWorkBuddyLogin()).status, 'started');
+  assert.equal((await client.harnessSetupStatus(kind)).actionPending, true);
+  assert.equal((await client.cancelWorkBuddyLogin()).status, 'cancelled');
+  assert.equal((await client.harnessSetupStatus(kind)).actionPending, false);
+  scenario = 'login';
+  const login = await client.startWorkBuddyLogin();
+  assert.equal(login.authorizationUrl, 'https://www.workbuddy.cn/test-login');
+  await t.waitFor(
+    async () => assert.equal((await client.harnessSetupStatus(kind)).modelReady, true),
+    { timeout: 12000 },
+  );
+  assert.equal((await client.profiles(kind))[0].availability, 'ready');
+  const main = await client.main(kind);
+  assert.equal(main.model.id, 'fast');
+  assert.equal(main.nativeSessionId, '');
+  const model = { id: 'deep', reasoningEffort: 'high' };
+  await client.selectRuntime(main.conversationId, { profileId: kind, model });
+  const file = join(await client.workspace(), '.hh-attachments', 't1', 'notes.md');
+  await mkdir(join(file, '..'), { recursive: true });
+  await writeFile(file, '# Example');
+  async function runTurn(id, text, key) {
+    await client.send(id, text, key);
+    return t.waitFor(
+      async () => {
+        const snapshot = await client.get(id);
+        assert.ok(
+          ['succeeded', 'failed', 'cancelled', 'unknown_outcome'].includes(snapshot.status),
+        );
+        return snapshot;
+      },
+      { timeout: 12000 },
+    );
+  }
+  async function send(id, text, key, expected) {
+    const replies = (s) => s.messages.filter((m) => m.role === 'assistant');
+    const count = replies(await client.get(id)).length;
+    const snapshot = await runTurn(id, text, key);
+    assert.equal(snapshot.status, 'succeeded', snapshot.failureReason);
+    assert.equal(replies(snapshot).length, count + 1);
+    assert.equal(replies(snapshot).at(-1).text, expected);
+    assert.ok(snapshot.nativeSessionId);
+    return snapshot.nativeSessionId;
+  }
+  const original = await send(
+    main.conversationId,
+    'Check file\n\n' + attachmentMarkdown({ path: file, name: 'notes.md', kind: 'file' }),
+    'first',
+    'deep/high/default notes.md',
+  );
+  const side = await client.createHistoryDraft(kind, 'workbuddy-side');
+  await client.selectRuntime(side.conversationId, {
+    profileId: kind,
+    model: { id: 'deep', reasoningEffort: 'low' },
+  });
+  const sideId = await send(side.conversationId, 'hello', 'side', 'deep/low/default');
+  assert.notEqual(sideId, original);
+  const goal = await client.followGoal({
+    title: 'WorkBuddy Goal',
+    description: 'Update via MCP',
+    rules: [],
+  });
+  const chat = await client.goalConversation(goal.goalId, kind);
+  const planned = await runTurn(chat.conversationId, 'Plan the check', 'plan');
+  assert.equal(planned.status, 'succeeded', planned.failureReason);
+  assert.ok(planned.nativeSessionId);
+
+  await client.restart();
+  const resumed = await client.get(main.conversationId);
+  assert.equal(resumed.model.reasoningEffort, 'high');
+  const nextMain = await send(main.conversationId, 'follow up', 'second', 'deep/high/default');
+  assert.notEqual(nextMain, original);
+  assert.equal(
+    await send(side.conversationId, 'continue', 'side-follow-up', 'deep/low/default'),
+    sideId,
+  );
+  const edit = {
+    goalId: goal.goalId,
+    expectedRevision: goal.revision,
+    patch: { title: 'WorkBuddy updated' },
+  };
+  const finished = await runTurn(
+    chat.conversationId,
+    'HH_TEST_EDIT ' + JSON.stringify(edit),
+    'goal',
+  );
+  const calls = finished.events
+    .map(({ event }) => event)
+    .filter((e) => e.type === 'tool_completed');
+  for (const call of calls) assert.equal(call.failed, false, call.name + ' failed: ' + call.output);
+  assert.equal(finished.status, 'succeeded', finished.failureReason);
+  assert.ok(finished.nativeSessionId);
+  assert.notEqual(finished.nativeSessionId, planned.nativeSessionId);
+  const prompts = (await readFile(join(root, 'prompts.jsonl'), 'utf8'))
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line));
+  assert.match(prompts.find((p) => p.sessionId === nextMain).input, /Check file/);
+  assert.match(
+    prompts.find((p) => p.sessionId === finished.nativeSessionId).input,
+    /Plan the check/,
+  );
+  assert.deepEqual(
+    calls.map((call) => call.name),
+    ['goals_edit', 'goals_publish_progress', 'goals_edit'],
+  );
+  const completed = await client.goal(goal.goalId);
+  assert.equal(completed.title, edit.patch.title);
+  assert.equal(completed.state, 'achieved');
+  assert.equal(
+    (await client.progress(goal.goalId)).items[0].summary,
+    'The local fixture completed its check.',
+  );
+  const methods = (await readFile(join(root, 'methods'), 'utf8')).split('\n');
+  assert.equal(methods.filter((m) => m === 'authenticate').length, 2);
+  assert.equal(methods.filter((m) => m === 'session/load').length, 1);
+});
+
+test(
+  'installed WorkBuddy restores native side chat context after restarting the Runtime',
+  { skip: !process.env.HH_LIVE_WORKBUDDY_MODEL, timeout: 120000 },
+  async (t) => {
+    const { createHarnessInstallations } = await import(
+      '../../apps/runtime-service/dist/install/harness-tools.js'
+    );
+    const { randomUUID } = await import('node:crypto');
+    const root = await mkdtemp(join(tmpdir(), 'hh-workbuddy-live-'));
+    const kind = 'workbuddy';
+    const client = await startClient(
+      t,
+      root,
+      [{ profileId: kind, kind, cwd: root }],
+      createHarnessInstallations(root, root),
+      { main: { toolNames: [] } },
+    );
+    const { conversationId } = await client.createHistoryDraft(kind, 'workbuddy-live');
+    const model = {
+      id: process.env.HH_LIVE_WORKBUDDY_MODEL,
+      ...(process.env.HH_LIVE_WORKBUDDY_EFFORT && {
+        reasoningEffort: process.env.HH_LIVE_WORKBUDDY_EFFORT,
+      }),
+    };
+    await client.selectRuntime(conversationId, { profileId: kind, model });
+    const nonce = 'WB' + randomUUID().slice(0, 8);
+    const sent = new Set();
+    async function turn(text, index) {
+      await client.send(conversationId, text, 'native-' + index);
+      return t.waitFor(
+        async () => {
+          const snapshot = await client.get(conversationId);
+          if (snapshot.status === 'awaiting_approval') {
+            const ref = snapshot.events.filter((e) => e.event.type === 'approval_required').at(-1)
+              ?.event.approvalRef;
+            if (ref && !sent.has(ref)) {
+              sent.add(ref);
+              await client.respondApproval(conversationId, ref, 'deny');
+            }
+          }
+          assert.equal(snapshot.status, 'succeeded');
+          const replies = snapshot.messages.filter((m) => m.role === 'assistant');
+          assert.equal(replies.length, index);
+          assert.ok(replies.at(-1).text.includes(nonce));
+          assert.equal(snapshot.model.id, model.id);
+          if (model.reasoningEffort)
+            assert.equal(snapshot.model.reasoningEffort, model.reasoningEffort);
+          return snapshot.nativeSessionId;
+        },
+        { timeout: 50000, interval: 250 },
+      );
+    }
+    const nativeId = await turn(
+      'Remember ' + nonce + '. Reply with only this code. Do not use tools.',
+      1,
+    );
+    assert.ok(nativeId);
+    await client.restart();
+    assert.equal(
+      await turn('Reply with just the code in my previous message. Do not use tools.', 2),
+      nativeId,
+    );
+  },
+);

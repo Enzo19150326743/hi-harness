@@ -18,6 +18,8 @@ export interface EventSubscription {
 }
 
 export interface ChannelApplication {
+  /** Opaque plugin-scoped key to load a missing or unreadable logo. */
+  logoKey?: string;
   popular?: boolean;
   applicationId: string;
   pluginId: string;
@@ -25,6 +27,8 @@ export interface ChannelApplication {
 }
 
 export interface ChannelCatalogQuery {
+  /** Return the page without waiting on remote images when supported. */
+  logos?: 'deferred';
   applicationId?: string;
   search?: string;
   category?: string;
@@ -105,6 +109,8 @@ export type ChannelIcon =
 
 /** Plugin-owned content, rendered by the client's common connection UI. No executable UI. */
 export interface ChannelPresentation {
+  /** Show connection settings before starting authorization when adding this channel. */
+  setupBeforeConnect?: boolean;
   /** Users create named channels directly, without an external account grant. */
   userCreated?: boolean;
   categories?: readonly string[];
@@ -280,7 +286,16 @@ export interface AuthorizationFlow {
 }
 /** 'continue' finishes a setup step. A new user gesture begins the next authorization step. */
 export type AuthorizationStatus = 'pending' | 'continue' | 'ready' | 'failed' | 'expired';
+// A published plugin bundles its own SDK, so the two constructors have different identities.
+const channelError = Symbol.for('@hi-harness/ChannelError');
 export class ChannelError extends Error {
+  readonly [channelError] = true;
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return this === ChannelError
+      ? value instanceof Error && channelError in value
+      : super[Symbol.hasInstance](value);
+  }
+
   constructor(
     readonly code: ChannelErrorCode,
     readonly missingPermissionSources?: readonly string[],

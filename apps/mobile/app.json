@@ -12,8 +12,15 @@
       "supportsTablet": false,
       "buildNumber": "1",
       "bundleIdentifier": "com.hiharness.mobile",
+      "entitlements": {
+        "aps-environment": "development"
+      },
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSCameraUsageDescription": "Scan QR codes to securely pair with your hi harness Runtime.",
+        "NSMicrophoneUsageDescription": "Use the microphone to dictate a message. You decide when to send it.",
+        "NSSpeechRecognitionUsageDescription": "Dictation prefers on-device recognition. If unavailable, audio may be sent to Apple unless you disable online recognition in General.",
+        "NSPhotoLibraryAddUsageDescription": "Save the chat images you choose to your photo library.",
         "NSPhotoLibraryUsageDescription": "Choose a pairing QR code or a chat attachment.",
         "NSLocalNetworkUsageDescription": "Connect directly to your hi harness Runtime on the local network."
       }
@@ -38,7 +45,8 @@
       ],
       "expo-secure-store",
       "expo-sqlite",
-      "./plugins/with-ios-scene.cjs"
+      "./plugins/with-ios-scene.cjs",
+      "./plugins/with-push-locales.cjs"
     ]
   }
 }
