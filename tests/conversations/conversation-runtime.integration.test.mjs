@@ -1465,23 +1465,28 @@ async function sendLargeEvent(queue, conversationId) {
   );
 }
 
-for (const phase of [
-  'review',
-  'desktop',
-  'unrelated',
-  'title',
-  'group unchanged',
-  'move during review',
-  'move before claim',
-  'move during claim',
-  'steered move during review',
-  'steered move before claim',
-  'steered group unchanged',
+for (const [phase, kind, edit, steered = false] of [
+  ['review'],
+  ['desktop'],
+  ['unrelated'],
+  ['title'],
+  ['title', 'group'],
+  ['unchanged', 'group'],
+  ['claim', 'group'],
+  ['review', 'group', 'move', true],
+  ['desktop', 'group', 'move', true],
+  ['unchanged', 'group', 'keep', true],
+  ['review', 'group', 'return'],
+  ['desktop', 'document', 'return'],
+  ['review', 'mail_thread', 'confirm'],
+  ['desktop', 'mail', 'confirm'],
+  ...['group', 'document', 'mail_thread', 'mail'].flatMap((kind) => [
+    ['review', kind],
+    ['desktop', kind],
+  ]),
 ]) {
-  test('Main rechecks a cited project rule at delivery: ' + phase, async (t) => {
+  test(`Main rechecks a cited project rule at delivery: ${steered ? 'steered ' : ''}${phase} (${kind ?? 'unbound'}${edit ? ' ' + edit : ''})`, async (t) => {
     const storage = await openSqliteStorage({ dataRoot: await directory(t) });
-    const steered = phase.startsWith('steered ');
-    const scenario = phase.replace(/^steered /, '');
     const runtimes = fakeRuntimes(steered ? { shutdown: 'succeeded' } : {});
     let accepted;
     if (steered) {
@@ -1498,28 +1503,29 @@ for (const phase of [
       };
     }
     const createdAt = new Date(Date.now() - 60000).toISOString();
-    const grouped = scenario === 'group unchanged' || scenario.startsWith('move ');
-    const text = grouped
-      ? 'Only in this group, compare RX42 conversion for paying accounts.'
+    const text = kind
+      ? 'Only here, compare RX42 conversion for paying accounts.'
       : 'Only compare RX42 conversion for paying accounts.';
-    const room = (id) => ({
-      app: 'chat',
-      os: 'service',
+    const client = (id, title = 'Renewals') => ({
+      app: 'office',
+      os: 'cloud',
       detail: {
+        plugin_id: 'adapter',
         connection_id: 'work',
-        plugin_id: 'im',
-        source_conversation_id: id,
-        source_conversation: { app: 'chat', kind: 'group', id },
+        ...(kind === 'group'
+          ? {
+              source_conversation_id: id,
+              source_conversation: { app: 'office', id, kind, title },
+            }
+          : { source_resource: { kind, id } }),
       },
     });
-    const group = (id) => eventGroup({ client: room(id) });
+    const source = (id) => eventGroup({ client: client(id) });
     let editTarget = null;
-    let updatedAt = createdAt;
-    const sourceId = 'message:rule';
     const memory = createMemoryService(storage, {
       model: 'fixture',
       contextWindow: 128000,
-      generate: async () => ({
+      generate: async (_, { sessions: [message] }) => ({
         output: [
           {
             type: editTarget ? 'edit' : 'add',
@@ -1529,14 +1535,19 @@ for (const phase of [
             content: text,
             confidence: 0.9,
             check_scope: 'RX42',
+            ...(kind && {
+              check_source: {
+                kind: kind === 'group' ? 'quoted_group' : 'quoted_resource',
+                quote: 'Only here',
+              },
+            }),
             global: false,
             edit_target: editTarget,
-            ...(grouped && { check_source: { kind: 'quoted_group', quote: 'Only in this group' } }),
             target: [],
             occur_date: null,
             valid_to: null,
-            update_time: updatedAt.slice(0, 19).replace('T', ' '),
-            evidence: [{ sourceId: editTarget ? 'message:moved' : sourceId, quote: text }],
+            update_time: message.sourceTime.slice(0, 19).replace('T', ' '),
+            evidence: [{ sourceId: message.sourceId, quote: text }],
           },
         ],
       }),
@@ -1594,33 +1605,25 @@ for (const phase of [
       await storage.close();
     });
     const { conversationId } = await conversations.main(owner);
-    async function saveRule(id, roomId) {
-      const batchInput = memoryInput([
-        userEvidence(id, text, {
-          conversationId,
-          sourceTime: updatedAt,
-          receivedAt: updatedAt,
-          ...(grouped && { followupGroup: group(roomId) }),
+    async function quote(id, time, locator = id) {
+      const request = memoryInput([
+        userEvidence(id, id === 'confirm' ? text + ' Confirmed.' : text, {
+          conversationId: kind ? 'original-main' : conversationId,
+          sourceTime: time,
+          receivedAt: time,
+          ...(kind && { followupOwner: owner.principalId, followupGroup: source(locator) }),
         }),
       ]);
-      batchInput.environment.now = updatedAt;
-      await memory.generate(owner, batchInput);
+      request.environment.now = time;
+      await memory.generate(owner, request);
     }
-    await saveRule('rule', 'a');
-    const [{ memoryId }] = await memory.bySource(owner, sourceId);
+    await quote('rule', createdAt);
+    const [original] = await memory.bySource(owner, 'message:rule');
+    const { memoryId } = original;
     batch = largeEventBatch({ type: 'main_session', id: conversationId });
-    if (grouped) {
-      batch.events[0].event.client = room('a');
-      assert.equal((await memory.get(owner, memoryId)).checkGroup, group('a'));
-    }
-    async function moveRule() {
-      editTarget = memoryId.replaceAll(':', '-') + '.md';
-      updatedAt = new Date(Date.now() - 2000).toISOString();
-      await saveRule('moved', 'b');
-      const moved = await memory.get(owner, memoryId);
-      assert.equal(moved.content, text);
-      assert.equal(moved.checkScope, 'RX42');
-      assert.equal(moved.checkGroup, group('b'));
+    if (kind) {
+      assert.ok(original.checkGroup && original.checkGroup === source('rule'));
+      batch.events[0].event.client = client('rule', 'Renamed');
     }
     batch.events[0].event.body = 'RX42 paid conversion 8%, previously 9%.';
     const trigger = {
@@ -1631,7 +1634,7 @@ for (const phase of [
     if (steered) {
       initial = largeEventBatch({ type: 'main_session', id: conversationId });
       initial.batch_id = 'initial';
-      initial.events[0].event.client = room('other');
+      initial.events[0].event.client = client('other');
       initial.events[0].event.body = 'Other group report.';
       await storage.transaction(
         owner,
@@ -1673,7 +1676,7 @@ for (const phase of [
     });
     if (steered) {
       assert.ok(accepted?.includes(text));
-      assert.ok(!accepted.includes(memoryId) && !accepted.includes(group('a')));
+      assert.ok(!accepted.includes(memoryId) && !accepted.includes(original.checkGroup));
       runtimes.approval.resolve();
     }
     await eventually(
@@ -1686,7 +1689,7 @@ for (const phase of [
     assert.equal(sent.instruction.includes(text), !steered);
     assert.equal(sent.eventChecks, undefined);
     assert.ok(!sent.instruction.includes(memoryId));
-    if (grouped) assert.ok(!sent.instruction.includes(group('a')));
+    if (kind) assert.ok(!sent.instruction.includes(original.checkGroup));
     const input = {
       reason: 'update',
       evidenceRefs: [phase === 'unrelated' ? 'different' : 'rule'],
@@ -1695,17 +1698,63 @@ for (const phase of [
     const call = { origin: { conversationId, runId, trigger }, callId: 'notify' };
     const { requestId } = await outputs.request(owner, input, call);
     await eventually(() => reviewing);
-    if (phase === 'title') await memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
-    else if (scenario === 'move during review') await moveRule();
-    else if (phase === 'review' || phase === 'unrelated')
-      await memory.remove(owner, memoryId, null);
+    async function change() {
+      if (phase === 'title')
+        return memory.update(owner, memoryId, null, { title: 'RX42 renewals' });
+      if (!kind) {
+        if (steered && result.status === 'written') {
+          const history = await conversations.history(owner, conversationId, {
+            afterSeq: 0,
+            limit: 20,
+          });
+          const output = history.items.find((m) => m.sourceRef?.startsWith('speak:'));
+          assert.equal(output?.eventDeliveryId, 'test');
+        }
+        if (phase === 'claim') {
+          // The snapshot read follows the initial check but precedes the atomic claim.
+          const read = conversations.outputMessages.bind(conversations);
+          t.mock.method(
+            conversations,
+            'outputMessages',
+            async (...args) => {
+              await change();
+              return read(...args);
+            },
+            { times: 1 },
+          );
+        }
+        if (phase === 'desktop')
+          return memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
+        return memory.remove(owner, memoryId, null);
+      }
+      // Same document, project and exact words. Only the quoted source changes.
+      editTarget = memoryId.replaceAll(':', '-') + '.md';
+      if (edit === 'confirm') {
+        await quote('confirm', new Date(Date.now() - 1000).toISOString(), 'rule');
+        const confirmed = await memory.get(owner, memoryId);
+        assert.equal(confirmed.checkGroup, original.checkGroup);
+        assert.equal(confirmed.content, original.content);
+        assert.ok(confirmed.sources.some((s) => s.sourceId === 'message:confirm'));
+        return;
+      }
+      await quote('other', new Date(Date.now() - 2000).toISOString());
+      const moved = await memory.get(owner, memoryId);
+      assert.equal(moved.checkScope, original.checkScope);
+      assert.equal(moved.content, original.content);
+      assert.equal(moved.checkGroup, source('other'));
+      assert.notEqual(moved.checkGroup, original.checkGroup);
+      if (edit === 'return') {
+        await quote('back', new Date(Date.now() - 1000).toISOString(), 'rule');
+        const restored = await memory.get(owner, memoryId);
+        assert.equal(restored.checkGroup, original.checkGroup);
+        assert.equal(restored.content, original.content);
+      }
+    }
+    if (['review', 'title', 'unrelated'].includes(phase)) await change();
     release.resolve();
     await eventually(() => outputs.isIdle());
     const result = await outputs.get(owner, requestId);
-    assert.equal(
-      result.status,
-      phase === 'review' || scenario === 'move during review' ? 'cancelled' : 'written',
-    );
+    assert.equal(result.status, phase === 'review' && edit !== 'confirm' ? 'cancelled' : 'written');
     if (steered && result.status === 'written') {
       const history = await conversations.history(owner, conversationId, {
         afterSeq: 0,
@@ -1714,26 +1763,24 @@ for (const phase of [
       const output = history.items.find((m) => m.sourceRef?.startsWith('speak:'));
       assert.equal(output?.eventDeliveryId, 'test');
     }
-    if (phase === 'desktop')
-      await memory.update(owner, memoryId, null, { content: 'Compare all RX42 accounts.' });
-    if (scenario === 'move before claim') await moveRule();
-    if (phase === 'move during claim') {
+    if (phase === 'claim') {
       // The snapshot read follows the initial check but precedes the atomic claim.
       const read = conversations.outputMessages.bind(conversations);
       t.mock.method(
         conversations,
         'outputMessages',
         async (...args) => {
-          await moveRule();
+          await change();
           return read(...args);
         },
         { times: 1 },
       );
     }
+    if (phase === 'desktop') await change();
     const claim = await outputs.claim(owner, requestId, 'desktop_notification');
     assert.equal(
       !!claim.deliveryId,
-      phase === 'unrelated' || phase === 'title' || scenario === 'group unchanged',
+      phase === 'unchanged' || phase === 'unrelated' || phase === 'title' || edit === 'confirm',
     );
     assert.equal((await outputs.request(owner, input, call)).requestId, requestId);
   });

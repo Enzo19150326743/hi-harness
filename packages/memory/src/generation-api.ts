@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { WikiCheckFilter } from '@hi-harness/storage';
 import type { RequestContext, Page, PageQuery } from '@hi-harness/contracts';
 import { SourceConversationSchema } from '@hi-harness/contracts';
 
@@ -101,6 +102,10 @@ export interface MemoryDocument extends MemoryCandidate {
   automaticPreference?: AutomaticPreference;
   /** An opaque source key, "all_groups" for group updates only, or null if unresolved. */
   checkGroup?: string | null;
+  /** Changes only when a saved check moves between sources, including back to an earlier one. */
+  checkBindingRevision?: number;
+  /** The user renamed a verified check without editing its criterion. */
+  userTitledCheck?: true;
   /** Literal subject of a reusable check in the user's own words. */
   checkScope?: string;
   changes?: { at: string; previousTitle: string; previousContent: string }[];
@@ -283,7 +288,7 @@ export interface MemoryService {
   recentFollowupSources(
     context: RequestContext,
     conversationId: string,
-    filter?: { sourceKeys?: readonly string[] },
+    filter?: WikiCheckFilter,
   ): Promise<
     readonly {
       sourceId: string;
@@ -292,6 +297,7 @@ export interface MemoryService {
       memoryId?: string;
       checkScope?: string;
       followupGroup?: string;
+      checkBindingRevision?: number;
       /** The host verified an exact source and its owner at extraction. */
       sourceMains?: readonly string[];
     }[]

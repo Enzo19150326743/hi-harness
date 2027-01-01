@@ -206,6 +206,165 @@ test('SQLite v2 1+3N layout, lazy creation, format registration, and health life
   }
 });
 
+test('the first project lookup upgrades only its existing PA database and reads current keys', async (t) => {
+  const rootDir = await createTempDir('hh-check-index-');
+  const open = () => createSqliteV2Backend({ id: 'checks', rootDir, exclusive: true });
+  let backend = await open();
+  t.after(async () => {
+    await backend.close();
+    await rm(rootDir, { recursive: true, force: true });
+  });
+  const previous = await backend.layout.ensureAgentFile(PA1, 'main');
+  // This database already had the source-only index from an earlier release.
+  previous.exec(`DROP INDEX records_wiki_followup;
+    CREATE INDEX records_wiki_source ON records
+      (tenant,account,agent,json_extract(value,'$.checkGroup'),json_extract(value,'$.createdAt') DESC,id)
+      WHERE collection='memory-documents' AND json_type(value,'$.checkGroup')='text';`);
+  const insert = previous.prepare("INSERT INTO records VALUES (?,?,?,'memory-documents',?,1,?)");
+  const doc = (checkScope, conversationId = 'main') =>
+    JSON.stringify({
+      type: 'user',
+      checkScope,
+      sources: [{ conversationId }],
+      evidence: [{ quote: checkScope }],
+      createdAt: '2026-01-01T00:00:00Z',
+    });
+  const put = (id, subject, chat = 'main') =>
+    insert.run(PA1.tenantId, PA1.accountId, PA1.agentId, id, doc(subject, chat));
+  put('old', '星湾项目');
+  for (const [id, checkGroup] of [
+    ['group', 'east'],
+    ['general', 'all_groups'],
+    ['unresolved', null],
+  ]) {
+    insert.run(
+      PA1.tenantId,
+      PA1.accountId,
+      PA1.agentId,
+      id,
+      JSON.stringify({ ...JSON.parse(doc('星湾项目')), checkGroup }),
+    );
+  }
+  put('different', '星湾项目', 'other');
+  put('joined', 'NN44');
+  put('code', 'DX99-2');
+  put('phrase', 'Blue Sky review');
+  put('accent', 'Équipe');
+  for (let i = 0; i < 150; i++) put('other-code' + i, 'DX99-' + (i + 100));
+  for (let i = 0; i < 200; i++) put('new' + i, '星湾其他合同' + i);
+  await backend.close();
+  backend = await open();
+  const lookup = (scope, subject = '星湾项目', term = '星湾', sourceKeys = []) =>
+    backend.reader.records.wikiPage(scope, {
+      type: 'user',
+      offset: 0,
+      limit: 8,
+      superseded: [],
+      includeCounts: false,
+      checks: {
+        conversationId: 'main',
+        terms: [term],
+        body: subject,
+        linkedIds: ['old', 'joined', 'removed'],
+        roomTerms: new Map(sourceKeys.map((key) => [key, new Set([term])])),
+      },
+    });
+  assert.deepEqual((await lookup(PA_GHOST)).ids, []);
+  assert.equal(
+    await pathExists(path.join(rootDir, 'agents', computeAgentDirName(PA_GHOST))),
+    false,
+  );
+  // The reader must not wait for or disturb another writer on first access.
+  const busy = new DatabaseSync(backend.layout.agentDbPath(PA1, 'main'));
+  try {
+    busy.exec('BEGIN IMMEDIATE');
+    const fallback = await lookup(PA1);
+    assert.ok(!fallback.ids.includes('old'));
+    busy.exec('ROLLBACK');
+  } finally {
+    busy.close();
+  }
+  const initial = await lookup(PA1);
+  assert.deepEqual(initial.ids, ['old']);
+  assert.deepEqual((await lookup(PA1, '星湾项目', '星湾', ['east'])).ids.sort(), [
+    'general',
+    'group',
+    'old',
+  ]);
+  assert.deepEqual((await lookup(PA1, '星湾项目', '星湾', ['document:d'])).ids, ['old']);
+  assert.deepEqual((await lookup(PA1, '星湾项目', '星湾', ['west'])).ids.sort(), [
+    'general',
+    'old',
+  ]);
+  assert.deepEqual(initial.linkedChecks.sort(), ['joined', 'old']);
+  assert.deepEqual((await lookup(PA1, 'dx99-2', 'dx99-2')).ids, ['code']);
+  assert.deepEqual((await lookup(PA1, 'dx99-20', 'dx99-20')).ids, []);
+  assert.deepEqual((await lookup(PA1, 'blue sky review', 'blue')).ids, ['phrase']);
+  assert.deepEqual((await lookup(PA1, 'équipe', 'équipe')).ids, ['accent']);
+  const writer = await backend.layout.ensureAgentFile(PA1, 'main');
+  const update = writer.prepare("UPDATE records SET value=?,revision=revision+1 WHERE id='old'");
+  writer.exec('BEGIN');
+  update.run(doc('RW88'));
+  writer.exec('ROLLBACK');
+  assert.deepEqual((await lookup(PA1)).ids, ['old']);
+  update.run(doc('RW88'));
+  assert.deepEqual((await lookup(PA1)).ids, []);
+  assert.deepEqual((await lookup(PA1, 'rw88', 'rw88')).ids, ['old']);
+  writer.exec("DELETE FROM records WHERE id='old'");
+  await backend.close();
+  backend = await open();
+  const deleted = await lookup(PA1, 'rw88', 'rw88');
+  assert.deepEqual(deleted.ids, []);
+  assert.deepEqual(deleted.linkedChecks, ['joined']);
+});
+
+test('compound project codes respect word boundaries before the SQLite shortlist limit', async (t) => {
+  const rootDir = await createTempDir('hh-check-codes-');
+  const backend = await createSqliteV2Backend({ id: 'checks', rootDir, exclusive: true });
+  t.after(async () => {
+    await backend.close();
+    await rm(rootDir, { recursive: true, force: true });
+  });
+  const db = await backend.layout.ensureAgentFile(PA1, 'main');
+  const insert = db.prepare("INSERT INTO records VALUES (?,?,?,'memory-documents',?,1,?)");
+  const put = (checkScope, day) =>
+    insert.run(
+      PA1.tenantId,
+      PA1.accountId,
+      PA1.agentId,
+      checkScope,
+      JSON.stringify({
+        type: 'user',
+        checkScope,
+        sources: [{ conversationId: 'main' }],
+        evidence: [{ quote: checkScope }],
+        createdAt: new Date(Date.UTC(2026, 0, day)).toISOString(),
+      }),
+    );
+  put('QQ77-WEB-9', 1);
+  const batch = [];
+  for (let i = 1; i <= 8; i++) {
+    put('RX42-WEB-' + i, i + 1);
+    batch.push('rx42-web-' + i + '0');
+  }
+  const lookup = async (body) =>
+    (
+      await backend.reader.records.wikiPage(PA1, {
+        type: 'user',
+        offset: 0,
+        limit: 8,
+        superseded: [],
+        includeCounts: false,
+        checks: { conversationId: 'main', terms: [], body, linkedIds: [] },
+      })
+    ).ids;
+  const prefix = batch.join('\0');
+  assert.deepEqual(await lookup(prefix + '\0qq77-web-9'), ['QQ77-WEB-9']);
+  assert.deepEqual(await lookup(prefix + '\0xqq77-web-9 qq77-web-9_next'), []);
+  assert.deepEqual(await lookup(prefix + '\0报告:rx42-web-2/12'), ['RX42-WEB-2']);
+  assert.deepEqual(await lookup('rx42-web-' + '\0' + '2'), []);
+});
+
 test('SQLite v2 persistent RO connection reuse, RecordCache isolation, and non-exclusive dataVersion invalidation', async () => {
   const rootDir = await createTempDir('hh-sqlite-v2-ro-pool-');
   try {

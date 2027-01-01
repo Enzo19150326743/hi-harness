@@ -1,4 +1,12 @@
-import { WIKI_VISIBLE } from '../schema.js';
+import {
+  WIKI_VISIBLE,
+  WIKI_CHECK,
+  CHECK_RANGE,
+  CHECK_GROUP,
+  CHECK_TERM,
+  CHECK_CREATED,
+  CHECK_SUBJECT,
+} from '../schema.js';
 import { prepareCached } from '../stmt-cache.js';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import {
@@ -16,12 +24,15 @@ import {
   type RequestContext,
 } from '@hi-harness/contracts';
 import {
+  matchesWikiCheckSubject,
   resolveRecordStreamDomain,
   type ConversationRowQuery,
   type DiagnosticCollection,
   type EventDeliveryMetadata,
   type EventInboxMetadata,
   type RecordBackendReader,
+  type WikiPage,
+  type WikiPageQuery,
   type RecordScope,
   type RecordStreamDomain,
   type ScheduleTiming,
@@ -39,6 +50,8 @@ export type RecordDbResolver = (
 export interface SqliteRecordsReaderOptions {
   readonly recordTable?: string;
   readonly readOnly?: boolean;
+  /** Optional v2 layout hook for a previously materialized agent database. */
+  readonly ensureWikiCheckIndex?: (scope: RecordScope) => Promise<void>;
   readonly serialize?: <T>(op: () => T) => Promise<T>;
 }
 
@@ -1079,48 +1092,105 @@ export function createSqliteRecordsReader(
       return records;
     },
 
-    async wikiPage(
-      scope: RecordScope,
-      query: {
-        type?: string;
-        offset: number;
-        limit: number;
-        superseded: string[];
-        includeCounts?: boolean;
-        /** Only exact, account-local source checks, without counts. */
-        sourceKeys?: readonly string[];
-      },
-    ): Promise<{ ids: string[]; counts: { type: string; count: number }[] }> {
+    async wikiPage(scope: RecordScope, query: WikiPageQuery): Promise<WikiPage> {
       const db = resolveDb(scope, 'main');
       if (!db) return { ids: [], counts: [] };
-      // Keyed separately from the conversation-local recency page. Avoid
-      // scanning old stores before their next writable open installs the index.
-      if (query.sourceKeys) {
-        const exists =
-          table === 'records' &&
-          prepareCached(
-            db,
-            "SELECT 1 FROM sqlite_master WHERE type='index' AND name='records_wiki_source'",
-          ).get();
-        if (!exists || !query.sourceKeys.length || query.type !== 'user')
-          return { ids: [], counts: [] };
-        const ids = prepareCached(
+      let linkedChecks: string[] | undefined;
+      if (query.checks) {
+        if (query.type !== 'user') return { ids: [], counts: [] };
+        const { terms, body, linkedIds, roomTerms: rooms } = query.checks;
+        // Drive the join from the supplied IDs. Before ANALYZE, an IN predicate
+        // can otherwise walk every user memory in the type/date index.
+        linkedChecks = linkedIds.length
+          ? prepareCached(
+              db,
+              `SELECT id FROM (SELECT value AS wanted FROM json_each(?)) AS links
+                CROSS JOIN ${table} WHERE ${OWNER} AND id=links.wanted AND ${WIKI_CHECK}`,
+            )
+              .all(JSON.stringify(linkedIds), ...scopeTuple(scope))
+              .map((row) => String(row['id']))
+          : [];
+        // Opening an old database read-only does not run the v2 write initializer.
+        // Only request it for this agent, and only when its index is missing.
+        const index = prepareCached(
           db,
-          `SELECT id FROM records INDEXED BY records_wiki_source
-          WHERE ${OWNER} AND ${WIKI_VISIBLE} AND json_extract(value,'$.type')='user'
-          AND json_type(value,'$.checkGroup')='text' AND json_type(value,'$.checkScope')='text'
-          AND json_extract(value,'$.checkGroup') IN (SELECT value FROM json_each(?))
+          "SELECT 1 FROM sqlite_master WHERE type='index' AND name='records_wiki_followup'",
+        );
+        if (table === 'records' && !index.get()) await options.ensureWikiCheckIndex?.(scope);
+        const indexed = table === 'records' && index.get();
+        const ids: string[] = [];
+        const keys = (
+          join = '',
+        ) => `SELECT id, ${CHECK_SUBJECT} AS subject, ${CHECK_CREATED} AS created, ${CHECK_GROUP} AS source
+          FROM ${join}records INDEXED BY records_wiki_followup
+          WHERE ${OWNER} AND ${WIKI_CHECK}
           AND id NOT IN (SELECT value FROM json_each(?))
-          ORDER BY json_extract(value,'$.createdAt') DESC,id LIMIT ?`,
-        )
-          .all(
-            ...scopeTuple(scope),
-            JSON.stringify(query.sourceKeys),
-            JSON.stringify(query.superseded),
-            query.limit,
-          )
-          .map((row) => String(row['id']));
-        return { ids, counts: [] };
+          AND coalesce(julianday(json_extract(value,'$.validFrom')) <= julianday(?), 1)
+          AND coalesce(julianday(json_extract(value,'$.validTo')) > julianday(?), 1)`;
+        const now = query.checks.now ?? new Date().toISOString();
+        const args = [...scopeTuple(scope), JSON.stringify(query.superseded), now, now];
+        const lookup = new Set(terms);
+        if (indexed && rooms?.size) {
+          // Drive exact lookups from the same room map used to verify the selected documents.
+          // Keep unkeyed subjects separate so they cannot crowd out an exact code.
+          const offered = JSON.stringify(
+            Object.fromEntries([...rooms].map(([key, terms]) => ['source:' + key, [...terms]])),
+          );
+          const rows = prepareCached(
+            db,
+            `WITH offered AS (
+                 SELECT r.key AS room, t.value AS term
+                 FROM json_each(?) AS r CROSS JOIN json_each(r.value) AS t
+               ), hits AS (
+                 ${keys('offered CROSS JOIN ')}
+                 AND ${CHECK_RANGE}=room AND ${CHECK_TERM}=term ORDER BY created DESC,id LIMIT 128
+               ), other AS (
+                 ${keys()} AND ${CHECK_RANGE} IN (SELECT key FROM json_each(?))
+                    AND ${CHECK_TERM}='' ORDER BY created DESC,id LIMIT 128
+               )
+               SELECT * FROM hits UNION ALL SELECT * FROM other ORDER BY created DESC,id`,
+          ).iterate(offered, ...args, ...args, offered);
+          for (const row of rows) {
+            const subject = String(row['subject']).normalize('NFKC').toLowerCase();
+            if (
+              query.checks.matchesSource &&
+              !query.checks.matchesSource(String(row['source']), subject)
+            )
+              continue;
+            ids.push(String(row['id']));
+            if (ids.length === (query.checks.sourceLimit ?? query.limit)) break;
+          }
+        }
+        if (indexed && terms && body !== undefined) {
+          const local = `${keys()} AND ${CHECK_RANGE}=?`;
+          const params = [...args, 'main:' + query.checks.conversationId];
+          const group = rooms && [...rooms.keys()].some((key) => !key.includes(':'));
+          const limit = ids.length + query.limit;
+          for (const pair of body.matchAll(/(?=([ -~一-鿿]{2}))/g)) lookup.add('@' + pair[1]);
+          // Stream index keys in page order. A substring such as RX42-WEB-1 in
+          // RX42-WEB-10 must not spend a slot before the code boundary check.
+          // Only subjects without an indexable term need a bounded fallback.
+          const rows = prepareCached(
+            db,
+            `WITH keyed AS (
+              ${local} AND ${CHECK_TERM} IN (SELECT value FROM json_each(?))
+                AND instr(?,lower(${CHECK_SUBJECT}))>0
+            ), other AS (
+              ${local} AND ${CHECK_TERM}='' ORDER BY created DESC,id LIMIT 128
+            )
+            SELECT * FROM keyed UNION ALL SELECT * FROM other ORDER BY created DESC,id`,
+          ).iterate(...params, JSON.stringify([...lookup]), body, ...params);
+          for (const row of rows) {
+            if (row['source'] === 'all_groups' && !group) continue;
+            const subject = String(row['subject']).normalize('NFKC').toLowerCase();
+            if (!matchesWikiCheckSubject(subject, body, lookup)) continue;
+            ids.push(String(row['id']));
+            if (ids.length === limit) break;
+          }
+          return { ids, counts: [], linkedChecks };
+        }
+        if (ids.length) return { ids, counts: [], linkedChecks };
+        // Legacy stores and calls without an event retain the original bounded page.
       }
       const visible = `${OWNER} AND ${WIKI_VISIBLE}
         AND id NOT IN (SELECT value FROM json_each(?))`;
@@ -1143,7 +1213,7 @@ export function createSqliteRecordsReader(
       )
         .all(...params, ...(query.type ? [query.type] : []), query.limit, query.offset)
         .map((row) => String(row['id']));
-      return { ids, counts };
+      return { ids, counts, ...(linkedChecks ? { linkedChecks } : {}) };
     },
 
     async searchEvents(

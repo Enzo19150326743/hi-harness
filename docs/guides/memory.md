@@ -30,9 +30,11 @@ Open **Memory → Memory library** to see the result. Forgetting a saved entry r
 
 With local Memory and event processing enabled, a new message from a connected source can help Main answer an earlier question or suggest a next step for a meeting decision. For example, if your interview plan was waiting for an interpreter, a confirmed time slot can make a shorter pilot possible. You do not need a new Goal.
 
-If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. Moving the check to a different group counts as a change even if you keep the same wording. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
+If you change or delete a saved check while a private update is waiting, Main skips the update when it can link it to that outdated check. Moving the same check to another source counts as a change even if you keep the wording. Renaming the group or the saved check keeps the binding. Switching back to an earlier source does not resend its old reminders. If the update is already in the chat, it stays there, but a pending desktop notification can still be stopped.
 
 You can also tell Main how you check a recurring report. For example, “For Harbor bids, always include required first-year fees.” If a new Harbor quote reverses which supplier costs less, Main can privately show the comparison. A routine result or a quote with missing figures should stay quiet.
+
+Suppose you later ask Main to include installation costs as well. When another Harbor quote arrives, Main can use the revised check even if you have worked on other projects since then. It matches project names or codes before looking up saved checks.
 
 Main checks a limited set of direct questions, saved checks and confirmed event notes from the last two weeks. A saved check tied to a verified source can also be found after that window, even in a new Main conversation. Matching context may go to the configured model for routing and a private reply. A shared topic alone is insufficient. The usual notification review still applies. This feature does not poll for news, book a slot, create a document or post to a group.
 

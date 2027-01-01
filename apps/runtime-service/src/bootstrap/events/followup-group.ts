@@ -14,7 +14,12 @@ import {
 import { createPromptService } from '@hi-harness/prompts';
 import { type ConversationContextPort, quotedEventDeliveries } from '@hi-harness/conversations';
 import type { EventBatch, EventDelivery } from '@hi-harness/events';
-import type { SqliteStorageHandle, StorageService, StorageTransaction } from '@hi-harness/storage';
+import {
+  matchesWikiCheckSubject,
+  type SqliteStorageHandle,
+  type StorageService,
+  type StorageTransaction,
+} from '@hi-harness/storage';
 import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 
 // Only body values describe new information. Repeated JSON keys, client details and
@@ -45,7 +50,7 @@ export function matchesSubject(
     const ids = projectCodes(scope);
     if (ids.length === 1) return projectCodes(normalized).includes(ids[0]!);
   }
-  return /^[a-z0-9]+$/.test(scope) ? terms.has(scope) : normalized.includes(scope);
+  return matchesWikiCheckSubject(scope, normalized, terms);
 }
 
 export type InactiveSourceGoal = Pick<

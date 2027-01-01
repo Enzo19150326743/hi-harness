@@ -1,6 +1,7 @@
 export type * from './api.js';
 export {
   conversationMessageKey,
+  matchesWikiCheckSubject,
   HUMAN_TASK_NOTICES_COLLECTION,
   HUMAN_TASK_NOTICES_PENDING_COLLECTION,
   HUMAN_TASK_CREATION_RECEIPTS_COLLECTION,
