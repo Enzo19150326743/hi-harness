@@ -9,6 +9,7 @@ import {
   type MemorySource,
 } from './generation-api.js';
 import {
+  allGroupsOwner,
   conflictDeletionThreshold,
   globalPromotionMinConfidence,
   independentSources,
@@ -360,11 +361,14 @@ function correctionScope(previous?: string, next?: string) {
 }
 
 export function verifiedCheckOwner(doc: MemoryDocument) {
-  if (!doc.checkGroup || doc.checkGroup === 'all_groups') return;
+  const { checkGroup, inheritedCheckBinding } = doc;
+  if (!checkGroup || checkGroup === 'all_groups') return;
   return doc.sources.find(
     (s) =>
       s.followupOwner &&
-      s.followupGroup === doc.checkGroup &&
+      (s.followupGroup === checkGroup ||
+        (inheritedCheckBinding?.group === checkGroup &&
+          inheritedCheckBinding.sourceId === s.sourceId)) &&
       !s.goalId &&
       isTrustedUserSource(s) &&
       s.sourceId.startsWith('message:') &&
@@ -479,7 +483,7 @@ export function planOperation(
     const key = author?.followupGroup;
     const resource = key?.includes(':');
     result.checkGroup =
-      kind === 'all_groups' && author
+      kind === 'all_groups' && author && allGroupsOwner(sources)
         ? 'all_groups'
         : key && kind === (resource ? 'quoted_resource' : 'quoted_group')
           ? key
@@ -695,8 +699,8 @@ export function planOperation(
   if (result.type === 'user' && result.checkGroup === undefined && inheritedGroup !== undefined) {
     result.checkGroup = inheritedGroup;
     if (inheritedGroup && inheritedOwner) {
-      // Carry the verified locator on the correcting author's own evidence.
-      // Never copy the old words or infer an author from the organizer's target.
+      // A correction may quote another room. Preserve that locator verbatim,
+      // and tie the inherited restriction to the correcting author's evidence.
       if (
         sources.some(
           (s) => s.followupOwner !== inheritedOwner || s.goalId || !isTrustedUserSource(s),
@@ -704,11 +708,10 @@ export function planOperation(
       ) {
         result.checkGroup = null;
       } else {
-        result.sources = sources.map((s) =>
-          s.followupGroup === undefined && result.evidence.some((e) => e.sourceId === s.sourceId)
-            ? { ...s, followupGroup: inheritedGroup }
-            : s,
+        const ref = result.evidence.find(
+          (e) => e.quote.trim() && sources.some((s) => s.sourceId === e.sourceId),
         );
+        if (ref) result.inheritedCheckBinding = { group: inheritedGroup, sourceId: ref.sourceId };
       }
     }
   }

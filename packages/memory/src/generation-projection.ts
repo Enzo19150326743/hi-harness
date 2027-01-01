@@ -5,6 +5,7 @@ import {
   type SourceConversation,
 } from '@hi-harness/contracts';
 import type { StorageService, StorageTransaction } from '@hi-harness/storage';
+import { allGroupsOwner } from './confidence.js';
 import type { MemoryService } from './api.js';
 import {
   matchesCheckGroup,
@@ -306,6 +307,8 @@ export function createMemoryGenerationProjection(storage: StorageService, store:
             // A superseded rule may remain in history after losing its project tag.
             if (
               !entry.checkScope ||
+              (entry.checkGroup === 'all_groups' &&
+                allGroupsOwner(entry.sources) !== context.principalId) ||
               entry.sources.some((s) => s.followupOwner && s.followupOwner !== context.principalId)
             )
               continue;

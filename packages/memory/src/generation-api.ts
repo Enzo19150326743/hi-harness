@@ -102,6 +102,8 @@ export interface MemoryDocument extends MemoryCandidate {
   automaticPreference?: AutomaticPreference;
   /** An opaque source key, "all_groups" for group updates only, or null if unresolved. */
   checkGroup?: string | null;
+  /** The corrected check retains its verified source independently of the new message's quote. */
+  inheritedCheckBinding?: { group: string; sourceId: string };
   /** Changes only when a saved check moves between sources, including back to an earlier one. */
   checkBindingRevision?: number;
   /** The user renamed a verified check without editing its criterion. */

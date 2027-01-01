@@ -12,6 +12,7 @@ import {
   batchGroup,
   eventGroup,
   quotedReplies,
+  recallGroup,
 } from '../../apps/runtime-service/dist/bootstrap/events/followup-group.js';
 import { mainEventFollowup } from '../../apps/runtime-service/dist/bootstrap/events/main-followups.js';
 import { compileDecisionContext, compileEventDispatch } from '../../packages/context/dist/index.js';
@@ -320,7 +321,7 @@ async function groupFixture(t, active = false) {
   const doc = await write(1, text, 0.9);
   // A keyword hit for a different lead must not reintroduce a restricted rule.
   const projection = createMemoryGenerationProjection(env.storage, {});
-  const visible = (check, events, principal = context) =>
+  const visible = (check, events, principal = context, options) =>
     projection.filterForConversation(
       principal,
       [
@@ -331,7 +332,8 @@ async function groupFixture(t, active = false) {
         },
       ],
       env.conversation,
-      events && { eventGroup: batchGroup({ batch_id: 'batch', events }, conversationId) },
+      options ??
+        (events && { eventGroup: batchGroup({ batch_id: 'batch', events }, conversationId) }),
     );
   return { env, incoming, group, memory, write, doc, visible };
 }
@@ -396,6 +398,50 @@ test('all groups does not include another principal in the same account', async 
   const other = incoming('other', 'b');
   assert.equal((await visible(shared, [other])).length, 1);
   assert.deepEqual(await visible(shared, [other], { ...context, principalId: 'other' }), []);
+});
+
+test('legacy all-groups rules with no Main owner stay available only for manual lookup', async (t) => {
+  const { env, incoming, memory, doc, visible } = await groupFixture(t);
+  await env.storage.transaction(context, async (tx) => {
+    const row = await tx.get('memory-documents', doc.memoryId);
+    const value = {
+      ...row.value,
+      checkGroup: 'all_groups',
+      sources: row.value.sources.map(({ followupOwner, followupGroup, ...source }) => source),
+    };
+    await tx.put('memory-documents', { id: doc.memoryId, expectedRevision: row.revision, value });
+  });
+  const legacy = await memory.get(context, doc.memoryId);
+  const right = incoming('right');
+  assert.equal((await visible(legacy)).length, 1);
+  for (const who of [context, { ...context, principalId: 'other' }])
+    assert.deepEqual(await visible(legacy, [right], who), []);
+  assert.equal(await updatePreview(env, memory, right).prepare(), undefined);
+});
+
+test('automated Goal reports never use a lookup-only event ID as a source binding', async (t) => {
+  const { env, memory, doc, write, visible } = await groupFixture(t);
+  const verify = async (check) => {
+    assert.equal((await visible(check)).length, 1);
+    for (const goalEventId of ['verified-id', undefined]) {
+      const options = await recallGroup(env.storage, context, {
+        conversation: env.conversation,
+        trigger: { role: 'system', origin: 'session', sourceRef: 'goal:renewals', goalEventId },
+      });
+      assert.deepEqual(await visible(check, undefined, context, options), []);
+    }
+  };
+  await verify(doc);
+  const correction = await write(2, 'Use RX42 active accounts instead.', 0.6, doc, 'conflict');
+  const previous = await memory.get(context, doc.memoryId);
+  assert.equal(previous.confidence.toFixed(2), '0.36');
+  await verify(previous);
+  const unresolved = await write(3, 'Count RX42 seats in that group.', 0.9, correction, 'merge', {
+    kind: 'unresolved',
+    quote: 'that group',
+  });
+  assert.equal(unresolved.checkGroup, null);
+  await verify(unresolved);
 });
 
 test('a tentative conflict stays in the quoted group after confirmation', async (t) => {
@@ -679,7 +725,8 @@ async function projectFixture(t) {
         receivedAt: time,
         text,
         ...(goalId ? { goalId } : {}),
-        ...(binding && { followupGroup: binding, followupOwner: context.principalId }),
+        ...(binding && { followupOwner: context.principalId }),
+        ...(binding && binding !== 'all_groups' && { followupGroup: binding }),
       };
     });
     operations = rows.flatMap(({ scope, edit, skip, content, binding }, i) => {
@@ -693,8 +740,13 @@ async function projectFixture(t) {
           check_scope: scope ?? null,
           ...(binding && {
             check_source: {
-              kind: binding.includes(':') ? 'quoted_resource' : 'quoted_group',
-              quote: 'Only here',
+              kind:
+                binding === 'all_groups'
+                  ? binding
+                  : binding.includes(':')
+                    ? 'quoted_resource'
+                    : 'quoted_group',
+              quote: binding === 'all_groups' ? 'all groups' : 'Only here',
             },
           }),
           content: content ?? text,
@@ -818,6 +870,88 @@ test('Main selects by subject before the check budget and never replays displace
   await memory.remove(context, memoryId, null);
   assert.deepEqual(await route([update]), []);
   assert.equal(await prepare(), undefined);
+});
+
+test('shorter project codes cannot spend the eight slots for an underscore variant', async (t) => {
+  const { send, event, route } = await projectFixture(t);
+  await send([{ key: 'variant', text: 'Check RX42_trial budget.', scope: 'RX42_trial' }]);
+  await send(
+    Array.from({ length: 8 }, (_, i) => ({
+      key: 'short-' + i,
+      text: 'Check RX42 budget item ' + i,
+      scope: 'RX42',
+      age: 60,
+    })),
+  );
+  const hits = await route([event('trial', 'RX42_trial budget changed')]);
+  assert.deepEqual(
+    hits.map((h) => h.messageId),
+    ['variant'],
+  );
+});
+
+test('a direct message cannot spend all-groups slots in a mixed batch', async (t) => {
+  const { env, send, route } = await projectFixture(t);
+  const rule = (scope, age) => ({
+    key: scope,
+    text: 'Check ' + scope + ' in all groups.',
+    scope,
+    age,
+    binding: 'all_groups',
+  });
+  await send([rule('RX42', 300)]);
+  const noise = Array.from({ length: 8 }, (_, i) => rule('YY9' + i, 60));
+  await send(noise);
+  const incoming = groupEvent(env.conversation.conversationId);
+  const dm = incoming('private', 'a', 'work', 'direct');
+  dm.event.body = noise.map((n) => n.scope).join(' ');
+  const room = incoming('room');
+  assert.deepEqual(
+    (await route([dm, room])).map((h) => h.messageId),
+    ['RX42'],
+  );
+});
+
+test('compound codes match inside report punctuation across routing and keyword recall', async (t) => {
+  const { env, memory, send, event, route } = await projectFixture(t);
+  const conversation = env.conversation;
+  const incoming = groupEvent(conversation.conversationId);
+  const update = incoming('report');
+  const binding = eventGroup(update.event);
+  const projection = createMemoryGenerationProjection(env.storage, {});
+  for (const scope of ['NX-71N', 'DX99-2']) {
+    const body = 'report:' + scope + ':12%';
+    const key = 'local-' + scope;
+    await send([{ key, scope, text: 'Compare ' + scope + ' totals.' }]);
+    assert.deepEqual(
+      (await route([event('local', body)])).map((h) => h.messageId),
+      [key],
+    );
+    const room = 'room-' + scope;
+    await send(
+      [{ key: room, scope, binding, text: 'Only here, compare ' + scope + ' totals.' }],
+      'other-main',
+    );
+    update.event.body = body;
+    assert.ok((await route([update])).some((h) => h.messageId === room));
+    const [saved] = await memory.bySource(context, 'message:' + room);
+    const doc = await memory.get(context, saved.memoryId);
+    const item = {
+      memoryId: 'generated:' + doc.memoryId,
+      source: { version: String(doc.revision) },
+      content: doc.content,
+    };
+    for (const suffix of ['', '_trial', '0']) {
+      update.event.body = 'report:' + scope + suffix + ':12%';
+      const options = await recallGroup(env.storage, context, {
+        conversation,
+        trigger: { role: 'system' },
+        eventBatch: { batch_id: 'report', events: [update] },
+      });
+      const hits = await projection.filterForConversation(context, [item], conversation, options);
+      assert.equal(hits.length, suffix ? 0 : 1);
+    }
+  }
 });
 
 test('mixed-language batches bind a check to the event carrying its literal subject', async (t) => {

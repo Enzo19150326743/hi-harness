@@ -126,7 +126,8 @@ async function selectMainInputs(
         key.includes(':') ||
         material.some(
           ({ source, normalized, terms }) =>
-            key === source && matchesSubject(subject, normalized, terms, true),
+            matchesCheckGroup(key, source) &&
+            matchesSubject(subject, normalized, terms, key !== 'all_groups'),
         ),
       terms: [...lookupTerms],
       body: material.map(({ normalized }) => normalized).join('\0'),
@@ -174,7 +175,7 @@ function rankFollowups(
       const resource = input.sourceMains && input.followupGroup?.includes(':');
       if (!resource && scope && !matchesSubject(scope, normalized, terms, !!input.sourceMains))
         continue;
-      const matchedCode = [...identifiers].some((id) => terms.has(id));
+      const matchedCode = [...identifiers].some((id) => matchesSubject(id, normalized, terms));
       if (!input.sourceMains && !matchedCode && [...identifiers].some((id) => /\d/.test(id)))
         continue;
       const score =

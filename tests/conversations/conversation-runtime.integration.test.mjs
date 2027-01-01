@@ -9,6 +9,7 @@ import { openSqliteStorage } from '../../plugins/storage/sqlite/dist/index.js';
 import {
   createConversationService,
   createRuntimeConversationService,
+  readRunEventChecks,
 } from '../../packages/conversations/dist/index.js';
 import { startGateway } from '../../packages/gateway/dist/index.js';
 import { createApplicationHandler } from '../../packages/gateway/dist/routes.js';
@@ -1604,6 +1605,12 @@ for (const [phase, kind, edit, steered = false] of [
   ['review', 'group', 'move', true],
   ['desktop', 'group', 'move', true],
   ['unchanged', 'group', 'keep', true],
+  ['review', 'group', 'move', 'late'],
+  ['desktop', 'group', 'move', 'late'],
+  ['review', 'group', 'return', 'late'],
+  ['desktop', 'group', 'return', 'late'],
+  ['unchanged', 'group', 'keep', 'late'],
+  ['rejected', 'group', 'keep', 'late'],
   ['review', 'group', 'return'],
   ['desktop', 'document', 'return'],
   ['review', 'mail_thread', 'confirm'],
@@ -1613,10 +1620,11 @@ for (const [phase, kind, edit, steered = false] of [
     ['desktop', kind],
   ]),
 ]) {
-  test(`Main rechecks a cited project rule at delivery: ${steered ? 'steered ' : ''}${phase} (${kind ?? 'unbound'}${edit ? ' ' + edit : ''})`, async (t) => {
+  test(`Main rechecks a cited project rule at delivery: ${steered === 'late' ? 'late steer ' : steered ? 'steered ' : ''}${phase} (${kind ?? 'unbound'}${edit ? ' ' + edit : ''})`, async (t) => {
     const storage = await openSqliteStorage({ dataRoot: await directory(t) });
     const runtimes = fakeRuntimes(steered ? { shutdown: 'succeeded' } : {});
     let accepted;
+    let attempt;
     if (steered) {
       const adapter = await runtimes.acquire();
       const capabilities = await adapter.capabilities();
@@ -1625,10 +1633,27 @@ for (const [phase, kind, edit, steered = false] of [
         supportsCurrentRunSteer: true,
         supportsSteer: true,
       });
-      adapter.steer = async (_handle, instruction) => {
+      adapter.steer = async (_handle, instruction, options) => {
         accepted = instruction;
-        return { status: 'accepted' };
+        attempt = options;
+        return { status: steered === 'late' ? 'unknown' : 'accepted' };
       };
+      if (steered === 'late') {
+        adapter.observe = async function* ({ nativeRunId }) {
+          yield { nativeRunId, sequence: 1, type: 'started' };
+          await runtimes.approval.promise;
+          const update = { nativeRunId, type: 'steer_updated', ...attempt };
+          const accepted = { status: 'accepted' };
+          yield { ...update, sequence: 2, attemptId: 'wrong', receipt: accepted };
+          yield {
+            ...update,
+            sequence: 3,
+            receipt: phase === 'rejected' ? { status: 'not_supported' } : accepted,
+          };
+          yield { ...update, sequence: 4, receipt: accepted };
+          yield { nativeRunId, sequence: 5, type: 'terminal', state: 'succeeded' };
+        };
+      }
     }
     const createdAt = new Date(Date.now() - 60000).toISOString();
     const text = kind
@@ -1798,13 +1823,19 @@ for (const [phase, kind, edit, steered = false] of [
       conversationId,
       clientMessageId: 'delivery',
       text: trigger.summary,
-      wake: 'now',
+      wake: phase === 'rejected' ? 'next' : 'now',
       sourceRef: 'event:test',
       trigger: { ...trigger, sourceId: 'test' },
     });
     if (steered) {
       assert.ok(accepted?.includes(text));
       assert.ok(!accepted.includes(memoryId) && !accepted.includes(original.checkGroup));
+      if (steered === 'late') {
+        const pending = await storage.transaction(owner, (tx) =>
+          readRunEventChecks(tx, owner, runtimes.calls[0].runId),
+        );
+        assert.equal(pending, undefined);
+      }
       runtimes.approval.resolve();
     }
     await eventually(
@@ -1819,6 +1850,14 @@ for (const [phase, kind, edit, steered = false] of [
     assert.equal(sent.eventChecks, undefined);
     assert.ok(!sent.instruction.includes(memoryId));
     if (kind) assert.ok(!sent.instruction.includes(original.checkGroup));
+    if (steered === 'late') {
+      const checks = await storage.transaction(owner, (tx) => readRunEventChecks(tx, owner, runId));
+      assert.deepEqual(
+        checks?.map((c) => c.memoryId) ?? [],
+        phase === 'rejected' ? [] : [memoryId],
+      );
+      if (phase === 'rejected') return;
+    }
     const input = {
       reason: 'update',
       evidenceRefs: [phase === 'unrelated' ? 'different' : 'rule'],

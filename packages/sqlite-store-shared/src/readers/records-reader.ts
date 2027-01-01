@@ -1181,8 +1181,13 @@ export function createSqliteRecordsReader(
             SELECT * FROM keyed UNION ALL SELECT * FROM other ORDER BY created DESC,id`,
           ).iterate(...params, JSON.stringify([...lookup]), body, ...params);
           for (const row of rows) {
-            if (row['source'] === 'all_groups' && !group) continue;
             const subject = String(row['subject']).normalize('NFKC').toLowerCase();
+            // Direct messages in a mixed batch cannot spend group-only slots.
+            if (
+              row['source'] === 'all_groups' &&
+              (!group || query.checks.matchesSource?.('all_groups', subject) === false)
+            )
+              continue;
             if (!matchesWikiCheckSubject(subject, body, lookup)) continue;
             ids.push(String(row['id']));
             if (ids.length === limit) break;

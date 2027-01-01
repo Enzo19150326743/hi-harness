@@ -48,7 +48,7 @@ export function matchesSubject(
 ) {
   if (bound) {
     const ids = projectCodes(scope);
-    if (ids.length === 1) return projectCodes(normalized).includes(ids[0]!);
+    if (ids.length === 1) return matchesWikiCheckSubject(ids[0]!, normalized, terms);
   }
   return matchesWikiCheckSubject(scope, normalized, terms);
 }
@@ -376,8 +376,9 @@ export async function recallGroup(
           )),
     };
   }
-  if ((conversation.purpose ?? 'main') !== 'main' || trigger.role !== 'user' || trigger.origin)
-    return;
+  if ((conversation.purpose ?? 'main') !== 'main') return;
+  // A Goal report's event ID is a lookup reference, not a verified source for this turn.
+  if (trigger.role !== 'user' || trigger.origin) return { eventGroup: null };
   if (trigger.eventReference && (trigger.quote || !trigger.eventReference.decisionBatchId))
     return { eventGroup: null };
   if (!trigger.eventReference && trigger.quote?.role !== 'assistant') return;

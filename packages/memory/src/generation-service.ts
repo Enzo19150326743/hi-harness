@@ -49,6 +49,7 @@ import {
   type EvaluatedPreference,
 } from './preference-policy.js';
 import {
+  allGroupsOwner,
   conflictDeletionThreshold,
   globalPromotionMinConfidence,
   meetsGlobalPromotionThreshold,
@@ -1334,6 +1335,8 @@ export function createMemoryService(
             if (!memory.checkScope) continue;
             for (const ref of memory.evidence) covered.add(ref.sourceId);
             const group = memory.checkGroup;
+            if (group === 'all_groups' && allGroupsOwner(memory.sources) !== context.principalId)
+              continue;
             if (source && group !== null)
               checks.push({
                 ...(group ? { followupGroup: group } : {}),

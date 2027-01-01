@@ -154,20 +154,22 @@ export function restoredHistory(
   // Accepted additions and held facts do not have their own Run. Restore them
   // together in message order so an earlier steer cannot override a correction.
   const updates: MessageView[] = [];
-  const reports = new Map<string, MessageView>();
+  const messages = new Map<string, MessageView>();
   for (const m of handoffs?.messages ?? []) {
+    messages.set(m.messageId, m);
     if (m.steering) {
       if (m.steering.receipt.status === 'accepted') updates.push(m);
     } else if (m.origin === 'session' && m.role === 'system') {
       if (handoffs?.held.has(m.messageId)) updates.push(m);
-      else if (m.sourceRef?.startsWith('goal:')) reports.set(m.messageId, m);
     }
   }
   let cursor = 0;
-  function addUpdates(index: number, through?: string) {
+  function addUpdates(index: number, trigger?: MessageView, startedAt?: string) {
     while (cursor < updates.length) {
       const m = updates[cursor]!;
-      if (through && m.createdAt > through) break;
+      // A queued trigger can start after a later correction. Only older transcripts
+      // without a matching trigger need the run timestamp as a fallback.
+      if (trigger ? m.seq > trigger.seq : startedAt && m.createdAt > startedAt) break;
       cursor++;
       const human = m.role === 'user' && !m.origin;
       const source = human
@@ -191,11 +193,15 @@ export function restoredHistory(
     }
   }
   ordered.forEach((run, index) => {
-    addUpdates(index, run.startedAt);
+    const trigger = run.messages[0] && messages.get(run.messages[0].id);
+    addUpdates(index, trigger, run.startedAt);
     const recent = index >= recentFrom;
     const report =
-      run.trigger.kind === 'session' && run.messages[0]
-        ? reports.get(run.messages[0].id)
+      run.trigger.kind === 'session' &&
+      trigger?.origin === 'session' &&
+      trigger.role === 'system' &&
+      trigger.sourceRef?.startsWith('goal:')
+        ? trigger
         : undefined;
     lines.push({
       run: index,

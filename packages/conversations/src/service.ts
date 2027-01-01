@@ -62,6 +62,7 @@ import type {
   ConversationRunUpdate,
   SidechatTitleInput,
 } from './ports.js';
+import { acceptRunEventChecks } from './native-record.js';
 import { getRunBodies, getRunDetail, getRunDetails, putRunDetail } from './run-details.js';
 import {
   saveConversationArtifacts,
@@ -97,6 +98,7 @@ import {
   activeSteeringCollection,
   ConversationRows,
   type ActiveSteering,
+  type Steering,
   type Control,
   type Delivery,
   type Work,
@@ -926,12 +928,14 @@ export function createManagedConversationService(
     conversationId: string,
     requestKey: string,
     attemptId: string,
+    checks?: Steering['pendingEventChecks'],
   ) {
     return transaction(context, async (state) => {
       const steering = await state.get('conversation-steering', requestKey);
       if (steering?.phase !== 'pending') return false;
       steering.phase = 'sending';
       steering.attemptId = attemptId;
+      if (checks?.length) steering.pendingEventChecks = checks;
       if (steering.runId) {
         const [steeredWork] = await state.work({ runIds: [steering.runId], limit: 1 });
         if (steeredWork) {
@@ -1039,6 +1043,16 @@ export function createManagedConversationService(
         : receipt.status === 'not_supported'
           ? 'not_delivered'
           : 'unknown';
+    if (steering.pendingEventChecks && receipt.status !== 'unknown') {
+      if (receipt.status === 'accepted' && !receipt.disposition)
+        await acceptRunEventChecks(
+          state.tx,
+          steering.principalId,
+          input.runId,
+          steering.pendingEventChecks,
+        );
+      delete steering.pendingEventChecks;
+    }
     if (!recovering) await state.tx.delete(activeSteeringCollection, requestKey);
     const delivery = await state.get('conversation-deliveries', requestKey);
     if (delivery) delivery.receipt = receipt;
@@ -3512,7 +3526,15 @@ export function createManagedConversationService(
               )
                 throw new ApplicationError('conflict', 'Context owner mismatch');
               stage = 'persisting steering attempt';
-              if (!(await markSending(context, input.conversationId, requestKey, attemptId)))
+              if (
+                !(await markSending(
+                  context,
+                  input.conversationId,
+                  requestKey,
+                  attemptId,
+                  pack?.eventChecks,
+                ))
+              )
                 return;
               dispatched = true;
               stage = '调用执行控制';

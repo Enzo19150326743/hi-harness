@@ -74,24 +74,7 @@ import {
 import { createNativeImagePages } from './native-image-pages.js';
 import { goalTaskRevision } from './work-requests.js';
 import type { Work } from './conversation-rows.js';
-
-/** Native ledger: idempotency and binding. The Run body has one copy in `conversation-run-details`. */
-interface NativeRecord {
-  transcript?: TranscriptBinding;
-  principalId: string;
-  /** The host-selected workspace for this run. Never serialized into a chat snapshot. */
-  artifactRoot?: string;
-  requestHash: string;
-  binding: ConversationRunUpdate['binding'];
-  /** Native text item → recorded message id, so replace/append updates one message. */
-  items: Record<string, string>;
-  followupDraftIds?: readonly string[];
-  eventChecks?: ContextPack['eventChecks'];
-  backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
-  memoryContext?: MemoryContextWindow;
-  isolatedBackground?: true;
-  compactionCount?: number;
-}
+import { nativeRecords as records, type NativeRecord } from './native-record.js';
 
 /** Last known-sent input within an active Run, not proof that its work has completed. */
 interface PendingContext {
@@ -137,7 +120,6 @@ interface LiveSession {
   memoryContext?: MemoryContextWindow;
   pendingContext?: PendingContext;
 }
-const records = 'conversation-runs';
 const budgetFeedback = 'conversation-budget-feedback';
 const memoryContextCollection = 'conversation-memory-context';
 
@@ -182,16 +164,6 @@ function rejectedBeforeStart({ events }: ConversationRunDetail) {
     last.failureReason === 'runtime_rejected' &&
     !events.some((event) => event.nativeRunId)
   );
-}
-
-/** Read the bounded evidence stored with the run, even after its frozen request is retired. */
-export async function readRunEventChecks(
-  tx: StorageTransaction,
-  context: RequestContext,
-  runId: string,
-) {
-  const record = await tx.get<NativeRecord>(records, runId);
-  return record?.value.principalId === context.principalId ? record.value.eventChecks : undefined;
 }
 
 async function readRun(tx: StorageTransaction, context: RequestContext, runId: string) {
@@ -1743,25 +1715,6 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         // A thrown transport call is uncertain; never advance or retain its diff baseline.
         invalidate();
         throw error;
-      }
-      // A later delivery can contribute a different check to the same run.
-      // Keep accepted evidence even if the run ends during prompt accounting.
-      const checks = pack?.eventChecks;
-      if (receipt.status === 'accepted' && !receipt.disposition && checks?.length) {
-        await options.storage.transaction(context, async (tx) => {
-          const record = await tx.get<NativeRecord>(records, runId);
-          if (!record || record.value.principalId !== context.principalId) return;
-          const previous = record.value.eventChecks ?? [];
-          const added = checks.filter(
-            (check) => !previous.some((old) => old.deliveryId === check.deliveryId),
-          );
-          if (!added.length) return;
-          await tx.put(records, {
-            id: runId,
-            expectedRevision: record.revision,
-            value: { ...record.value, eventChecks: [...previous, ...added] },
-          });
-        });
       }
       if (receipt.status === 'accepted' && !receipt.disposition)
         await options.modelUsage?.capturePrompt(

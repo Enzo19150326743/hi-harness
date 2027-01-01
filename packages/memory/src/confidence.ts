@@ -39,6 +39,22 @@ export function isTrustedUserSource(source: MemorySource) {
   );
 }
 
+/** Only direct Main evidence can authorize automatic reuse across groups. */
+export function allGroupsOwner(sources: readonly MemorySource[]) {
+  const owner = sources[0]?.followupOwner;
+  if (
+    owner &&
+    sources.every(
+      (s) =>
+        s.followupOwner === owner &&
+        !s.goalId &&
+        s.sourceId.startsWith('message:') &&
+        isTrustedUserSource(s),
+    )
+  )
+    return owner;
+}
+
 function sourceKeys(source: MemorySource) {
   const keys = [source.sourceId, source.text.trim()];
   if (source.sourceRef) keys.push(source.sourceRef);

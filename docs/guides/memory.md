@@ -40,6 +40,8 @@ Main checks a limited set of direct questions, saved checks and confirmed event 
 
 To limit a check to one group, quote a Main Chat update from that group and say which check belongs there. For example, “Only in this group, include installation in Harbor bid comparisons.” Main can reuse the group behind that update without asking you to select it again. A group rename keeps the link. Another group with the same name does not match. If you correct the check using a shorter project name, Main keeps the group restriction when the project code is unambiguous. A reminder that combines several updates can establish a group only when the delivered content points to one source.
 
+If you correct a check for the same project while quoting another group, the original group still applies unless you change the restriction. To apply a check to all groups, ask in Main chat. Only your own verified instructions can enable that option. A Goal report can include an event ID for lookup, but that ID alone cannot activate a group check.
+
 You can also follow up on an event from Activity. For example, “Only on this document, flag changes to the Harbor delivery date.” A channel can identify a document, an email or a thread. If it only identifies one email, a later email with the same subject is not a match.
 
 When you select an event with a saved decision, Main receives its original text and event ID alongside the earlier decision requests. Even if two groups have the same name and post identical messages, the selection identifies one event.

@@ -35,15 +35,21 @@ const owner = {
   traceId: 'test',
 };
 
-for (const [kind, correction] of [
+for (const [kind, correction, quote] of [
   ['group'],
   ['document'],
   ['mail_thread'],
   ['mail'],
   ['group', 0.6],
   ['group', 0.9],
+  ...[0.6, 0.9].flatMap((confidence) => [
+    ['group', confidence, 'other'],
+    ['group', confidence, 'unverified'],
+  ]),
 ]) {
-  const label = correction ? ' corrected at ' + correction : '';
+  const label = correction
+    ? ' corrected at ' + correction + (quote ? ' quoting ' + quote : '')
+    : '';
   const name = 'a pinned ' + kind + ' check' + label + ' survives a cold reopen after Main changes';
   test(name, async (t) => {
     const dataRoot = await testDirectory('pinned-');
@@ -164,6 +170,7 @@ for (const [kind, correction] of [
       );
       await worker.close();
       if (correction) {
+        const other = quote === 'other' ? eventGroup(event('quoted', 'Other', 'other')) : null;
         const correct = async (action, content, confidence) => {
           const path = check.memoryId.replaceAll(':', '-') + '.md';
           const at = new Date(Date.now() + (action === 'conflict' ? 1 : 2)).toISOString();
@@ -171,6 +178,7 @@ for (const [kind, correction] of [
             sourceTime: at,
             receivedAt: at,
             followupOwner: owner.principalId,
+            ...(action === 'conflict' && quote && { followupGroup: other }),
             conversationId: conversation.conversationId,
           });
           ref = source.sourceId;
@@ -198,13 +206,23 @@ for (const [kind, correction] of [
           assert.equal(check.checkGroup, locator);
         };
         await correct('conflict', 'For RX42, check shipping instead.', correction);
+        if (quote) assert.equal(check.sources[0].followupGroup, other);
+        const select = () => {
+          const update = event('probe');
+          update.timestamp = new Date(Date.now() + 10000).toISOString();
+          return mainEventFollowup(memory.recentFollowupSources, owner, {
+            conversation: { purpose: 'main', conversationId: 'new-main' },
+            eventBatch: {
+              batch_id: 'probe',
+              events: [{ event: update, decision_result: { tag: 'do' } }],
+            },
+          });
+        };
         if (correction === 0.6) {
-          assert.deepEqual(
-            await memory.recentFollowupSources(owner, 'new-main', { sourceKeys: [locator] }),
-            [],
-          );
+          assert.equal(await select(), undefined);
           await correct('merge', 'Yes, include shipping for RX42.', 0.9);
         }
+        assert.match((await select())?.reminder, /shipping/);
       }
       // Move the rule off the first recency page without retaining unrelated questions.
       await storage.transaction(owner, async (tx) => {

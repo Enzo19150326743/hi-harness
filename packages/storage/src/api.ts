@@ -266,13 +266,22 @@ export function matchesWikiCheckSubject(
   normalized: string,
   terms: ReadonlySet<string>,
 ) {
-  if (/^[a-z0-9]+$/.test(scope)) return terms.has(scope);
-  if (!/^\w+(?:[.:/-]\w+)+$/.test(scope) || !/[a-z]/.test(scope) || !/[0-9]/.test(scope))
-    return normalized.includes(scope);
-  // A longer code can precede a valid occurrence in the same message.
+  const word = /^[a-z0-9]+$/.test(scope);
+  if (word && !terms.has(scope)) return false;
+  const code = /^\w+(?:[.:/-]\w+)*$/.test(scope) && /[a-z]/.test(scope) && /[0-9]/.test(scope);
+  if (!word && !code) return normalized.includes(scope);
+  // Tokenization also returns components of RX42_trial. Check the original
+  // text, allowing report:DX99-2:12% but keeping RX42-WEST intact.
   for (let at = normalized.indexOf(scope); at >= 0; at = normalized.indexOf(scope, at + 1)) {
-    if (!/\w/.test(normalized.charAt(at - 1)) && !/\w/.test(normalized.charAt(at + scope.length)))
-      return true;
+    const end = at + scope.length;
+    if (/\w/.test(normalized.charAt(at - 1)) || /\w/.test(normalized.charAt(end))) continue;
+    if (
+      code &&
+      (/\w-$/.test(normalized.slice(Math.max(0, at - 2), at)) ||
+        /^-\w/.test(normalized.slice(end, end + 2)))
+    )
+      continue;
+    return true;
   }
   return false;
 }

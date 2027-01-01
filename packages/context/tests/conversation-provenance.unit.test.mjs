@@ -161,6 +161,36 @@ test('steering labels keep the original Run initiator separate from the arriving
   }
 });
 
+test('a held correction follows the queued trigger even when the run starts later', async () => {
+  const { restoredHistory } = await import('../dist/index.js');
+  const original = {
+    ...trigger,
+    messageId: 'report',
+    role: 'system',
+    origin: 'session',
+    text: 'ORIGINAL',
+  };
+  const held = { ...original, messageId: 'change', seq: 2, text: 'CORRECTION' };
+  const run = {
+    startedAt: '2026-11-01T00:00:15Z',
+    trigger: { kind: 'session', summary: 'Report' },
+    status: 'succeeded',
+    messages: [
+      {
+        id: original.messageId,
+        role: 'user',
+        origin: { kind: 'session' },
+        content: [{ type: 'text', text: original.text }],
+      },
+    ],
+  };
+  const history = restoredHistory([run], undefined, {
+    messages: [original, held],
+    held: new Set([held.messageId]),
+  });
+  assert.match(history, /ORIGINAL[\s\S]*CORRECTION/);
+});
+
 test('restored history keeps the last five loops whole, then human messages, within budget', async () => {
   const { restoredHistory } = await import('../dist/index.js');
   const run = (i, kind = 'human', reply = 'r' + i) => ({

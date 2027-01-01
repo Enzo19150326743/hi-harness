@@ -1,5 +1,6 @@
 import type {
   BackgroundRunPolicy,
+  ContextPack,
   ConversationBinding,
   ConversationChange,
   ConversationView,
@@ -27,6 +28,8 @@ export type Steering = {
   runId?: string;
   phase?: SteerDeliveryPhase;
   attemptId?: string;
+  /** Retained only while this run, message and attempt await a definitive receipt. */
+  pendingEventChecks?: ContextPack['eventChecks'];
 };
 export type Delivery = {
   fingerprint: string;

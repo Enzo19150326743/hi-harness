@@ -511,7 +511,11 @@ test('edits and replacements preserve the restriction until the user changes it'
   assert.equal(replaced.removals[0].memoryId, old.memoryId);
   assert.equal(replaced.addition.checkGroup, 'room-a');
   const broaden = makeSource('Count RX42 fees in all groups.', undefined, 'message:3');
-  assert.equal(planCheck([broaden], allGroups, { old }).changes[0].checkGroup, 'all_groups');
+  assert.equal(planCheck([broaden], allGroups).addition.checkGroup, null);
+  assert.equal(planCheck([broaden], allGroups, { old }).changes[0].checkGroup, null);
+  const direct = { ...broaden, followupOwner: 'alice' };
+  const owned = planCheck([{ ...check, followupOwner: 'alice' }], thisGroup).addition;
+  assert.equal(planCheck([direct], allGroups, { old: owned }).changes[0].checkGroup, 'all_groups');
   const event = { ...broaden, role: 'event', origin: 'event' };
   assert.deepEqual(planCheck([event], allGroups, { old }).changes, []);
 });
@@ -561,8 +565,10 @@ test('a conflict cannot borrow a verified source from another principal or inven
     assert.equal(denied.sources[0].followupGroup, undefined);
   }
   const corrected = replace('alice');
-  assert.deepEqual(corrected.sources, [
-    { ...correction, followupOwner: 'alice', followupGroup: 'room-a' },
-  ]);
+  assert.deepEqual(corrected.sources, [{ ...correction, followupOwner: 'alice' }]);
+  assert.deepEqual(corrected.inheritedCheckBinding, {
+    group: 'room-a',
+    sourceId: correction.sourceId,
+  });
   assert.deepEqual(corrected.evidence, [{ sourceId: correction.sourceId, quote: correction.text }]);
 });
