@@ -84,7 +84,7 @@ Goal 会话只在本轮由用户直接发起时使用 speak、问卷或表单。
 
 桌面草稿入口通过 Vite 读取包内的 `templates/` 源文件，开发热更新可以直接解析这些模板。服务端渲染继续读取构建时复制到 `dist/templates/` 的资源。
 
-手动创建目标的入口在宿主渲染 `goal.draft-create`。桌面向 Runtime 读取继续和编辑目标的草稿，用户可在发送前编辑。继续与编辑草稿包含当前目标编号和范围，以便主聊核对同一个目标。活动记录的「加以关注」使用 goal.draft-attention@1.2.0，在用户选择目标并确认后发送到主聊。请求说明用户希望强化类似事件的提醒，由 Agent 基于当时完整的 Decision 判断上下文分析事件与目标的关系，将信息来源、形式和关键含义融入 description。界面展示这段请求和判断原文引用；主聊执行时加载该次判断的全部原始请求。
+手动创建目标的入口在宿主渲染 `goal.draft-create`。桌面向 Runtime 读取继续和编辑目标的草稿，用户可在发送前编辑。继续与编辑草稿包含当前目标编号和范围，以便主聊核对同一个目标。活动记录的「加以关注」使用 goal.draft-attention@1.2.0，在用户选择目标并确认后发送到主聊。请求说明用户希望强化类似事件的提醒，由 Agent 基于当时完整的 Decision 判断上下文分析事件与目标的关系，将信息来源、形式和关键含义融入 description。界面展示这段请求和判断原文引用；主聊执行时通过 `conversation.event-reference@1.0.0` 分开呈现用户点选的原始事件与该次判断的全部历史请求，用户输入与记忆查询保留原文。
 
 Decision 保持 decision.role@1.1.0、decision.criteria@1.0.0、decision.events@1.6.0 与 decision.main-event@1.2.0；本次协同改动不扩写判断规则。只依据候选目标的 description 与 progress，标题用于识别，rules、doneWhen 与 Todo 不进入判断材料。职责描述的生成与维护归 hh-goal/start，执行和授权边界归 advance；模型行为另做真实验收。
 

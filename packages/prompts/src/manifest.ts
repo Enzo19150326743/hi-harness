@@ -746,6 +746,13 @@ export const promptManifest = [
     variables: ['checks', 'evidence'],
   },
   {
+    id: 'conversation.event-reference',
+    version: '1.0.0',
+    status: 'draft',
+    templatePath: 'templates/conversation/event-reference.v1.md',
+    variables: ['original', 'requests'],
+  },
+  {
     id: 'conversation.events',
     version: '1.3.0',
     status: 'draft',

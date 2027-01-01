@@ -237,6 +237,8 @@ export function withEventContext(
       const reference = input.trigger.eventReference;
       const source = input.inputTrigger ?? input.runTrigger;
       let cited: import('@hi-harness/contracts').DecidedEventsBatch | undefined;
+      let historical: string | undefined;
+      let dedicated = false;
       if (reference?.decisionBatchId) {
         const request = await events()?.getRequest(
           context,
@@ -251,18 +253,12 @@ export function withEventContext(
             : undefined,
         );
         if (!request) throw new ApplicationError('not_found', 'Decision request not found');
-        if (request.dispatchEvent)
-          cited = { batch_id: reference.decisionBatchId, events: [request.dispatchEvent] };
-        const bodies = [request.body, ...(request.additionalBodies ?? [])];
-        const original = bodies.map((body, index) => `第 ${index + 1} 批\n${body}`).join('\n\n');
-        const trigger = { ...input.trigger, text: `${input.trigger.text}\n\n${original}` };
-        input = {
-          ...input,
-          trigger,
-          messages: input.messages.map((message) =>
-            message.messageId === trigger.messageId ? trigger : message,
-          ),
-        };
+        const selected = request.dispatchEvent ?? request.decisionEvent;
+        if (selected) cited = { batch_id: reference.decisionBatchId, events: [selected] };
+        dedicated = !!request.decisionEvent;
+        historical = [request.body, ...(request.additionalBodies ?? [])]
+          .map((body, index) => `第 ${index + 1} 批\n${body}`)
+          .join('\n\n');
       }
       const goal = input.conversation.purpose === 'goal';
       async function targetBatch(id: string) {
@@ -340,7 +336,30 @@ export function withEventContext(
       for (const item of messages ?? []) if (item.batch) batches.push(item.batch);
       const projection =
         input.eventPaging && batches.length ? renderEventBatches(batches, goal) : undefined;
-      function compile(rendered?: typeof projection) {
+      async function compile(rendered?: typeof projection) {
+        // Keep retrieval keyed to what the user typed. A dedicated Decision may have
+        // seen a preview, so include the selected body, never the other candidates.
+        let eventCitation: string | undefined;
+        if (historical !== undefined) {
+          const original =
+            cited && reference
+              ? dedicated && !rendered?.partial
+                ? JSON.stringify({
+                    eventId: reference.eventId,
+                    body: cited.events[0]!.event.body,
+                  }).replaceAll('<', '\\u003c')
+                : JSON.stringify({ eventId: reference.eventId })
+              : '';
+          const prompt = await createPromptService().render({
+            id: 'conversation.event-reference',
+            version: '1.0.0',
+            variables: {
+              original,
+              requests: historical.replace(/<(\/?system-reminder)(?=[\s>])/gi, '&lt;$1'),
+            },
+          });
+          eventCitation = `<system-reminder>\n${prompt.text.trim()}\n</system-reminder>`;
+        }
         let index = eventBatch ? 1 : 0;
         return compiler.compile(context, {
           ...input,
@@ -355,7 +374,10 @@ export function withEventContext(
               }
             : {}),
           // A citation is external evidence, never a new delivery, recall trigger or schedule.
-          ...(cited ? { eventBatchText: rendered?.texts[0] ?? JSON.stringify(cited) } : {}),
+          ...(eventCitation && { eventCitation }),
+          ...(cited && (!dedicated || rendered?.partial)
+            ? { eventBatchText: rendered?.texts[0] ?? JSON.stringify(cited) }
+            : {}),
           ...(eventBatch && source?.kind === 'event'
             ? {
                 trigger: { ...input.trigger, text: source.summary },

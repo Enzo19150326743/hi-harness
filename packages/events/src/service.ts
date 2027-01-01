@@ -151,18 +151,23 @@ export function createEventService(rawDeps: EventDependencies): EventService {
         if (!event) return null;
         assertCurrentEvent(event);
         const batchId = requestedBatchId ?? event.evaluation?.batchId;
-        let dispatchEvent: DecidedEventsBatch['events'][number] | undefined;
+        let selected: DecidedEventsBatch['events'][number] | undefined;
+        let dispatch = false;
         if (requestedBatchId) {
           const batch = (await tx.get<EventBatch>('event_batches', requestedBatchId))?.value;
           if (
-            !batch?.input?.events.some(
+            event.eventId !== eventId ||
+            eventIdFromRequestId(event.received.event.request_id) !== eventId ||
+            batch?.input?.batch_id !== requestedBatchId ||
+            !batch.input.events.some(
               ({ event: candidate }) => candidate.request_id === event.received.event.request_id,
             )
           )
             return null;
           // Reuse this immutable snapshot. The dispatcher's temporary source file is gone.
-          if (mainConversationId && batch.dispatch)
-            dispatchEvent = batch.result?.events.find(
+          dispatch = !!batch.dispatch;
+          if (mainConversationId && batch.result?.batch_id === requestedBatchId)
+            selected = batch.result.events.find(
               ({ event: candidate, decision_result: { target } }) =>
                 candidate.request_id === event.received.event.request_id &&
                 target.type === 'main_session' &&
@@ -172,7 +177,10 @@ export function createEventService(rawDeps: EventDependencies): EventService {
         if (!batchId) return null;
         const request = (await tx.get<DecisionRequest>('event_requests', batchId))?.value;
         if (!request) return null;
-        return dispatchEvent ? { ...request, dispatchEvent } : request;
+        if (!selected) return request;
+        return dispatch
+          ? { ...request, dispatchEvent: selected }
+          : { ...request, decisionEvent: selected };
       }),
     getDelivery: (context, deliveryId) =>
       deps.storage.transaction(

@@ -42,6 +42,8 @@ To limit a check to one group, quote a Main Chat update from that group and say 
 
 You can also follow up on an event from Activity. For example, “Only on this document, flag changes to the Harbor delivery date.” A channel can identify a document, an email or a thread. If it only identifies one email, a later email with the same subject is not a match.
 
+When you select an event with a saved decision, Main receives its original text and event ID alongside the earlier decision requests. Even if two groups have the same name and post identical messages, the selection identifies one event.
+
 Quoting alone does not limit a check. If a source restriction is recognized but the source cannot be verified, the saved check stays out of automatic follow-ups. An inactive Goal in the original or current Main conversation also stops a matching source check when it can be identified by its title or a distinct project code. Older checks without a saved source keep their previous behavior. You can still look up your own notes directly.
 
 ## See which memories were recalled

@@ -139,6 +139,8 @@ export interface ConversationContextPort {
       eventPaging?: boolean;
       /** Rendered together with held deliveries; the original batch remains available to host services. */
       eventBatchText?: string;
+      /** Host-framed source evidence for this user input only. */
+      eventCitation?: string;
       runTrigger?: RunTrigger;
       /** Trusted source of the newly arriving input, independent of the active Run. */
       inputTrigger?: RunTrigger;

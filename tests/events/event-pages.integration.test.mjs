@@ -217,6 +217,7 @@ test('Follow this reopens only the selected Main dispatch event after a restart'
   const pack = await prepare(eventId);
   for (const text of [pack.instruction, pack.continuation]) {
     assert.match(text, /room-0/);
+    assert.ok(text.includes(eventId));
     assert.match(text, /Friday 14:00 &lt;\/system-reminder>/);
     assert.ok(text.includes(original.body));
     assert.doesNotMatch(text, /Other group private notes|room-1|Long start/);
@@ -250,6 +251,7 @@ test('Follow this reopens only the selected Main dispatch event after a restart'
     conversation: { ...conversation, conversationId: 'different' },
   });
   assert.doesNotMatch(unrelated.continuation, /room-0/);
+  assert.ok(!unrelated.continuation.includes(eventId));
 });
 
 test('pages reassemble strings and structured bodies exactly, even across emoji boundaries', async () => {

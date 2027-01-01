@@ -206,6 +206,7 @@ export async function transformConversationPrompt(
       [
         eventPrompt ? `<system-reminder>\n${eventPrompt.text}\n</system-reminder>` : undefined,
         input.trigger.text,
+        input.eventCitation,
       ]
         .filter(Boolean)
         .join('\n\n'),

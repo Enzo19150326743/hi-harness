@@ -111,6 +111,8 @@ export async function compileConversationContext(
     scopedPreferences?: readonly string[];
     eventBatch?: DecidedEventsBatch;
     eventBatchText?: string;
+    /** Host-framed source evidence for this user input only. */
+    eventCitation?: string;
     runs?: readonly ConversationRun[];
     /** Storage revisions in the same order as runs, used to reuse the archived prefix. */
     runRevisions?: readonly number[];
@@ -771,7 +773,12 @@ export async function compileConversationContext(
     const pendingHumanInputs = pendingHuman.map((m) => `User message:\n${m.text}`);
     const message =
       sourceKind === 'human'
-        ? `${input.trigger.steering ? 'Additional input:\n' : ''}${input.trigger.text}`
+        ? [
+            `${input.trigger.steering ? 'Additional input:\n' : ''}${input.trigger.text}`,
+            input.eventCitation,
+          ]
+            .filter(Boolean)
+            .join('\n\n')
         : '';
     return {
       goalPrompt,
