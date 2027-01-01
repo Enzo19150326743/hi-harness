@@ -122,6 +122,8 @@ export interface ConversationContextPort {
       previousMemoryContext?: readonly string[];
       /** Persisted conversation-level sliding window of recently injected memories. */
       previousMemoryContextWindow?: MemoryContextWindow;
+      /** Direct Main requests require a receipt in this context. Null means a cold start. */
+      memoryEpoch?: string | null;
       /** A brief steering notice was already accepted into this Run's current native context. */
       steeringNoticeSent?: boolean;
       /** Last confirmed budget feedback state within the active Run; absent after context loss. */

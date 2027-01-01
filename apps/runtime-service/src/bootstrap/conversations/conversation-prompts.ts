@@ -159,6 +159,7 @@ export async function transformConversationPrompt(
         excludeMemoryIds,
         ...(recent ? { context: recent } : {}),
         ...(previousMemory ? { previous: previousMemory } : {}),
+        ...(input.memoryEpoch !== undefined ? { memoryEpoch: input.memoryEpoch } : {}),
         ...(memory.assessor ? { assessor: memory.assessor } : {}),
         ...(memory.recalledTags
           ? {
@@ -270,6 +271,9 @@ export async function transformConversationPrompt(
     ...pack,
     ...(nextHashes ? { memoryContext: nextHashes, initialMemoryContext: nextHashes } : {}),
     ...(nextWindow ? { memoryContextWindow: nextWindow } : {}),
+    ...(injection.requiredMemoryEpoch
+      ? { requiredMemoryEpoch: injection.requiredMemoryEpoch }
+      : {}),
     ...(injection.recalledMemories.length ? { recalledMemories: injection.recalledMemories } : {}),
     ...(injection.initialRecalledMemories.length
       ? { initialRecalledMemories: injection.initialRecalledMemories }

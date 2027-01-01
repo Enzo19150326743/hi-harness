@@ -178,6 +178,7 @@ function normalizePreviousWindow(
       deduped.set(key, {
         hash: entry.hash,
         ...(entry.local ? { local: entry.local } : {}),
+        ...(entry.memoryEpoch ? { memoryEpoch: entry.memoryEpoch } : {}),
         turn: Math.floor(entry.turn),
         injectedAt: typeof entry.injectedAt === 'string' ? entry.injectedAt : '',
       });
@@ -258,6 +259,7 @@ export async function compileMemoryInjection(
     /** Memory IDs already resident in USER.md for this turn; excluded before assessment and TopK. */
     excludeMemoryIds?: ReadonlySet<string>;
     previous?: readonly string[] | MemoryContextWindow;
+    memoryEpoch?: string | null;
     windowTurns?: number;
     windowMs?: number;
     assessor?: MemoryContextAssessor;
@@ -269,6 +271,7 @@ export async function compileMemoryInjection(
   text: string;
   hashes: readonly string[];
   window: MemoryContextWindow;
+  requiredMemoryEpoch?: string;
   initialText: string;
   initialHashes: readonly string[];
   recalledMemories: readonly RecalledMemorySummary[];
@@ -288,7 +291,13 @@ export async function compileMemoryInjection(
     hasNowMs ? nowMs : undefined,
     windowMs,
   );
-  const activeHashes = new Set(activeEntries.map((entry) => entry.hash));
+  // Retain the full window for revision history and automatic work. Only evidence
+  // received by this native context can satisfy a direct Main request.
+  const covered =
+    input.memoryEpoch === undefined
+      ? activeEntries
+      : activeEntries.filter((entry) => entry.memoryEpoch === input.memoryEpoch);
+  const activeHashes = new Set(covered.map((entry) => entry.hash));
   const statuses = input.recalls.map(({ source, partial, reason }) => ({
     source,
     partial,
@@ -578,6 +587,9 @@ export async function compileMemoryInjection(
     text,
     hashes,
     window,
+    ...(input.memoryEpoch && items.some((item) => activeHashes.has(item.hash))
+      ? { requiredMemoryEpoch: input.memoryEpoch }
+      : {}),
     initialText: text,
     initialHashes: hashes,
     recalledMemories,

@@ -238,6 +238,16 @@ function humanMessage(message?: MessageView) {
   return message?.role === 'user' && !message.origin;
 }
 
+/** A host-created continuation finishing an interrupted user reply. */
+export function continuedUserWake(source: RunTrigger | undefined, message: MessageView) {
+  return source?.kind === 'platform' &&
+    source.sourceId === 'hh.wake-continue' &&
+    message.origin === 'platform' &&
+    message.sourceRef
+    ? /^wake-continue:([^:]+)(?::(\d+))?$/.exec(message.sourceRef)
+    : undefined;
+}
+
 /** Keep the current request when its quote would consume the routing preview.
  * Only shorten the original JSON. A client-supplied display label may differ
  * from what the user actually sent to the model. */
@@ -1209,13 +1219,7 @@ export function createManagedConversationService(
             limit: 1,
           })
         ).length > 0;
-      const wakeMatch =
-        work.trigger?.kind === 'platform' &&
-        work.trigger.sourceId === 'hh.wake-continue' &&
-        trigger.origin === 'platform' &&
-        trigger.sourceRef
-          ? /^wake-continue:([^:]+)(?::(\d+))?$/.exec(trigger.sourceRef)
-          : null;
+      const wakeMatch = continuedUserWake(work.trigger, trigger);
       const continuedRunId = wakeMatch?.[1];
       const previousWakeAttempts = continuedRunId ? Number(wakeMatch?.[2] ?? '1') : 0;
       const nextWakeAttempt = previousWakeAttempts + 1;

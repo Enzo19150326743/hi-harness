@@ -1687,6 +1687,7 @@ for (const [phase, kind, edit, steered = false] of [
     const { runId, context: sent } = runtimes.calls[0];
     assert.equal(runtimes.calls.length, 1);
     assert.equal(sent.instruction.includes(text), !steered);
+    assert.equal(runtimes.sessions[0].context.eventChecks, undefined);
     assert.equal(sent.eventChecks, undefined);
     assert.ok(!sent.instruction.includes(memoryId));
     if (kind) assert.ok(!sent.instruction.includes(original.checkGroup));

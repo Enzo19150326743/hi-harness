@@ -182,7 +182,7 @@ ChatService.sidechats / manageSidechats 管理当前账号和 Agent 的 hi harne
 
 Runtime Debug Trace 在实际队列调度处建立 `conversation.turn`，Context 编译、execution port 和桌面 ChatService 方法记录 metadata-only span；包装保持同步方法、this、返回值和业务异常语义。异步上下文贯通到 Harness 的原有工具观测，不记录方法参数、结果或异常文本；观测失败不能影响或重试业务。
 
-ContextPack.memoryContext 保存该会话去重窗口内当前活跃记忆的全文哈希，ContextPack.memoryContextWindow 保存对应的滑动窗口状态（当前轮次与每条记忆实际注入时的轮次及时间戳），均不进入模型正文。窗口按会话持久化到 `conversation-memory-context`：同一会话内跨重启、原生会话替换、旁聊 releaseAfterRun 及运行中追加均按最近 6 轮且 30 分钟内去重；命中去重不续期，任一条件超窗后自动恢复可召回。已确认的当前轮追加仅推进活动 Run 的在途基线与 Run 台账（并校验压缩代次），仅在 Run 成功终态时提交到持久窗口；失败、取消或结果未知（含中途追加过的未完成 Run）均不污染持久窗口；context_compacted 同步清空内存与持久窗口，压缩后的迟到追加回执不能恢复压缩前的窗口。
+ContextPack.memoryContext 保存该会话去重窗口内当前活跃记忆的全文哈希，ContextPack.memoryContextWindow 保存对应的滑动窗口状态（当前轮次与每条记忆实际注入时的轮次及时间戳），均不进入模型正文。窗口按会话持久化到 `conversation-memory-context`：最近 6 轮且 30 分钟内去重，命中不续期。主聊直接提问时，只有当前原生上下文实际收到的条目才能参与去重。重启、替换或压缩后，旧记录和缺少接收标记的记录不能代替本轮检索。若编译后才失去该上下文，在写入派发台账前重新编译。自动事件、后台任务、Goal 和旁聊仍使用会话级窗口。已确认的当前轮追加仅推进活动 Run 的在途基线与 Run 台账（并校验压缩代次），仅在 Run 成功终态时提交到持久窗口；失败、取消或结果未知（含中途追加过的未完成 Run）均不污染持久窗口；context_compacted 同步清空内存与持久窗口，压缩后的迟到追加回执不能恢复压缩前的窗口。
 
 自动注入预算为每个 query 合计不超过 3000 token：最终包装、来源、相对引用和正文一起用 UTF-8 字节保守上界检查，另留32 token框架余量，不冒充模型精确分词。短正文完整展开，长正文只附精简片段，使用 memory_get 的 local/<memoryId> 或 remote/memory/<file>.md 相对引用按需读取。两路合并全文去重后统一取置信度 >0.7 的 Top3，不各取三条。
 

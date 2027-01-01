@@ -121,3 +121,47 @@ test('compileMemoryInjection returns display summaries for emitted memories and 
   assert.equal(expired.recalledMemories[0].memoryId, 'mem-rsi');
   assert.deepEqual(expired.initialRecalledMemories, expired.recalledMemories);
 });
+
+test('direct Main checks receipts per excerpt while automatic work keeps its conversation window', async () => {
+  const items = ['invoice', 'contract', 'review'].map((content) => ({
+    content,
+    memoryId: content,
+    confidence: 0.93,
+  }));
+  const recall = (previous, memoryEpoch, hits = items) =>
+    compileMemoryInjection(context, {
+      query: 'Compare projects',
+      previous,
+      memoryEpoch,
+      recalls: [{ source: 'pa', partial: false, items: hits }],
+    });
+  const first = await recall(undefined, null);
+  const previous = {
+    turn: first.window.turn,
+    entries: first.window.entries.map((item, i) =>
+      i === 2 ? item : { ...item, memoryEpoch: ['one', 'two'][i] },
+    ),
+  };
+  const automatic = await recall(previous, undefined);
+  assert.deepEqual(automatic.recalledMemories, []);
+  assert.equal(automatic.requiredMemoryEpoch, undefined);
+  const direct = await recall(automatic.window, 'two');
+  assert.deepEqual(
+    direct.recalledMemories.map((item) => item.excerpt),
+    ['invoice', 'review'],
+  );
+  assert.equal(direct.requiredMemoryEpoch, 'two');
+  assert.equal(direct.window.entries.find(({ memoryEpoch }) => memoryEpoch === 'two').turn, 1);
+  assert.deepEqual((await recall(direct.window, undefined)).recalledMemories, []);
+  // A cold lookup must never recover deleted, excluded, or rejected text from the window.
+  const cold = await recall(previous, null, [
+    { ...items[0], content: 'updated invoice' },
+    { ...items[1], confidence: 0 },
+  ]);
+  assert.deepEqual(
+    cold.recalledMemories.map((item) => item.excerpt),
+    ['updated invoice'],
+  );
+  assert.equal(cold.requiredMemoryEpoch, undefined);
+  assert.equal((await recall(first.window, null)).recalledMemories.length, 3);
+});

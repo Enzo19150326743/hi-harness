@@ -51,6 +51,7 @@ import {
   BackgroundRecheck,
   ContinuationUnavailable,
   ConversationPreparationError,
+  continuedUserWake,
   createManagedConversationService,
   unconfirmedExecution,
   preparationTimeout,
@@ -105,6 +106,8 @@ interface PendingContext {
   backgroundBudgetStage?: ContextPack['backgroundBudgetStage'];
 }
 interface LiveSession {
+  // Native identifiers can be reused by an adapter. Only this live context owns its receipts.
+  memoryEpoch: string;
   transcript?: TranscriptBinding;
   adapter: RuntimeAdapter;
   session: RuntimeSession;
@@ -150,8 +153,22 @@ function liftMemoryWindow(hashes?: readonly string[]): MemoryContextWindow | und
 function extractMemoryWindow(
   pack: ContextPack,
   continued: boolean,
+  memoryEpoch?: string,
 ): MemoryContextWindow | undefined {
-  if (pack.memoryContextWindow) return pack.memoryContextWindow;
+  const window = pack.memoryContextWindow;
+  if (window) {
+    const recalled = continued
+      ? pack.recalledMemories
+      : (pack.initialRecalledMemories ?? pack.recalledMemories);
+    // A silent background turn may carry the previous window unchanged, including its turn.
+    if (!memoryEpoch || !recalled?.length) return window;
+    return {
+      turn: window.turn,
+      entries: window.entries.map((entry) =>
+        entry.turn === window.turn ? { ...entry, memoryEpoch } : entry,
+      ),
+    };
+  }
   return liftMemoryWindow(
     continued ? pack.memoryContext : (pack.initialMemoryContext ?? pack.memoryContext),
   );
@@ -398,6 +415,28 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       const previousBudgetStage = persisted.budgetStage;
       const profileId =
         input.conversation.runtimeProfileId ?? options.runtimeProfileId ?? 'default';
+      const arrival = input.inputTrigger ?? input.runTrigger;
+      const userReply =
+        !arrival || arrival.kind === 'human'
+          ? input.trigger.role === 'user' && !input.trigger.origin
+          : arrival.kind === 'platform' &&
+            (input.trigger.replyToRunId || continuedUserWake(arrival, input.trigger));
+      const directMain =
+        userReply &&
+        (input.conversation.purpose ?? 'main') === 'main' &&
+        !input.background &&
+        !input.eventBatch;
+      const memorySession = directMain
+        ? steeringBaseline
+          ? current
+          : liveContinuationSession(
+              context,
+              input.conversation.conversationId,
+              profileId,
+              input.binding?.bindingId,
+              false,
+            )
+        : undefined;
       const selectedProfile = options.runtimes.list(context).find((p) => p.profileId === profileId);
       const availableTools =
         input.conversation.purpose !== 'history' &&
@@ -424,6 +463,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         ...(previousContextSnapshot ? { previousContextSnapshot } : {}),
         ...(previousMemoryContext ? { previousMemoryContext } : {}),
         ...(previousMemoryContextWindow ? { previousMemoryContextWindow } : {}),
+        ...(directMain ? { memoryEpoch: memorySession?.memoryEpoch ?? null } : {}),
         ...(steeringBaseline ? { steeringNoticeSent: !!steeringBaseline.steeringNoticeSent } : {}),
         ...((steeringBaseline?.backgroundBudgetStage ?? previousBudgetStage)
           ? {
@@ -894,6 +934,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         throw error;
       }
       live.set(key, {
+        memoryEpoch: randomUUID(),
         ...(switched && { pendingHandoff: true as const }),
         ...(transcript && { transcript }),
         adapter,
@@ -1180,6 +1221,7 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           delete current.goalContextSnapshot;
           current.contextSnapshot = null;
           delete current.residentBackgroundRunIds;
+          current.memoryEpoch = randomUUID();
           delete current.memoryContext;
           current.pendingContext = {
             runId,
@@ -1374,7 +1416,12 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
       // Rebuild a request with omitted history only before creating a dispatch ledger.
       if ((incremental || resident) && !retained) throw new ContinuationUnavailable();
       // Keep the frozen request and its idempotency hash independent of the native handoff.
-      const dispatchContext = { ...request.context };
+      const {
+        eventChecks: _eventChecks,
+        memoryContextWindow: _memoryContextWindow,
+        requiredMemoryEpoch,
+        ...dispatchContext
+      } = request.context;
       const session =
         retained?.view ??
         (await open(
@@ -1437,7 +1484,16 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         entry.view === session &&
         matchingContinuation(incremental) === entry;
       if (incremental && !continued) throw new ContinuationUnavailable();
-      const memoryWindow = fresh ? undefined : extractMemoryWindow(request.context, continued);
+      // Even a full-history request can omit a memory. Recompile before the first ledger
+      // write if acquisition replaced its recipient or a frozen request lost its session.
+      if (
+        requiredMemoryEpoch &&
+        (entry?.view !== session || entry.memoryEpoch !== requiredMemoryEpoch)
+      )
+        throw new ContinuationUnavailable();
+      const memoryWindow = fresh
+        ? undefined
+        : extractMemoryWindow(request.context, continued, entry?.memoryEpoch);
       const ledger: NativeRecord = {
         principalId: context.principalId,
         ...(request.context.artifactRoot && { artifactRoot: request.context.artifactRoot }),
@@ -1555,12 +1611,10 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
         continuation,
         continuationKey,
         followupDrafts: _drafts,
-        eventChecks: _eventChecks,
         freshBackground: _compilerFresh,
         backgroundTask: _compilerTask,
         recalledMemories: _recalledMemories,
         initialRecalledMemories: _initialRecalledMemories,
-        memoryContextWindow: _memoryContextWindow,
         ...compiled
       } = dispatchContext;
       // The queue owns the Run's provenance; a compiler cannot turn a background Run into human input.
@@ -1717,7 +1771,9 @@ export function createRuntimeConversationService(options: RuntimeConversationOpt
           () => ({ instruction }),
           submittedAt,
         );
-      const steerMemoryWindow = pack ? extractMemoryWindow(pack, true) : undefined;
+      const steerMemoryWindow = pack
+        ? extractMemoryWindow(pack, true, entry?.memoryEpoch)
+        : undefined;
       let steerApplied = false;
       if (receipt.status === 'unknown' || (receipt.status === 'accepted' && receipt.disposition))
         invalidate();

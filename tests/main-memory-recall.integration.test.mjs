@@ -482,8 +482,7 @@ test('main chat reserves automatic recall for durable memory and can search and 
   );
   assert.equal(afterRepeat[3].recalledMemories, undefined);
 
-  // Restart the full Runtime Service; the persisted conversation window still deduplicates
-  // across the newly created native session.
+  // A new Pi session receives current evidence even when the conversation is still warm.
   await t.waitFor(async () => assert.equal(await service.tryPauseForRestart(), true), {
     timeout: 10_000,
   });
@@ -497,15 +496,19 @@ test('main chat reserves automatic recall for durable memory and can search and 
 
   await send(query, 'ask-after-restart-still-in-window');
   assert.equal(inputs.length, 5);
-  assert.ok(!inputs[4].includes('local/' + keyword.memoryId));
-  assert.equal(assessments.length, 1);
+  assert.ok(inputs[4].includes('local/' + keyword.memoryId));
+  assert.ok(inputs[4].includes(keyword.content));
+  assert.equal(assessments.length, 2);
   const afterRestart = (await chat.get(conversationId)).messages.filter(
     ({ role }) => role === 'assistant',
   );
-  assert.equal(afterRestart[4].recalledMemories, undefined);
+  assert.deepEqual(afterRestart[4].recalledMemories, afterRestart[2].recalledMemories);
 
-  // Advance 4 more turns (total 6 turns since injection: within 6-turn window, never refreshed),
-  // then the 7th turn after injection ages the memory out and recalls it again.
+  // Even immediately after a cold start, a repeated query must not renew the window.
+  await send(query, 'ask-repeat-after-restart');
+  assert.ok(!inputs.at(-1).includes('local/' + keyword.memoryId));
+  assert.equal(assessments.length, 2);
+
   // The next question refers to request_output, even when the same run's
   // internal final text names a different project.
   delivered = 'Beta Orion invoice';
@@ -534,9 +537,13 @@ test('main chat reserves automatic recall for durable memory and can search and 
 
   delivered = nativeFinal = 'Acknowledged.';
   await send('Unrelated follow-up turn.', 'intervening-turn');
+  // The sixth turn still suppresses, the seventh recalls and reassesses.
+  await send(query, 'ask-at-window-boundary');
+  assert.ok(!inputs.at(-1).includes('local/' + keyword.memoryId));
+  assert.equal(assessments.length, 2);
   await send(query, 'ask-after-window-expires');
   assert.ok(inputs.at(-1).includes('local/' + keyword.memoryId));
-  assert.equal(assessments.length, 2);
+  assert.equal(assessments.length, 3);
   const afterExpiry = (await chat.get(conversationId)).messages.filter(
     ({ role }) => role === 'assistant',
   );

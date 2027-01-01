@@ -46,7 +46,9 @@ Quoting alone does not limit a check. If a source restriction is recognized but 
 
 ## See which memories were recalled
 
-When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend. Memories already injected in the same conversation are deduplicated within a sliding window (recent 6 turns and 30 minutes) across restarts and session changes, and become eligible again once the window expires, the memory content changes, or the conversation context compacts.
+When Main chat adds memories to a reply's context, **Memories in context** appears below the reply with the entry count. Expand it to see titles and excerpts. **Local memory** comes from the connected Runtime's memory store. **Remote memory** comes from a connected memory backend.
+
+When you ask a question in Main chat or the app resumes an interrupted reply, the Runtime skips a matching memory if the current model session received it within the last 6 turns and 30 minutes. If the Runtime starts a new model session or the context is compacted, it checks which memories are still relevant and can include them again. Automatic events and background tasks keep their conversation-wide deduplication window across restarts.
 
 If you change a local memory from “paid accounts” to “all accounts” and then back to “paid accounts”, the earlier wording can appear again as soon as the correction is relevant. Saving the same wording again does not reset the window.
 

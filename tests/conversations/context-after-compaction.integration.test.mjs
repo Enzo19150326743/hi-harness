@@ -42,7 +42,9 @@ async function fixture(t, options = {}) {
   const userIdentity = 'Account identifier: fixture';
   const adapter = {
     capabilities: async () => ({ supportsCurrentRunSteer: true }),
-    async createSession() {
+    async createSession({ context: pack }) {
+      assert.equal(pack.memoryContextWindow, undefined);
+      assert.equal(pack.requiredMemoryEpoch, undefined);
       const session = {
         runtimeSessionId: randomUUID(),
         nativeSessionId: randomUUID(),
@@ -52,6 +54,8 @@ async function fixture(t, options = {}) {
       return session;
     },
     async send(input) {
+      assert.equal(input.context.memoryContextWindow, undefined);
+      assert.equal(input.context.requiredMemoryEpoch, undefined);
       sentInstructions.push(input.context.instruction);
       return {
         runId: input.runId,
@@ -111,6 +115,7 @@ async function fixture(t, options = {}) {
             query: input.trigger.text,
             now: options.now ? options.now() : input.trigger.createdAt,
             previous: input.previousMemoryContextWindow ?? input.previousMemoryContext,
+            memoryEpoch: input.memoryEpoch,
             ...(options.windowTurns !== undefined ? { windowTurns: options.windowTurns } : {}),
             ...(options.windowMs !== undefined ? { windowMs: options.windowMs } : {}),
             recalls: [
@@ -139,6 +144,8 @@ async function fixture(t, options = {}) {
             memoryContextWindow: memory.window,
             recalledMemories: memory.recalledMemories,
             initialRecalledMemories: memory.initialRecalledMemories,
+            ...(memory.requiredMemoryEpoch && { requiredMemoryEpoch: memory.requiredMemoryEpoch }),
+            ...(options.tools && { runtime: { toolNames: options.tools } }),
             instruction: memory.initialText + pack.instruction,
             continuation: memory.text + pack.continuation,
           };
@@ -207,7 +214,7 @@ async function fixture(t, options = {}) {
       assert.equal(result.status, 'updated');
       goal = result.goal;
     },
-    async holdTurn(text) {
+    async holdTurn(text, event = false) {
       const hold = {
         ...Promise.withResolvers(),
         compact: Promise.withResolvers(),
@@ -215,11 +222,19 @@ async function fixture(t, options = {}) {
       };
       releases.push(hold.resolve);
       holds.push(hold);
-      const receipt = await bundle.conversations.send(context, {
-        conversationId: conversation.conversationId,
-        text,
-        clientMessageId: randomUUID(),
-      });
+      const receipt = event
+        ? await bundle.conversations.deliver(context, {
+            conversationId: main.conversationId,
+            text,
+            clientMessageId: randomUUID(),
+            wake: 'now',
+            trigger: { kind: 'event', sourceId: 'test', summary: text },
+          })
+        : await bundle.conversations.send(context, {
+            conversationId: conversation.conversationId,
+            text,
+            clientMessageId: randomUUID(),
+          });
       await eventually(async () =>
         (await bundle.conversations.snapshot(context)).turns.find(
           (turn) => turn.turnId === receipt.turn.turnId && turn.state === 'running',
@@ -239,16 +254,16 @@ async function fixture(t, options = {}) {
       };
       return finish;
     },
-    async deliverSteer(text, wake = 'next') {
+    async deliverSteer(text, wake = 'next', conversationId = conversation.conversationId) {
       return bundle.conversations.deliver(context, {
-        conversationId: conversation.conversationId,
+        conversationId,
         text,
         clientMessageId: randomUUID(),
         wake,
       });
     },
-    async steer(text) {
-      const receipt = await this.deliverSteer(text);
+    async steer(text, conversationId) {
+      const receipt = await this.deliverSteer(text, 'next', conversationId);
       assert.equal(receipt.status, 'steering');
       assert.equal(receipt.message.steering.receipt.status, 'accepted');
       return steering.at(-1);
@@ -285,27 +300,95 @@ test('accepted receipt arriving after compaction cannot restore the pre-compacti
   assert.doesNotMatch(afterRestart, /MEMORY_CONTEXT_EVIDENCE/);
 });
 
-test('persisted conversation memory window deduplicates across service restarts and ages out after window turns', async (t) => {
+test('a cold Main retries undelivered memory and deduplicates only after success', async (t) => {
+  const f = await fixture(t, { terminalStates: ['succeeded', 'failed', 'succeeded', 'succeeded'] });
+  const id = f.main.conversationId;
+  assert.match(await f.runTurn(id, 'First question'), /MEMORY_CONTEXT_EVIDENCE/);
+  await f.restart();
+  assert.match(await f.runTurn(id, 'Compare notes', 'failed'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.match(await f.runTurn(id, 'Try again'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.doesNotMatch(await f.runTurn(id, 'Continue'), /MEMORY_CONTEXT_EVIDENCE/);
+});
+
+test('a user steering a cold Main event gets missing evidence exactly once', async (t) => {
+  const f = await fixture(t);
+  const id = f.main.conversationId;
+  assert.match(await f.runTurn(id, 'Read the original'), /MEMORY_CONTEXT_EVIDENCE/);
+  await f.restart();
+  const finish = await f.holdTurn('Automatic report', true);
+  assert.doesNotMatch(f.sentInstructions.at(-1), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.match(await f.steer('Compare my projects', id), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.doesNotMatch(await f.steer('Show the differences', id), /MEMORY_CONTEXT_EVIDENCE/);
+  await finish();
+  assert.doesNotMatch(await f.runTurn(id, 'Continue'), /MEMORY_CONTEXT_EVIDENCE/);
+});
+
+test('only a host continuation finishes the interrupted Main question with fresh evidence', async (t) => {
+  const f = await fixture(t);
+  const id = f.main.conversationId;
+  assert.match(await f.runTurn(id, 'Check the contract'), /MEMORY_CONTEXT_EVIDENCE/);
+  await f.restart();
+  const platformTurn = async (sourceId, sourceRef) => {
+    const receipt = await f.bundle.conversations.deliver(context, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      text: 'Check the contract',
+      trigger: { kind: 'platform', sourceId, summary: 'Update' },
+      wake: 'now',
+      sourceRef,
+    });
+    await eventually(async () =>
+      (await f.bundle.conversations.snapshot(context)).turns.find(
+        (turn) => turn.turnId === receipt.turn.turnId && turn.state === 'succeeded',
+      ),
+    );
+    return f.sentInstructions.at(-1);
+  };
+  assert.doesNotMatch(
+    await platformTurn('other', 'wake-continue:previous'),
+    /MEMORY_CONTEXT_EVIDENCE/,
+  );
+  assert.doesNotMatch(await platformTurn('hh.wake-continue', 'other'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.match(
+    await platformTurn('hh.wake-continue', 'wake-continue:previous'),
+    /MEMORY_CONTEXT_EVIDENCE/,
+  );
+  assert.doesNotMatch(await f.runTurn(id, 'Continue'), /MEMORY_CONTEXT_EVIDENCE/);
+});
+
+test('a full Main request recompiles when acquisition replaces the memory recipient', async (t) => {
+  const options = { tools: ['events_search'] };
+  const f = await fixture(t, options);
+  const id = f.main.conversationId;
+  assert.match(await f.runTurn(id, 'First question'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.doesNotMatch(await f.runTurn(id, 'Keep reading'), /MEMORY_CONTEXT_EVIDENCE/);
+  options.tools = [];
+  assert.match(await f.runTurn(id, 'Compare notes'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.doesNotMatch(await f.runTurn(id, 'Continue'), /MEMORY_CONTEXT_EVIDENCE/);
+  assert.equal(f.sentInstructions.length, 4);
+});
+
+test('persisted Goal memory window deduplicates across service restarts and ages out after window turns', async (t) => {
   const f = await fixture(t, { windowTurns: 2 });
-  const mainId = f.main.conversationId;
+  const goalId = f.conversation.conversationId;
 
   // Turn 1: injects memory and persists window at turn 1.
-  const turn1 = await f.runTurn(mainId, 'TURN_1');
+  const turn1 = await f.runTurn(goalId, 'TURN_1');
   assert.match(turn1, /MEMORY_CONTEXT_EVIDENCE/);
 
   // Restart runtime conversation service (live sessions wiped; fresh native session created).
   await f.restart();
 
   // Turn 2 (1 turn later, across restart): still within windowTurns=2 -> deduplicated!
-  const turn2 = await f.runTurn(mainId, 'TURN_2');
+  const turn2 = await f.runTurn(goalId, 'TURN_2');
   assert.doesNotMatch(turn2, /MEMORY_CONTEXT_EVIDENCE/);
 
   // Turn 3 (2 turns later): still within windowTurns=2 -> deduplicated and NOT refreshed!
-  const turn3 = await f.runTurn(mainId, 'TURN_3');
+  const turn3 = await f.runTurn(goalId, 'TURN_3');
   assert.doesNotMatch(turn3, /MEMORY_CONTEXT_EVIDENCE/);
 
   // Turn 4 (3 turns after Turn 1 > windowTurns=2): aged out -> recalled again!
-  const turn4 = await f.runTurn(mainId, 'TURN_4');
+  const turn4 = await f.runTurn(goalId, 'TURN_4');
   assert.match(turn4, /MEMORY_CONTEXT_EVIDENCE/);
 });
 
