@@ -3080,6 +3080,72 @@ test('plugin retries recognize completed pre-upgrade commands but not ordinary h
   assert.equal(updates, 0);
 });
 
+test('cancelling preparation keeps held inputs and skips only cancelled triggers', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const preparing = Promise.withResolvers();
+  const gate = Promise.withResolvers();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: {
+      supportsIncrementalHistory: true,
+      async compile(context, input) {
+        if (input.trigger.text === 'Move the meeting') {
+          preparing.resolve();
+          await gate.promise;
+        }
+        return compileConversationContext(context, input);
+      },
+    },
+  });
+  t.after(async () => {
+    gate.resolve();
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversations } = bundle;
+  const { conversationId } = await conversations.main(owner);
+  const send = async (text) =>
+    (await conversations.send(owner, { conversationId, clientMessageId: randomUUID(), text })).turn;
+  const waitFor = (turn) =>
+    eventually(async () =>
+      (await conversations.snapshot(owner, conversationId)).turns.some(
+        (row) => row.turnId === turn.turnId && row.state === 'succeeded',
+      ),
+    );
+  await waitFor(await send('Hello'));
+  const stopped = await send('Move the meeting');
+  await preparing.promise;
+  await conversations.deliver(owner, {
+    conversationId,
+    clientMessageId: randomUUID(),
+    text: 'Use Celsius',
+    wake: 'next',
+    steer: false,
+  });
+  const weather = await send('Weather today');
+  const dropped = await send('Send invitations');
+  const tomorrow = await send('Weather tomorrow');
+  for (const turn of [dropped, stopped]) {
+    const result = await conversations.cancelTurn(owner, conversationId, turn.turnId);
+    assert.equal(result.state, 'cancelled');
+  }
+  gate.resolve();
+  await waitFor(weather);
+  await waitFor(tomorrow);
+  const instructions = runtimes.calls.slice(1).map((call) => call.context.instruction);
+  assert.equal(instructions.length, 2);
+  assert.doesNotMatch(instructions.join('\n'), /Move the meeting|Send invitations/);
+  assert.match(instructions[0], /Use Celsius/);
+  assert.match(instructions[0], /Weather today/);
+  assert.doesNotMatch(instructions[0], /Weather tomorrow/);
+  assert.match(instructions[1], /Weather tomorrow/);
+  assert.doesNotMatch(instructions[1], /Use Celsius|Weather today/);
+});
+
 test('plugin commands and receipts stay in chat but never enter initial or continued model input', async (t) => {
   const storage = await openSqliteStorage({ dataRoot: await directory(t) });
   const runtimes = fakeRuntimes();

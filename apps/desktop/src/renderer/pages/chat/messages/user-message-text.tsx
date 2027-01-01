@@ -17,10 +17,6 @@ function hasMultipleLines(element: Element) {
   return false;
 }
 
-function measureText(element: Element) {
-  element.toggleAttribute('data-multiline', hasMultipleLines(element));
-}
-
 let textObserver: ResizeObserver | undefined;
 
 export function UserMessageText({ text, children = text }: { text: string; children?: ReactNode }) {
@@ -28,9 +24,13 @@ export function UserMessageText({ text, children = text }: { text: string; child
   useLayoutEffect(() => {
     const element = ref.current;
     if (!element) return;
-    measureText(element);
+    // The observer delivers the initial size before paint. Read the whole page before
+    // changing any bubble styles so each text range uses the same layout.
     textObserver ??= new ResizeObserver((entries) => {
-      for (const { target } of entries) measureText(target);
+      const multiline = entries.map(({ target }) => hasMultipleLines(target));
+      entries.forEach(({ target }, index) =>
+        target.toggleAttribute('data-multiline', multiline[index]),
+      );
     });
     const observer = textObserver;
     observer.observe(element);

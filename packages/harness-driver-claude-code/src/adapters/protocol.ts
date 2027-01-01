@@ -126,8 +126,10 @@ export class ClaudeCodeClient {
       child.once('exit', () => {
         resolve();
         if (this.shutdown) return;
+        // Only an active turn needs to drain a result from inherited pipes.
+        if (!this.onProcessExit) return this.finish('runtime_connection_lost');
         if (this.pending.size) this.rejectAll(this.transportError('runtime_connection_lost'));
-        this.onProcessExit?.();
+        this.onProcessExit();
       });
       child.once('close', () => {
         resolve();

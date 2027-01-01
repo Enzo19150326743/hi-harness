@@ -83,6 +83,21 @@ test('assistant Markdown renders readable structure with inert source HTML and w
   assert.doesNotMatch(html, /<script>/);
 });
 
+test('chat highlights nested and unfinished fences alongside math while leaving other code plain', () => {
+  const render = (text: string) =>
+    renderToStaticMarkup(<MessageMarkdown assistantMessage text={text} />);
+  const plain = render('Use `const` and ~~old~~.\n\n    const x = 1;');
+  assert.match(plain, /<code>const<\/code>/);
+  assert.match(plain, /<pre><code>const x = 1;/);
+  assert.doesNotMatch(plain, /hljs/);
+
+  for (const text of ['> ~~~~js\n> const x = 1;\n> ~~~~', '```js\nconst x = 1;']) {
+    const html = render('$x^2$\n\n' + text);
+    assert.match(html, /class="katex"/);
+    assert.match(html, /<span class="hljs-keyword">const<\/span>/);
+  }
+});
+
 test('relative, protocol-relative, control-character and file-scheme links cannot reveal files', () => {
   const html = renderToStaticMarkup(
     <MessageMarkdown

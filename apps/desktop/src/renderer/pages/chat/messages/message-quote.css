@@ -15,6 +15,7 @@
   margin-top: calc(34px + var(--hh-message-actions-gap));
 }
 .message-actions {
+  --message-action-icon-display: none;
   position: absolute;
   right: -8px;
   top: 100%;
@@ -44,6 +45,7 @@
 }
 .message-group:hover > .bubble > .quotable-message > .message-actions,
 .quotable-message:has(.message-actions button:focus-visible) > .message-actions {
+  --message-action-icon-display: block;
   opacity: 1;
   pointer-events: auto;
 }
@@ -81,6 +83,8 @@
   visibility: visible;
 }
 .message-actions .quote-icon-button svg {
+  /* Keep the buttons in the tab order without laying out hidden SVG paths. */
+  display: var(--message-action-icon-display);
   width: 12px;
   height: 12px;
 }

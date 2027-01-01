@@ -99,6 +99,12 @@ export function createSchedulerService(deps: {
       );
     return { type: 'main_session', id: source.conversationId } as const;
   }
+  async function validatedSourceTarget(context: RequestContext, source: ScheduleSource) {
+    const target = await sourceTarget(context, source);
+    // Source resolution checks ownership, but a Goal may already have ended.
+    if (target.type === 'goal_session') await deps.validateTarget?.(context, target);
+    return target;
+  }
   function assertExecutionFields(
     target: ScheduleFields['target'],
     sessionPolicy: ScheduleFields['sessionPolicy'],
@@ -279,7 +285,7 @@ export function createSchedulerService(deps: {
         remember(context, record);
         return view(record);
       }
-      const target = fields.target ?? (await sourceTarget(context, source));
+      const target = fields.target ?? (await validatedSourceTarget(context, source));
       if (fields.target && fields.target.type !== 'decision')
         await deps.validateTarget?.(context, fields.target);
       return mutation(context, async (tx) => {
@@ -345,9 +351,7 @@ export function createSchedulerService(deps: {
       let originalTarget: EventTarget | undefined;
       if (patch.target === null) {
         const row = await deps.storage.transaction(context, editable);
-        originalTarget = await sourceTarget(context, row.value.source);
-        if (originalTarget.type === 'goal_session')
-          await deps.validateTarget?.(context, originalTarget);
+        originalTarget = await validatedSourceTarget(context, row.value.source);
       } else if (patch.target && patch.target.type !== 'decision' && deps.validateTarget) {
         await deps.storage.transaction(context, editable);
         await deps.validateTarget(context, patch.target);

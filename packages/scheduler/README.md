@@ -10,7 +10,7 @@ CRUD 保持 operationId、版本 CAS 与来源归属规则。一个计划最多�
 
 周期计划采用 `once` 补触发策略且配置启动窗口时，未冻结的积压只选择最近已到期的一轮，再判断它是否仍在有效窗口内；不因旧轮次过期而连带跳过当前有效轮次，也不逐轮重放历史。已经冻结或提交结果未知的投递继续沿用原身份，不重新选择轮次。
 
-工厂注入 `dispatch`、`resolveSourceTarget`、`validateTarget`、`hasEventRequest`；宿主在显式会话目标首次创建前校验存在及归属，幂等重放不重新校验历史目标。目标无效时仅查询一页 active Goal，紧凑返回 Main 优先的候选；不在正常计时循环中扫描候选。缺失定向能力明确报错，不降级成 Event，也不在当前进程反复重写记录。持久事实保留，由下次配置完整的宿主恢复。`ScheduledDelivery`、`SchedulerClock` 通过包入口导出。参见 [Scheduler 收敛设计](../../docs/architecture/runtime/scheduler.md)。
+工厂注入 `dispatch`、`resolveSourceTarget`、`validateTarget`、`hasEventRequest`。创建计划或更改投递位置时，宿主校验会话是否存在及其归属。显式指定和默认绑定的 Goal 均须处于 active 或 paused 状态。幂等重放不重新校验历史目标。目标无效时仅查询一页 active Goal，紧凑返回 Main 优先的候选；不在正常计时循环中扫描候选。缺失定向能力明确报错，不降级成 Event，也不在当前进程反复重写记录。持久事实保留，由下次配置完整的宿主恢复。`ScheduledDelivery`、`SchedulerClock` 通过包入口导出。参见 [Scheduler 收敛设计](../../docs/architecture/runtime/scheduler.md)。
 
 创建时省略 target 或传 null，绑定原始发起会话；更新为 null 恢复该计划的原始发起会话。`target: {type: 'decision'}` 显式交给 Event → Decision，需要宿主启用判断链，不保证精准投递或启动；不接受 sessionPolicy / startWindowSeconds，切换到该模式时清除继承的执行设置。既有 welcome/selfCheck 也使用这一公开目标，不再保留宿主专用路由字段。
 
