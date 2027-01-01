@@ -120,7 +120,11 @@ export const goalToolInputs = {
   goals_get: z.strictObject({ goalId }),
   goals_advance: z.strictObject({
     goalId,
-    instruction: text.max(32_000).describe('本次交给目标会话执行的明确任务和必要背景。'),
+    instruction: text
+      .max(32_000)
+      .describe(
+        '交给目标的任务或已处理事实。同步用户决定时保留原意、适用事项和仍待核实的结果，不扩大授权。',
+      ),
     wake: z
       .enum(['now', 'next'])
       .describe(
@@ -347,7 +351,7 @@ const descriptions: Record<GoalToolName, string> = {
   goals_get:
     '读取完整目标定义及 revision。rules 和 doneWhen 按返回顺序从 1 编号。' + goalConversationIds,
   goals_advance:
-    '主聊把归属某个目标的事交给目标会话：活动 loop 接收追加；空闲时 wake=now 入队执行，wake=next 只保存已处理事实。不等待执行完成，原生接纳不代表模型已消费。',
+    '主聊把工作或用户的明确决定交给所属目标。用户已选择或自行处理时，用 wake=next 同步与该目标有关的事实，即使用户同时提问也要在主聊回答。只查询或比较时不转交。需目标立即执行才用 now。活动会话可收到追加，接纳不等于已处理。',
   goals_notify:
     '将当前 Goal 与用户有关的有用结果或待决事项交付主聊，来源和目的地由宿主绑定；告警、恢复消息或已记 Progress 不自动满足通知条件。summary 只交代新增、更正或待决事项，完整汇总按用户要求。wake 只控制主聊调度，不命令主聊 request_output；主聊独立判断是否告知用户。成功回执仅表示已交付或排队，不等于已处理、已读或答复。',
   goals_edit: `只修改 patch 中提供的字段；不记录进展。数组每次只做一种操作。${goalConversationIds}`,

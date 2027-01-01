@@ -21,6 +21,7 @@ import { ApplicationError, ChannelError } from '../../packages/contracts/dist/in
 import { assembleRuntime } from '../../apps/runtime-service/dist/bootstrap/runtime.js';
 import { withGoalContext } from '../../apps/runtime-service/dist/bootstrap/goals/goal-context.js';
 import {
+  createConversationEventReceiver,
   liveDecisionSnapshot,
   withEventContext,
 } from '../../apps/runtime-service/dist/bootstrap/events/event-routing.js';
@@ -33,7 +34,9 @@ import {
 import { createRuntimeHost } from '../../apps/runtime-service/dist/harnesses.js';
 import { createHarnessRuntime } from '../../packages/execution/dist/index.js';
 import { attachmentMarkdown } from '../../packages/contracts/dist/chat-attachment.js';
-import { createAttentionReader } from '../../packages/notifications/dist/index.js';
+import { createAttentionReader, notifyGoal } from '../../packages/notifications/dist/index.js';
+import { eventIdFromRequestId } from '../../packages/contracts/dist/event-id.js';
+import { advanceGoal } from '../../packages/goals/dist/index.js';
 import { acpReferences } from '../../packages/runtime/dist/index.js';
 import { createChatInlineImages } from '../../apps/runtime-service/dist/bootstrap/conversations/chat-inline-images.js';
 import {
@@ -1449,6 +1452,131 @@ function largeEventBatch(target) {
     ],
   };
 }
+
+test('Goal reports carry a single event lookup hint without turning the report into an event', async (t) => {
+  const storage = await openSqliteStorage({ dataRoot: await directory(t) });
+  const runtimes = fakeRuntimes();
+  const deliveries = new Map();
+  const bundle = createRuntimeConversationService({
+    storage,
+    runtimes,
+    runtimeProfileId: 'codex',
+    pollIntervalMs: 10,
+    context: withGoalContext(
+      storage,
+      withEventContext(() => ({ getDelivery: async (_, id) => deliveries.get(id) }), {
+        compile: compileConversationContext,
+      }),
+    ),
+  });
+  const { conversations } = bundle;
+  t.after(async () => {
+    await bundle.close();
+    await storage.close();
+  });
+  const { conversationId: main } = await conversations.main(owner);
+  const goal = await storage.goals.create(owner.scope, {
+    ownerPrincipalId: owner.principalId,
+    homeConversationId: main,
+    title: 'Review',
+    description: 'Review requests',
+    kind: 'outcome',
+    rules: [],
+    doneWhen: ['Reviewed'],
+  });
+  const target = { type: 'goal_session', id: goal.goalSessionId };
+  const receiver = createConversationEventReceiver(storage, conversations);
+  const deliver = async (...requests) => {
+    const batch = largeEventBatch(target);
+    const id = randomUUID();
+    batch.batch_id = id;
+    batch.events = requests.map((request_id) => ({
+      ...batch.events[0],
+      event: { ...batch.events[0].event, request_id, body: 'Same title' },
+    }));
+    const delivery = { target, deliveryId: id, parentBatchId: id, batch, summary: 'Same title' };
+    deliveries.set(id, delivery);
+    const { status } = await receiver.accept(owner, delivery);
+    assert.equal(status, 'accepted');
+  };
+  const reports = [];
+  const adapter = await runtimes.acquire();
+  const send = adapter.send;
+  const summary = 'Please review this item.';
+  adapter.send = async (input) => {
+    assert.equal(input.context.goalEventId, undefined);
+    if (input.context.runTrigger.kind === 'event') {
+      // Native tools can run before submit has returned to the queue.
+      const report = {
+        summary,
+        wake: 'now',
+        origin: {
+          conversationId: input.context.owner.conversationId,
+          runId: input.runId,
+          trigger: input.context.runTrigger,
+        },
+        operationId: randomUUID(),
+      };
+      const receipt = await notifyGoal({ storage, conversations }, owner, report);
+      reports.push({ receipt, report });
+    }
+    return send(input);
+  };
+  const finish = async (count) =>
+    eventually(
+      async () =>
+        runtimes.calls.length === count &&
+        !(await conversations.snapshot(owner)).turns.some((t) => t.state !== 'succeeded'),
+    );
+  const decision = 'Already chose the second attachment.';
+  await advanceGoal({ storage, conversations }, owner, {
+    instruction: decision,
+    goalId: goal.goalId,
+    wake: 'next',
+    origin: { conversationId: main, runId: 'manual' },
+    operationId: randomUUID(),
+  });
+  const first = randomUUID();
+  await deliver(first);
+  await finish(2);
+  const expected = eventIdFromRequestId(first);
+  assert.ok(
+    runtimes.calls
+      .find((c) => c.context.owner.conversationId !== main)
+      .context.instruction.includes(decision),
+  );
+  const incoming = runtimes.calls.find((c) => c.context.owner.conversationId === main).context;
+  assert.equal(incoming.runTrigger.kind, 'session');
+  assert.ok(incoming.instruction.includes('Trigger eventId: ' + expected));
+  assert.equal(incoming.eventChecks, undefined);
+  const { receipt, report } = reports[0];
+  assert.deepEqual(await notifyGoal({ storage, conversations }, owner, report), receipt);
+
+  await deliver(randomUUID(), randomUUID());
+  await finish(4);
+  const messages = (await conversations.snapshot(owner, main)).messages.filter(
+    (m) => m.origin === 'session',
+  );
+  assert.deepEqual(
+    messages.map((m) => m.text),
+    [summary, summary],
+  );
+  assert.equal(messages[0].goalEventId, expected);
+  assert.equal(messages[0].eventReference, undefined);
+  assert.equal(messages[0].eventDeliveryId, undefined);
+  assert.equal(messages[1].goalEventId, undefined);
+  // A reference to this same delivery with the wrong Run cannot claim its event.
+  const other = await notifyGoal({ storage, conversations }, owner, {
+    ...report,
+    wake: 'next',
+    operationId: randomUUID(),
+    origin: { ...report.origin, runId: reports[1].report.origin.runId },
+  });
+  const final = (await conversations.snapshot(owner, main)).messages.find(
+    (m) => m.messageId === other.messageId,
+  );
+  assert.equal(final.goalEventId, undefined);
+});
 
 async function sendLargeEvent(queue, conversationId) {
   const { turn } = await queue.enqueueBackground(owner, {

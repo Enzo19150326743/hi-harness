@@ -34,6 +34,10 @@ If you confirmed work before a restart, the assistant can pick up the saved deci
 
 ## Work in a goal conversation
 
+If a goal asks you to choose a version, you can answer in Main chat. For example, “I chose version B and replied myself. Keep tracking the signed receipt.” Main can pass that decision to the goal without waking it. The goal can use the update on its next turn and recover it as history after a restart. Your choice alone does not confirm that the document was signed.
+
+When one incoming event starts a goal report, Main can use its event ID to look up the original. If several events could be involved, Main needs to check the sources before attributing the report.
+
 Select a goal and use **Tasks** to review the work or **Conversation** to read the discussion. Both tabs share the same message box. Sending from **Tasks** opens the conversation for that goal. If you switch goals before sending, return to the original goal to continue its draft.
 
 On a wide screen, select **Goals** again to hide or show the list. Collapse **Progress** to move it into the tab bar. Narrow windows use this tab automatically. Updates are grouped by day. Risk and insight labels appear below the time. Select a task name to open the task, or an update title to read the full report.

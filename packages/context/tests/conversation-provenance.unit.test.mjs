@@ -219,6 +219,56 @@ test('restored history keeps the last five loops whole, then human messages, wit
   assert.match(tight, /\d+ older or longer records omitted/);
 });
 
+test('restored history including its omission notice stays inside the prompt budget', async (t) => {
+  const { restoredHistoryMaxChars } = await import('../dist/index.js');
+  const workspace = await mkdtemp(join(tmpdir(), 'hh-restore-bounds-'));
+  t.after(() => rm(workspace, { recursive: true, force: true }));
+  const runs = Array.from({ length: 500 }, (_, i) => ({
+    runId: String(i),
+    conversationId: 'main',
+    sessionId: 'session',
+    status: 'succeeded',
+    trigger: { kind: 'human', messageId: 'question' + i },
+    startedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString(),
+    messages: [
+      {
+        id: 'question' + i,
+        seq: i + 1,
+        role: 'user',
+        origin: { kind: 'human', id: 'owner' },
+        content: [{ type: 'text', text: 'Which of the outstanding estimates should we use? ' + i }],
+      },
+      {
+        id: 'answer' + i,
+        seq: i + 2,
+        role: 'assistant',
+        origin: { kind: 'agent', id: 'agent' },
+        content: [
+          {
+            type: 'text',
+            text:
+              'The signed estimate governs once both parties have signed. Check for a change order. ' +
+              i,
+          },
+        ],
+      },
+    ],
+  }));
+  const pack = await compileConversationContext(context, {
+    conversation: conversation('main'),
+    trigger,
+    messages: [trigger],
+    agentDefinition: { scope: context.scope, name: 'Hi', workspace },
+    runs,
+  });
+  const history = pack.instruction
+    .split('Current skill versions take precedence.')[1]
+    .split('</system-reminder>')[0]
+    .trim();
+  assert.match(history, /Which of the outstanding estimates should we use[?] 499/);
+  assert.ok(history.length <= restoredHistoryMaxChars, String(history.length));
+});
+
 test('restored history omits successful skill bodies but keeps calls, errors and business results', async (t) => {
   const { restoredHistory, writeTranscript } = await import('../dist/index.js');
   const runs = [

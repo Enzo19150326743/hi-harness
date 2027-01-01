@@ -153,6 +153,8 @@ export interface ConversationContextPort {
       messages: readonly MessageView[];
       /** Earlier Main chat messages eligible for optional memory recall. */
       recentMainMessages?: readonly MessageView[];
+      /** Already admitted session updates that had no Run of their own. */
+      heldSessionIds?: readonly string[];
       trigger: MessageView;
       binding?: ConversationBinding;
       /** Recorded Agent loops of this conversation, for rebuilding a lost native session. */

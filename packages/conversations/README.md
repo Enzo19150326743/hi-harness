@@ -28,7 +28,9 @@ Main/Goal 新产生的普通 final 保留原始 text，以 `displayText: ''` 隐
 
 可信后台调用可同时提供 expectedTarget（`{ purpose: 'main' }` 或 `{ purpose: 'goal', goalId }`）；会话存在性、Main/Goal 用途和 Goal 归属在入队的同一事务中核对。旧 Main 元数据未写 purpose 时仍按既有 Main 语义识别；旁聊不作为后台目标。不匹配以 background_target_mismatch 拒绝，不创建消息或轮次；鉴权和存储故障仍保留原错误。该字段不进入普通消息入口。
 
-后台编译只传本次 trigger、策略与有界业务材料，不加载完整 Run 历史。fresh 在同一业务工作目录创建独立原生 Session，成功、失败和已知取消后仅释放自己的资源，不覆盖主 Session 绑定、上下文基线和输入水位；reuse 使用既有原生 Session。证据通过 conversations_history 和业务资料工具按需读取。
+主聊以 goals_advance 的 next 把决定同步给目标后，普通轮次按原有水位接收。重建会话时，已越过水位的暂存交接与已接纳的插话按消息顺序恢复为历史，仅供核对。目标转告主聊时，只有可确认单一触发事件的目标运行才附上原件查阅线索。线索不授予新的来源访问或跟进权限。
+
+后台编译只传本次 trigger、策略与有界业务材料，不加载完整 Run 历史。复用目标会话的定时检查从触发前最近 24 条目标内消息里读取尚未被普通轮次接收的主聊交接，优先保留最新完整内容，合计不超过 32,000 个字符。定时检查不消费这些交接，普通轮次仍可接收。fresh 在同一业务工作目录创建独立原生 Session，成功、失败和已知取消后仅释放自己的资源，不覆盖主 Session 绑定、上下文基线和输入水位；reuse 使用既有原生 Session。证据通过 conversations_history 和业务资料工具按需读取。
 
 只有显式提供最迟开始时间时，才在排队、准备后、创建 Session 后以及 Execution 原生提交前检查，到点以 cancelled / background_start_expired 结清；普通定时任务可不设截止。派发准备期间的截止取消不触发 Runtime 错误回调，其他准备错误仍照常报告。结果未知的原生执行不因窗口过期而重放，也不冒充已停止。触发接收端返回 cancelled 只停止源侧继续投递，不撤回此前已持久受理的队列项。SQLite、Execution、Host 与受控原生驱动的验证不等同于真实模型验收。
 

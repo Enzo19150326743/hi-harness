@@ -3,6 +3,7 @@ import { trace, SpanStatusCode, type Span } from '@opentelemetry/api';
 import { createHash, randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { goalEventMaterial } from './event-material.js';
+import { eventIdFromRequestId } from '@hi-harness/contracts/event-id';
 import { prepareAgentWorkspace, readLocalConfigText, readOptionalTextFile } from '@hi-harness/fs';
 import { createPromptService } from '@hi-harness/prompts';
 import { enabledSkills, type Skill } from '@hi-harness/skills';
@@ -113,6 +114,7 @@ export async function compileConversationContext(
     eventBatchText?: string;
     /** Host-framed source evidence for this user input only. */
     eventCitation?: string;
+    heldSessionIds?: readonly string[];
     runs?: readonly ConversationRun[];
     /** Storage revisions in the same order as runs, used to reuse the archived prefix. */
     runRevisions?: readonly number[];
@@ -250,6 +252,20 @@ export async function compileConversationContext(
     eventMaterial,
     turn,
   } = turnContext;
+  // A batch ID identifies a delivery. Only one original, with no other queued
+  // events, gives Main a useful lookup hint for a later Goal report.
+  const sole = eventBatch?.events.length === 1 ? eventBatch.events[0] : undefined;
+  const goalEventId =
+    !main &&
+    input.runTrigger?.kind === 'event' &&
+    eventBatch?.batch_id === input.runTrigger.sourceId &&
+    !input.trigger.steering &&
+    !queued.some((message) => messageSource(message) === 'event') &&
+    sole?.decision_result.tag === 'do' &&
+    sole.decision_result.target.type === 'goal_session' &&
+    sole.decision_result.target.id === input.goalContext?.goal.goalSessionId
+      ? eventIdFromRequestId(sole.event.request_id)
+      : undefined;
   const userProfile = contextSnapshot['USER.md'];
   const userProfileUpdate =
     userProfile !== undefined && userProfile !== input.previousContextSnapshot?.['USER.md']
@@ -302,6 +318,7 @@ export async function compileConversationContext(
       .join('\n\n'),
     ...(userProfileUpdate ? { userProfileUpdate } : {}),
     contextSnapshot,
+    ...(goalEventId ? { goalEventId } : {}),
     sourceRefs: [
       ...input.messages.map((m) => m.messageId),
       ...new Set(eventBatch?.events.map(({ event }) => event.request_id) ?? []),
@@ -633,7 +650,14 @@ export async function compileConversationContext(
           id: 'conversation.goal-report',
           version: '1.3.0',
           variables: {
-            source: `[Goal Session${title ? `「${title}」` : ''} · Goal ID: ${goalId || 'unknown'}]`,
+            source: [
+              `[Goal Session${title ? `「${title}」` : ''} · Goal ID: ${goalId || 'unknown'}]`,
+              message.goalEventId
+                ? `Trigger eventId: ${message.goalEventId} (events_search lookup only. Verify the report separately.)`
+                : undefined,
+            ]
+              .filter(Boolean)
+              .join('\n'),
             report: message.text,
           },
         })
@@ -845,17 +869,12 @@ export async function compileConversationContext(
                 version: input.truncatedHistory ? '1.3.1' : '1.3.0',
                 variables: {
                   file: transcript,
-                  history: [
-                    observePreparationSync('compile.history_summary', () => restoredHistory(runs)),
-                    ...historyMessages
-                      .filter((m) => m.steering)
-                      .map(
-                        (m) =>
-                          `${m.origin === 'event' ? 'Event update' : m.origin === 'session' ? 'Input from another session' : 'User input during execution'} (accepted, execution unconfirmed; do not replay): ${m.text}`,
-                      ),
-                  ]
-                    .join('\n')
-                    .slice(-restoredHistoryMaxChars),
+                  history: observePreparationSync('compile.history_summary', () =>
+                    restoredHistory(runs, restoredHistoryMaxChars, {
+                      messages: historyMessages,
+                      held: new Set(input.heldSessionIds),
+                    }).slice(-restoredHistoryMaxChars),
+                  ),
                 },
               }),
             )

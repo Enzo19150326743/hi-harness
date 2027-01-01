@@ -481,3 +481,79 @@ for (const purpose of ['main', 'goal']) {
     );
   }
 }
+
+test('a held decision survives a restart after another Goal turn consumed it', async (t) => {
+  const f = await fixture(t);
+  const id = f.conversation.conversationId;
+  const main = f.main.conversationId;
+  const update = (text) => {
+    const runId = randomUUID();
+    return f.bundle.conversations.deliver(context, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      wake: 'next',
+      text,
+      sourceRef: `session:${main}:${runId}`,
+      trigger: { kind: 'session', conversationId: main, runId, summary: text },
+    });
+  };
+  const finish = await f.holdTurn('Review the active contract');
+  const initial = await update('USER_PICKED_OPTION_B');
+  assert.equal(initial.message.steering.receipt.status, 'accepted');
+  await finish();
+  assert.equal((await update('USER_CORRECTED_TO_C')).status, 'held');
+  const consumed = await f.runTurn(id, 'Verify the receipt');
+  assert.match(consumed, /Handled by Main.*USER_CORRECTED_TO_C/);
+  assert.doesNotMatch(await f.runTurn(id, 'Continue'), /USER_CORRECTED_TO_C/);
+  await f.restart();
+  const restored = await f.runTurn(id, 'Which choice was last?');
+  assert.match(
+    restored,
+    /accepted, execution unconfirmed[^\n]*USER_PICKED_OPTION_B[\s\S]*historical update[^\n]*USER_CORRECTED_TO_C/,
+  );
+  assert.equal(restored.split('USER_CORRECTED_TO_C').length, 2);
+  assert.doesNotMatch(restored, /Handled by Main.*USER_CORRECTED_TO_C/);
+  assert.doesNotMatch(await f.runTurn(main, 'Unrelated question'), /USER_CORRECTED_TO_C/);
+});
+
+test('a scheduled Goal reuse sees its pending Main facts without consuming other held inputs', async (t) => {
+  const f = await fixture(t);
+  const id = f.conversation.conversationId;
+  const main = f.main.conversationId;
+  const q = f.bundle.conversations;
+  await f.runTurn(id, 'Prepare a review');
+  await q.deliver(context, {
+    conversationId: id,
+    clientMessageId: randomUUID(),
+    text: 'PRIVATE_HELD_QUESTION',
+    wake: 'next',
+  });
+  await q.deliver(context, {
+    conversationId: id,
+    clientMessageId: randomUUID(),
+    text: 'DECIDED_BY_OWNER',
+    sourceRef: `session:${main}:report`,
+    trigger: { kind: 'session', conversationId: main, runId: 'report', summary: 'Decision' },
+    wake: 'next',
+  });
+  for (const sessionPolicy of ['fresh', 'reuse']) {
+    const { turn } = await q.enqueueBackground(context, {
+      conversationId: id,
+      clientMessageId: randomUUID(),
+      text: 'Review receipts only',
+      trigger: { kind: 'platform', sourceId: 'review', summary: 'Review' },
+      policy: { sessionPolicy },
+    });
+    await eventually(async () =>
+      (await q.snapshot(context)).turns.some(
+        (t) => t.turnId === turn.turnId && t.state === 'succeeded',
+      ),
+    );
+    const sent = f.sentInstructions.at(-1);
+    assert.doesNotMatch(sent, /PRIVATE_HELD_QUESTION/);
+    assert.equal(sent.includes('DECIDED_BY_OWNER'), sessionPolicy === 'reuse');
+  }
+  const next = await f.runTurn(id, 'Continue');
+  assert.match(next, /PRIVATE_HELD_QUESTION/);
+  assert.match(next, /DECIDED_BY_OWNER/);
+});

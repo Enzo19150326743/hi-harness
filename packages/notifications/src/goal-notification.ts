@@ -24,6 +24,11 @@ export async function notifyGoal(
     conversationId: home.conversationId,
     clientMessageId: input.operationId,
     text: input.summary,
+    ...(input.origin.trigger?.kind === 'event' &&
+    !input.origin.backgroundTask &&
+    !input.origin.replyToRunId
+      ? { goalEventDeliveryId: input.origin.trigger.sourceId }
+      : {}),
     wake: input.wake,
     sourceRef: `goal:${goal.goalId}:${source.conversationId}:${input.origin.runId}`,
     trigger: {

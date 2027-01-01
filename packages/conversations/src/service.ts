@@ -4,6 +4,7 @@ import { forkTranscript, requireSidechatOwner } from './sidechat-fork.js';
 import { indexTranscriptMessage } from './session-transcript.js';
 import { rowOutputMessages } from './output-context.js';
 import { conversationMessageKey } from '@hi-harness/storage';
+import { executionRunId } from '@hi-harness/execution';
 import { attentionInput } from './attention-input.js';
 import { restoreEventSettings, selectEventRuntime } from './event-recovery.js';
 import { recoveryHistory } from './recovery-history.js';
@@ -105,6 +106,8 @@ import type { StorageTransaction } from '@hi-harness/storage';
 const backgroundWorkLog = createLogger('background-work');
 const recentMainWindowMs = 30 * 60_000;
 const recentMainMessageLimit = 24;
+// Keep a scheduled Goal check bounded, even if the regular thread has been idle.
+const pendingGoalMessageLimit = 24;
 
 function logBackgroundBlock(
   taskId: string,
@@ -682,6 +685,44 @@ export function createManagedConversationService(
     a.principalId === b.principalId &&
     dataScopeKey(a.scope) === dataScopeKey(b.scope) &&
     a.delegationRef === b.delegationRef;
+  async function goalReportEvent(
+    state: ConversationRows,
+    context: RequestContext,
+    input: DeliverMessageInput,
+  ) {
+    const { goalEventDeliveryId, trigger } = input;
+    if (!goalEventDeliveryId || trigger?.kind !== 'session' || !trigger.runId) return;
+    const { conversationId, runId } = trigger;
+    const source = await state.get('conversation-views', conversationId);
+    if (
+      source?.purpose !== 'goal' ||
+      !source.goalId ||
+      input.sourceRef !== `goal:${source.goalId}:${conversationId}:${runId}`
+    )
+      return;
+    const [turn] = await state.work({
+      conversationId,
+      clientMessageId: goalEventDeliveryId,
+      limit: 1,
+    });
+    if (
+      !turn?.goalEventId ||
+      !sameAuthority(turn.origin, context) ||
+      turn.trigger?.kind !== 'event' ||
+      turn.trigger.sourceId !== goalEventDeliveryId
+    )
+      return;
+    // The native tool can run before submit returns a Run ID to the queue.
+    const bound =
+      turn.view.runId ??
+      (turn.phase === 'dispatching'
+        ? executionRunId(turn.origin, { kind: 'conversation', conversationId }, turn.view.turnId)
+        : undefined);
+    if (bound !== runId) return;
+    // An accepted or in-flight addition may have supplied a different source.
+    if ((await state.messages({ conversationId, steeringRunId: runId, limit: 1 })).length) return;
+    return turn.goalEventId;
+  }
   async function enqueue(
     state: ConversationRows,
     context: RequestContext,
@@ -1825,8 +1866,42 @@ export function createManagedConversationService(
                 }
                 let messages: MessageView[];
                 let truncated = false;
-                if (work.background) messages = [compiledTrigger];
-                else if (continuationOnly) {
+                if (work.background) {
+                  messages = [compiledTrigger];
+                  // A reused Goal can run on a timer before the next regular turn.
+                  // Only include facts explicitly handed to this Goal, never chat history.
+                  if (
+                    conversation.purpose === 'goal' &&
+                    work.background.sessionPolicy === 'reuse'
+                  ) {
+                    const recent = await state.messages({
+                      conversationId,
+                      afterSeq: binding?.acceptedThroughSeq ?? 0,
+                      throughSeq: trigger.seq - 1,
+                      latest: true,
+                      limit: pendingGoalMessageLimit,
+                    });
+                    const updates = await visibleMessages(
+                      recent.filter(
+                        (m) =>
+                          m.origin === 'session' &&
+                          m.role === 'system' &&
+                          m.sourceRef?.startsWith('session:') &&
+                          !m.steering,
+                      ),
+                    );
+                    // Prefer the newest corrections. Never truncate a decision or
+                    // advance the regular session's delivery watermark from a timer.
+                    let remaining = 32_000;
+                    for (let i = updates.length - 1; i >= 0; i--) {
+                      const update = updates[i]!;
+                      if (!held.has(update.messageId)) continue;
+                      if (update.text.length > remaining) break;
+                      remaining -= update.text.length;
+                      messages.unshift(update);
+                    }
+                  }
+                } else if (continuationOnly) {
                   const through = Math.min(binding.acceptedThroughSeq, trigger.seq - 1);
                   const delta = (
                     await visibleMessages(
@@ -1899,6 +1974,20 @@ export function createManagedConversationService(
                             ),
                           ),
                       );
+                const heldSessionIds =
+                  held.size && binding && !continuationOnly && !work.background
+                    ? messages
+                        .filter(
+                          (m) =>
+                            m.origin === 'session' &&
+                            (m.sourceRef?.startsWith('session:') ||
+                              m.sourceRef?.startsWith('goal:')) &&
+                            !m.steering &&
+                            m.seq <= binding.acceptedThroughSeq &&
+                            held.has(m.messageId),
+                        )
+                        .map((m) => m.messageId)
+                    : [];
                 const heldMessages =
                   held.size && !work.background
                     ? messages.filter(
@@ -1928,6 +2017,7 @@ export function createManagedConversationService(
                   ...(truncated ? { truncatedHistory: true as const } : {}),
                   messages,
                   ...(recentMainMessages?.length ? { recentMainMessages } : {}),
+                  ...(heldSessionIds.length ? { heldSessionIds } : {}),
                   ...(continuationOnly ? { continuationOnly: true as const } : {}),
                   ...(residentBackgroundRunIds && { residentBackgroundRunIds }),
                   ...(work.trigger ? { runTrigger: work.trigger } : {}),
@@ -1944,6 +2034,7 @@ export function createManagedConversationService(
         stageStartedAt = performance.now();
         const {
           replyToRunId: _compilerReply,
+          goalEventId,
           latestStartAt: _compilerCutoff,
           turnAttachments: _compilerAttachments,
           ...compiled
@@ -2050,6 +2141,16 @@ export function createManagedConversationService(
               return false;
             }
             delete current.eventRetryRef;
+            if (
+              goalEventId &&
+              input.conversation.purpose === 'goal' &&
+              !work.background &&
+              work.trigger?.kind === 'event' &&
+              input.trigger.origin === 'event' &&
+              input.trigger.sourceRef === `event:${work.trigger.sourceId}`
+            )
+              current.goalEventId = goalEventId;
+            else delete current.goalEventId;
             current.requestRef = await putWorkRequest(state.tx, current.view.turnId, request!);
             current.phase = 'dispatching';
             await update(state, current, { state: 'starting', reason: '' });
@@ -3280,6 +3381,10 @@ export function createManagedConversationService(
         await input.bindAttachments?.(state.tx);
         const origin =
           input.trigger && input.trigger.kind !== 'human' ? input.trigger.kind : undefined;
+        const goalEventId =
+          (target.purpose ?? 'main') === 'main' && input.goalEventDeliveryId
+            ? await goalReportEvent(state, context, input)
+            : undefined;
         const message = await append(state, {
           conversationId: input.conversationId,
           text: input.text,
@@ -3289,6 +3394,7 @@ export function createManagedConversationService(
             : { references: structuredClone(input.references) }),
           ...(input.eventReference ? { eventReference: input.eventReference } : {}),
           ...(input.quote ? { quote: input.quote } : {}),
+          ...(goalEventId ? { goalEventId } : {}),
           role: origin || input.sourceRef ? 'system' : 'user',
           ...(input.transcriptOnly && { transcriptOnly: true }),
           ...(origin ? { origin } : {}),
